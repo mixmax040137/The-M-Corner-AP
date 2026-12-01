@@ -617,6 +617,23 @@ function makeCtx(db) {
     // การ์ดห้องที่เลขห้องตรงเป๊ะ (ไม่ใช่แค่มีตัวเลขนี้อยู่ในข้อความ)
     const roomCard = (pg, no) => pg.locator('#view .bs-grid .room').filter({ has: pg.locator('.no', { hasText: new RegExp('^' + no + '$') }) });
     const phone = Object.assign({}, devices['iPhone 13'], { viewport: { width: 360, height: 740 } });
+    // รูปทดสอบ (สร้างในเครื่อง): PNG จุดสุ่ม 2,000×2,000 ใหญ่กว่าเพดาน 400 KB หลายเท่า · PNG เล็ก · ไฟล์ .pdf ปลอม
+    const makePng = (w, h) => {
+      const zlib = require('zlib');
+      const crcTab = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+      const crc = b => { let c = 0xFFFFFFFF; for (const x of b) c = crcTab[(c ^ x) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
+      const chunk = (type, data) => { const len = Buffer.alloc(4); len.writeUInt32BE(data.length); const td = Buffer.concat([Buffer.from(type), data]); const cr = Buffer.alloc(4); cr.writeUInt32BE(crc(td)); return Buffer.concat([len, td, cr]); };
+      const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 2;
+      const raw = Buffer.alloc((w * 3 + 1) * h);
+      let s = 987654321;
+      for (let y = 0; y < h; y++) { const o = y * (w * 3 + 1); for (let i = 0; i < w * 3; i++) { s = (Math.imul(s, 1103515245) + 12345) >>> 0; raw[o + 1 + i] = (s >>> 16) & 0xFC; } }
+      return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw, { level: 1 })), chunk('IEND', Buffer.alloc(0))]);
+    };
+    const BIG_PNG = makePng(2000, 2000), SMALL_PNG = makePng(48, 48);
+    const FAKE_PDF = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF');
+    // QR พร้อมเพย์สมมติ (เบอร์ 0800000099 ไม่ใช่เบอร์จริง) — ใส่ผ่านตัวอ่านจำลอง window.jsQR ในเบราว์เซอร์
+    const tlv = (t, v) => t + String(v.length).padStart(2, '0') + v;
+    const QR_PP = tlv('00', '01') + tlv('01', '11') + tlv('29', tlv('00', 'A000000677010111') + tlv('01', '0066800000099')) + tlv('58', 'TH') + '6304ABCD';
     for (const [name, opt] of [['คอม', { viewport: { width: 1366, height: 900 } }], ['มือถือ 360px', phone]]) {
       const isPhone = name !== 'คอม';
       const bctx = await browser.newContext(opt);
@@ -894,6 +911,244 @@ function makeCtx(db) {
       if (process.env.SHOTS) await pg.screenshot({ path: path.join(process.env.SHOTS, 'billset-utility-' + (isPhone ? 'phone' : 'desk') + '.png'), fullPage: isPhone });
       await pg.click('.bs-tab[data-bs-tab="rent"]', { timeout: 5000 });
 
+      /* ---- รูปภาพ (โลโก้/ลายเซ็น) · บัญชีรับเงิน · บิลไฟ-ประปา — เลขทุกตัวที่ใช้ทดสอบเป็นเลขสมมติ ---- */
+      let imgPosts = 0;
+      pg.on('request', q => { if (q.method() === 'POST' && /billFile\.save/.test(q.postData() || '')) imgPosts++; });
+      const toastText = () => pg.evaluate(() => [...document.querySelectorAll('.toast')].map(e => e.textContent).join(' | '));
+      const clearToasts = () => pg.evaluate(() => { document.getElementById('toastRoot').innerHTML = ''; });
+      const fileInfo = async id => { const f = (await capi('billFile.get', { _session: ses2, id })).data || {}; return { mime: f.mime, n: f.data ? Buffer.from(f.data, 'base64').length : -1 }; };
+      const until = async (fn, ms) => { const t0 = Date.now(); while (Date.now() - t0 < (ms || 20000)) { const v = await fn(); if (v) return v; await pg.waitForTimeout(250); } return null; };
+      const setupNow = async () => (await capi('billset.get', { _session: ses2 })).data;
+      {   // เริ่มจากสภาพสะอาดทุกรอบ
+        const cur = await setupNow();
+        await capi('billRoom.save', { _session: ses2, rooms: cur.rooms.map(x => String(x.room)), patch: { accountId: '' } });
+        for (const a of cur.accounts) await capi('billAccount.delete', { _session: ses2, id: a.id });
+        for (const u of cur.utilities) await capi('billUtility.delete', { _session: ses2, id: u.id });
+        await capi('billBuilding.save', { _session: ses2, values: { bill_logo: '', bill_signature: '' } });
+      }
+
+      // --- ข้อมูลหอ: โลโก้ + ลายเซ็น ---
+      await pg.click('.bs-tab[data-bs-tab="info"]', { timeout: 5000 });
+      await pg.waitForSelector('#bsImgIn_bill_logo', { state: 'attached', timeout: 10000 });
+      await pg.setInputFiles('#bsImgIn_bill_logo', { name: 'logo.png', mimeType: 'image/png', buffer: BIG_PNG });
+      const logoId = await until(async () => (await setupNow()).building.bill_logo);
+      await pg.setInputFiles('#bsImgIn_bill_signature', { name: 'sign.png', mimeType: 'image/png', buffer: SMALL_PNG });
+      const sigId = await until(async () => (await setupNow()).building.bill_signature);
+      const logoF = logoId ? await fileInfo(logoId) : { n: -1 };
+      check(name + ': อัปโหลดโลโก้ (PNG 2,000×2,000) → ถูกย่อ ไม่เกิน 200 KB · ลายเซ็นบันทึกเป็นรหัสรูป',
+        [BIG_PNG.length > 400 * 1024, /^IMG/.test(logoId || ''), logoF.n > 0 && logoF.n <= 200 * 1024, /^IMG/.test(sigId || '')], [true, true, true, true]);
+      check(name + ': แท็บข้อมูลหอ (มีรูป) — จอไม่ล้นด้านข้าง', await noOverflow(pg), 0);
+      await pg.reload();
+      await pg.waitForSelector('#view .bs-tabs', { timeout: 20000 });
+      await pg.click('.bs-tab[data-bs-tab="info"]');
+      const picsOk = await pg.waitForFunction(() => {
+        const i = [...document.querySelectorAll('#view img.bs-pic')];
+        return i.length >= 2 && i.every(x => x.complete && x.naturalWidth > 0);
+      }, null, { timeout: 15000 }).then(() => true, () => false);
+      check(name + ': โหลดหน้าใหม่ ยังเห็นรูปโลโก้และลายเซ็น', picsOk, true);
+      await clearToasts();
+      let before = imgPosts;
+      await pg.setInputFiles('#bsImgIn_bill_logo', { name: 'ใบเสร็จ.pdf', mimeType: 'application/pdf', buffer: FAKE_PDF });
+      await pg.waitForSelector('.toast.err', { timeout: 5000 }).catch(() => {});
+      check(name + ': อัปโหลดไฟล์ .pdf เป็นโลโก้ → เตือนว่าไม่ใช่รูป และไม่ส่งอะไรไปเซิร์ฟเวอร์', [/ไม่ใช่รูป/.test(await toastText()), imgPosts - before], [true, 0]);
+      await clearToasts();
+      await pg.setInputFiles('#bsImgIn_bill_logo', { name: 'x.heic', mimeType: 'image/heic', buffer: Buffer.from('not really an image') });
+      await pg.waitForSelector('.toast.err', { timeout: 5000 }).catch(() => {});
+      check(name + ': รูปที่เบราว์เซอร์เปิดไม่ได้ (เช่น HEIC) → เตือนเป็นภาษาไทย ไม่ส่งไปเซิร์ฟเวอร์', [/เปิดรูปนี้ไม่ได้/.test(await toastText()), imgPosts - before], [true, 0]);
+      const shrinkErr = await pg.evaluate(async () => {
+        const thai = f => bsShrinkImage(f, 1000).then(() => 'resolved', e => /[ก-๙]/.test(e.message));
+        return [await thai(new File(['%PDF'], 'a.pdf', { type: 'application/pdf' })), await thai(new File(['zzz'], 'b.png', { type: 'image/png' }))];
+      });
+      check(name + ': bsShrinkImage — ไฟล์ที่ไม่ใช่รูป/เปิดไม่ได้ ถูกปฏิเสธด้วยข้อความไทย', shrinkErr, [true, true]);
+
+      // --- บัญชีรับเงิน ---
+      await pg.evaluate(q => { window.__qr = q; window.jsQR = function () { return window.__qr ? { data: window.__qr } : null; }; }, QR_PP);
+      await pg.click('.bs-tab[data-bs-tab="account"]', { timeout: 5000 });
+      await pg.waitForSelector('#bsAccAdd', { timeout: 10000 });
+      check(name + ': แท็บบัญชีรับเงิน — ยังไม่มีบัญชี เห็นผังห้อง 24 ห้อง', [(await pg.$$('.bs-acc')).length, (await pg.$$('#view .bs-grid .room')).length], [0, 24]);
+      await pg.click('#bsAccAdd');
+      await pg.fill('#bsa_bank', 'ธนาคารทดสอบ ก');
+      await pg.fill('#bsa_branch', 'สาขาทดสอบ');
+      await pg.fill('#bsa_name', 'บัญชีทดสอบ ก');
+      await pg.fill('#bsa_no', '0011223344');
+      await pg.selectOption('#bsa_type', 'เบอร์โทร');
+      await pg.fill('#bsa_pp', '0000000123');
+      await pg.check('#bsa_def');
+      await pg.click('#bsSave');
+      await modalClosed();
+      await pg.waitForSelector('.bs-acc', { timeout: 10000 });
+      let acct = await pg.innerText('.bs-acc');
+      check(name + ': เพิ่มบัญชี → การ์ดโชว์ "•••• 3344" กับพร้อมเพย์ "•••• 0123" ไม่โชว์เลขเต็ม',
+        [/•••• 3344/.test(acct), /•••• 0123/.test(acct), /0011223344|0000000123/.test(acct)], [true, true, false]);
+      await pg.click('[data-bs-acc-edit]');
+      check(name + ': ตอนกดแก้ไข ช่องเลขที่บัญชีโชว์เลขเต็ม', await pg.inputValue('#bsa_no'), '0011223344');
+      await pg.click('#modalRoot >> text=ยกเลิก');
+
+      // บัญชีที่สอง: อัปโหลดรูป QR เดิม → ระบบบอกชนิด + เติมพร้อมเพย์ให้
+      await pg.click('#bsAccAdd');
+      await pg.fill('#bsa_bank', 'ธนาคารทดสอบ ข');
+      await pg.fill('#bsa_name', 'บัญชีทดสอบ ข');
+      await pg.fill('#bsa_no', '0055667788');
+      check(name + ': บัญชีใหม่ — ประเภทพร้อมเพย์เริ่มที่ "ไม่มี"', await pg.inputValue('#bsa_type'), 'ไม่มี');
+      await clearToasts();
+      await pg.evaluate(() => { window.__qr = null; });
+      await pg.setInputFiles('#bsa_qrfile', { name: 'blank.png', mimeType: 'image/png', buffer: SMALL_PNG });
+      const noQr = await pg.waitForFunction(() => /ไม่พบ QR/.test((document.getElementById('bsa_qrmsg') || {}).innerText || ''), null, { timeout: 15000 }).then(() => true, () => false);
+      check(name + ': รูปที่ไม่มี QR → ขึ้น "ไม่พบ QR" และไม่เติมพร้อมเพย์', [noQr, await pg.inputValue('#bsa_type')], [true, 'ไม่มี']);
+      before = imgPosts;
+      await pg.setInputFiles('#bsa_qrfile', { name: 'q.pdf', mimeType: 'application/pdf', buffer: FAKE_PDF });
+      await pg.waitForSelector('.toast.err', { timeout: 5000 }).catch(() => {});
+      check(name + ': ไฟล์ .pdf เป็นรูป QR → เตือนว่าไม่ใช่รูป', [/ไม่ใช่รูป/.test(await toastText()), imgPosts - before], [true, 0]);
+      await pg.evaluate(q => { window.__qr = q; }, QR_PP);
+      await pg.setInputFiles('#bsa_qrfile', { name: 'qr.png', mimeType: 'image/png', buffer: BIG_PNG });
+      const gotKind = await pg.waitForFunction(() => /พร้อมเพย์ธรรมดา/.test((document.getElementById('bsa_qrmsg') || {}).innerText || ''), null, { timeout: 30000 }).then(() => true, () => false);
+      check(name + ': อัปโหลดรูป QR → บอกชนิด "พร้อมเพย์ธรรมดา" และเติมเบอร์โทร/พร้อมเพย์ให้ (แก้ได้)',
+        [gotKind, await pg.inputValue('#bsa_type'), await pg.inputValue('#bsa_pp')], [true, 'เบอร์โทร', '0800000099']);
+      await pg.click('#bsSave');
+      await modalClosed();
+      await pg.waitForFunction(() => document.querySelectorAll('.bs-acc').length === 2, null, { timeout: 15000 });
+      const accs = (await setupNow()).accounts;
+      const accA = accs.find(a => a.accountName === 'บัญชีทดสอบ ก') || {}, accB = accs.find(a => a.accountName === 'บัญชีทดสอบ ข') || {};
+      const qrF = accB.qrImage ? await fileInfo(accB.qrImage) : { n: -1 };
+      check(name + ': บันทึกบัญชีที่มี QR → เก็บชนิดและรูป (ถูกย่อ ไม่เกิน 200 KB)',
+        [accB.qrKind, accB.promptpayType, accB.promptpayId, /^IMG/.test(accB.qrImage || ''), qrF.n > 0 && qrF.n <= 200 * 1024],
+        ['พร้อมเพย์ธรรมดา', 'เบอร์โทร', '0800000099', true, true]);
+      const qrShown = await pg.waitForFunction(() => { const i = document.querySelector('.bs-acc img.bs-pic'); return !!i && i.complete && i.naturalWidth > 0; }, null, { timeout: 15000 }).then(() => true, () => false);
+      check(name + ': การ์ดบัญชีโชว์รูป QR และชนิด', [qrShown, /พร้อมเพย์ธรรมดา/.test(await pg.innerText('.bs-acc[data-acc-id="' + accB.id + '"]'))], [true, true]);
+      check(name + ': แท็บบัญชีรับเงิน — จอไม่ล้นด้านข้าง', await noOverflow(pg), 0);
+      if (process.env.SHOTS) await pg.screenshot({ path: path.join(process.env.SHOTS, 'billset-account-' + (isPhone ? 'phone' : 'desk') + '.png'), fullPage: isPhone });
+
+      // ผูกบัญชีกับห้อง 111, 112 แล้วผังห้องแสดงชื่อบัญชี
+      await roomCard(pg, '111').click({ timeout: 5000 });
+      await roomCard(pg, '112').click({ timeout: 5000 });
+      await pg.click('.bs-bar >> text=ผูกบัญชี', { timeout: 5000 });
+      await pg.selectOption('#bsa_pick', accA.id);
+      await pg.click('#bsSave');
+      await modalClosed();
+      await pg.waitForFunction(() => [...document.querySelectorAll('#view .bs-grid .room')].some(e => e.querySelector('.no').textContent.trim() === '111' && /บัญชีทดสอบ ก/.test(e.innerText)), null, { timeout: 15000 });
+      const g2 = await setupNow();
+      const cls = async no => (await roomCard(pg, no).getAttribute('class')) || '';
+      check(name + ': เลือก 111,112 → "ผูกบัญชี" → การ์ดห้องโชว์ชื่อบัญชี (ห้อง 115 ยังไม่ผูก)',
+        [/บัญชีทดสอบ ก/.test(await cardText(pg, '111')), /บัญชีทดสอบ ก/.test(await cardText(pg, '112')), /บัญชีทดสอบ/.test(await cardText(pg, '115')),
+         ['111', '112', '115'].map(n => (g2.rooms.find(x => String(x.room) === n) || {}).accountId === accA.id)],
+        [true, true, false, [true, true, false]]);
+      check(name + ': ผังห้องสีตามบัญชี — ห้องที่ผูกสีเดียวกัน ต่างจากห้องที่ยังไม่ผูก',
+        [/bs-a0/.test(await cls('111')), /bs-a0/.test(await cls('112')), /bs-a-none/.test(await cls('115'))], [true, true, true]);
+
+      // ลบบัญชี: ที่ยังผูกกับห้อง → ลบไม่ได้ บอกชื่อห้อง · ที่ไม่ผูก → ลบได้
+      await clearToasts();
+      await pg.click('[data-bs-acc-del="' + accA.id + '"]');
+      await pg.click('#cfmBtn');
+      await pg.waitForSelector('.toast.err', { timeout: 8000 }).catch(() => {});
+      check(name + ': ลบบัญชีที่ยังผูกห้อง → ไม่ให้ลบ บอกว่าผูกกับห้อง 111, 112', /ยังผูกกับห้อง 111, 112/.test(await toastText()), true);
+      await clearToasts();
+      await pg.click('[data-bs-acc-del="' + accB.id + '"]');
+      await pg.click('#cfmBtn');
+      await pg.waitForFunction(() => document.querySelectorAll('.bs-acc').length === 1, null, { timeout: 15000 });
+      check(name + ': ลบบัญชีที่ไม่ได้ผูกห้อง → เหลือ 1 บัญชี', (await setupNow()).accounts.length, 1);
+      // เอาห้องออกจากบัญชี (ห้องยังเลือกอยู่หลังบันทึก) แล้วลบได้
+      await pg.click('.bs-bar >> text=ผูกบัญชี', { timeout: 5000 });
+      await pg.selectOption('#bsa_pick', '');
+      await pg.click('#bsSave');
+      await modalClosed();
+      await pg.waitForFunction(() => ![...document.querySelectorAll('#view .bs-grid .room')].some(e => /บัญชีทดสอบ ก/.test(e.innerText)), null, { timeout: 15000 });
+      await pg.click('[data-bs-acc-del="' + accA.id + '"]');
+      await pg.click('#cfmBtn');
+      await pg.waitForFunction(() => document.querySelectorAll('.bs-acc').length === 0, null, { timeout: 15000 });
+      check(name + ': เอาห้องออกจากบัญชีแล้วลบบัญชีได้ → ไม่เหลือบัญชี', (await setupNow()).accounts.length, 0);
+
+      // --- บิลไฟ-ประปา ---
+      {   // ตั้งค่าน้ำ: ให้ยอดค่าน้ำที่จะเก็บทั้งตึกเป็น 400 พอดี (ห้องที่มีผู้เช่า 1 ห้องเหมา + ส่วนน้ำของค่าบริการที่มีอยู่) · อีก 1 ห้องคิดตามจริง (ยังไม่รวม) · ห้องอื่นไม่เก็บ
+        const cur = await setupNow();
+        const all = cur.rooms.map(x => String(x.room));
+        await capi('billRoom.save', { _session: ses2, rooms: all, patch: { waterMethod: 'ไม่เก็บ', waterRate: '', waterParams: '{}' } });
+        const occ = cur.rooms.filter(x => x.status === 'มีผู้เช่า').map(x => String(x.room));
+        check(name + ': มีห้องที่มีผู้เช่าอย่างน้อย 2 ห้องสำหรับทดสอบ', occ.length >= 2, true);
+        const e0 = (await capi('billWater.check', { _session: ses2, month: '2026-11' })).data.expectedSatang;
+        check(name + ': ค่าน้ำจากค่าบริการที่มีอยู่ไม่เกิน 400 บาท (เหลือให้ห้องเหมาได้)', e0 <= 40000, true);
+        await capi('billRoom.save', { _session: ses2, rooms: [occ[0]], patch: { waterMethod: 'เหมาจ่ายรายเดือน', waterRate: '', waterParams: JSON.stringify({ flat: (40000 - e0) / 100 }) } });
+        await capi('billRoom.save', { _session: ses2, rooms: [occ[1]], patch: { waterMethod: 'คิดตามจริง', waterRate: 10, waterParams: '{}' } });
+      }
+      await pg.click('.bs-tab[data-bs-tab="bills"]', { timeout: 5000 });
+      await pg.waitForSelector('#bsBillMonth', { timeout: 10000 });
+      await pg.fill('#bsBillMonth', '2026-11');
+      await pg.waitForSelector('[data-bs-add="ไฟ"]', { timeout: 10000 });
+      check(name + ': แท็บบิลไฟ-ประปา — ยังไม่มีบิล', (await pg.$$('.bs-bill')).length, 0);
+      await pg.click('[data-bs-add="ไฟ"]');
+      await pg.fill('#bsb_total', '3589');
+      await pg.fill('#bsb_units', '320');
+      await pg.fill('#bsb_from', '2026-10-05');
+      await pg.fill('#bsb_to', '2026-11-04');
+      await pg.fill('#bsb_tariff', 'ประเภททดสอบ 1.1');
+      await pg.fill('#bsb_meter', 'มิเตอร์ทดสอบ 001');
+      check(name + ': ฟอร์มบิลไฟ — กรอกยอด 3,589 / 320 หน่วย → เห็นราคาต่อหน่วยทันที', /11\.22 บาท\/หน่วย/.test(await pg.innerText('#bsbUnit')), true);
+      await pg.setInputFiles('#bsb_photofile', { name: 'bill.png', mimeType: 'image/png', buffer: BIG_PNG });
+      const prevOk = await pg.waitForFunction(() => { const i = document.querySelector('#bsbPhotoPrev img'); return !!i && i.naturalWidth > 0; }, null, { timeout: 30000 }).then(() => true, () => false);
+      await pg.click('#bsSave');
+      await modalClosed();
+      await pg.waitForSelector('.bs-bill[data-kind="ไฟ"]', { timeout: 15000 });
+      check(name + ': บันทึกบิลไฟ 3,589 บาท 320 หน่วย → การ์ดโชว์ "11.22 บาท/หน่วย"', /11\.22 บาท\/หน่วย/.test(await pg.innerText('.bs-bill[data-kind="ไฟ"]')), true);
+      const eu = ((await setupNow()).utilities.filter(u => u.kind === 'ไฟ')[0]) || {};
+      const euF = eu.photo ? await fileInfo(eu.photo) : { n: -1 };
+      check(name + ': บิลไฟที่บันทึก — เดือน/ยอด/หน่วย/ประเภท/รูป (ถูกย่อ ไม่เกิน 400 KB)',
+        [prevOk, eu.month, Number(eu.total), Number(eu.units), eu.periodFrom, eu.tariffType, euF.n > 0 && euF.n <= 400 * 1024],
+        [true, '2026-11', 3589, 320, '2026-10-05', 'ประเภททดสอบ 1.1', true]);
+      // เดือนเดียวมีหลายบิลได้
+      await pg.click('[data-bs-add="ไฟ"]');
+      await pg.fill('#bsb_total', '1000');
+      await pg.fill('#bsb_units', '100');
+      await pg.click('#bsSave');
+      await modalClosed();
+      await pg.waitForFunction(() => document.querySelectorAll('.bs-bill[data-kind="ไฟ"]').length === 2, null, { timeout: 15000 });
+      check(name + ': เดือนเดียวกันมีบิลไฟได้หลายใบ → เห็น 2 ใบ', (await pg.$$('.bs-bill[data-kind="ไฟ"]')).length, 2);
+      await pg.click('.bs-bill[data-kind="ไฟ"] >> nth=1 >> [data-bs-bill-del]');
+      await pg.click('#cfmBtn');
+      await pg.waitForFunction(() => document.querySelectorAll('.bs-bill[data-kind="ไฟ"]').length === 1, null, { timeout: 15000 });
+      check(name + ': ลบบิลที่ซ้ำ → เหลือ 1 ใบ', (await setupNow()).utilities.length, 1);
+
+      // บิลน้ำ 350 บาท เทียบกับค่าน้ำที่จะเก็บทั้งตึก 400 บาท → แดง
+      const waterBox = () => pg.evaluate(() => { const b = document.getElementById('bsWaterBox'); return b ? { t: b.innerText.replace(/\s+/g, ' '), bad: b.classList.contains('bad') } : null; });
+      const isRed = () => pg.evaluate(() => {
+        const b = document.getElementById('bsWaterBox'); if (!b) return false;
+        const p = document.createElement('span'); p.style.color = 'var(--danger)'; document.body.appendChild(p);
+        const r = getComputedStyle(p).color === getComputedStyle(b).color; p.remove(); return r;
+      });
+      await pg.click('[data-bs-add="น้ำ"]');
+      await pg.fill('#bsb_total', '350');
+      await pg.fill('#bsb_units', '25');
+      await pg.click('#bsSave');
+      await modalClosed();
+      await pg.waitForFunction(() => { const b = document.getElementById('bsWaterBox'); return !!b && /350/.test(b.innerText); }, null, { timeout: 15000 });
+      let wb = await waterBox();
+      check(name + ': ค่าน้ำที่จะเก็บ 400 > บิลประปา 350 → กล่องเทียบค่าน้ำแดง และบอกยอดทั้งสองฝั่ง',
+        [/ค่าน้ำที่จะเก็บทั้งตึก 400(\.00)? บาท/.test(wb.t), /บิลการประปา 350(\.00)? บาท/.test(wb.t), wb.bad, await isRed()], [true, true, true, true]);
+      check(name + ': กล่องเทียบค่าน้ำบอก "ยังไม่รวม 1 ห้อง" (ห้องที่คิดตามหน่วย)', /ยังไม่รวม 1 ห้อง/.test(wb.t), true);
+      await pg.click('.bs-bill[data-kind="น้ำ"] [data-bs-bill-edit]');
+      await pg.fill('#bsb_total', '450');
+      await pg.click('#bsSave');
+      await modalClosed();
+      await pg.waitForFunction(() => { const b = document.getElementById('bsWaterBox'); return !!b && /450/.test(b.innerText); }, null, { timeout: 15000 });
+      wb = await waterBox();
+      check(name + ': แก้บิลน้ำเป็น 450 → กล่องไม่แดงแล้ว', [wb.bad, await isRed()], [false, false]);
+      await pg.fill('#bsBillMonth', '2026-10');
+      await pg.waitForFunction(() => document.querySelectorAll('.bs-bill').length === 0, null, { timeout: 10000 });
+      check(name + ': เปลี่ยนไปดูเดือนอื่น → ไม่เห็นบิลของเดือน 2026-11 และกล่องบอกว่ายังไม่ได้ใส่บิลน้ำ',
+        [(await pg.$$('.bs-bill')).length, /ยังไม่ได้ใส่บิลน้ำ/.test((await waterBox() || {}).t || '')], [0, true]);
+      await pg.fill('#bsBillMonth', '2026-11');
+      await pg.waitForSelector('.bs-bill[data-kind="น้ำ"]', { timeout: 10000 });
+      await pg.click('.bs-bill[data-kind="น้ำ"] [data-bs-bill-del]');
+      await pg.click('#cfmBtn');
+      await pg.waitForFunction(() => document.querySelectorAll('.bs-bill[data-kind="น้ำ"]').length === 0, null, { timeout: 15000 });
+      check(name + ': ลบบิลน้ำ → กล่องเทียบค่าน้ำบอกว่ายังไม่ได้ใส่บิลน้ำ ไม่แดง',
+        [/ยังไม่ได้ใส่บิลน้ำ/.test((await waterBox() || {}).t || ''), (await waterBox() || {}).bad], [true, false]);
+      check(name + ': แท็บบิลไฟ-ประปา — จอไม่ล้นด้านข้าง', await noOverflow(pg), 0);
+      if (process.env.SHOTS) await pg.screenshot({ path: path.join(process.env.SHOTS, 'billset-bills-' + (isPhone ? 'phone' : 'desk') + '.png'), fullPage: isPhone });
+      {   // คืนสภาพ
+        const cur = await setupNow();
+        for (const u of cur.utilities) await capi('billUtility.delete', { _session: ses2, id: u.id });
+        await capi('billRoom.save', { _session: ses2, rooms: cur.rooms.map(x => String(x.room)), patch: { waterMethod: 'ไม่เก็บ', waterRate: '', waterParams: '{}' } });
+      }
+
       // ฟอร์มห้องบน Cloudflare: ช่องค่าเช่าเป็นข้อความ + ลิงก์ไปแก้ที่แท็บค่าเช่าห้อง (ราคาจริงอยู่ที่ตั้งค่าบิล)
       await pg.evaluate(() => formRoom({ room: '111', floor: 1, status: 'มีผู้เช่า', rent: 3800 }));
       const rentBox = await pg.evaluate(() => { const el = document.getElementById('f_rent'); return el ? [el.tagName, el.textContent.trim()] : null; });
@@ -933,6 +1188,8 @@ function makeCtx(db) {
       if (!isPhone) {
         /* ---- ผู้ดูอย่างเดียว: ดูได้ แต่ไม่มีปุ่มแก้/แถบเลือกห้อง · เลขผู้เสียภาษีโชว์แค่ 4 ตัวท้าย ---- */
         await capi('billBuilding.save', { _session: ses2, values: { bill_tax_id: '0000000004321' } });   // เลขทดสอบ ไม่ใช่เลขจริง
+        const vAcc = (await capi('billAccount.save', { _session: ses2, record: { bank: 'ธนาคารทดสอบ ค', accountName: 'บัญชีทดสอบ ค', accountNo: '0099887766', promptpayType: 'ไม่มี' } })).data;
+        const vUtil = (await capi('billUtility.save', { _session: ses2, record: { month: '2026-11', kind: 'น้ำ', total: 100, units: 10 } })).data;
         const vctx = await browser.newContext(opt);
         const vp = await vctx.newPage();
         const verrs = [];
@@ -961,6 +1218,22 @@ function makeCtx(db) {
           check('ผู้ดูอย่างเดียว: แท็บ ' + t + ' ดูได้ ไม่มีแถบล่าง/ปุ่มเพิ่ม-แก้-ลบ และแตะเลือกไม่ได้',
             [(await vp.locator('.bs-bar').count()), (await vp.locator('#view [data-bs-edit], #bsSvcAdd, #view .bs-svc .btn').count()), (await vp.locator('#view .room.bs-on').count())], [0, 0, 0]);
         }
+        // บัญชีรับเงิน/บิลไฟ-ประปา/รูป: ผู้ดูอย่างเดียวเห็นเลขแค่ 4 ตัวท้าย ไม่เห็นรูป QR ไม่มีปุ่มแก้
+        await vp.click('.bs-tab[data-bs-tab="account"]', { timeout: 5000 });
+        await vp.waitForSelector('.bs-acc', { timeout: 10000 });
+        const vacc = await vp.innerText('#view');
+        check('ผู้ดูอย่างเดียว: แท็บบัญชีรับเงินเห็น "•••• 7766" ไม่เห็นเลขเต็ม ไม่มีปุ่มเพิ่ม/แก้/ลบ/แถบล่าง/รูป QR',
+          [/•••• 7766/.test(vacc), vacc.indexOf('0099887766') >= 0,
+           await vp.locator('#bsAccAdd, [data-bs-acc-edit], [data-bs-acc-del], .bs-bar, img[data-bs-img]').count()], [true, false, 0]);
+        await vp.click('.bs-tab[data-bs-tab="bills"]', { timeout: 5000 });
+        await vp.waitForSelector('#bsBillMonth', { timeout: 10000 });
+        await vp.waitForSelector('.bs-bill', { timeout: 10000 }).catch(() => {});
+        check('ผู้ดูอย่างเดียว: แท็บบิลไฟ-ประปาดูบิลได้ ไม่มีปุ่มเพิ่ม/แก้/ลบ',
+          [(await vp.$$('.bs-bill')).length > 0, await vp.locator('[data-bs-add], [data-bs-bill-edit], [data-bs-bill-del]').count()], [true, 0]);
+        await vp.click('.bs-tab[data-bs-tab="info"]', { timeout: 5000 });
+        check('ผู้ดูอย่างเดียว: แท็บข้อมูลหอไม่มีปุ่มอัปโหลดรูป', await vp.locator('#view [data-bs-up], #view input[type=file]').count(), 0);
+        await capi('billUtility.delete', { _session: ses2, id: vUtil.id });
+        await capi('billAccount.delete', { _session: ses2, id: vAcc.id });
         check('ผู้ดูอย่างเดียว: ไม่มี JS error', verrs, []);
         await vctx.close();
         await capi('billBuilding.save', { _session: ses2, values: { bill_tax_id: '' } });

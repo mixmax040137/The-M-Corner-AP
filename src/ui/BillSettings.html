@@ -48,7 +48,7 @@ ROUTES.billSettings = {
       (d.canEdit ? '' : '<div class="bs-note mb12">🔒 บัญชีนี้ดูได้อย่างเดียว — แก้ค่าตั้งบิลได้เฉพาะผู้ดูแลและผู้ที่แก้ไขได้</div>') +
       BS_VIEWS[BS.tab](d);
   },
-  after: function(){ bsCenterTab(); }
+  after: function(){ bsCenterTab(); bsFillImages(); bsWaterLoad(); }
 };
 
 /* ---------------- แท็บ ---------------- */
@@ -296,7 +296,8 @@ BS_VIEWS.info = function(d){
     d.canEdit ? '<button type="button" class="btn sm" data-bs-edit="' + esc(g.id) + '" onclick="bsFormInfo(' + jsq(g.id) + ')">✏️ แก้ไข</button>' : '');
   };
   return '<div class="grid g2 mb12">' + bsBillHeadPreview(b) + cardOf(groups[1]) + '</div>' +
-         '<div class="grid g2">' + cardOf(groups[0]) + cardOf(groups[2]) + '</div>';
+         '<div class="grid g2 mb12">' + cardOf(groups[0]) + cardOf(groups[2]) + '</div>' +
+         '<div class="grid g2">' + bsInfoImages(d) + '</div>';
 };
 
 /** หัวบิลย่อ ๆ จากค่าที่ตั้งไว้ — ให้เห็นว่าข้อมูลจะไปโผล่บนบิลแบบไหน */
@@ -305,6 +306,7 @@ function bsBillHeadPreview(b){
   var contact = [b.bill_phone ? 'โทร ' + b.bill_phone : '', b.bill_email || ''].filter(Boolean).join(' · ');
   return card('👀 ตัวอย่างหัวบิล',
     '<div class="bs-head">' +
+      (b.bill_logo ? '<img class="bs-pic sm" data-bs-img="' + esc(b.bill_logo) + '" alt="โลโก้">' : '') +
       '<div class="bs-head-n">' + esc(b.bill_name || '–') + '</div>' +
       line(b.bill_address) +
       (b.bill_tax_id ? '<div>เลขประจำตัวผู้เสียภาษี ' + esc(b.bill_tax_id) + '</div>' : '') +
@@ -1078,5 +1080,600 @@ function bsSubmitLate(btn){
   } catch (e) { toast(e.message, 'err'); return; }
   var undo = bsBusy(btn);
   bsSave('billBuilding.save', { values: values }).then(function(){ closeModal(); }, undo);
+}
+
+/* ============================================================
+   รูปภาพ: ย่อในเบราว์เซอร์ก่อนส่ง แล้วเก็บบน Cloudflare (ตาราง BillFiles) — ไม่ผ่าน Google Drive
+   โลโก้/ลายเซ็น/QR ไม่เกิน 200 KB · รูปบิล ไม่เกิน 400 KB (เซิร์ฟเวอร์ไม่รับเกิน 400 KB ไม่ว่ากรณีใด)
+   ============================================================ */
+
+var BS_IMG_LIMIT = { logo: 200 * 1024, qr: 200 * 1024, photo: 400 * 1024 };
+var BS_IMG_SIDE = 1600;          // ด้านยาวสุดตอนเริ่มย่อ (พิกเซล)
+var BS_IMGS = {};                // id รูป → Promise<data URL> (เปิดดูซ้ำไม่ต้องโหลดใหม่)
+
+/** ขนาดจริงเป็นไบต์ของ data URL แบบ base64 */
+function bsDataUrlBytes(u){
+  var i = u.indexOf(','), pad = /=+$/.exec(u);
+  return Math.floor((u.length - i - 1) * 3 / 4) - (pad ? pad[0].length : 0);
+}
+
+function bsEncode(img, w, h, mime, q){
+  var c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  var x = c.getContext('2d');
+  if (mime === 'image/jpeg') { x.fillStyle = '#fff'; x.fillRect(0, 0, w, h); }   // JPEG ไม่มีพื้นโปร่งใส
+  x.drawImage(img, 0, 0, w, h);
+  var u = c.toDataURL(mime, q);
+  return u.indexOf('data:' + mime) === 0 ? u : '';
+}
+
+/**
+ * ย่อรูปให้ไม่เกิน maxBytes → Promise<data URL (png/jpeg)>
+ * วาดลง canvas แล้วลดขนาด/คุณภาพทีละขั้นจนพอดี (PNG เล็ก ๆ เช่นโลโก้ คงเป็น PNG เพื่อรักษาพื้นโปร่งใส)
+ * ไม่ใช่รูป หรือเบราว์เซอร์เปิดไม่ได้ (เช่น HEIC) → reject ข้อความไทย
+ */
+function bsShrinkImage(file, maxBytes){
+  if (!file || !/^image\//.test(file.type || '')) {
+    return Promise.reject(new Error('ไฟล์นี้ไม่ใช่รูปภาพ — เลือกไฟล์รูป PNG, JPEG หรือ WebP'));
+  }
+  return loadImage(file).then(function(img){
+    var w0 = img.naturalWidth, h0 = img.naturalHeight;
+    if (!w0 || !h0) throw new Error('เปิดรูปนี้ไม่ได้ — ลองเลือกรูปอื่น');
+    var base = Math.min(1, BS_IMG_SIDE / Math.max(w0, h0));
+    var tryPng = /png/i.test(file.type) && file.size <= maxBytes * 6;
+    var scales = [1, 0.75, 0.55, 0.4, 0.3, 0.2, 0.12], quals = [0.85, 0.7, 0.55, 0.4];
+    for (var i = 0; i < scales.length; i++) {
+      var w = Math.max(1, Math.round(w0 * base * scales[i])), h = Math.max(1, Math.round(h0 * base * scales[i]));
+      if (tryPng) {
+        var p = bsEncode(img, w, h, 'image/png');
+        if (p && bsDataUrlBytes(p) <= maxBytes) return p;
+      }
+      for (var j = 0; j < quals.length; j++) {
+        var u = bsEncode(img, w, h, 'image/jpeg', quals[j]);
+        if (u && bsDataUrlBytes(u) <= maxBytes) return u;
+      }
+    }
+    throw new Error('ย่อรูปนี้ให้เล็กพอไม่ได้ — ลองเลือกรูปอื่น');
+  }, function(){
+    throw new Error('เปิดรูปนี้ไม่ได้ (บางเครื่องเปิดไฟล์ HEIC ไม่ได้) — ลองบันทึกเป็น JPEG หรือ PNG แล้วเลือกใหม่');
+  });
+}
+
+/** ย่อแล้วส่งขึ้นเซิร์ฟเวอร์ → { id, size, dataUrl } */
+function bsUploadImage(file, maxBytes){
+  return bsShrinkImage(file, maxBytes).then(function(u){
+    return callApi('billFile.save', { dataUrl: u }).then(function(r){
+      BS_IMGS[r.id] = Promise.resolve(u);
+      return { id: r.id, size: r.size, dataUrl: u };
+    });
+  });
+}
+
+/** รูปที่เก็บไว้ → data URL (ผู้ดูอย่างเดียวขอรูป QR ไม่ได้ — เซิร์ฟเวอร์ปฏิเสธ) */
+function bsImgSrc(id){
+  if (!BS_IMGS[id]) {
+    BS_IMGS[id] = callApi('billFile.get', { id: id }).then(function(r){ return 'data:' + r.mime + ';base64,' + r.data; });
+    BS_IMGS[id].then(null, function(){ delete BS_IMGS[id]; });
+  }
+  return BS_IMGS[id];
+}
+
+/** เติม src ให้ <img data-bs-img="รหัส"> ทุกอันในหน้า/หน้าต่างที่เปิดอยู่ */
+function bsFillImages(){
+  var els = document.querySelectorAll('img[data-bs-img]');
+  for (var i = 0; i < els.length; i++) (function(el){
+    var id = el.getAttribute('data-bs-img');
+    if (!id || el.getAttribute('src')) return;
+    bsImgSrc(id).then(function(u){ el.src = u; }, function(){ el.alt = 'เปิดรูปไม่ได้'; });
+  })(els[i]);
+}
+
+/** ขยายรูปดู */
+function bsShowImage(id){
+  openModal('รูปภาพ', '<div class="bs-pic-w"><img class="bs-pic big" data-bs-img="' + esc(id) + '" alt="รูปภาพ"></div>', '<button type="button" class="btn" onclick="closeModal()">ปิด</button>');
+  bsFillImages();
+}
+
+/* ---- โลโก้ + ลายเซ็น (แท็บข้อมูลหอ) ---- */
+
+function bsPicBox(b, key, label, hint){
+  var id = b[key] || '', edit = bsCanEdit();
+  return '<div class="bs-pic-box" data-bs-pic="' + esc(key) + '">' +
+    '<div><b>' + esc(label) + '</b> <span class="fs12 muted">' + esc(hint) + '</span></div>' +
+    '<div class="bs-pic-w">' + (id
+      ? '<img class="bs-pic" data-bs-img="' + esc(id) + '" alt="' + esc(label) + '">'
+      : '<span class="faint fs12">ยังไม่ได้อัปโหลด</span>') + '</div>' +
+    (edit
+      ? '<div class="row"><button type="button" class="btn sm" data-bs-up="' + esc(key) + '" onclick="bsFormPick(' + jsq(key) + ')">' + (id ? '🔄 เปลี่ยนรูป' : '⬆️ อัปโหลดรูป') + '</button>' +
+        (id ? '<button type="button" class="btn sm" data-bs-rm="' + esc(key) + '" onclick="bsFormImageRemove(' + jsq(key) + ')">เอารูปออก</button>' : '') +
+        '<input type="file" id="bsImgIn_' + esc(key) + '" accept="image/*" hidden onchange="bsImageChosen(this,' + jsq(key) + ')"></div>'
+      : '') +
+  '</div>';
+}
+
+function bsInfoImages(d){
+  var b = d.building || {};
+  return card('🖼️ โลโก้และลายเซ็น',
+    bsPicBox(b, 'bill_logo', 'โลโก้บนบิล', '(แสดงมุมบนของบิล)') +
+    bsPicBox(b, 'bill_signature', 'รูปลายเซ็น', '(พิมพ์ที่ช่องผู้รับเงิน/ผู้วางบิล)'),
+    '<span class="fs12 muted">รูปถูกย่อให้ไม่เกิน ' + Math.floor(BS_IMG_LIMIT.logo / 1024) + ' KB อัตโนมัติ · เก็บบนระบบนี้เท่านั้น</span>');
+}
+
+function bsFormPick(key){
+  if (!bsCanEdit()) return;
+  var el = document.getElementById('bsImgIn_' + key);
+  if (el) el.click();
+}
+
+function bsImageChosen(inp, key){
+  var file = inp.files && inp.files[0];
+  inp.value = '';
+  if (!file || !bsCanEdit()) return;
+  toast('กำลังย่อรูป…', 'ok', 1500);
+  bsUploadImage(file, BS_IMG_LIMIT.logo).then(function(r){
+    var v = {};
+    v[key] = r.id;
+    return bsSave('billBuilding.save', { values: v }).then(null, function(){});   // bsSave แจ้งข้อผิดพลาดเองแล้ว
+  }, function(e){ toast((e && e.message) || String(e), 'err'); });
+}
+
+function bsFormImageRemove(key){
+  if (!bsCanEdit()) return;
+  var v = {};
+  v[key] = '';
+  bsSave('billBuilding.save', { values: v }).then(null, function(){});
+}
+
+/* ============================================================
+   แท็บ: บัญชีรับเงิน
+   การ์ดบัญชี (เลขโชว์ 4 ตัวท้ายเสมอ ยกเว้นตอนกดแก้) · ผังห้องสีตามบัญชี · เลือกห้องแล้ว "ผูกบัญชี"
+   รูป QR เดิมของบัญชี: อ่านด้วยตัวอ่านเดียวกับปุ่มสแกนสลิป แล้วให้เซิร์ฟเวอร์บอกชนิด + เติมพร้อมเพย์ให้ (แก้ได้)
+   ห้ามใส่เลขบัญชี/พร้อมเพย์ลง console หรือข้อความแจ้งเตือน
+   ============================================================ */
+
+function bsMaskNo(s){
+  s = String(s == null ? '' : s);
+  if (s.charAt(0) === '•') return s;          // เซิร์ฟเวอร์ปิดบังมาให้แล้ว (ผู้ดูอย่างเดียว)
+  s = s.replace(/\s+/g, '');
+  return s ? '•••• ' + s.slice(-4) : '';
+}
+
+function bsAccList(){ return (BS.data && BS.data.accounts) || []; }
+function bsAccFind(id){ return bsAccList().filter(function(a){ return String(a.id) === String(id); })[0] || null; }
+function bsAccCls(id){
+  var i = -1;
+  bsAccList().forEach(function(a, k){ if (String(a.id) === String(id)) i = k; });
+  return i < 0 ? 'bs-a-none' : 'bs-a' + (i % 6);
+}
+function bsAccRooms(id){
+  return bsRooms().filter(function(r){ return String(r.accountId || '') === String(id); }).map(function(r){ return String(r.room); });
+}
+
+function bsAccDeco(r){
+  var a = r.accountId ? bsAccFind(r.accountId) : null;
+  if (!a) return { cls: 'bs-ac bs-a-none', sub: '<span class="bs-l faint">ยังไม่ผูกบัญชี</span>' };
+  return { cls: 'bs-ac ' + bsAccCls(a.id),
+    sub: '<span class="bs-l"><b>🏦 ' + esc(a.accountName) + '</b></span>' +
+         '<span class="bs-l faint">' + esc(a.bank) + (a.accountNo ? ' ' + esc(bsMaskNo(a.accountNo)) : '') + '</span>' };
+}
+
+function bsAccCardHtml(a, edit){
+  var rooms = bsAccRooms(a.id);
+  var pp = a.promptpayType && a.promptpayId
+    ? '<div class="muted">พร้อมเพย์ (' + esc(a.promptpayType) + ') ' + esc(bsMaskNo(a.promptpayId)) + '</div>' : '';
+  return '<div class="bs-acc ' + bsAccCls(a.id) + '" data-acc-id="' + esc(a.id) + '">' +
+    '<div class="bs-acc-m">' +
+      '<div><b>' + esc(a.bank) + '</b>' + (a.branch ? ' <span class="muted">สาขา' + esc(a.branch) + '</span>' : '') + '</div>' +
+      '<div>' + esc(a.accountName) + '</div>' +
+      (a.accountNo ? '<div class="muted">เลขที่บัญชี ' + esc(bsMaskNo(a.accountNo)) + '</div>' : '') +
+      pp +
+      '<div class="bs-acc-b">' +
+        (a.isDefault ? '<span class="b ok">บัญชีหลัก</span>' : '') +
+        (a.hideFromTenant ? '<span class="b mute">ซ่อนจากผู้เช่า</span>' : '') +
+        (a.qrKind ? '<span class="b info">QR: ' + esc(a.qrKind) + '</span>' : '') +
+        '<span class="b ' + (rooms.length ? 'info' : 'mute') + '">' + (rooms.length ? 'ผูก ' + rooms.length + ' ห้อง' : 'ยังไม่ผูกห้อง') + '</span>' +
+      '</div>' +
+      (a.note ? '<div class="fs12 muted">' + esc(a.note) + '</div>' : '') +
+    '</div>' +
+    (a.qrImage ? '<img class="bs-pic bs-acc-qr" data-bs-img="' + esc(a.qrImage) + '" alt="QR" onclick="bsShowImage(' + jsq(a.qrImage) + ')">' : '') +
+    (edit ? '<div class="bs-acc-a">' +
+      '<button type="button" class="btn sm" data-bs-acc-edit="' + esc(a.id) + '" onclick="bsFormAccount(' + jsq(a.id) + ')">✏️ แก้ไข</button>' +
+      '<button type="button" class="btn sm" data-bs-acc-del="' + esc(a.id) + '" onclick="bsDelAccount(' + jsq(a.id) + ')">🗑️ ลบ</button>' +
+    '</div>' : '') +
+  '</div>';
+}
+
+BS_VIEWS.account = function(d){
+  var accs = d.accounts || [];
+  var list = accs.length
+    ? accs.map(function(a){ return bsAccCardHtml(a, d.canEdit); }).join('')
+    : '<div class="bs-note">ยังไม่มีบัญชีรับเงิน' + (d.canEdit ? ' — กด "เพิ่มบัญชี" ด้านบน' : '') + '</div>';
+  var legend = accs.length
+    ? '<div class="bs-legend">' + accs.map(function(a){
+        return '<span class="bs-lg ' + bsAccCls(a.id) + '"><i></i>' + esc(a.accountName) + '</span>';
+      }).join('') + '<span class="bs-lg bs-a-none"><i></i>ยังไม่ผูกบัญชี</span></div>'
+    : '';
+  return card('🏦 บัญชีรับเงิน', list,
+      d.canEdit ? '<button type="button" class="btn sm pri" id="bsAccAdd" onclick="bsFormAccount(\'\')">➕ เพิ่มบัญชี</button>' : '') +
+    '<div class="mt12"></div>' +
+    card('🚪 บัญชีของแต่ละห้อง', legend + bsRoomGrid(bsAccDeco),
+      '<span class="fs12 muted">เลือกห้อง แล้วกด "ผูกบัญชี" ที่แถบล่าง</span>') +
+    bsActionBar([{ label: 'ผูกบัญชี', onclick: 'bsFormBind()' }]);
+};
+
+function bsInp(id, label, type, val, o){
+  o = o || {};
+  return '<div class="f' + (o.full ? ' full' : '') + '"><label for="' + id + '">' + esc(label) + (o.req ? ' <span style="color:var(--danger)">*</span>' : '') + '</label>' +
+    '<input type="' + type + '" class="inp" id="' + id + '" value="' + esc(val == null ? '' : val) + '" placeholder="' + esc(o.ph || '') + '"' +
+    (o.mode ? ' inputmode="' + o.mode + '"' : '') + (o.step ? ' step="' + o.step + '"' : '') + (o.min != null ? ' min="' + o.min + '"' : '') +
+    (o.on ? ' oninput="' + esc(o.on) + '"' : '') + ' autocomplete="off">' +
+    (o.hint ? '<div class="hint">' + esc(o.hint) + '</div>' : '') + '</div>';
+}
+
+function bsChk(id, label, on){
+  return '<label class="bs-chk" for="' + id + '"><input type="checkbox" id="' + id + '"' + (on ? ' checked' : '') + '> <span>' + esc(label) + '</span></label>';
+}
+
+function bsAccNone(){ var t = (BS.data && BS.data.promptpayTypes) || []; return t[t.length - 1] || ''; }
+
+function bsFormAccount(id){
+  if (!bsCanEdit()) return;
+  var d = BS.data, a = id ? bsAccFind(id) : null;
+  if (id && !a) return;
+  a = a || {};
+  var types = d.promptpayTypes || [], none = bsAccNone();
+  var type = a.promptpayType || none;
+  BS.form = { kind: 'acc', id: id || '', qrId: a.qrImage || '', qrData: '', qrKind: a.qrKind || '' };
+  openModal(id ? '✏️ แก้ไขบัญชีรับเงิน' : '➕ เพิ่มบัญชีรับเงิน',
+    '<div class="fgrid">' +
+      bsInp('bsa_bank', 'ธนาคาร', 'text', a.bank, { req: true, ph: 'เช่น ธนาคารกสิกรไทย' }) +
+      bsInp('bsa_branch', 'สาขา', 'text', a.branch) +
+      bsInp('bsa_name', 'ชื่อบัญชี', 'text', a.accountName, { req: true, full: true }) +
+      bsInp('bsa_no', 'เลขที่บัญชี', 'text', a.accountNo, { mode: 'numeric', full: true, hint: 'ตัวเลข 6–20 หลัก · หน้าอื่นจะโชว์แค่ 4 ตัวท้าย' }) +
+      '<div class="f"><label for="bsa_type">ประเภทพร้อมเพย์</label><select class="sel" id="bsa_type" onchange="bsAccTypeSync()">' +
+        types.map(function(t){ return '<option value="' + esc(t) + '"' + (t === type ? ' selected' : '') + '>' + esc(t) + '</option>'; }).join('') +
+      '</select></div>' +
+      bsInp('bsa_pp', 'หมายเลขพร้อมเพย์', 'text', a.promptpayId, { mode: 'numeric', hint: 'ตัวเลข 9–15 หลัก' }) +
+      '<div class="f full"><label for="bsa_qrfile">รูป QR เดิมของบัญชี (ถ้ามี)</label>' +
+        '<input type="file" id="bsa_qrfile" class="inp" accept="image/*" onchange="bsAccQrChosen(this)">' +
+        '<div id="bsa_qrmsg" class="hint"></div>' +
+        '<div id="bsaQrPrev" class="bs-pic-w"></div>' +
+        '<button type="button" class="btn sm" id="bsaQrRm" onclick="bsAccQrRemove()">เอารูป QR ออก</button>' +
+      '</div>' +
+      '<div class="f full">' + bsChk('bsa_def', 'ใช้เป็นบัญชีหลัก (มีได้บัญชีเดียว)', a.isDefault) + bsChk('bsa_hide', 'ซ่อนจากผู้เช่า', a.hideFromTenant) + '</div>' +
+      '<div class="f full"><label for="bsa_note">หมายเหตุ</label><textarea class="ta" id="bsa_note">' + esc(a.note || '') + '</textarea></div>' +
+    '</div>',
+    bsFormFoot('บันทึก'), true);
+  bsAccTypeSync();
+  bsAccQrPreview();
+  document.getElementById('bsSave').onclick = function(){ bsSubmitAccount(this); };
+}
+
+/** ประเภทพร้อมเพย์ "ไม่มี" → ช่องหมายเลขพร้อมเพย์ใช้ไม่ได้ */
+function bsAccTypeSync(){
+  var t = document.getElementById('bsa_type'), pp = document.getElementById('bsa_pp');
+  if (t && pp) pp.disabled = t.value === bsAccNone();
+}
+
+function bsAccQrPreview(){
+  var f = BS.form, box = document.getElementById('bsaQrPrev'), rm = document.getElementById('bsaQrRm');
+  if (!f || !box) return;
+  var has = !!(f.qrData || f.qrId);
+  box.innerHTML = f.qrData ? '<img class="bs-pic" src="' + esc(f.qrData) + '" alt="QR">'
+    : (f.qrId ? '<img class="bs-pic" data-bs-img="' + esc(f.qrId) + '" alt="QR">' : '');
+  if (rm) rm.style.display = has ? '' : 'none';
+  bsFillImages();
+}
+
+function bsAccQrRemove(){
+  var f = BS.form;
+  if (!f) return;
+  f.qrId = ''; f.qrData = ''; f.qrKind = '';
+  var m = document.getElementById('bsa_qrmsg');
+  if (m) m.textContent = '';
+  bsAccQrPreview();
+}
+
+function bsAccQrChosen(inp){
+  var file = inp.files && inp.files[0], f = BS.form;
+  inp.value = '';
+  if (!file || !f) return;
+  var msg = document.getElementById('bsa_qrmsg');
+  msg.textContent = 'กำลังอ่านรูป…';
+  bsShrinkImage(file, BS_IMG_LIMIT.qr).then(function(u){
+    f.qrData = u; f.qrId = '';
+    bsAccQrPreview();
+    return scanQr(file).then(function(found){
+      var raw = found.length ? found[0].raw : '';
+      if (!raw) {
+        f.qrKind = 'อ่านไม่ได้';
+        msg.textContent = 'ไม่พบ QR ในรูปนี้ — เก็บรูปไว้ได้ แต่ระบบบอกชนิดและเติมพร้อมเพย์ให้ไม่ได้ กรอกเองได้ด้านบน';
+        return;
+      }
+      return callApi('billQr.kind', { payload: raw }).then(function(k){
+        f.qrKind = k.kind || '';
+        var filled = false;
+        var t = document.getElementById('bsa_type'), pp = document.getElementById('bsa_pp');
+        if (k.promptpayType && k.promptpayId && t && pp) {
+          for (var i = 0; i < t.options.length; i++) if (t.options[i].value === k.promptpayType) { t.value = k.promptpayType; filled = true; }
+          if (filled) { pp.value = k.promptpayId; bsAccTypeSync(); }
+        }
+        msg.textContent = 'ชนิด QR: ' + f.qrKind + (filled ? ' — เติมประเภทและหมายเลขพร้อมเพย์จาก QR ให้แล้ว (แก้ได้)' : '');
+      });
+    });
+  }).then(null, function(e){
+    msg.textContent = '';
+    toast((e && e.message) || String(e), 'err');
+  });
+}
+
+function bsSubmitAccount(btn){
+  var f = BS.form;
+  if (!f || f.kind !== 'acc' || !bsCanEdit()) return;
+  var none = bsAccNone(), type = bsVal('bsa_type');
+  var rec = {
+    bank: bsVal('bsa_bank'), branch: bsVal('bsa_branch'), accountName: bsVal('bsa_name'), accountNo: bsVal('bsa_no'),
+    promptpayType: type, promptpayId: type === none ? '' : bsVal('bsa_pp'),
+    qrKind: (f.qrData || f.qrId) ? f.qrKind : '',
+    hideFromTenant: !!document.getElementById('bsa_hide').checked,
+    isDefault: !!document.getElementById('bsa_def').checked,
+    note: bsVal('bsa_note')
+  };
+  if (f.id) rec.id = f.id;
+  if (!rec.bank) { toast('ธนาคาร: กรุณาระบุ', 'err'); return; }
+  if (!rec.accountName) { toast('ชื่อบัญชี: กรุณาระบุ', 'err'); return; }
+  var undo = bsBusy(btn);
+  var step = f.qrData
+    ? callApi('billFile.save', { dataUrl: f.qrData }).then(function(r){ rec.qrImage = r.id; })
+    : Promise.resolve(rec.qrImage = f.qrId);
+  step.then(function(){
+    return bsSave('billAccount.save', { record: rec }).then(function(){ closeModal(); }, undo);
+  }, function(e){ undo(); toast((e && e.message) || String(e), 'err'); });
+}
+
+function bsDelAccount(id){
+  if (!bsCanEdit()) return;
+  var a = bsAccFind(id);
+  if (!a) return;
+  confirmAction('ลบบัญชี "' + a.accountName + '" (' + a.bank + ')?', function(){
+    bsSave('billAccount.delete', { id: id }).then(null, function(){});   // ยังผูกห้องอยู่ → เซิร์ฟเวอร์บอกเลขห้อง bsSave แจ้งให้เอง
+  });
+}
+
+/** ผูกบัญชีกับห้องที่เลือก (เลือก "ไม่ผูก" = เอาห้องออกจากบัญชี) */
+function bsFormBind(){
+  if (!bsCanEdit()) return;
+  var rooms = bsSelectedRooms();
+  if (!rooms.length) { toast('แตะเลือกห้องก่อน', 'err'); return; }
+  var accs = bsAccList();
+  var ids = rooms.map(function(r){ return String(r.accountId || ''); });
+  var same = ids.every(function(x){ return x === ids[0]; });
+  var cur = same ? ids[0] : '__';
+  BS.form = { kind: 'bind', rooms: rooms };
+  openModal('🏦 ผูกบัญชี · ' + rooms.length + ' ห้อง',
+    bsPickedHtml(rooms) +
+    (same ? '' : '<div class="bs-note warn mb12">ห้องที่เลือกผูกบัญชีไม่เหมือนกัน — เลือกแล้วบันทึก จะใช้บัญชีเดียวกันทั้งหมด</div>') +
+    '<div class="fgrid"><div class="f full"><label for="bsa_pick">บัญชีรับเงิน</label><select class="sel" id="bsa_pick">' +
+      (same ? '' : '<option value="__" selected>— เลือกบัญชี —</option>') +
+      '<option value=""' + (cur === '' ? ' selected' : '') + '>ไม่ผูกบัญชี (เอาห้องออกจากบัญชี)</option>' +
+      accs.map(function(a){
+        return '<option value="' + esc(a.id) + '"' + (cur === String(a.id) ? ' selected' : '') + '>' +
+          esc(a.accountName + ' · ' + a.bank + (a.accountNo ? ' ' + bsMaskNo(a.accountNo) : '')) + '</option>';
+      }).join('') +
+    '</select></div></div>' +
+    (accs.length ? '' : '<div class="bs-note warn mt12">ยังไม่มีบัญชี — เพิ่มบัญชีก่อนด้วยปุ่ม "เพิ่มบัญชี"</div>'),
+    bsFormFoot('บันทึก ' + rooms.length + ' ห้อง'));
+  document.getElementById('bsSave').onclick = function(){ bsSubmitBind(this); };
+}
+
+function bsSubmitBind(btn){
+  var f = BS.form, v = document.getElementById('bsa_pick').value;
+  if (v === '__') { toast('เลือกบัญชีก่อน', 'err'); return; }
+  var undo = bsBusy(btn);
+  bsSave('billRoom.save', { rooms: f.rooms.map(function(r){ return String(r.room); }), patch: { accountId: v } })
+    .then(function(){ closeModal(); }, undo);
+}
+
+/* ============================================================
+   แท็บ: บิลไฟ-ประปา
+   เดือน = เดือนที่ "ใช้" (ใส่บิลเดือนไหนก็ได้ หลายใบต่อเดือนได้ เช่น หลายมิเตอร์)
+   ราคาต่อหน่วยคิดจากบิล ปัดขึ้น 2 ตำแหน่ง — ดูเฉย ๆ ไม่เปลี่ยนราคาของห้อง
+   กล่องเทียบค่าน้ำ: ค่าน้ำที่จะเก็บทั้งตึก (เหมา) กับบิลการประปา — แดงเมื่อเก็บเกิน
+   ============================================================ */
+
+var BS_KIND_IC = { 'ไฟ': '⚡', 'น้ำ': '💧' };
+var BS_MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+function bsBillMonth(d){
+  if (!BS.billMonth) {
+    var u = (d.utilities || [])[0];
+    BS.billMonth = u ? String(u.month) : today().slice(0, 7);
+  }
+  return BS.billMonth;
+}
+
+function bsBillMonthSet(v){
+  v = String(v || '').trim();
+  if (!BS_MONTH_RE.test(v)) return;
+  BS.billMonth = v;
+  bsRender();
+}
+
+/** บาท/หน่วย ปัดขึ้น 2 ตำแหน่ง (คิดเป็นสตางค์จำนวนเต็ม) · คิดไม่ได้ → '' */
+function bsUnitPrice(total, units){
+  var t = Number(total), n = Number(units);
+  if (!isFinite(t) || !isFinite(n) || n <= 0 || t < 0) return '';
+  return (Math.ceil(Math.round(t * 100) / n - 1e-9) / 100).toFixed(2);
+}
+
+function bsUtilFind(id){
+  return ((BS.data && BS.data.utilities) || []).filter(function(u){ return String(u.id) === String(id); })[0] || null;
+}
+
+function bsDay(v){ return String(v || '').slice(0, 10); }
+
+function bsBillCardHtml(u, edit){
+  var up = bsUnitPrice(u.total, u.units);
+  var n = bsNum(u.units);
+  var period = u.periodFrom || u.periodTo ? 'รอบบิล ' + (bsDay(u.periodFrom) || '?') + ' ถึง ' + (bsDay(u.periodTo) || '?') : '';
+  var meta = [period, u.tariffType ? 'ประเภทผู้ใช้ ' + u.tariffType : '', u.meter ? 'มิเตอร์ ' + u.meter : ''].filter(Boolean);
+  return '<div class="bs-bill" data-kind="' + esc(u.kind) + '" data-bill-id="' + esc(u.id) + '">' +
+    '<div class="bs-bill-m">' +
+      '<div><b>' + money(bsNum(u.total), 2) + ' บาท</b> · ' + money(n, n % 1 ? 2 : 0) + ' หน่วย</div>' +
+      '<div class="bs-unit">' + (up ? esc(up) + ' บาท/หน่วย' : '–') + ' <span class="fs12 muted">(คิดจากบิล ปัดขึ้น · ดูเฉย ๆ ไม่เปลี่ยนราคาห้อง)</span></div>' +
+      (meta.length ? '<div class="fs12 muted">' + meta.map(esc).join(' · ') + '</div>' : '') +
+      (u.note ? '<div class="fs12 muted">' + esc(u.note) + '</div>' : '') +
+    '</div>' +
+    (u.photo ? '<img class="bs-pic bs-bill-ph" data-bs-img="' + esc(u.photo) + '" alt="รูปบิล" onclick="bsShowImage(' + jsq(u.photo) + ')">' : '') +
+    (edit ? '<div class="bs-acc-a">' +
+      '<button type="button" class="btn sm" data-bs-bill-edit="' + esc(u.id) + '" onclick="bsFormUtility(' + jsq(u.kind) + ',' + jsq(u.id) + ')">✏️ แก้ไข</button>' +
+      '<button type="button" class="btn sm" data-bs-bill-del="' + esc(u.id) + '" onclick="bsDelUtility(' + jsq(u.id) + ')">🗑️ ลบ</button>' +
+    '</div>' : '') +
+  '</div>';
+}
+
+BS_VIEWS.bills = function(d){
+  var month = bsBillMonth(d), edit = d.canEdit;
+  var kinds = d.utilityKinds || [];
+  var months = [];
+  (d.utilities || []).forEach(function(u){ if (months.indexOf(String(u.month)) < 0) months.push(String(u.month)); });
+  var bar = '<div class="bs-monthbar"><label for="bsBillMonth"><b>เดือนที่ใช้</b></label>' +
+    '<input type="month" class="inp" id="bsBillMonth" value="' + esc(month) + '" onchange="bsBillMonthSet(this.value)">' +
+    (months.length ? '<span class="fs12 muted">เดือนที่มีบิลแล้ว:</span>' + months.slice(0, 6).map(function(m){
+      return '<button type="button" class="btn sm' + (m === month ? ' pri' : '') + '" data-bs-month="' + esc(m) + '" onclick="bsBillMonthSet(' + jsq(m) + ')">' + esc(m) + '</button>';
+    }).join('') : '') + '</div>';
+  var list = (d.utilities || []).filter(function(u){ return String(u.month) === month; });
+  var cards = kinds.map(function(k){
+    var mine = list.filter(function(u){ return u.kind === k; });
+    var body = (k === 'น้ำ' ? '<div id="bsWaterBox" class="bs-note" data-month="' + esc(month) + '">กำลังเทียบกับค่าน้ำที่จะเก็บ…</div><div class="mt8"></div>' : '') +
+      (mine.length ? mine.map(function(u){ return bsBillCardHtml(u, edit); }).join('')
+        : '<div class="bs-note">ยังไม่มีบิล' + esc(k) + 'ของเดือน ' + esc(month) + '</div>');
+    return card((BS_KIND_IC[k] || '') + ' บิลการ' + (k === 'น้ำ' ? 'ประปา' : 'ไฟฟ้า') + ' · ใช้เดือน ' + esc(month), body,
+      edit ? '<button type="button" class="btn sm pri" data-bs-add="' + esc(k) + '" onclick="bsFormUtility(' + jsq(k) + ',\'\')">➕ เพิ่มบิล' + esc(k) + '</button>' : '');
+  });
+  return card('📅 เลือกเดือน', bar) + '<div class="mt12"></div>' + cards.join('<div class="mt12"></div>');
+};
+
+/** เติมกล่องเทียบค่าน้ำ (เรียกหลังวาดหน้า) */
+function bsWaterLoad(){
+  var box = document.getElementById('bsWaterBox');
+  if (!box) return;
+  var m = box.getAttribute('data-month');
+  callApi('billWater.check', { month: m }).then(function(r){
+    var b = document.getElementById('bsWaterBox');
+    if (!b || b.getAttribute('data-month') !== m) return;
+    var exp = (r.expectedSatang || 0) / 100;
+    var html = 'ค่าน้ำที่จะเก็บทั้งตึก <b>' + money(exp, 2) + '</b> บาท';
+    if (r.billSatang === null || r.billSatang === undefined) {
+      html += ' · ยังไม่ได้ใส่บิลน้ำของเดือนนี้ (ใส่แล้วระบบจะเทียบกับบิลการประปาให้)';
+    } else {
+      html += ' / บิลการประปา <b>' + money(r.billSatang / 100, 2) + '</b> บาท';
+      html += r.over
+        ? ' — ⚠️ เก็บเกินบิลการประปา ' + money((r.expectedSatang - r.billSatang) / 100, 2) + ' บาท ควรปรับยอดเหมาไม่ให้เกินที่จ่ายจริง'
+        : ' — ไม่เกินบิลการประปา';
+    }
+    if (r.notCounted) html += '<div class="fs12 mt8">ยังไม่รวม ' + r.notCounted + ' ห้อง (คิดตามหน่วยที่ใช้จริง — ยังไม่มีเลขมิเตอร์จึงรวมยอดไม่ได้)</div>';
+    b.innerHTML = html;
+    b.className = 'bs-note' + (r.over ? ' bad' : '');
+  }, function(e){
+    var b = document.getElementById('bsWaterBox');
+    if (b && b.getAttribute('data-month') === m) b.textContent = 'เทียบค่าน้ำไม่ได้: ' + ((e && e.message) || String(e));
+  });
+}
+
+function bsFormUtility(kind, id){
+  if (!bsCanEdit()) return;
+  var d = BS.data, u = id ? bsUtilFind(id) : null;
+  if (id && !u) return;
+  var rec = u || { month: bsBillMonth(d), kind: kind };
+  var kinds = d.utilityKinds || [];
+  BS.form = { kind: 'bill', id: id || '', photoId: rec.photo || '', photoData: '' };
+  openModal((id ? '✏️ แก้ไขบิล' : '➕ เพิ่มบิล') + (BS_KIND_IC[rec.kind] || '') + rec.kind,
+    '<div class="fgrid">' +
+      bsInp('bsb_month', 'เดือนที่ใช้', 'month', rec.month, { req: true }) +
+      '<div class="f"><label for="bsb_kind">ประเภท</label><select class="sel" id="bsb_kind">' +
+        kinds.map(function(k){ return '<option value="' + esc(k) + '"' + (k === rec.kind ? ' selected' : '') + '>' + esc((BS_KIND_IC[k] || '') + ' ' + k) + '</option>'; }).join('') +
+      '</select></div>' +
+      bsInp('bsb_total', 'ยอดรวมตามบิล (บาท)', 'number', rec.total, { req: true, step: '0.01', min: 0, mode: 'decimal', on: 'bsBillUnitPreview()' }) +
+      bsInp('bsb_units', 'จำนวนหน่วยที่ใช้', 'number', rec.units, { req: true, step: 'any', min: 0, mode: 'decimal', on: 'bsBillUnitPreview()' }) +
+      '<div class="f full"><div class="bs-total" id="bsbUnit"></div></div>' +
+      bsInp('bsb_from', 'รอบบิลตั้งแต่', 'date', bsDay(rec.periodFrom)) +
+      bsInp('bsb_to', 'รอบบิลถึง', 'date', bsDay(rec.periodTo)) +
+      bsInp('bsb_tariff', 'ประเภทผู้ใช้บนบิล', 'text', rec.tariffType, { hint: 'เช่น ที่เขียนบนบิลการไฟฟ้า/ประปา' }) +
+      bsInp('bsb_meter', 'มิเตอร์หลัก/เลขที่ผู้ใช้', 'text', rec.meter) +
+      '<div class="f full"><label for="bsb_photofile">รูปบิล (ถ่ายหรือเลือกรูป)</label>' +
+        '<input type="file" id="bsb_photofile" class="inp" accept="image/*" onchange="bsBillPhotoChosen(this)">' +
+        '<div id="bsbPhotoPrev" class="bs-pic-w"></div>' +
+        '<button type="button" class="btn sm" id="bsbPhotoRm" onclick="bsBillPhotoRemove()">เอารูปบิลออก</button></div>' +
+      '<div class="f full"><label for="bsb_note">หมายเหตุ</label><textarea class="ta" id="bsb_note">' + esc(rec.note || '') + '</textarea></div>' +
+    '</div>',
+    bsFormFoot('บันทึก'), true);
+  bsBillUnitPreview();
+  bsBillPhotoPreview();
+  document.getElementById('bsSave').onclick = function(){ bsSubmitUtility(this); };
+}
+
+function bsBillUnitPreview(){
+  var box = document.getElementById('bsbUnit');
+  if (!box) return;
+  var up = bsUnitPrice(bsVal('bsb_total'), bsVal('bsb_units'));
+  box.innerHTML = up
+    ? 'ราคาต่อหน่วยตามบิล <b>' + esc(up) + ' บาท/หน่วย</b> <span class="fs12 muted">(ปัดขึ้น 2 ตำแหน่ง · ดูเฉย ๆ ไม่เปลี่ยนราคาของห้อง)</span>'
+    : '<span class="muted">กรอกยอดรวมและจำนวนหน่วย ระบบจะคำนวณราคาต่อหน่วยให้ดู</span>';
+}
+
+function bsBillPhotoPreview(){
+  var f = BS.form, box = document.getElementById('bsbPhotoPrev'), rm = document.getElementById('bsbPhotoRm');
+  if (!f || !box) return;
+  box.innerHTML = f.photoData ? '<img class="bs-pic" src="' + esc(f.photoData) + '" alt="รูปบิล">'
+    : (f.photoId ? '<img class="bs-pic" data-bs-img="' + esc(f.photoId) + '" alt="รูปบิล">' : '');
+  if (rm) rm.style.display = (f.photoData || f.photoId) ? '' : 'none';
+  bsFillImages();
+}
+
+function bsBillPhotoRemove(){
+  if (!BS.form) return;
+  BS.form.photoId = ''; BS.form.photoData = '';
+  bsBillPhotoPreview();
+}
+
+function bsBillPhotoChosen(inp){
+  var file = inp.files && inp.files[0], f = BS.form;
+  inp.value = '';
+  if (!file || !f) return;
+  bsShrinkImage(file, BS_IMG_LIMIT.photo).then(function(u){
+    f.photoData = u; f.photoId = '';
+    bsBillPhotoPreview();
+  }, function(e){ toast((e && e.message) || String(e), 'err'); });
+}
+
+function bsSubmitUtility(btn){
+  var f = BS.form;
+  if (!f || f.kind !== 'bill' || !bsCanEdit()) return;
+  var month = bsVal('bsb_month');
+  if (!BS_MONTH_RE.test(month)) { toast('เดือนที่ใช้: เลือกเดือนก่อน', 'err'); return; }
+  var total = bsVal('bsb_total'), units = bsVal('bsb_units');
+  if (total === '' || !isFinite(Number(total)) || Number(total) < 0) { toast('ยอดรวมตามบิล: ต้องเป็นตัวเลข', 'err'); return; }
+  if (units === '' || !isFinite(Number(units)) || Number(units) <= 0) { toast('จำนวนหน่วย: ต้องมากกว่า 0', 'err'); return; }
+  var rec = { month: month, kind: bsVal('bsb_kind'), total: total, units: units,
+    periodFrom: bsVal('bsb_from'), periodTo: bsVal('bsb_to'), tariffType: bsVal('bsb_tariff'), meter: bsVal('bsb_meter'), note: bsVal('bsb_note') };
+  if (f.id) rec.id = f.id;
+  var undo = bsBusy(btn);
+  var step = f.photoData
+    ? callApi('billFile.save', { dataUrl: f.photoData }).then(function(r){ rec.photo = r.id; })
+    : Promise.resolve(rec.photo = f.photoId);
+  step.then(function(){
+    BS.billMonth = month;          // หลังบันทึกดูเดือนที่เพิ่งใส่
+    return bsSave('billUtility.save', { record: rec }).then(function(){ closeModal(); }, undo);
+  }, function(e){ undo(); toast((e && e.message) || String(e), 'err'); });
+}
+
+function bsDelUtility(id){
+  if (!bsCanEdit()) return;
+  var u = bsUtilFind(id);
+  if (!u) return;
+  confirmAction('ลบบิล' + u.kind + ' เดือน ' + u.month + ' ยอด ' + money(bsNum(u.total), 2) + ' บาท?', function(){
+    bsSave('billUtility.delete', { id: id }).then(null, function(){});
+  });
 }
 </script>

@@ -993,6 +993,35 @@ button.sync-pill:active{transform:translateY(1px)}
 .bs-head{border:1px dashed var(--line);border-radius:var(--r-sm);padding:12px 14px;font-size:12.5px;line-height:1.6;color:var(--ink-2)}
 .bs-head div{white-space:pre-line;overflow-wrap:anywhere}
 .bs-head .bs-head-n{font-family:var(--font-display);font-size:16px;font-weight:600;color:var(--ink)}
+.bs-note.bad{background:var(--danger-soft);color:var(--danger);font-weight:600}
+/* รูปภาพ (โลโก้ ลายเซ็น QR รูปบิล) */
+.bs-pic{display:block;max-width:100%;max-height:160px;object-fit:contain;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surface-2)}
+.bs-pic.sm{max-height:44px;border:0;background:none;margin-bottom:6px}
+.bs-pic.big{max-height:70vh;margin:0 auto}
+.bs-pic-w{margin:8px 0;min-height:24px}
+.bs-pic-box{padding:10px 0;border-bottom:1px solid var(--line-2)}
+.bs-pic-box:last-child{border-bottom:0}
+/* บัญชีรับเงิน: สีตามบัญชี (วนใช้ 6 สี) */
+.bs-a0{--bsc:var(--brand)} .bs-a1{--bsc:var(--ok)} .bs-a2{--bsc:var(--warn)}
+.bs-a3{--bsc:var(--info)} .bs-a4{--bsc:var(--danger)} .bs-a5{--bsc:var(--brand-2)} .bs-a-none{--bsc:var(--faint)}
+.room.bs-ac{border-left:3px solid var(--bsc)}
+.room.bs-ac .dot{background:var(--bsc)}
+.bs-acc{display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap;border:1px solid var(--line);border-left:4px solid var(--bsc);
+  border-radius:var(--r-sm);padding:10px 12px;margin-bottom:8px;font-size:13px}
+.bs-acc-m{flex:1 1 240px;min-width:0;overflow-wrap:anywhere;display:grid;gap:3px}
+.bs-acc-b{display:flex;gap:6px;flex-wrap:wrap;margin-top:3px}
+.bs-acc-a{display:flex;gap:6px;flex-wrap:wrap;margin-left:auto}
+.bs-acc-qr{max-height:96px;width:auto;cursor:zoom-in}
+.bs-legend{display:flex;gap:6px 14px;flex-wrap:wrap;margin-bottom:12px;font-size:12.5px}
+.bs-lg{display:inline-flex;align-items:center;gap:6px}
+.bs-lg i{width:10px;height:10px;border-radius:50%;background:var(--bsc);flex:none}
+/* บิลไฟ-ประปา */
+.bs-monthbar{display:flex;align-items:center;gap:8px 10px;flex-wrap:wrap}
+.bs-monthbar .inp{width:auto;min-width:0}
+.bs-bill{display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap;border:1px solid var(--line);border-radius:var(--r-sm);padding:10px 12px;margin-bottom:8px;font-size:13px}
+.bs-bill-m{flex:1 1 240px;min-width:0;overflow-wrap:anywhere;display:grid;gap:3px}
+.bs-unit{font-variant-numeric:tabular-nums}
+.bs-bill-ph{max-height:72px;width:auto;cursor:zoom-in}
 @media (max-width:760px){
   /* แถบเมนูล่างของมือถือสูง 55px — ลอยเหนือมันเล็กน้อย */
   .bs-bar{bottom:calc(62px + env(safe-area-inset-bottom));padding:9px 11px}

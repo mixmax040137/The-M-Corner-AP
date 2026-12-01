@@ -247,6 +247,8 @@ function billSettingsAll_(role) {
     serviceKinds: fieldOptions_(SHEETS.BILL_SERVICES, 'kind'),
     serviceCalcs: fieldOptions_(SHEETS.BILL_SERVICES, 'calc'),
     serviceTaxTags: fieldOptions_(SHEETS.BILL_SERVICES, 'taxTag'),
+    promptpayTypes: fieldOptions_(SHEETS.BILL_ACCOUNTS, 'promptpayType'),   // ตัวสุดท้าย = "ไม่มี"
+    utilityKinds: fieldOptions_(SHEETS.BILL_UTILITIES, 'kind'),
     canEdit: canEdit
   };
 }

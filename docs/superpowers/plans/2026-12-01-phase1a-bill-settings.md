@@ -4,7 +4,7 @@
 
 **Goal:** เมนู "ตั้งค่าบิล" ในเว็บ M Corner Rent (7 แท็บ) ที่เจ้าของแก้ราคา/วิธีคิด/ค่าปรับ/บัญชีรับเงิน/บิลการไฟฟ้า-ประปาได้เอง เก็บบน Cloudflare อย่างเดียว พร้อมสูตรคำนวณกลางที่ 1c จะใช้ต่อ
 
-**Architecture:** เพิ่มตาราง `Bill*` 6 ตารางใน `SCHEMA` ที่ซิงก์ไม่ได้ (ใส่ใน `SYNC_SKIP`) และไม่ถูกสร้าง/อ่านฝั่ง Apps Script · สูตรล้วนอยู่ `src/BillCalc.gs` · เก็บ/อ่าน/ตรวจสิทธิ์อยู่ `src/BillSettings.gs` (API `bill*`) · หน้าจออยู่ `src/ui/RentSettings.html` ที่ `cloudflare/build.js` ต่อท้าย `Rent.html` เฉพาะเว็บบิลค่าเช่า · `cloudflare/server.mjs` ไม่ลบตารางชุดนี้ตอนเชื่อมต่อใหม่
+**Architecture:** เพิ่มตาราง `Bill*` 6 ตารางใน `SCHEMA` ที่ซิงก์ไม่ได้ (ใส่ใน `SYNC_SKIP`) และไม่ถูกสร้าง/อ่านฝั่ง Apps Script · สูตรล้วนอยู่ `src/BillCalc.gs` · เก็บ/อ่าน/ตรวจสิทธิ์อยู่ `src/BillSettings.gs` (API `bill*`) · หน้าจออยู่ `src/ui/BillSettings.html` (ใส่ใน `Index.html` ทุกเว็บ แต่เมนูโชว์เฉพาะตอนรันบน Cloudflare — ทั้งเว็บบิลค่าเช่าและระบบหลัก) · `cloudflare/server.mjs` ไม่ลบตารางชุดนี้ตอนเชื่อมต่อใหม่
 
 **Tech Stack:** Apps Script–style JS (ES5 ใน `src/*.gs`), Cloudflare Worker + Durable Object SQLite (`cloudflare/`), HTML/JS หน้าเดียว, ทดสอบด้วย `node` + mock-gas และ Playwright Chromium (`test/cloudflare.js`)
 
@@ -183,15 +183,15 @@ check('bahtToSatang_ "2,600"', bahtToSatang_('2,600'), 260000);
 ### Task 5: โครงหน้า "ตั้งค่าบิล" + ผังห้องเลือกหลายห้อง + แท็บข้อมูลหอ และค่าเช่าห้อง
 
 **Files:**
-- Create: `src/ui/RentSettings.html`
-- Modify: `cloudflare/build.js:60-61` (ต่อ `RentSettings.html` หลัง `Rent.html`) · `src/ui/Rent.html:14-19` (`PAGES` เพิ่ม `{id:'billSettings', ic:'🧾', label:'ตั้งค่าบิล', sub:'ราคา ค่าน้ำ-ไฟ ค่าบริการ ค่าปรับ บัญชีรับเงิน', sec:'ระบบ'}` ก่อน `settings`) · ฟอร์มห้องบนเว็บบิลค่าเช่า: ช่องค่าเช่าเป็นข้อความ + ลิงก์ไปแท็บค่าเช่าห้อง
-- Test: `test/cloudflare.js` (หัวข้อเว็บบิลค่าเช่า — คอมและมือถือ)
+- Create: `src/ui/BillSettings.html` (ใส่ใน `src/ui/Index.html` ต่อจาก `ui/Forms` ด้วย `<?!= include('ui/BillSettings'); ?>` — ทุกเว็บได้ไฟล์นี้ · ตรวจว่า `build/bundle.js` และ `cloudflare/build.js` ประกอบ include ใหม่ได้ ถ้ามีรายชื่อไฟล์ ui ให้เพิ่ม)
+- Modify: `src/Api.gs` `'app.bootstrap'` คืน `billSettings: onCloudflare_()` · `src/ui/App.html:20-33` (`PAGES` เพิ่ม `{id:'billSettings', ic:'🧾', label:'ตั้งค่าบิล', sub:'ราคา ค่าน้ำ-ไฟ ค่าบริการ ค่าปรับ บัญชีรับเงิน', sec:'ระบบ', cfOnly:true}` ก่อน `settings`; `renderNav` ข้ามหน้า `cfOnly` เมื่อ `!S.boot.billSettings` และ `go()` ไปหน้านั้นไม่ได้) · `src/ui/Rent.html:14-19` (`PAGES` เพิ่มรายการเดียวกัน) · ฟอร์มห้อง (`openRoom`): เมื่อ `S.boot.billSettings` ช่องค่าเช่าเป็นข้อความ + ลิงก์ไปแท็บค่าเช่าห้อง
+- Test: `test/cloudflare.js` (หัวข้อเว็บบิลค่าเช่า — คอมและมือถือ + ระบบหลักบน Cloudflare) · `build/verify-bundle.js` (เว็บ Apps Script ไม่มีเมนู "ตั้งค่าบิล")
 
 **Interfaces:**
 - Consumes: Task 3 `'billset.get'`, `'billBuilding.save'`, `'billRoom.save'`
 - Produces (ใช้ใน Task 6–7): `ROUTES.billSettings` · `BS` state `{tab, data, selected:{room:true}}` · `bsRoomGrid(decorate) -> html` (ใช้ `roomFloors` เดิม + ปุ่ม "เลือกทั้งชั้น/ไม่เลือก" ต่อชั้น + "เลือกทั้งหมด") · `bsActionBar(buttons:[{label, onclick}]) -> html` (แถบล่างค้าง โชว์ "เลือก n ห้อง") · `bsSave(action, payload) -> Promise` (เรียก API → toast → โหลดใหม่) · แท็บ id: `info`, `rent`, `utility`, `service`, `late`, `account`, `bills`
 
-- [ ] **Step 1: เขียนเทสต์ Chromium ที่ล้มก่อน** (ทั้ง "คอม" และ "มือถือ 360px"): เมนูมี "ตั้งค่าบิล" · เปิดแท็บ `rent` เห็นการ์ด 24 ห้อง · แตะ 111 และ "เลือกทั้งชั้น" ชั้น 2 → แถบล่าง "เลือก 6 ห้อง" · กรอกค่าห้อง 2600 เฟอร์ฯ 1200 แล้วบันทึก → การ์ด 111 โชว์ `3,800` · แท็บ `info` แก้วันครบกำหนดเป็น 5 แล้วบันทึก → โหลดใหม่ยังเป็น 5 · `document.documentElement.scrollWidth <= innerWidth` · การ์ดแถวสุดท้ายไม่ถูกแถบล่างบัง (`getBoundingClientRect().bottom` < ขอบบนแถบ หลังเลื่อนสุด)
+- [ ] **Step 1: เขียนเทสต์ Chromium ที่ล้มก่อน** (ทั้ง "คอม" และ "มือถือ 360px"): เมนูของเว็บบิลค่าเช่า **และ** ระบบหลักบน Cloudflare มี "ตั้งค่าบิล" · หน้าเว็บแบบ Apps Script (`build/verify-bundle.js`) ไม่มี "ตั้งค่าบิล" · เปิดแท็บ `rent` เห็นการ์ด 24 ห้อง · แตะ 111 และ "เลือกทั้งชั้น" ชั้น 2 → แถบล่าง "เลือก 6 ห้อง" · กรอกค่าห้อง 2600 เฟอร์ฯ 1200 แล้วบันทึก → การ์ด 111 โชว์ `3,800` · แท็บ `info` แก้วันครบกำหนดเป็น 5 แล้วบันทึก → โหลดใหม่ยังเป็น 5 · `document.documentElement.scrollWidth <= innerWidth` · การ์ดแถวสุดท้ายไม่ถูกแถบล่างบัง (`getBoundingClientRect().bottom` < ขอบบนแถบ หลังเลื่อนสุด)
 - [ ] **Step 2: รัน `node cloudflare/build.js && node test/cloudflare.js`** — ล้มที่ไม่พบเมนู "ตั้งค่าบิล"
 - [ ] **Step 3: เขียนหน้าเว็บตาม Interfaces** — แท็บเลื่อนแนวนอนแบบ Horga · ฟอร์มด้วย `openModal`/`fieldsHtml` เดิม · ป้าย "ค่าเช่าในทะเบียนห้องไม่ตรง" เมื่อ `rentMismatch` · แท็บ `info` รอบนี้มีแต่ช่องข้อความ/ตัวเลือก (อัปโหลดโลโก้และลายเซ็นเพิ่มใน Task 7)
 - [ ] **Step 4: รันซ้ำ + `node build/verify-bundle.js`** — ผ่าน
@@ -200,7 +200,7 @@ check('bahtToSatang_ "2,600"', bahtToSatang_('2,600'), 260000);
 ### Task 6: แท็บค่าน้ำ-ค่าไฟ ค่าบริการ-ส่วนลด และค่าปรับ
 
 **Files:**
-- Modify: `src/ui/RentSettings.html`
+- Modify: `src/ui/BillSettings.html`
 - Test: `test/cloudflare.js`
 
 **Interfaces:**
@@ -216,7 +216,7 @@ check('bahtToSatang_ "2,600"', bahtToSatang_('2,600'), 260000);
 ### Task 7: แท็บบัญชีรับเงิน บิลการไฟฟ้า-ประปา และรูปภาพ
 
 **Files:**
-- Modify: `src/ui/RentSettings.html`
+- Modify: `src/ui/BillSettings.html`
 - Test: `test/cloudflare.js`
 
 **Interfaces:**

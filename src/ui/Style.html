@@ -349,6 +349,7 @@ table.t tbody tr:hover{background:var(--surface-2)}
   .g2,.g3,.g4{grid-template-columns:1fr}
   .fgrid{grid-template-columns:minmax(0,1fr)}   /* minmax(0,…) — ข้อความยาวในช่อง (เช่น ผลอ่านสลิป) ต้องไม่ดันฟอร์มให้กว้างเกินจอ */
   .floor{flex-direction:column}
+  .floor .rooms{width:100%;grid-template-columns:repeat(auto-fill,minmax(96px,1fr))}   /* เต็มความกว้าง แถวละ ~3 ห้อง (เดิมหดเหลือแถวละห้องเดียว) */
   .floor-tag{flex:none;width:100%;display:flex;gap:8px;align-items:center;justify-content:flex-start;text-align:left}
   .floor-tag b{font-size:14px}
   .scrim{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:55}

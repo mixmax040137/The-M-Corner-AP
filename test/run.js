@@ -6,7 +6,7 @@ const SRC = path.join(__dirname, '..', 'src');
 const order = ['Config.gs','Util.gs','Setup.gs','Users.gs','Auth.gs','Settings.gs','Drive.gs','Ocr.gs',
                'Seed.gs','Finance.gs','Backup.gs','Migrate.gs',
                'Debt.gs','Purchase.gs','Maintenance.gs','Building.gs','Dashboard.gs',
-               'BillCalc.gs','Api.gs','Sync.gs','Web.gs','Notify.gs'];
+               'BillCalc.gs','BillSettings.gs','Api.gs','Sync.gs','Web.gs','Notify.gs'];
 order.forEach(f => vm.runInThisContext(fs.readFileSync(path.join(SRC, f), 'utf8'), { filename: f }));
 
 let pass = 0, fail = 0;
@@ -423,7 +423,7 @@ check('api bootstrap สำเร็จ', boot.ok, true);
 check('bootstrap ส่ง 24 ห้อง', boot.data.rooms.length, 24);
 check('bootstrap ส่งตัวเลือกหมวดหมู่', boot.data.schema.purchaseCategories.length > 5, true);
 check('api คำสั่งผิดคืน error', api('ไม่มีจริง').ok, false);
-check("api ทุก route เรียกได้", Object.keys(API_ROUTES).length, 80);
+check("api ทุก route เรียกได้", Object.keys(API_ROUTES).length, 95);
 
 console.log('\n── 10. รายรับ-รายจ่ายรายเดือน ──');
 check('นำเข้า 32 รายการ', readRows_(SHEETS.FINANCE).length, 32);
@@ -1972,6 +1972,160 @@ check('ขั้นบันไดเหมา 5.5 หน่วย = 125 + 150',
 check('วิธีคิดที่ไม่รู้จัก → ไม่สมบูรณ์', billUtilityCharge_('xyz', {rate:8}, 5).incomplete, true);
 check('แบบค่าปรับที่ไม่รู้จัก → โยนข้อผิดพลาด', (function () { try { billLateFee_('xyz', {}, 100, 1, 30); return false; } catch (e) { return true; } })(), true);
 check('แบบปัดเศษที่ไม่รู้จัก → โยนข้อผิดพลาด', (function () { try { billRoundBill_([100], 'xyz'); return false; } catch (e) { return true; } })(), true);
+
+console.log('\n── 20. ตั้งค่าบิล ──');
+const noBillSheets = () => !BILL_SHEETS.some(n => !!SpreadsheetApp.getActiveSpreadsheet().getSheetByName(n));
+{
+  // ฝั่ง Apps Script (onCloudflare_ จริง = false) ต้องปฏิเสธและไม่สร้างตาราง Bill
+  const r = api('billset.get', { _key: adminKey });
+  check('Apps Script: billset.get ถูกปฏิเสธ', [r.ok, r.error], [false, 'ตั้งค่าบิลใช้ได้บนระบบหลัก (Cloudflare) เท่านั้น']);
+  check('Apps Script: ไม่สร้างตาราง Bill', noBillSheets(), true);
+  check('Apps Script: billRoom.save ถูกปฏิเสธ', api('billRoom.save', { _key: adminKey, rooms: ['111'], patch: { rentRoom: 1 } }).ok, false);
+  importAll_({ mode: 'merge', data: { sheets: { BillRooms: [{ room: '111', rentRoom: 1 }], BillFiles: [{ id: 'x', mime: 'image/png', data: 'AA==' }] } } });
+  check('Apps Script: นำเข้าไฟล์สำรองที่มีตาราง Bill ไม่สร้างตาราง', noBillSheets(), true);
+}
+
+const _cfHost = onCloudflare_;
+onCloudflare_ = () => true;
+setSetting_('share_link_enabled', 'เปิด');
+{
+  const bs = (action, p) => api(action, Object.assign({ _key: adminKey }, p || {}));
+  const vs = (action, p) => api(action, Object.assign({ _key: getSetting_('view_token', '') }, p || {}));
+  const rowOf = room => readRows_(SHEETS.ROOMS).filter(r => r.room === room)[0];
+  const viewOf = room => bs('billset.get').data.rooms.filter(r => r.room === room)[0];
+  const tlv = (t, v) => t + String(v.length).padStart(2, '0') + v;
+
+  check('stub Cloudflare: hostSheets_ รวมตาราง Bill', BILL_SHEETS.every(n => hostSheets_().indexOf(n) >= 0), true);
+
+  // ทะเบียนห้อง
+  api('room.save', { _key: adminKey, record: { room: '111', status: 'มีผู้เช่า', rent: 3000 } });
+  api('room.save', { _key: adminKey, record: { room: '112', status: 'มีผู้เช่า', rent: 3000 } });
+  api('room.save', { _key: adminKey, record: { room: '115', status: 'มีผู้เช่า', rent: 3500 } });
+  api('room.save', { _key: adminKey, record: { room: '212', status: 'ว่าง', rent: 3500 } });
+
+  // ค่าเช่ารายห้อง
+  const r1 = bs('billRoom.save', { rooms: ['111', '112'], patch: { rentRoom: '2,600', rentFurniture: 1200 } });
+  check('billRoom.save สำเร็จ', r1.ok, true);
+  check('Rooms.rent ของ 111 = 3800', rowOf('111').rent, 3800);
+  check('Rooms.rent ของ 112 = 3800', rowOf('112').rent, 3800);
+  check('BillRooms มี 2 แถว', readRows_(SHEETS.BILL_ROOMS).length, 2);
+  bs('billRoom.save', { rooms: ['111'], patch: { elecMethod: 'คิดตามจริง', elecRate: 6.5 } });
+  check('patch ภายหลังไม่ล้างค่าห้อง', viewOf('111').rentRoom, 2600);
+  check('patch ภายหลังบันทึกค่าไฟ', [viewOf('111').elecMethod, viewOf('111').elecRate], ['คิดตามจริง', 6.5]);
+  check('patch ภายหลังไม่แตะ Rooms.rent', rowOf('111').rent, 3800);
+  check('ห้องที่ยังไม่มีแถว hasRow:false', viewOf('115').hasRow, false);
+  check('ห้องที่ยังไม่มีแถวใช้ Rooms.rent เป็นค่าห้อง', [viewOf('115').rentRoom, viewOf('115').rentFurniture], [3500, 0]);
+  check('ยังไม่แก้ทะเบียน → ไม่ขึ้นป้ายไม่ตรง', viewOf('111').rentMismatch, false);
+  api('room.save', { _key: adminKey, record: { room: '111', rent: 4000 } });
+  check('แก้ Rooms.rent ตรง ๆ → rentMismatch', [viewOf('111').rentMismatch, viewOf('112').rentMismatch], [true, false]);
+  const bad1 = bs('billRoom.save', { rooms: ['111'], patch: { rentRoom: '-5' } });
+  const bad2 = bs('billRoom.save', { rooms: ['111'], patch: { elecRate: 'abc' } });
+  const bad3 = bs('billRoom.save', { rooms: ['111'], patch: { elecMethod: 'แบบแปลก' } });
+  check('rentRoom ติดลบ → ok:false ชื่อช่อง', [bad1.ok, /ค่าห้อง/.test(bad1.error)], [false, true]);
+  check('elecRate ไม่ใช่ตัวเลข → ok:false ชื่อช่อง', [bad2.ok, /อัตราค่าไฟ/.test(bad2.error)], [false, true]);
+  check('elecMethod แปลก → ok:false ชื่อช่อง', [bad3.ok, /วิธีคิดค่าไฟ/.test(bad3.error)], [false, true]);
+  check('ห้องที่ไม่มีในทะเบียน → ok:false', bs('billRoom.save', { rooms: ['999'], patch: { rentRoom: 1 } }).ok, false);
+  check('ช่องที่ไม่รู้จัก → ok:false', bs('billRoom.save', { rooms: ['111'], patch: { hack: 1 } }).ok, false);
+  check('ขั้นบันไดที่ว่าง → ok:false', bs('billRoom.save', { rooms: ['111'], patch: { elecMethod: 'คิดตามจริง (แบบขั้นบันได)', elecParams: { tiers: [] } } }).ok, false);
+  check('ล้มแล้วค่าเดิมไม่เปลี่ยน', viewOf('111').rentRoom, 2600);
+  check('ขั้นบันไดที่เว้นช่อง → ok:false', bs('billRoom.save', { rooms: ['111'], patch: { elecParams: { tiers: [{ from: 1, to: 5, rate: 8 }, { from: 7, to: null, rate: 7 }] } } }).ok, false);
+  check('ขั้นบันไดที่ซ้อนกัน → ok:false', bs('billRoom.save', { rooms: ['111'], patch: { elecParams: { tiers: [{ from: 1, to: 5, rate: 8 }, { from: 5, to: null, rate: 7 }] } } }).ok, false);
+  check('ขั้นบันไดช่วงกลางไม่มี "ถึง" → ok:false', bs('billRoom.save', { rooms: ['111'], patch: { elecParams: { tiers: [{ from: 1, to: null, rate: 8 }, { from: 6, to: null, rate: 7 }] } } }).ok, false);
+  check('ขั้นบันไดมีทั้งราคาและยอดเหมา → ok:false', bs('billRoom.save', { rooms: ['111'], patch: { elecParams: { tiers: [{ from: 1, to: null, rate: 8, flat: 5 }] } } }).ok, false);
+  check('ขั้นบันไดถูกต้อง → บันทึกได้', bs('billRoom.save', { rooms: ['111'], patch: { elecMethod: 'คิดตามจริง (แบบขั้นบันได)', elecParams: { tiers: [{ from: 1, to: 100, rate: 8 }, { from: 101, to: null, rate: 7 }] } } }).ok, true);
+
+  // สิทธิ์ผู้ดูอย่างเดียว + บัญชีรับเงิน
+  check('viewer เรียก billRoom.save ไม่ได้', vs('billRoom.save', { rooms: ['111'], patch: { rentRoom: 1 } }).ok, false);
+  check('viewer เรียก billBuilding.save ไม่ได้', vs('billBuilding.save', { values: { bill_due_day: 5 } }).ok, false);
+  const acc = bs('billAccount.save', { record: { bank: 'ธนาคารทดสอบ', accountName: 'ทดสอบ', accountNo: '1234566789', promptpayType: 'ไม่มี' } });
+  check('billAccount.save สำเร็จ', acc.ok, true);
+  const logs = readRows_(SHEETS.LOG);
+  check('ActivityLog แถวล่าสุดไม่มีเลขบัญชีเต็ม', JSON.stringify(logs[logs.length - 1]).indexOf('1234566789'), -1);
+  check('ActivityLog ไม่มีเลขบัญชีเต็มเลยสักแถว', JSON.stringify(logs).indexOf('1234566789'), -1);
+  check('viewer เห็นเลขบัญชี 4 ตัวท้าย', vs('billset.get').data.accounts[0].accountNo, '•••• 6789');
+  check('viewer canEdit:false', vs('billset.get').data.canEdit, false);
+  check('admin เห็นเลขบัญชีเต็ม', bs('billset.get').data.accounts[0].accountNo, '1234566789');
+  check('เลขบัญชีผิดรูปแบบ → ok:false', bs('billAccount.save', { record: { bank: 'ธ', accountName: 'ก', accountNo: 'abc' } }).ok, false);
+  check('พร้อมเพย์ผิดรูปแบบ → ok:false', bs('billAccount.save', { record: { bank: 'ธ', accountName: 'ก', promptpayType: 'เบอร์โทร', promptpayId: '12' } }).ok, false);
+  bs('billRoom.save', { rooms: ['111'], patch: { accountId: acc.data.id } });
+  const delAcc = bs('billAccount.delete', { id: acc.data.id });
+  check('ลบบัญชีที่ผูกห้อง → ok:false ระบุห้อง', [delAcc.ok, /111/.test(delAcc.error)], [false, true]);
+  check('ผูกบัญชีที่ไม่มีจริง → ok:false', bs('billRoom.save', { rooms: ['111'], patch: { accountId: 'nope' } }).ok, false);
+  bs('billRoom.save', { rooms: ['111'], patch: { accountId: '' } });
+  check('ปลดผูกแล้วลบบัญชีได้', bs('billAccount.delete', { id: acc.data.id }).ok, true);
+
+  // ค่าบริการ
+  const svcA = bs('billService.save', { record: { name: 'ทดสอบลบ', parts: [{ name: 'a', amount: 10 }] } }).data;
+  check('billService.save ได้รหัส', !!svcA.id, true);
+  check('billRoomService.save นับห้อง', bs('billRoomService.save', { rooms: ['111', '112', '115'], serviceId: svcA.id, amount: 300 }).data.count, 3);
+  check('มีแถวห้อง x บริการ 3 แถว', readRows_(SHEETS.BILL_ROOM_SERVICES).filter(r => r.serviceId === svcA.id).length, 3);
+  check('billRoomService amount:null = เอาออก', (bs('billRoomService.save', { rooms: ['111', '112'], serviceId: svcA.id, amount: null }), readRows_(SHEETS.BILL_ROOM_SERVICES).filter(r => r.serviceId === svcA.id).map(r => r.room)), ['115']);
+  check('billRoomService amount ติดลบ → ok:false', bs('billRoomService.save', { rooms: ['111'], serviceId: svcA.id, amount: -1 }).ok, false);
+  check('billService.delete สำเร็จ', bs('billService.delete', { id: svcA.id }).ok, true);
+  check('ลบบริการแล้วแถวห้องของบริการนั้นหายหมด', readRows_(SHEETS.BILL_ROOM_SERVICES).filter(r => r.serviceId === svcA.id).length, 0);
+  check('parts ไม่ใช่รายการ → ok:false', bs('billService.save', { record: { name: 'x', parts: '{"a":1}' } }).ok, false);
+
+  // รูปภาพ
+  const png = 'data:image/png;base64,' + Buffer.from('hello image').toString('base64');
+  const f1 = bs('billFile.save', { dataUrl: png });
+  check('billFile.save รูป png', [f1.ok, f1.data && f1.data.size], [true, 11]);
+  check('billFile.get คืน mime และข้อมูล', bs('billFile.get', { id: f1.data.id }).data, { mime: 'image/png', data: Buffer.from('hello image').toString('base64') });
+  check('billFile.save ไฟล์ pdf → ok:false', bs('billFile.save', { dataUrl: 'data:application/pdf;base64,AAAA' }).ok, false);
+  check('billFile.save png เกิน 400 KB → ok:false', bs('billFile.save', { dataUrl: 'data:image/png;base64,' + Buffer.alloc(401 * 1024).toString('base64') }).ok, false);
+  check('bill_logo อ้างรูปที่ไม่มี → ok:false', bs('billBuilding.save', { values: { bill_logo: 'nope' } }).ok, false);
+  check('bill_logo อ้างรูปที่มี → ok', bs('billBuilding.save', { values: { bill_logo: f1.data.id } }).ok, true);
+
+  // ค่าทั้งตึก
+  check('ค่าเริ่มต้นจาก DEFAULT_SETTINGS', [bs('billset.get').data.building.bill_due_day, bs('billset.get').data.building.bill_late_mode], ['10', 'ดอกเบี้ยผิดนัด']);
+  check('billBuilding.save นับที่เปลี่ยน', bs('billBuilding.save', { values: { bill_due_day: 15, bill_name: 'ชื่อทดสอบ' } }).data, { saved: 2 });
+  check('billBuilding.save อ่านกลับ', [bs('billset.get').data.building.bill_due_day, bs('billset.get').data.building.bill_name], ['15', 'ชื่อทดสอบ']);
+  check('วันที่ 40 → ok:false', bs('billBuilding.save', { values: { bill_issue_day: 40 } }).ok, false);
+  check('ดอกเบี้ย 16 → ok:false', bs('billBuilding.save', { values: { bill_late_interest: 16 } }).ok, false);
+  check('แบบค่าปรับแปลก → ok:false', bs('billBuilding.save', { values: { bill_late_mode: 'xyz' } }).ok, false);
+  check('คีย์ที่ไม่ใช่ bill_ → ok:false', bs('billBuilding.save', { values: { admin_token: 'x' } }).ok, false);
+  check('ขั้นบันไดค่าปรับที่เว้นช่อง → ok:false', bs('billBuilding.save', { values: { bill_late_tiers: JSON.stringify([{ from: 1, to: 5, daily: 20 }, { from: 7, to: 10, daily: 50 }]) } }).ok, false);
+  check('ขั้นบันไดค่าปรับถูกต้อง → ok', bs('billBuilding.save', { values: { bill_late_tiers: JSON.stringify([{ from: 1, to: 5, daily: 20 }, { from: 6, to: null, flat: 250 }]) } }).ok, true);
+
+  // บิลการไฟฟ้า-ประปา และเทียบค่าน้ำ
+  check('เดือนผิดรูปแบบ → ok:false', bs('billUtility.save', { record: { month: '2026-13', kind: 'น้ำ', total: 100, units: 5 } }).ok, false);
+  check('หน่วย 0 → ok:false', bs('billUtility.save', { record: { month: '2026-11', kind: 'น้ำ', total: 100, units: 0 } }).ok, false);
+  bs('billRoom.save', { rooms: ['115', '212'], patch: { waterMethod: 'เหมาจ่ายรายเดือน', waterParams: { flat: 100 } } });
+  const svcW = bs('billService.save', { record: { name: 'ส่วนกลางทดสอบ', parts: [{ name: 'น้ำ', amount: 100, isWater: true }, { name: 'เน็ต', amount: 200 }] } }).data;
+  bs('billRoomService.save', { rooms: ['111', '112', '115'], serviceId: svcW.id, amount: 300 });
+  bs('billRoomService.save', { rooms: ['212'], serviceId: svcW.id, amount: 300 });
+  const noBill = bs('billWater.check', { month: '2026-11' }).data;
+  check('เทียบค่าน้ำ ยังไม่มีบิล → billSatang null', [noBill.billSatang, noBill.over], [null, false]);
+  const ub = bs('billUtility.save', { record: { month: '2026-11', kind: 'น้ำ', total: 350, units: 20, meter: 'M1' } });
+  check('billUtility.save สำเร็จ', ub.ok, true);
+  bs('billUtility.save', { record: { month: '2026-11', kind: 'ไฟ', total: 5000, units: 500 } });
+  check('เทียบค่าน้ำ: 400 บาท เทียบบิล 350', bs('billWater.check', { month: '2026-11' }).data, { expectedSatang: 40000, billSatang: 35000, notCounted: 0, over: true });
+  bs('billUtility.save', { record: { month: '2026-11', kind: 'น้ำ', total: 100, units: 5 } });
+  check('เทียบค่าน้ำ บิลหลายใบรวมกัน (350+100 ≥ 400)', bs('billWater.check', { month: '2026-11' }).data.over, false);
+  bs('billRoom.save', { rooms: ['112'], patch: { waterMethod: 'คิดตามจริง', waterRate: 15 } });
+  check('ห้องที่คิดน้ำตามหน่วยอยู่ใน notCounted', bs('billWater.check', { month: '2026-11' }).data.notCounted, 1);
+  check('billWater.check เดือนผิดรูปแบบ → ok:false', bs('billWater.check', { month: 'x' }).ok, false);
+  check('billUtility.delete สำเร็จ', bs('billUtility.delete', { id: ub.data.id }).ok, true);
+  check('billset.get รวมบิลการไฟฟ้า-ประปา', bs('billset.get').data.utilities.length, 2);
+
+  // อ่านชนิด QR
+  const ppPayload = tlv('00', '01') + tlv('01', '11') + tlv('29', tlv('00', 'A000000677010111') + tlv('01', '0066812345678')) + tlv('53', '764') + tlv('58', 'TH') + tlv('63', 'ABCD');
+  check('QR พร้อมเพย์เบอร์โทร', bs('billQr.kind', { payload: ppPayload }).data, { kind: 'พร้อมเพย์ธรรมดา', promptpayType: 'เบอร์โทร', promptpayId: '0812345678' });
+  const shopPayload = tlv('00', '01') + tlv('30', tlv('00', 'A000000677010112') + tlv('01', '012345678901234')) + tlv('58', 'TH') + tlv('63', 'ABCD');
+  check('QR ร้านค้า (tag 30)', bs('billQr.kind', { payload: shopPayload }).data.kind, 'QR ร้านค้า');
+  const otherAid = tlv('00', '01') + tlv('29', tlv('00', 'A000000000000000') + tlv('01', '1')) + tlv('63', 'ABCD');
+  check('QR tag 29 แต่ AID อื่น = ร้านค้า', bs('billQr.kind', { payload: otherAid }).data.kind, 'QR ร้านค้า');
+  check('QR อ่านไม่ได้', [bs('billQr.kind', { payload: 'hello' }).data.kind, bs('billQr.kind', { payload: '' }).data.kind], ['อ่านไม่ได้', 'อ่านไม่ได้']);
+  check('QR เลขบัตร (sub-tag 02)', bs('billQr.kind', { payload: tlv('00', '01') + tlv('29', tlv('00', 'A000000677010111') + tlv('02', '1234567890123')) }).data.promptpayType, 'เลขบัตร/ผู้เสียภาษี');
+
+  // ตัวอย่างการคำนวณ
+  const pv = bs('billCalc.preview', { kind: 'utility', method: 'คิดตามจริง (บวกส่วนต่างจากราคาขั้นต่ำ)', cfg: { rate: 25, minUnits: 5, minFlat: 150 }, units: 6 });
+  check('billCalc.preview ค่าไฟ 175 บาท', [pv.data.satang, /175/.test(pv.data.text)], [17500, true]);
+  check('billCalc.preview ค่าปรับขั้นบันได 8 วัน = 250', bs('billCalc.preview', { kind: 'late', method: 'ขั้นบันได', cfg: { tiers: [{ from: 1, to: 5, daily: 20 }, { from: 6, to: 10, daily: 50 }] }, overdue: 5000, days: 8, daysInMonth: 31 }).data.satang, 25000);
+  check('billCalc.preview วิธีแปลก → ok:false', bs('billCalc.preview', { kind: 'utility', method: 'xyz', cfg: {}, units: 1 }).ok, false);
+  check('billCalc.preview ผู้ดูอย่างเดียวใช้ได้', vs('billCalc.preview', { kind: 'utility', method: 'คิดตามจริง', cfg: { rate: 8.5 }, units: 11 }).data.satang, 9350);
+}
+onCloudflare_ = _cfHost;
+check('คืนค่า onCloudflare_ เดิมแล้ว', onCloudflare_(), false);
 
 console.log('\n════════════════════════════');
 console.log(`ผ่าน ${pass} · ไม่ผ่าน ${fail}`);

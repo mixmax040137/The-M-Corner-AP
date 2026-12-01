@@ -239,6 +239,23 @@ var API_ROUTES = {
   'settings.list': function (p, role) { return listSettings_(role); },
   'settings.save': function (p) { return saveSettings_(p.values); },
 
+  /* ---------- ตั้งค่าบิล (Cloudflare อย่างเดียว) ---------- */
+  'billset.get': function (p, role) { return billSettingsAll_(role); },
+  'billBuilding.save': function (p) { return saveBillBuilding_(p.values); },
+  'billRoom.save': function (p) { return saveBillRooms_({ rooms: p.rooms, patch: p.patch }); },
+  'billService.save': function (p) { return saveBillService_(p.record); },
+  'billService.delete': function (p) { return deleteBillService_(p.id); },
+  'billRoomService.save': function (p) { return saveBillRoomServices_({ rooms: p.rooms, serviceId: p.serviceId, amount: p.amount }); },
+  'billAccount.save': function (p) { return saveBillAccount_(p.record); },
+  'billAccount.delete': function (p) { return deleteBillAccount_(p.id); },
+  'billUtility.save': function (p) { return saveBillUtility_(p.record); },
+  'billUtility.delete': function (p) { return deleteBillUtility_(p.id); },
+  'billFile.save': function (p) { return saveBillFile_({ dataUrl: p.dataUrl }); },
+  'billFile.get': function (p) { return billFile_(p.id); },
+  'billWater.check': function (p) { return billWaterCheck_(p.month); },
+  'billQr.kind': function (p) { return billQrKind_(p.payload); },
+  'billCalc.preview': function (p) { return billCalcPreview_(p); },
+
   /* ---------- อ่านข้อความจากรูป ---------- */
   'ocr.read': function (p) { return ocrRead_(p); }
 };

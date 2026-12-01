@@ -696,6 +696,22 @@ function makeCtx(db) {
       // เลื่อนลงสุด: การ์ดแถวสุดท้ายต้องไม่ถูกแถบล่างบัง · มือถือ: แถบล่างต้องไม่ทับแถบเมนูล่าง
       await pg.click('.bs-bar >> text=ล้าง', { timeout: 5000 });
       check(name + ': ปุ่ม "ล้าง" ที่แถบล่างเคลียร์ห้องที่เลือก', /เลือก 0 ห้อง/.test(await pg.innerText('.bs-bar')), true);
+      {   // ห้องที่ยังไม่เคยตั้งค่าเช่าแยก (ไม่มีแถว BillRooms): ฟอร์มค่าเช่าเตือนว่าค่าห้องเริ่มจากยอดรวมในทะเบียน
+        await pg.evaluate(() => { BS.data.rooms.forEach(r => { if (String(r.room) === '516') r.hasRow = false; }); });
+        await roomCard(pg, '516').click({ timeout: 5000 });
+        await pg.click('.bs-bar >> text=กำหนดค่าเช่า', { timeout: 5000 });
+        const freshNote = await pg.innerText('[data-bs-fresh-note]', { timeout: 3000 }).catch(() => '');
+        check(name + ': ฟอร์มค่าเช่าห้องที่ยังไม่เคยตั้งแยก → เตือนให้ลดค่าห้องตอนแยกค่าเฟอร์นิเจอร์',
+          [/516/.test(freshNote), /ค่าเช่ารวมในทะเบียนห้อง/.test(freshNote), /ลดค่าห้อง/.test(freshNote)], [true, true, true]);
+        await pg.evaluate(() => closeModal());
+        await pg.evaluate(() => { BS.data.rooms.forEach(r => { r.hasRow = true; }); });
+        await pg.click('.bs-bar >> text=ล้าง', { timeout: 5000 });
+        await roomCard(pg, '111').click({ timeout: 5000 });
+        await pg.click('.bs-bar >> text=กำหนดค่าเช่า', { timeout: 5000 });
+        check(name + ': ห้องที่เคยตั้งค่าเช่าแล้ว → ไม่มีข้อความเตือนนี้', await pg.locator('[data-bs-fresh-note]').count(), 0);
+        await pg.evaluate(() => closeModal());
+        await pg.click('.bs-bar >> text=ล้าง', { timeout: 5000 });
+      }
       await roomCard(pg, '514').click({ timeout: 5000 }).catch(() => {});
       await pg.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
       await pg.waitForTimeout(250);
@@ -1071,6 +1087,13 @@ function makeCtx(db) {
       }
       await pg.click('.bs-tab[data-bs-tab="bills"]', { timeout: 5000 });
       await pg.waitForSelector('#bsBillMonth', { timeout: 10000 });
+      {   // ยังไม่มีบิลเลย → เดือนตั้งต้น = เดือนก่อนหน้า (บิลน้ำ-ไฟมาถึงเดือนถัดจากเดือนที่ใช้)
+        const noBillsYet = await pg.evaluate(() => !(BS.data.utilities || []).length);
+        const defMonth = await pg.inputValue('#bsBillMonth');
+        const expectPrev = await pg.evaluate(() => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); });
+        check(name + ': ยังไม่มีบิล → เดือนตั้งต้นเป็นเดือนก่อนหน้า', [noBillsYet, defMonth], [true, expectPrev]);
+        check(name + ': เดือนก่อนหน้าข้ามปีได้ (ม.ค. → ธ.ค. ปีก่อน)', await pg.evaluate(() => [bsPrevMonth('2027-01-15'), bsPrevMonth('2026-03-31'), bsPrevMonth('2026-12-01')]), ['2026-12', '2026-02', '2026-11']);
+      }
       await pg.fill('#bsBillMonth', '2026-11');
       await pg.waitForSelector('[data-bs-add="ไฟ"]', { timeout: 10000 });
       check(name + ': แท็บบิลไฟ-ประปา — ยังไม่มีบิล', (await pg.$$('.bs-bill')).length, 0);
@@ -1123,6 +1146,10 @@ function makeCtx(db) {
       check(name + ': ค่าน้ำที่จะเก็บ 400 > บิลประปา 350 → กล่องเทียบค่าน้ำแดง และบอกยอดทั้งสองฝั่ง',
         [/ค่าน้ำที่จะเก็บทั้งตึก 400(\.00)? บาท/.test(wb.t), /บิลการประปา 350(\.00)? บาท/.test(wb.t), wb.bad, await isRed()], [true, true, true, true]);
       check(name + ': กล่องเทียบค่าน้ำบอก "ยังไม่รวม 1 ห้อง" (ห้องที่คิดตามหน่วย)', /ยังไม่รวม 1 ห้อง/.test(wb.t), true);
+      {
+        const occNow = (await setupNow()).rooms.filter(x => x.status === 'มีผู้เช่า').map(x => String(x.room));
+        check(name + ': กล่องเทียบค่าน้ำบอกเลขห้องที่ยังไม่รวม', wb.t.indexOf('ยังไม่รวม 1 ห้อง: ' + occNow[1]) >= 0, true);
+      }
       await pg.click('.bs-bill[data-kind="น้ำ"] [data-bs-bill-edit]');
       await pg.fill('#bsb_total', '450');
       await pg.click('#bsSave');
@@ -1142,6 +1169,20 @@ function makeCtx(db) {
       check(name + ': ลบบิลน้ำ → กล่องเทียบค่าน้ำบอกว่ายังไม่ได้ใส่บิลน้ำ ไม่แดง',
         [/ยังไม่ได้ใส่บิลน้ำ/.test((await waterBox() || {}).t || ''), (await waterBox() || {}).bad], [true, false]);
       check(name + ': แท็บบิลไฟ-ประปา — จอไม่ล้นด้านข้าง', await noOverflow(pg), 0);
+      if (!isPhone) {   // จอกว้าง 1920px: ทุกแท็บไม่ล้น และเนื้อหาอยู่กลางจอไม่เกิน 1320px
+        await pg.setViewportSize({ width: 1920, height: 1000 });
+        const wide = [];
+        for (const t of ['info', 'rent', 'utility', 'service', 'late', 'account', 'bills']) {
+          await pg.click('.bs-tab[data-bs-tab="' + t + '"]', { timeout: 5000 });
+          await pg.waitForTimeout(200);
+          wide.push([t, await noOverflow(pg)]);
+        }
+        check(name + ': จอ 1920px — ทุกแท็บของตั้งค่าบิลไม่ล้นด้านข้าง', wide, ['info', 'rent', 'utility', 'service', 'late', 'account', 'bills'].map(t => [t, 0]));
+        const wBox = await pg.evaluate(() => { const r = document.querySelector('#view').getBoundingClientRect(); return { w: Math.round(r.width), l: Math.round(r.left) }; });
+        check(name + ': จอ 1920px — เนื้อหาไม่กว้างเกิน 1320px', wBox.w <= 1320, true);
+        await pg.setViewportSize({ width: 1366, height: 900 });
+        await pg.click('.bs-tab[data-bs-tab="bills"]', { timeout: 5000 });
+      }
       if (process.env.SHOTS) await pg.screenshot({ path: path.join(process.env.SHOTS, 'billset-bills-' + (isPhone ? 'phone' : 'desk') + '.png'), fullPage: isPhone });
       {   // คืนสภาพ
         const cur = await setupNow();
@@ -1149,10 +1190,38 @@ function makeCtx(db) {
         await capi('billRoom.save', { _session: ses2, rooms: cur.rooms.map(x => String(x.room)), patch: { waterMethod: 'ไม่เก็บ', waterRate: '', waterParams: '{}' } });
       }
 
+      {   // เหมาจ่ายรายหัวที่ยังไม่มีจำนวนคน: การ์ดบอก · ฟอร์มไม่ยอมบันทึกจนกว่าจะกรอก · กล่องเทียบค่าน้ำนับห้องนี้เป็น "ยังไม่รวม"
+        const occ2 = (await setupNow()).rooms.filter(x => x.status === 'มีผู้เช่า').map(x => String(x.room));
+        const hr = occ2[0];
+        await capi('billRoom.save', { _session: ses2, rooms: [hr], patch: { waterMethod: 'เหมาจ่ายรายหัว', waterRate: '', waterParams: JSON.stringify({ perHead: 100 }), persons: '' } });
+        await pg.evaluate(() => load({ quiet: true }));
+        await pg.click('.bs-tab[data-bs-tab="utility"]', { timeout: 5000 });
+        await pg.waitForSelector('#view .bs-grid .room', { timeout: 10000 });
+        check(name + ': การ์ดห้องเหมาจ่ายรายหัวที่ไม่มีจำนวนคน โชว์ "ยังไม่ใส่จำนวนคน"', /ยังไม่ใส่จำนวนคน/.test(await roomCard(pg, hr).innerText()), true);
+        await roomCard(pg, hr).click({ timeout: 5000 });
+        await pg.click('.bs-bar >> text=กำหนดค่าน้ำ', { timeout: 5000 });
+        await pg.click('#bsuOpts .bs-opt[data-m="เหมาจ่ายรายหัว"]', { timeout: 5000 });
+        await pg.fill('#bsu_perHead', '100');
+        await clearToasts();
+        await pg.click('#bsSave');
+        await pg.waitForSelector('.toast.err', { timeout: 8000 }).catch(() => {});
+        check(name + ': เลือกเหมาจ่ายรายหัวโดยไม่กรอกจำนวนคน → แจ้งเตือนภาษาไทย ฟอร์มยังเปิดอยู่',
+          [/จำนวนคนในห้อง: กรุณากรอก/.test(await toastText()), (await toastText()).indexOf(hr) >= 0, await pg.evaluate(() => !!document.getElementById('modalRoot').innerHTML)], [true, true, true]);
+        await pg.fill('#bsu_persons', '2');
+        await pg.click('#bsSave');
+        await modalClosed();
+        await pg.waitForFunction(no => { const c = [...document.querySelectorAll('#view .bs-grid .room')].find(e => e.querySelector('.no').textContent.trim() === no); return !!c && !/ยังไม่ใส่จำนวนคน/.test(c.innerText); }, hr, { timeout: 15000 }).catch(() => {});
+        check(name + ': กรอก 2 คนแล้วบันทึก → การ์ดไม่เตือนแล้ว และเก็บจำนวนคนที่ห้อง',
+          [/ยังไม่ใส่จำนวนคน/.test(await roomCard(pg, hr).innerText()), Number(((await setupNow()).rooms.find(x => String(x.room) === hr) || {}).persons)], [false, 2]);
+        await pg.click('.bs-bar >> text=ล้าง', { timeout: 5000 }).catch(() => {});
+        await capi('billRoom.save', { _session: ses2, rooms: [hr], patch: { waterMethod: 'ไม่เก็บ', waterRate: '', waterParams: '{}', persons: '' } });
+      }
+
       // ฟอร์มห้องบน Cloudflare: ช่องค่าเช่าเป็นข้อความ + ลิงก์ไปแก้ที่แท็บค่าเช่าห้อง (ราคาจริงอยู่ที่ตั้งค่าบิล)
       await pg.evaluate(() => formRoom({ room: '111', floor: 1, status: 'มีผู้เช่า', rent: 3800 }));
       const rentBox = await pg.evaluate(() => { const el = document.getElementById('f_rent'); return el ? [el.tagName, el.textContent.trim()] : null; });
       check(name + ': ฟอร์มห้อง — ช่องค่าเช่าเป็นข้อความ ไม่ใช่ช่องกรอก', rentBox, ['DIV', '3,800 บาท']);
+      check(name + ': ลิงก์ในฟอร์มห้องเขียนว่า "แก้ที่ ตั้งค่าบิล › ค่าเช่าห้อง"', await pg.locator('#modalRoot a', { hasText: 'แก้ที่ ตั้งค่าบิล › ค่าเช่าห้อง' }).count(), 1);
       await pg.click('#modalRoot >> text=ค่าเช่าห้อง →', { timeout: 5000 }).catch(() => {});
       await pg.waitForSelector('.bs-tab.on[data-bs-tab="rent"]', { timeout: 10000 }).catch(() => {});
       check(name + ': ลิงก์ในฟอร์มห้องพาไปแท็บค่าเช่าห้อง',
@@ -1234,6 +1303,21 @@ function makeCtx(db) {
         check('ผู้ดูอย่างเดียว: แท็บข้อมูลหอไม่มีปุ่มอัปโหลดรูป', await vp.locator('#view [data-bs-up], #view input[type=file]').count(), 0);
         await capi('billUtility.delete', { _session: ses2, id: vUtil.id });
         await capi('billAccount.delete', { _session: ses2, id: vAcc.id });
+        {   // สิทธิ์: คนแก้ไขได้บันทึกค่าตั้งบิลได้ · ผู้ดูอย่างเดียวบันทึกไม่ได้
+          const eses2 = (await capi('auth.login', { username: 'editor', password: 'Editor#2026pass' })).data.session;
+          const vses2 = (await capi('auth.login', { username: 'viewer', password: 'Viewer#2026pass' })).data.session;
+          const edRoom = await capi('billRoom.save', { _session: eses2, rooms: ['111'], patch: { note: 'คนแก้ไขทดสอบ' } });
+          const edBuild = await capi('billBuilding.save', { _session: eses2, values: { bill_phone: '020000000' } });
+          const edGet = await capi('billset.get', { _session: eses2 });
+          check('คนแก้ไขได้: billRoom.save / billBuilding.save สำเร็จ และเปิดตั้งค่าบิลแก้ได้ (canEdit)', [edRoom.ok, edBuild.ok, edGet.data && edGet.data.canEdit], [true, true, true]);
+          const vRoom = await capi('billRoom.save', { _session: vses2, rooms: ['111'], patch: { note: 'คนดูพยายามแก้' } });
+          const vBuild = await capi('billBuilding.save', { _session: vses2, values: { bill_phone: '029999999' } });
+          const after = (await capi('billset.get', { _session: ses2 })).data;
+          check('ผู้ดูอย่างเดียว: billRoom.save / billBuilding.save ถูกปฏิเสธ ค่าไม่ถูกแก้',
+            [vRoom.ok, vBuild.ok, (after.rooms.find(x => String(x.room) === '111') || {}).note, after.building.bill_phone], [false, false, 'คนแก้ไขทดสอบ', '020000000']);
+          await capi('billRoom.save', { _session: ses2, rooms: ['111'], patch: { note: '' } });
+          await capi('billBuilding.save', { _session: ses2, values: { bill_phone: '' } });
+        }
         check('ผู้ดูอย่างเดียว: ไม่มี JS error', verrs, []);
         await vctx.close();
         await capi('billBuilding.save', { _session: ses2, values: { bill_tax_id: '' } });

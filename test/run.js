@@ -1984,6 +1984,9 @@ const noBillSheets = () => !BILL_SHEETS.some(n => !!SpreadsheetApp.getActiveSpre
   check('Apps Script: billRoom.save ถูกปฏิเสธ', api('billRoom.save', { _key: adminKey, rooms: ['111'], patch: { rentRoom: 1 } }).ok, false);
   importAll_({ mode: 'merge', data: { sheets: { BillRooms: [{ room: '111', rentRoom: 1 }], BillFiles: [{ id: 'x', mime: 'image/png', data: 'AA==' }] } } });
   check('Apps Script: นำเข้าไฟล์สำรองที่มีตาราง Bill ไม่สร้างตาราง', noBillSheets(), true);
+  const csvBill = api('backup.csv', { _key: adminKey, sheet: 'BillAccounts' });
+  check('Apps Script: backup.csv ตาราง Bill → ok:false และไม่สร้างตาราง', [csvBill.ok, noBillSheets()], [false, true]);
+  check('Apps Script: backup.sheets ไม่มีตาราง Bill', api('backup.sheets', { _key: adminKey }).data.some(n => BILL_SHEETS.indexOf(n) >= 0), false);
 }
 
 const _cfHost = onCloudflare_;
@@ -2107,19 +2110,81 @@ setSetting_('share_link_enabled', 'เปิด');
   const svcW = bs('billService.save', { record: { name: 'ส่วนกลางทดสอบ', parts: [{ name: 'น้ำ', amount: 100, isWater: true }, { name: 'เน็ต', amount: 200 }] } }).data;
   bs('billRoomService.save', { rooms: ['111', '112', '115'], serviceId: svcW.id, amount: 300 });
   bs('billRoomService.save', { rooms: ['212'], serviceId: svcW.id, amount: 300 });
+  const occRooms = readRows_(SHEETS.ROOMS).filter(r => r.status === 'มีผู้เช่า').map(r => String(r.room));
+  bs('billRoom.save', { rooms: occRooms.filter(r => r !== '115'), patch: { waterMethod: 'ไม่เก็บ', waterRate: '', waterParams: '{}' } });
   const noBill = bs('billWater.check', { month: '2026-11' }).data;
   check('เทียบค่าน้ำ ยังไม่มีบิล → billSatang null', [noBill.billSatang, noBill.over], [null, false]);
   const ub = bs('billUtility.save', { record: { month: '2026-11', kind: 'น้ำ', total: 350, units: 20, meter: 'M1' } });
   check('billUtility.save สำเร็จ', ub.ok, true);
   bs('billUtility.save', { record: { month: '2026-11', kind: 'ไฟ', total: 5000, units: 500 } });
-  check('เทียบค่าน้ำ: 400 บาท เทียบบิล 350', bs('billWater.check', { month: '2026-11' }).data, { expectedSatang: 40000, billSatang: 35000, notCounted: 0, over: true });
+  check('เทียบค่าน้ำ: 400 บาท เทียบบิล 350', bs('billWater.check', { month: '2026-11' }).data, { expectedSatang: 40000, billSatang: 35000, notCounted: 0, missingRooms: [], over: true });
   bs('billUtility.save', { record: { month: '2026-11', kind: 'น้ำ', total: 100, units: 5 } });
   check('เทียบค่าน้ำ บิลหลายใบรวมกัน (350+100 ≥ 400)', bs('billWater.check', { month: '2026-11' }).data.over, false);
   bs('billRoom.save', { rooms: ['112'], patch: { waterMethod: 'คิดตามจริง', waterRate: 15 } });
   check('ห้องที่คิดน้ำตามหน่วยอยู่ใน notCounted', bs('billWater.check', { month: '2026-11' }).data.notCounted, 1);
+  check('ห้องที่คิดน้ำตามหน่วยอยู่ใน missingRooms', bs('billWater.check', { month: '2026-11' }).data.missingRooms, ['112']);
+  // เหมาจ่ายรายหัวที่ยังไม่ใส่จำนวนคน = ยังไม่รวม (ไม่นับ 0 เงียบ ๆ)
+  bs('billRoom.save', { rooms: ['114'], patch: { waterMethod: 'เหมาจ่ายรายหัว', waterParams: { perHead: 100 } } });
+  const wHead0 = bs('billWater.check', { month: '2026-11' }).data;
+  check('รายหัวไม่มีจำนวนคน → อยู่ใน missingRooms ยอดไม่เพิ่ม', [wHead0.missingRooms, wHead0.expectedSatang], [['112', '114'], 40000]);
+  bs('billRoom.save', { rooms: ['114'], patch: { persons: 3 } });
+  const wHead3 = bs('billWater.check', { month: '2026-11' }).data;
+  check('รายหัวใส่ 3 คน → นับ 300 บาท ไม่อยู่ใน missingRooms', [wHead3.missingRooms, wHead3.expectedSatang, wHead3.notCounted], [['112'], 70000, 1]);
+  // ห้องมีผู้เช่าที่ไม่มีแถว/ไม่มีวิธีคิดน้ำ ต้องขึ้นรายชื่อ ไม่ข้ามเงียบ
+  deleteRow_(SHEETS.BILL_ROOMS, findRow_(SHEETS.BILL_ROOMS, '311', 'room')._row);
+  check('ห้องมีผู้เช่าไม่มีวิธีคิดน้ำ → อยู่ใน missingRooms', bs('billWater.check', { month: '2026-11' }).data.missingRooms, ['112', '311']);
+  // ส่วนลดที่มีรายการน้ำ ไม่นับเป็นค่าน้ำที่จะเก็บ (ใช้ตัวเลือกจาก schema)
+  const discK = SCHEMA[SHEETS.BILL_SERVICES].filter(c => c.key === 'kind')[0].options.slice(-1)[0];
+  const svcD = bs('billService.save', { record: { name: 'ส่วนลดน้ำทดสอบ', kind: discK, parts: [{ name: 'น้ำ', amount: 50, isWater: true }] } });
+  bs('billRoomService.save', { rooms: ['115'], serviceId: svcD.data.id, amount: 50 });
+  check('บริการประเภทส่วนลดไม่ถูกนับเป็นค่าน้ำ', bs('billWater.check', { month: '2026-11' }).data.expectedSatang, 70000);
+  bs('billService.delete', { id: svcD.data.id });
   check('billWater.check เดือนผิดรูปแบบ → ok:false', bs('billWater.check', { month: 'x' }).ok, false);
   check('billUtility.delete สำเร็จ', bs('billUtility.delete', { id: ub.data.id }).ok, true);
   check('billset.get รวมบิลการไฟฟ้า-ประปา', bs('billset.get').data.utilities.length, 2);
+
+  // F2/F6/F7: ตัวเลข — ทศนิยมเกิน 2 ตำแหน่ง · Infinity · ค่าว่างของค่าเช่า
+  const rate505 = bs('billRoom.save', { rooms: ['115'], patch: { elecMethod: 'คิดตามจริง', elecRate: '6.505' } });
+  check('ราคาต่อหน่วยทศนิยม 3 ตำแหน่ง → ok:false บอกชื่อช่องและเรื่องทศนิยม', [rate505.ok, /ทศนิยม/.test(rate505.error)], [false, true]);
+  check('ราคาต่อหน่วย 6.50 → ok', bs('billRoom.save', { rooms: ['115'], patch: { elecMethod: 'คิดตามจริง', elecRate: '6.50' } }).ok, true);
+  check('ราคาต่อหน่วย 4.4217 → ok:false', bs('billRoom.save', { rooms: ['115'], patch: { elecRate: 4.4217 } }).ok, false);
+  check('ยอดเหมาใน params ทศนิยม 3 ตำแหน่ง → ok:false', bs('billRoom.save', { rooms: ['115'], patch: { waterParams: { flat: 100.005 } } }).ok, false);
+  check('ขั้นบันไดราคา 6.501 → ok:false', bs('billRoom.save', { rooms: ['115'], patch: { elecMethod: 'คิดตามจริง (แบบขั้นบันได)', elecParams: { tiers: [{ from: 1, to: null, rate: 6.501 }] } } }).ok, false);
+  check('ค่าปรับรายวัน 20.005 → ok:false', bs('billBuilding.save', { values: { bill_late_daily: '20.005' } }).ok, false);
+  check('ค่าปรับรายวัน 20.5 → ok', bs('billBuilding.save', { values: { bill_late_daily: '20.5' } }).ok, true);
+  bs('billBuilding.save', { values: { bill_late_daily: '0' } });
+  ['Infinity', '1e400', '-Infinity'].forEach(function (x) {
+    check('ราคา "' + x + '" → ok:false', bs('billRoom.save', { rooms: ['115'], patch: { elecRate: x } }).ok, false);
+  });
+  check('ค่าเช่า Infinity → ok:false', bs('billRoom.save', { rooms: ['115'], patch: { rentRoom: 'Infinity' } }).ok, false);
+  check('ค่าปรับ Infinity → ok:false', bs('billBuilding.save', { values: { bill_late_cap: 'Infinity' } }).ok, false);
+  const rent115 = findRow_(SHEETS.ROOMS, '115', 'room').rent;
+  check('ค่าห้องเป็นค่าว่าง → ok:false', [bs('billRoom.save', { rooms: ['115'], patch: { rentRoom: '' } }).ok, bs('billRoom.save', { rooms: ['115'], patch: { rentFurniture: null } }).ok], [false, false]);
+  check('ค่าห้องว่างไม่แตะค่าเช่าในทะเบียนห้อง', findRow_(SHEETS.ROOMS, '115', 'room').rent, rent115);
+
+  // F5: ค่าปรับรายวันไม่มีเพดานต้องรู้จำนวนวันในเดือน
+  check('รายวันไม่ตั้งเพดานและไม่มีจำนวนวันในเดือน → โยนข้อผิดพลาด', (function () { try { billLateFee_('รายวัน', { daily: 100, cap: 0 }, 500000, 5); return false; } catch (e) { return /จำนวนวัน/.test(e.message); } })(), true);
+  check('รายวันตั้งเพดานแล้วไม่ต้องใช้จำนวนวันในเดือน', billLateFee_('รายวัน', { daily: 100, cap: 500 }, 500000, 5), 50000);
+
+  // F8: แถวตั้งค่าใหม่ใช้ชื่อไทยและหมายเหตุจาก DEFAULT_SETTINGS
+  const capRow = findRow_(SHEETS.SETTINGS, 'bill_late_cap', 'key');
+  deleteRow_(SHEETS.SETTINGS, capRow._row);
+  bs('billBuilding.save', { values: { bill_late_cap: '123' } });
+  const capNew = findRow_(SHEETS.SETTINGS, 'bill_late_cap', 'key');
+  check('แถวตั้งค่าที่สร้างใหม่ใช้ชื่อไทย', [capNew.label, capNew.value], ['เพดานค่าปรับ (บาท)', '123']);
+  check('หมายเหตุเพดานค่าปรับตรงกับพฤติกรรม (วันในเดือน × ค่าปรับรายวัน)', /วันในเดือน/.test(capNew.note), true);
+  bs('billBuilding.save', { values: { bill_late_cap: '0' } });
+
+  // F3: สำรอง CSV — ไม่ส่งออกตารางรูป · F4: รวมไฟล์สำรองต้องไม่ข้าม BillRooms
+  check('backup.sheets ไม่มี BillFiles แต่มี BillRooms', [bs('backup.sheets').data.indexOf('BillFiles'), bs('backup.sheets').data.indexOf('BillRooms') >= 0], [-1, true]);
+  check('backup.csv BillFiles → ok:false', bs('backup.csv', { sheet: 'BillFiles' }).ok, false);
+  check('backup.csv BillRooms → ok', bs('backup.csv', { sheet: 'BillRooms' }).ok, true);
+  const r214 = findRow_(SHEETS.BILL_ROOMS, '214', 'room');
+  if (r214) deleteRow_(SHEETS.BILL_ROOMS, r214._row);
+  const before115 = findRow_(SHEETS.BILL_ROOMS, '115', 'room').rentRoom;
+  importAll_({ mode: 'merge', data: { sheets: { BillRooms: [{ room: '115', rentRoom: 77777 }, { room: '214', rentRoom: 1234, rentFurniture: 0 }] } } });
+  check('รวมไฟล์สำรอง: BillRooms ห้องใหม่ 214 เข้า', (findRow_(SHEETS.BILL_ROOMS, '214', 'room') || {}).rentRoom, 1234);
+  check('รวมไฟล์สำรอง: BillRooms ห้องเดิมไม่ถูกทับ/ซ้ำ', [findRow_(SHEETS.BILL_ROOMS, '115', 'room').rentRoom, readRows_(SHEETS.BILL_ROOMS).filter(x => String(x.room) === '115').length], [before115, 1]);
 
   // อ่านชนิด QR
   const ppPayload = tlv('00', '01') + tlv('01', '11') + tlv('29', tlv('00', 'A000000677010111') + tlv('01', '0066812345678')) + tlv('53', '764') + tlv('58', 'TH') + tlv('63', 'ABCD');

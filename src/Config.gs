@@ -419,7 +419,7 @@ var DEFAULT_SETTINGS = [
   { key: 'bill_late_mode',     label: 'วิธีคิดค่าปรับชำระล่าช้า',    value: 'ดอกเบี้ยผิดนัด', note: 'ดอกเบี้ยผิดนัด · รายวัน · ขั้นบันได · ปิด' },
   { key: 'bill_late_interest', label: 'ดอกเบี้ยผิดนัด (% ต่อปี)',   value: '5', note: '' },
   { key: 'bill_late_daily',    label: 'ค่าปรับรายวัน (บาท/วัน)',    value: '0', note: '' },
-  { key: 'bill_late_cap',      label: 'เพดานค่าปรับ (บาท)',        value: '0', note: '0 = ไม่จำกัด' },
+  { key: 'bill_late_cap',      label: 'เพดานค่าปรับ (บาท)',        value: '0', note: '0 = เพดานเท่ากับจำนวนวันในเดือน × ค่าปรับรายวัน' },
   { key: 'bill_late_tiers',    label: 'ค่าปรับแบบขั้นบันได',        value: '[]', note: 'ตั้งจากหน้าตั้งค่าบิล' },
   { key: 'bill_business_type', label: 'ประเภทผู้ออกบิล',          value: 'บุคคลธรรมดา', note: '' },
   { key: 'bill_name',          label: 'ชื่อที่แสดงบนบิล',          value: 'The M Corner AP', note: '' },

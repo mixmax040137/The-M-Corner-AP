@@ -39,12 +39,27 @@ function billHasKey_(obj, key) {
   return Object.prototype.hasOwnProperty.call(obj, key);
 }
 
-/** ตัวเลข ≥ min · ว่าง → emptyValue · ไม่ใช่ตัวเลข → error ที่มีชื่อช่อง */
-function billCleanNumber_(v, label, min, emptyValue) {
-  if (v === null || v === undefined || String(v).trim() === '') return emptyValue;
+/** ทศนิยมเกิน 2 ตำแหน่งหรือไม่ (เงิน/ราคาต่อหน่วยเก็บเป็นสตางค์ ไม่ปัดเศษให้เงียบ ๆ) */
+function billOverTwoDec_(n) {
+  return Math.abs(n * 100 - Math.round(n * 100)) > 1e-6;
+}
+
+/** ตัวเลขจำกัดค่า (ไม่ใช่ Infinity/NaN) → number · ไม่ใช่ → null */
+function billFiniteNum_(v) {
   var n = toNumber_(v);
+  return n === null || !isFinite(n) ? null : n;
+}
+
+/**
+ * ตัวเลข ≥ min · ว่าง → emptyValue · ไม่ใช่ตัวเลข/อนันต์ → error ที่มีชื่อช่อง
+ * maxDec: ไม่ระบุ = ทศนิยมได้ไม่เกิน 2 ตำแหน่ง (เงิน/ราคา) · null = ไม่จำกัด (จำนวนหน่วย)
+ */
+function billCleanNumber_(v, label, min, emptyValue, maxDec) {
+  if (v === null || v === undefined || String(v).trim() === '') return emptyValue;
+  var n = billFiniteNum_(v);
   if (n === null) throw new Error(label + ': ต้องเป็นตัวเลข');
   if (min !== null && n < min) throw new Error(label + ': ต้องไม่น้อยกว่า ' + min);
+  if (maxDec !== null && billOverTwoDec_(n)) throw new Error(label + ': ใส่ทศนิยมได้ไม่เกิน 2 ตำแหน่ง');
   return n;
 }
 
@@ -123,8 +138,9 @@ function billCheckTiers_(tiers, label, kind) {
     var hasPer = t[per] !== null && t[per] !== undefined && String(t[per]).trim() !== '';
     var hasFlat = t.flat !== null && t.flat !== undefined && String(t.flat).trim() !== '';
     if (hasPer === hasFlat) throw new Error(at + ': ต้องใส่ ' + perLabel + ' หรือ ยอดเหมา อย่างใดอย่างหนึ่งเท่านั้น');
-    var val = toNumber_(hasPer ? t[per] : t.flat);
+    var val = billFiniteNum_(hasPer ? t[per] : t.flat);
     if (val === null || val < 0) throw new Error(at + ': ' + (hasPer ? perLabel : 'ยอดเหมา') + ' ต้องเป็นตัวเลขตั้งแต่ 0 ขึ้นไป');
+    if (billOverTwoDec_(val)) throw new Error(at + ': ' + (hasPer ? perLabel : 'ยอดเหมา') + ' ใส่ทศนิยมได้ไม่เกิน 2 ตำแหน่ง');
     var rec = { from: from, to: to };
     rec[hasPer ? per : 'flat'] = val;
     out.push(rec);
@@ -268,13 +284,15 @@ function billCleanBuildingValue_(key, raw) {
       if (n === null || Math.floor(n) !== n || n < 1 || n > 31) throw new Error(label + ': ต้องเป็นวันที่ 1–31');
       return String(n);
     case 'bill_late_interest':
-      n = toNumber_(v);
+      n = billFiniteNum_(v);
       if (n === null || n < 0 || n > 15) throw new Error(label + ': ต้องอยู่ระหว่าง 0–15');
+      if (billOverTwoDec_(n)) throw new Error(label + ': ใส่ทศนิยมได้ไม่เกิน 2 ตำแหน่ง');
       return String(n);
     case 'bill_late_daily':
     case 'bill_late_cap':
-      n = toNumber_(v);
+      n = billFiniteNum_(v);
       if (n === null || n < 0) throw new Error(label + ': ต้องเป็นตัวเลขตั้งแต่ 0 ขึ้นไป');
+      if (billOverTwoDec_(n)) throw new Error(label + ': ใส่ทศนิยมได้ไม่เกิน 2 ตำแหน่ง');
       return String(n);
     case 'bill_round_total':
       return billCleanOption_(v, BILL_ROUND_MODES, label, false);
@@ -324,6 +342,7 @@ function billCleanRoomPatch_(patch) {
     switch (k) {
       case 'rentRoom':
       case 'rentFurniture':
+        if (v === null || v === undefined || String(v).trim() === '') throw new Error(label + ': กรุณากรอกตัวเลข (ไม่ใช้ค่าว่าง)');
         out[k] = billCleanNumber_(v, label, 0, 0); break;
       case 'elecRate':
       case 'waterRate':
@@ -592,7 +611,7 @@ function saveBillUtility_(rec) {
   if (rec.id && !found) throw new Error('ไม่พบบิลการไฟฟ้า/ประปา: ' + rec.id);
   var month = String(billPick_(rec, found, 'month') || '').trim();
   if (!BILL_MONTH_RE.test(month)) throw new Error(billColLabel_(U, 'month') + ': ต้องเป็นรูปแบบ YYYY-MM เช่น 2026-11');
-  var units = billCleanNumber_(billPick_(rec, found, 'units'), billColLabel_(U, 'units'), 0, null);
+  var units = billCleanNumber_(billPick_(rec, found, 'units'), billColLabel_(U, 'units'), 0, null, null);
   if (units === null || units <= 0) throw new Error(billColLabel_(U, 'units') + ': ต้องมากกว่า 0');
   var total = billCleanNumber_(billPick_(rec, found, 'total'), billColLabel_(U, 'total'), 0, null);
   if (total === null) throw new Error(billColLabel_(U, 'total') + ': กรุณาระบุตัวเลข');
@@ -660,27 +679,43 @@ function billFile_(id, role) {
 /*  เทียบค่าน้ำที่จะเก็บ กับบิลการประปา                                    */
 /* ------------------------------------------------------------------ */
 
+/** ชื่อประเภท "ส่วนลด" ของค่าบริการ — ตัวเลือกสุดท้ายใน schema */
+function billDiscountKind_() {
+  var opts = fieldOptions_(SHEETS.BILL_SERVICES, 'kind');
+  return opts[opts.length - 1];
+}
+
 function billWaterCheck_(month) {
   requireBillHost_();
   month = String(month || '').trim();
   if (!BILL_MONTH_RE.test(month)) throw new Error('เดือนที่ใช้: ต้องเป็นรูปแบบ YYYY-MM เช่น 2026-11');
-  var occupied = {};
-  readRows_(SHEETS.ROOMS).forEach(function (r) { if (r.status === BILL_OCCUPIED) occupied[String(r.room)] = true; });
-  var expected = 0, notCounted = 0;
+  var occupied = {}, occList = [];
+  readRows_(SHEETS.ROOMS).forEach(function (r) {
+    if (r.status === BILL_OCCUPIED) { occupied[String(r.room)] = true; occList.push(String(r.room)); }
+  });
+  var byRoom = {};
+  readRows_(SHEETS.BILL_ROOMS).forEach(function (r) { byRoom[String(r.room)] = r; });
+  var expected = 0, missingRooms = [];
 
-  readRows_(SHEETS.BILL_ROOMS).forEach(function (r) {
-    if (!occupied[String(r.room)]) return;
-    var method = r.waterMethod;
-    if (!method || method === BILL_NO_METHOD) return;
-    if (method === BILL_FLAT_METHOD || method === BILL_HEAD_METHOD) {
-      expected += billUtilityCharge_(method, billRoomCfg_(r, 'water'), 0, billNum_(r.persons)).satang;
+  // ห้องที่มีผู้เช่าทุกห้องต้องถูกนับ หรือขึ้นรายชื่อ "ยังไม่รวม" (ไม่ปล่อยเงียบ)
+  occList.forEach(function (room) {
+    var r = byRoom[room];
+    var method = r ? r.waterMethod : '';
+    if (!method) { missingRooms.push(room); return; }          // ยังไม่ตั้งวิธีคิดค่าน้ำ
+    if (method === BILL_NO_METHOD) return;                      // ตั้งใจไม่เก็บ
+    if (method === BILL_FLAT_METHOD) {
+      expected += billUtilityCharge_(method, billRoomCfg_(r, 'water'), 0, 0).satang;
+    } else if (method === BILL_HEAD_METHOD) {
+      var persons = billNum_(r.persons);
+      if (!(persons > 0)) { missingRooms.push(room); return; }  // เหมาจ่ายรายหัวแต่ยังไม่ใส่จำนวนคน
+      expected += billUtilityCharge_(method, billRoomCfg_(r, 'water'), 0, persons).satang;
     } else {
-      notCounted++;     // คิดตามหน่วย — ยังไม่มีเลขมิเตอร์ใน 1a
+      missingRooms.push(room);   // คิดตามหน่วย — ยังไม่มีเลขมิเตอร์ใน 1a
     }
   });
 
   var services = {};
-  readRows_(SHEETS.BILL_SERVICES).forEach(function (s) { if (s.active !== false && s.kind !== 'ส่วนลด') services[String(s.id)] = s; });
+  readRows_(SHEETS.BILL_SERVICES).forEach(function (s) { if (s.active !== false && s.kind !== billDiscountKind_()) services[String(s.id)] = s; });
   readRows_(SHEETS.BILL_ROOM_SERVICES).forEach(function (rs) {
     var s = services[String(rs.serviceId)];
     if (!s || !occupied[String(rs.room)]) return;
@@ -696,7 +731,7 @@ function billWaterCheck_(month) {
     if (String(u.month) !== month || u.kind !== 'น้ำ') return;
     bill = (bill === null ? 0 : bill) + bahtToSatang_(u.total);
   });
-  return { expectedSatang: expected, billSatang: bill, notCounted: notCounted, over: bill !== null && expected > bill };
+  return { expectedSatang: expected, billSatang: bill, notCounted: missingRooms.length, missingRooms: missingRooms, over: bill !== null && expected > bill };
 }
 
 /* ------------------------------------------------------------------ */
@@ -754,7 +789,7 @@ function billCalcPreview_(p) {
   if (p.kind === 'utility') {
     var method = billCleanOption_(p.method, BILL_UTIL_METHODS, 'วิธีคิด', false);
     var cfg = billCleanUtilCfg_(p.cfg, 'ค่าตั้ง', true);
-    var units = billCleanNumber_(p.units, 'จำนวนหน่วย', 0, 0);
+    var units = billCleanNumber_(p.units, 'จำนวนหน่วย', 0, 0, null);
     var persons = billCleanNumber_(p.persons, 'จำนวนคน', 0, 0);
     var r = billUtilityCharge_(method, cfg, units, persons);
     return { satang: r.satang, text: r.text, incomplete: !!r.incomplete };

@@ -177,7 +177,7 @@ var API_ROUTES = {
   'backup.csv': function (p) { return exportCsv_(p.sheet); },
   'backup.import': function (p) { return importAll_(p); },
   'backup.sheets': function () {
-    return hostSheets_();
+    return hostSheets_().filter(function (n) { return n !== SHEETS.BILL_FILES; });   // รูปภาพส่งออก CSV ไม่มีประโยชน์
   },
 
   /* ---------- การแจ้งเตือน ---------- */

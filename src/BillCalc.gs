@@ -162,7 +162,11 @@ function billLateFee_(mode, cfg, overdueSatang, daysLate, daysInMonth) {
   if (mode === 'รายวัน') {
     var daily = bahtToSatang_(cfg.daily);
     var cap = bahtToSatang_(cfg.cap);
-    if (cap <= 0) cap = Math.max(0, Math.floor(billNum_(daysInMonth))) * daily;
+    if (cap <= 0) {
+      var dim = Math.floor(billNum_(daysInMonth));
+      if (!(dim >= 1)) throw new Error('ค่าปรับรายวัน: ไม่ได้ตั้งเพดาน จึงต้องระบุจำนวนวันในเดือนของบิลเพื่อคิดเพดาน');
+      cap = dim * daily;
+    }
     return Math.min(days * daily, cap);
   }
   if (mode === 'ขั้นบันได') {

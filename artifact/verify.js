@@ -41,7 +41,7 @@ const check = (n, ok, extra) => { if (ok) { pass++; console.log('  ✓ ' + n); }
     const errs = [];
     pg.on('pageerror', e => errs.push(e.message));
     pg.on('console', m => { if (m.type() === 'error' && !/ERR_CONNECTION|ERR_NAME|net::/.test(m.text())) errs.push(m.text()); });
-    await pg.goto('file://' + file);
+    await pg.goto(require('url').pathToFileURL(file).href);
     await pg.waitForTimeout(1300);
     return { pg, errs };
   }

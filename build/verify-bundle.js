@@ -187,7 +187,7 @@ console.log('\n── build/AllInOne.gs ──');
   const errs = [];
   pg.on('pageerror', e => errs.push(e.message));
   pg.on('console', m => { if (m.type() === 'error' && !/net::|ERR_/.test(m.text())) errs.push(m.text()); });
-  await pg.goto('file://' + file);
+  await pg.goto(require('url').pathToFileURL(file).href);
   await pg.waitForTimeout(1200);
 
   check('ไม่มี JS error', errs.length === 0, errs.join(' | '));
@@ -245,7 +245,7 @@ console.log('\n── build/AllInOne.gs ──');
   const stubRo = stub.replace(JSON.stringify(fx), JSON.stringify(fxRo));
   fs.writeFileSync(f2, ro.replace('</head>', stubRo + '</head>'));
   const pg2 = await b.newPage({ viewport: { width: 1400, height: 1000 } });
-  await pg2.goto('file://' + f2);
+  await pg2.goto(require('url').pathToFileURL(f2).href);
   await pg2.waitForTimeout(1000);
   await pg2.evaluate(() => go('purchases'));
   await pg2.waitForFunction(() => /856,404/.test(document.getElementById('view').innerText), { timeout: 5000 });
@@ -276,7 +276,7 @@ console.log('\n── build/AllInOne.gs ──');
     const p3 = await b.newPage({ viewport: { width: 500, height: 900 } });
     const errs3 = [];
     p3.on('pageerror', e => errs3.push(e.message));
-    await p3.goto('file://' + fOut);
+    await p3.goto(require('url').pathToFileURL(fOut).href);
     await p3.waitForSelector('#lgGo', { timeout: 5000 }).catch(() => {});
 
     check('ยังไม่ล็อกอิน → เจอหน้าล็อกอิน', await p3.$('#lgGo') !== null);
@@ -309,7 +309,7 @@ console.log('\n── build/AllInOne.gs ──');
   {
     // ธีม — สลับได้จริงและมีผลกับสีพื้น
     const p4 = await b.newPage({ viewport: { width: 1200, height: 900 } });
-    await p4.goto('file://' + file);
+    await p4.goto(require('url').pathToFileURL(file).href);
     await p4.waitForTimeout(900);
     const bgOf = () => p4.evaluate(() => getComputedStyle(document.body).backgroundColor);
 
@@ -1122,7 +1122,7 @@ console.log('\n── build/AllInOne.gs ──');
     const p5 = await b.newPage({ viewport: { width: 1300, height: 900 } });
     const errs5 = [];
     p5.on('pageerror', e => errs5.push(e.message));
-    await p5.goto('file://' + file);
+    await p5.goto(require('url').pathToFileURL(file).href);
     await p5.waitForTimeout(1000);
 
     check('ค่าตั้งต้นรีเฟรชคือ 5 นาที',
@@ -1185,7 +1185,7 @@ console.log('\n── build/AllInOne.gs ──');
     const p6 = await b.newPage({ viewport: { width: 1300, height: 900 } });
     const errs6 = [];
     p6.on('pageerror', e => errs6.push(e.message));
-    await p6.goto('file://' + file);
+    await p6.goto(require('url').pathToFileURL(file).href);
     await p6.waitForTimeout(1000);
     await p6.evaluate(() => go('purchases'));
     await p6.waitForFunction(() => !/กำลังโหลดข้อมูล/.test(document.getElementById('view').innerText), { timeout: 5000 });
@@ -1271,7 +1271,7 @@ console.log('\n── build/AllInOne.gs ──');
     const p7 = await b.newPage({ viewport: { width: 1300, height: 950 } });
     const errs7 = [];
     p7.on('pageerror', e => errs7.push(e.message));
-    await p7.goto('file://' + file);
+    await p7.goto(require('url').pathToFileURL(file).href);
     await p7.waitForTimeout(1200);
 
     const real = api('app.alerts', { _key: adminKey }).data;
@@ -1426,7 +1426,7 @@ console.log('\n── build/AllInOne.gs ──');
       const errs8 = [];
       p8.on('pageerror', e => errs8.push(e.message));
       await p8.route(url, r => r.fulfill({ path: JSQR, contentType: 'text/javascript', headers: { 'Access-Control-Allow-Origin': '*' } }));
-      await p8.goto('file://' + file);
+      await p8.goto(require('url').pathToFileURL(file).href);
       await p8.waitForTimeout(900);
       // ต่อคำสั่งที่ฟอร์มเรียกเข้าตัวจำลอง แล้วจดว่าส่งอะไรไปบ้าง
       await p8.evaluate(o => {
@@ -1571,7 +1571,7 @@ console.log('\n── build/AllInOne.gs ──');
   {
     // โหมดดูอย่างเดียว: ไม่มีปุ่มสแกน (บันทึกไม่ได้อยู่แล้ว)
     const p9 = await b.newPage({ viewport: { width: 1300, height: 900 } });
-    await p9.goto('file://' + f2);
+    await p9.goto(require('url').pathToFileURL(f2).href);
     await p9.waitForTimeout(900);
     await p9.evaluate(() => go('finance')); await p9.waitForTimeout(500);
     check('ดูอย่างเดียว: ไม่มีปุ่มสแกนสลิป', !/สแกนสลิป/.test(await p9.$eval('#view', e => e.innerText)));

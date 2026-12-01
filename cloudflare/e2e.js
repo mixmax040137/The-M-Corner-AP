@@ -71,8 +71,8 @@ const gasServer = http.createServer((req, res) => {
 /* ---------- wrangler dev ---------- */
 let wr = null;
 async function startCf() {
-  wr = spawn(path.join(__dirname, 'node_modules', '.bin', 'wrangler'),
-    ['dev', '--port', String(CF_PORT), '--ip', '127.0.0.1', '--persist-to', STATE, '--var', 'ALLOW_TEST_PEER:1',
+  wr = spawn(process.execPath,
+    [path.join(__dirname, 'node_modules', 'wrangler', 'bin', 'wrangler.js'), 'dev', '--port', String(CF_PORT), '--ip', '127.0.0.1', '--persist-to', STATE, '--var', 'ALLOW_TEST_PEER:1',
      '--show-interactive-dev-session=false', '--log-level', 'warn'],
     { cwd: __dirname, env: Object.assign({}, process.env, { NO_PROXY: '127.0.0.1,localhost', WRANGLER_SEND_METRICS: 'false', CI: '1' }), stdio: ['ignore', 'pipe', 'pipe'] });
   let log = '';

@@ -116,7 +116,7 @@ function makeCtx(db) {
 }
 
 (async () => {
-  const { MCornerAP } = await import(path.join(ROOT, 'cloudflare', 'server.mjs'));
+  const { MCornerAP } = await import(require('url').pathToFileURL(path.join(ROOT, 'cloudflare', 'server.mjs')).href);
   const dbFile = path.join(require('os').tmpdir(), 'mcorner-cf-test-' + process.pid + '.sqlite');
   try { fs.unlinkSync(dbFile); } catch (e) { /* ไม่มีก็ได้ */ }
   let db = new DatabaseSync(dbFile);
@@ -564,7 +564,7 @@ function makeCtx(db) {
   /* ================================================================ */
   section('15. เว็บบิลค่าเช่า (M Corner Rent) — เว็บแยก ข้อมูลชุดเดียวกัน');
   {
-    const rentWorker = (await import(path.join(ROOT, 'rent', 'server.mjs'))).default;
+    const rentWorker = (await import(require('url').pathToFileURL(path.join(ROOT, 'rent', 'server.mjs')).href)).default;
     const RENT = 'https://rent.example.workers.dev';
     const env = { MAIN: { fetch: r => cf.fetch(r) }, MAIN_ORIGIN: CF_ORIGIN };
     const rget = (p, init) => rentWorker.fetch(new Request(RENT + p, init), env);
@@ -640,7 +640,7 @@ function makeCtx(db) {
   /* ================================================================ */
   section('14. เวลาไทยบน Cloudflare (เครื่องเป็น UTC) ตรงกับ Apps Script');
   const probe = `
-    const app = (await import(${JSON.stringify(path.join(ROOT, 'cloudflare', 'dist', 'app.mjs'))})).createApp({});
+    const app = (await import(${JSON.stringify(require('url').pathToFileURL(path.join(ROOT, 'cloudflare', 'dist', 'app.mjs')).href)})).createApp({});
     const D = app.internals.Date, U = app.internals.Utilities, out = [];
     for (const t of T) {
       const d = new D(t);
@@ -660,7 +660,7 @@ function makeCtx(db) {
   for (const t of T) {
     const d = new Date(t);
     const p = n => String(n).padStart(2, '0');
-    want.push([d.getFullYear(), d.getMonth(), d.getDate(), d.getDay(), d.getHours(), d.getMinutes(), String(d),
+    want.push([d.getFullYear(), d.getMonth(), d.getDate(), d.getDay(), d.getHours(), d.getMinutes(), String(d).replace(/\([^)]*\)$/, '(Indochina Time)'),
       d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds())]);
     want.push(new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime());
     const f = new Date(t); f.setDate(f.getDate() + 40); f.setHours(0, 0, 0, 0); want.push(f.getTime());

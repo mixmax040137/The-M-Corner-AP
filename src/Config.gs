@@ -48,8 +48,21 @@ var SHEETS = {
   USERS: 'Users',                     // บัญชีผู้ใช้และรหัสผ่าน
   SESSIONS: 'Sessions',               // การเข้าใช้งานที่ยังไม่หมดอายุ + อุปกรณ์ที่ตั้ง PIN ไว้
   SETTINGS: 'Settings',               // ค่าตั้งต้น / ข้อมูลอาคาร
-  LOG: 'ActivityLog'                  // ประวัติการแก้ไข
+  LOG: 'ActivityLog',                 // ประวัติการแก้ไข
+  // ตารางตั้งค่าบิล — เก็บบน Cloudflare อย่างเดียว ไม่ซิงก์ ไม่สร้างใน Google Sheet (ดู BILL_SHEETS)
+  BILL_ROOMS: 'BillRooms',            // ราคาและวิธีคิดค่าน้ำ-ไฟรายห้อง
+  BILL_SERVICES: 'BillServices',      // ค่าบริการ/ส่วนลดที่เจ้าของสร้างเอง
+  BILL_ROOM_SERVICES: 'BillRoomServices', // ห้อง x ค่าบริการ
+  BILL_ACCOUNTS: 'BillAccounts',      // บัญชีรับเงิน
+  BILL_UTILITIES: 'BillUtilities',    // บิลการไฟฟ้า/การประปา
+  BILL_FILES: 'BillFiles'             // รูปภาพ (โลโก้ QR รูปบิล) แยกเก็บ
 };
+
+/** ตารางที่อยู่บน Cloudflare อย่างเดียว — ห้ามซิงก์ ห้ามสร้างใน Google Sheet (ประกาศที่เดียว ใช้ทุกจุด) */
+var BILL_SHEETS = [
+  SHEETS.BILL_ROOMS, SHEETS.BILL_SERVICES, SHEETS.BILL_ROOM_SERVICES,
+  SHEETS.BILL_ACCOUNTS, SHEETS.BILL_UTILITIES, SHEETS.BILL_FILES
+];
 
 /**
  * โครงสร้างคอลัมน์ของแต่ละชีต
@@ -269,6 +282,85 @@ SCHEMA[SHEETS.LOG] = [
   { key: 'detail', label: 'รายละเอียด', type: 'multiline' }
 ];
 
+/* ---------- ตาราง Bill* (Cloudflare อย่างเดียว) ---------- */
+SCHEMA[SHEETS.BILL_ROOMS] = [
+  { key: 'room',          label: 'ห้อง',                 type: 'text' },
+  { key: 'rentRoom',      label: 'ค่าห้อง',               type: 'money' },
+  { key: 'rentFurniture', label: 'ค่าเฟอร์นิเจอร์',        type: 'money' },
+  { key: 'elecMethod',    label: 'วิธีคิดค่าไฟ',          type: 'text' },
+  { key: 'elecRate',      label: 'อัตราค่าไฟ',            type: 'number' },
+  { key: 'elecParams',    label: 'ค่าตั้งเพิ่มเติมค่าไฟ',   type: 'text' },
+  { key: 'waterMethod',   label: 'วิธีคิดค่าน้ำ',          type: 'text' },
+  { key: 'waterRate',     label: 'อัตราค่าน้ำ',            type: 'number' },
+  { key: 'waterParams',   label: 'ค่าตั้งเพิ่มเติมค่าน้ำ',   type: 'text' },
+  { key: 'persons',       label: 'จำนวนคน',              type: 'number' },
+  { key: 'accountId',     label: 'บัญชีรับเงิน',           type: 'text' },
+  { key: 'lateFeeMode',   label: 'วิธีคิดค่าปรับของห้อง',   type: 'text' },
+  { key: 'note',          label: 'หมายเหตุ',              type: 'multiline' },
+  { key: 'updatedAt',     label: 'แก้ไขล่าสุด',            type: 'date' }
+];
+
+SCHEMA[SHEETS.BILL_SERVICES] = [
+  { key: 'id',        label: 'รหัส',          type: 'text' },
+  { key: 'name',      label: 'ชื่อรายการ',     type: 'text' },
+  { key: 'kind',      label: 'ประเภท',        type: 'select', options: ['ค่าบริการ', 'ส่วนลด'] },
+  { key: 'calc',      label: 'วิธีคิด',        type: 'select', options: ['เหมาต่อเดือน', 'อ้างอิงมิเตอร์น้ำ', 'อ้างอิงมิเตอร์ไฟ'] },
+  { key: 'parts',     label: 'รายการย่อย',     type: 'text' },
+  { key: 'taxTag',    label: 'ป้ายภาษี',       type: 'select', options: ['ค่าบริการ', 'ค่าสาธารณูปโภค', 'ยกเว้น VAT'] },
+  { key: 'order',     label: 'ลำดับ',         type: 'number' },
+  { key: 'active',    label: 'เปิดใช้',        type: 'bool' },
+  { key: 'note',      label: 'หมายเหตุ',       type: 'multiline' },
+  { key: 'updatedAt', label: 'แก้ไขล่าสุด',     type: 'date' }
+];
+
+SCHEMA[SHEETS.BILL_ROOM_SERVICES] = [
+  { key: 'id',        label: 'รหัส',          type: 'text' },
+  { key: 'room',      label: 'ห้อง',          type: 'text' },
+  { key: 'serviceId', label: 'รหัสค่าบริการ',   type: 'text' },
+  { key: 'amount',    label: 'จำนวนเงิน',      type: 'money' },
+  { key: 'updatedAt', label: 'แก้ไขล่าสุด',     type: 'date' }
+];
+
+SCHEMA[SHEETS.BILL_ACCOUNTS] = [
+  { key: 'id',             label: 'รหัส',            type: 'text' },
+  { key: 'bank',           label: 'ธนาคาร',          type: 'text' },
+  { key: 'branch',         label: 'สาขา',            type: 'text' },
+  { key: 'accountName',    label: 'ชื่อบัญชี',         type: 'text' },
+  { key: 'accountNo',      label: 'เลขที่บัญชี',       type: 'text' },
+  { key: 'promptpayType',  label: 'ประเภทพร้อมเพย์',   type: 'select', options: ['เบอร์โทร', 'เลขบัตร/ผู้เสียภาษี', 'e-wallet', 'ไม่มี'] },
+  { key: 'promptpayId',    label: 'หมายเลขพร้อมเพย์',  type: 'text' },
+  { key: 'qrImage',        label: 'รูป QR',          type: 'text' },
+  { key: 'qrKind',         label: 'ชนิด QR',         type: 'text' },
+  { key: 'hideFromTenant', label: 'ซ่อนจากผู้เช่า',    type: 'bool' },
+  { key: 'isDefault',      label: 'บัญชีหลัก',        type: 'bool' },
+  { key: 'order',          label: 'ลำดับ',           type: 'number' },
+  { key: 'note',           label: 'หมายเหตุ',         type: 'multiline' },
+  { key: 'updatedAt',      label: 'แก้ไขล่าสุด',       type: 'date' }
+];
+
+SCHEMA[SHEETS.BILL_UTILITIES] = [
+  { key: 'id',         label: 'รหัส',            type: 'text' },
+  { key: 'month',      label: 'เดือนที่ใช้',       type: 'text' },
+  { key: 'kind',       label: 'ประเภท',          type: 'select', options: ['ไฟ', 'น้ำ'] },
+  { key: 'meter',      label: 'มิเตอร์หลัก',       type: 'text' },
+  { key: 'total',      label: 'ยอดรวมตามบิล',     type: 'money' },
+  { key: 'units',      label: 'จำนวนหน่วย',       type: 'number' },
+  { key: 'periodFrom', label: 'รอบบิลตั้งแต่',      type: 'date' },
+  { key: 'periodTo',   label: 'รอบบิลถึง',        type: 'date' },
+  { key: 'tariffType', label: 'ประเภทผู้ใช้บนบิล',  type: 'text' },
+  { key: 'photo',      label: 'รูปบิล',           type: 'text' },
+  { key: 'note',       label: 'หมายเหตุ',         type: 'multiline' },
+  { key: 'updatedAt',  label: 'แก้ไขล่าสุด',       type: 'date' }
+];
+
+SCHEMA[SHEETS.BILL_FILES] = [
+  { key: 'id',        label: 'รหัส',        type: 'text' },
+  { key: 'mime',      label: 'ชนิดไฟล์',     type: 'text' },
+  { key: 'data',      label: 'ข้อมูลรูป',     type: 'text' },
+  { key: 'size',      label: 'ขนาด (ไบต์)',   type: 'number' },
+  { key: 'updatedAt', label: 'แก้ไขล่าสุด',   type: 'date' }
+];
+
 /** ชีตที่มีคอลัมน์ปี — ใช้ทำตัวกรอง "แยกตามปี" */
 var YEAR_SHEETS = [
   SHEETS.DEBT_PAYMENTS, SHEETS.PURCHASES,
@@ -319,5 +411,27 @@ var DEFAULT_SETTINGS = [
   { key: 'currency',        label: 'สกุลเงิน',                 value: 'บาท', note: '' },
   { key: 'default_due_day', label: 'วันครบกำหนดชำระประจำเดือน',  value: '20', note: 'ใช้เป็นค่าตั้งต้นตอนเพิ่มก้อนหนี้ใหม่' },
   { key: 'late_fee',        label: 'ค่าปรับชำระล่าช้า (บาท)',    value: '0', note: 'ใส่ 0 ถ้าไม่มี' },
-  { key: 'backup_hour',     label: 'สำรองข้อมูลอัตโนมัติตอนกี่โมง', value: '2', note: '0–23 · ค่าเริ่มต้นคือตีสอง' }
+  { key: 'backup_hour',     label: 'สำรองข้อมูลอัตโนมัติตอนกี่โมง', value: '2', note: '0–23 · ค่าเริ่มต้นคือตีสอง' },
+  // ตั้งค่าบิลค่าเช่า (ระบบบิล) — ขึ้นต้น bill_ ไม่ชนกับ late_fee / default_due_day ของระบบหนี้
+  { key: 'bill_issue_day',     label: 'วันออกบิลของเดือน',        value: '31', note: 'ถ้าเดือนนั้นมีวันน้อยกว่า ใช้วันสุดท้ายของเดือน' },
+  { key: 'bill_due_day',       label: 'วันครบกำหนดชำระของเดือนถัดไป', value: '10', note: '' },
+  { key: 'bill_round_total',   label: 'การปัดเศษยอดบิล',          value: 'ปัดยอดรวมขึ้นเป็นบาทเต็ม', note: 'ปัดยอดรวมขึ้นเป็นบาทเต็ม · ไม่ปัด · ปัดทุกรายการขึ้น' },
+  { key: 'bill_late_mode',     label: 'วิธีคิดค่าปรับชำระล่าช้า',    value: 'ดอกเบี้ยผิดนัด', note: 'ดอกเบี้ยผิดนัด · รายวัน · ขั้นบันได · ปิด' },
+  { key: 'bill_late_interest', label: 'ดอกเบี้ยผิดนัด (% ต่อปี)',   value: '5', note: '' },
+  { key: 'bill_late_daily',    label: 'ค่าปรับรายวัน (บาท/วัน)',    value: '0', note: '' },
+  { key: 'bill_late_cap',      label: 'เพดานค่าปรับ (บาท)',        value: '0', note: '0 = ไม่จำกัด' },
+  { key: 'bill_late_tiers',    label: 'ค่าปรับแบบขั้นบันได',        value: '[]', note: 'ตั้งจากหน้าตั้งค่าบิล' },
+  { key: 'bill_business_type', label: 'ประเภทผู้ออกบิล',          value: 'บุคคลธรรมดา', note: '' },
+  { key: 'bill_name',          label: 'ชื่อที่แสดงบนบิล',          value: 'The M Corner AP', note: '' },
+  { key: 'bill_address',       label: 'ที่อยู่บนบิล',              value: '', note: '' },
+  { key: 'bill_tax_id',        label: 'เลขประจำตัวผู้เสียภาษี',     value: '', note: 'กรอกในหน้าตั้งค่าบิลเท่านั้น' },
+  { key: 'bill_phone',         label: 'เบอร์โทรบนบิล',            value: '', note: '' },
+  { key: 'bill_email',         label: 'อีเมลบนบิล',               value: '', note: '' },
+  { key: 'bill_logo',          label: 'โลโก้บนบิล',               value: '', note: 'รหัสรูปในตารางรูปภาพ' },
+  { key: 'bill_signer',        label: 'ชื่อผู้วางบิล/ผู้รับเงิน',    value: '', note: '' },
+  { key: 'bill_signature',     label: 'รูปลายเซ็น',               value: '', note: 'รหัสรูปในตารางรูปภาพ' },
+  { key: 'bill_copy_mode',     label: 'รูปแบบต้นฉบับ/สำเนา',       value: 'ต้นฉบับ+สำเนาใน 1 แผ่น', note: '' },
+  { key: 'bill_footer_invoice', label: 'ข้อความท้ายใบแจ้งหนี้',     value: '', note: '' },
+  { key: 'bill_footer_receipt', label: 'ข้อความท้ายใบเสร็จ',        value: '', note: '' },
+  { key: 'bill_non_vat_note',  label: 'ข้อความกรณีไม่จด VAT',      value: 'ผู้ออกใบรับไม่ได้จดทะเบียนภาษีมูลค่าเพิ่ม', note: '' }
 ];

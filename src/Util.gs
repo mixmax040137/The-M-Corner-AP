@@ -47,6 +47,16 @@ function withScriptLock_(fn, waitMs) {
   }
 }
 
+/** ชื่อตารางนี้เป็นตาราง Bill* (Cloudflare อย่างเดียว) หรือไม่ */
+function isBillSheet_(name) { return BILL_SHEETS.indexOf(name) >= 0; }
+
+/** รายชื่อตารางที่ฝั่งนี้ต้องมี — ทุกตารางใน SHEETS ตัดตาราง Bill* ออกเมื่อไม่ได้รันบน Cloudflare */
+function hostSheets_() {
+  var onCf = onCloudflare_();
+  return Object.keys(SHEETS).map(function (k) { return SHEETS[k]; })
+    .filter(function (n) { return onCf || !isBillSheet_(n); });
+}
+
 function ensureSheet_(name) {
   var ss = getSpreadsheet_();
   var sh = ss.getSheetByName(name);

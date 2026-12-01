@@ -35,9 +35,18 @@ check('ROOMS มี 24 ห้อง', ROOMS.length, 24);
 
 console.log('\n── 2. ติดตั้งระบบ ──');
 setupSystem();
-check('สร้างครบทุกชีต', Object.keys(SHEETS).every(k => !!SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEETS[k])), true);
+check('สร้างครบทุกชีต', hostSheets_().every(n => !!SpreadsheetApp.getActiveSpreadsheet().getSheetByName(n)), true);
 check('ทะเบียนห้อง 24 แถว', readRows_(SHEETS.ROOMS).length, 24);
 check('setupSystem ซ้ำไม่สร้างห้องเกิน', (setupSystem(), readRows_(SHEETS.ROOMS).length), 24);
+
+console.log('\n── 2b. ตาราง Bill เก็บบน Cloudflare อย่างเดียว ──');
+check('BILL_SHEETS มี 6 ตาราง', BILL_SHEETS.length, 6);
+check('ตาราง Bill ไม่ซิงก์', BILL_SHEETS.every(n => !syncable_(n)), true);
+check('Apps Script ไม่สร้างตาราง Bill', BILL_SHEETS.some(n => !!SpreadsheetApp.getActiveSpreadsheet().getSheetByName(n)), false);
+check('ส่งออกให้อีกฝั่งไม่มีตาราง Bill', BILL_SHEETS.some(n => n in syncExport_().sheets), false);
+check('สำรอง JSON ฝั่ง Apps Script ไม่มีตาราง Bill', BILL_SHEETS.some(n => n in exportAll_().sheets), false);
+check('ค่าเริ่มต้นวันออกบิล 31 / ครบกำหนด 10', [getSetting_('bill_issue_day',''), getSetting_('bill_due_day','')].map(String), ['31','10']);
+check('SCHEMA_VERSION ยังเป็น 10', SCHEMA_VERSION, 10);
 
 console.log('\n── 3. นำเข้าข้อมูลเดิม ──');
 seedHistoricalData();
@@ -436,7 +445,7 @@ check('เรียงจากมากไปน้อย', cpr.rooms[0].total 
 const up = upcomingSchedule_(365);
 check('ปฏิทินงานที่จะถึงทำงาน', Array.isArray(up), true);
 const dump = exportAll_();
-check('สำรองครบทุกชีตที่ส่งออกได้', Object.keys(dump.sheets).length, Object.keys(SHEETS).length - EXPORT_SKIP_SHEETS.length);
+check('สำรองครบทุกชีตที่ส่งออกได้', Object.keys(dump.sheets).length, hostSheets_().length - EXPORT_SKIP_SHEETS.length);
 check('ไฟล์สำรองไม่มีชีต Sessions', dump.sheets[SHEETS.SESSIONS], undefined);
 check('สำรองรายการซื้อครบ', dump.counts.Purchases, 94);
 const csv = exportCsv_(SHEETS.PURCHASES);
@@ -506,7 +515,7 @@ console.log('\n── 13. ตัวติดตั้งรวบยอด START
   const out = START_HERE();
   check('START_HERE รันจบและคืนสรุป', typeof out === 'string' && out.indexOf('ติดตั้งเรียบร้อย') > 0, true);
   check('สร้างชีตครบทุกแท็บ',
-    Object.keys(SHEETS).every(k => !!SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEETS[k])), true);
+    hostSheets_().every(n => !!SpreadsheetApp.getActiveSpreadsheet().getSheetByName(n)), true);
   check('นำเข้าข้อมูลครบ 94 รายการซื้อ', readRows_(SHEETS.PURCHASES).length, 94);
   check('ทะเบียนห้อง 24 ห้อง', readRows_(SHEETS.ROOMS).length, 24);
   check('ออกกุญแจให้แล้วทั้งสองชุด',
@@ -569,7 +578,7 @@ check('app.version เรียกได้ด้วยกุญแจแชร�
 
 const bk = backupToDrive_();
 check('สำรองลง Drive สำเร็จ', /^the-m-corner-ap-.*\.json$/.test(bk.name), true);
-check('ไฟล์สำรองมีข้อมูลครบทุกชีตที่ส่งออกได้', Object.keys(bk.counts).length, Object.keys(SHEETS).length - EXPORT_SKIP_SHEETS.length);
+check('ไฟล์สำรองมีข้อมูลครบทุกชีตที่ส่งออกได้', Object.keys(bk.counts).length, hostSheets_().length - EXPORT_SKIP_SHEETS.length);
 check('ไฟล์สำรองที่เพิ่งสร้างอยู่ในประวัติ',
   listBackups_().some(b => b.name === bk.name), true);
 setSetting_('backup_keep', '2');

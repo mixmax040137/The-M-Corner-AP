@@ -29,8 +29,7 @@ function isSecretRow_(sheetName, row) {
 /** ส่งออกทุกชีตเป็นก้อน JSON เดียว — เฉพาะผู้ดูแล (ดู ADMIN_ONLY_ACTIONS) */
 function exportAll_() {
   var out = { app: APP.NAME, version: APP.VERSION, exportedAt: nowStamp_(), sheets: {} };
-  Object.keys(SHEETS).forEach(function (k) {
-    var name = SHEETS[k];
+  hostSheets_().forEach(function (name) {
     if (!exportable_(name)) return;
     out.sheets[name] = readRows_(name).filter(function (r) { return !isSecretRow_(name, r); }).map(function (r) {
       var c = {};
@@ -80,6 +79,7 @@ function importAll_(payload) {
   var stat = {};
   Object.keys(data.sheets).forEach(function (name) {
     if (!SCHEMA[name]) return;
+    if (hostSheets_().indexOf(name) < 0) return;   // ตาราง Bill* ไม่รับบนฝั่งที่ไม่ใช่ Cloudflare
     if (!exportable_(name)) return;      // ไม่ยอมให้ยัดรหัสอ้างอิงปลอมเข้ามาทางไฟล์สำรอง
     var incoming = (data.sheets[name] || []).filter(function (r) { return r && !isSecretRow_(name, r); });
     // แทนที่บัญชีผู้ใช้ทั้งชุดด้วยไฟล์ที่ไม่มีผู้ดูแลที่ใช้งานได้ = ล็อกทุกคนออกจากระบบ ไม่ยอม

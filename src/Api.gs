@@ -175,7 +175,7 @@ var API_ROUTES = {
   'backup.csv': function (p) { return exportCsv_(p.sheet); },
   'backup.import': function (p) { return importAll_(p); },
   'backup.sheets': function () {
-    return Object.keys(SHEETS).map(function (k) { return SHEETS[k]; });
+    return hostSheets_();
   },
 
   /* ---------- การแจ้งเตือน ---------- */

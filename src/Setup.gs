@@ -47,8 +47,7 @@ function setupSystem() {
   runMigrations_();
 
   var created = [];
-  Object.keys(SHEETS).forEach(function (k) {
-    var name = SHEETS[k];
+  hostSheets_().forEach(function (name) {
     var existed = !!ss.getSheetByName(name);
     ensureSheet_(name);
     applyFormatting_(name);

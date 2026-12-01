@@ -244,6 +244,9 @@ function billSettingsAll_(role) {
     methods: BILL_UTIL_METHODS.slice(),
     lateModes: BILL_LATE_MODES.slice(),
     roundModes: BILL_ROUND_MODES.slice(),
+    serviceKinds: fieldOptions_(SHEETS.BILL_SERVICES, 'kind'),
+    serviceCalcs: fieldOptions_(SHEETS.BILL_SERVICES, 'calc'),
+    serviceTaxTags: fieldOptions_(SHEETS.BILL_SERVICES, 'taxTag'),
     canEdit: canEdit
   };
 }

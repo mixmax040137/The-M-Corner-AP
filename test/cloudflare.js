@@ -673,10 +673,12 @@ function makeCtx(db) {
       const r212 = gs.rooms.find(x => String(x.room) === '212') || {};
       check(name + ': ห้องทั้งชั้น 2 ได้ค่าเดียวกัน และค่าเช่าในทะเบียนห้องตามมา (212)',
         [Number(r212.rentRoom), Number(r212.rentFurniture), Number(r212.rent), r212.rentMismatch], [2600, 1200, 3800, false]);
-      check(name + ': บันทึกแล้วล้างห้องที่เลือก', /เลือก 0 ห้อง/.test(await pg.innerText('.bs-bar').catch(() => '')), true);
+      check(name + ': บันทึกแล้วยังเลือกห้องเดิมไว้ (ตั้งน้ำแล้วตั้งไฟต่อได้)', /เลือก 6 ห้อง/.test(await pg.innerText('.bs-bar').catch(() => '')), true);
       check(name + ': แท็บค่าเช่าห้อง — จอไม่ล้นด้านข้าง', await noOverflow(pg), 0);
 
       // เลื่อนลงสุด: การ์ดแถวสุดท้ายต้องไม่ถูกแถบล่างบัง · มือถือ: แถบล่างต้องไม่ทับแถบเมนูล่าง
+      await pg.click('.bs-bar >> text=ล้าง', { timeout: 5000 });
+      check(name + ': ปุ่ม "ล้าง" ที่แถบล่างเคลียร์ห้องที่เลือก', /เลือก 0 ห้อง/.test(await pg.innerText('.bs-bar')), true);
       await roomCard(pg, '514').click({ timeout: 5000 }).catch(() => {});
       await pg.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
       await pg.waitForTimeout(250);
@@ -716,6 +718,181 @@ function makeCtx(db) {
       check(name + ': แก้วันครบกำหนดเป็น 5 แล้วบันทึก → โหลดใหม่ยังเป็น 5',
         [/(^|\D)5(\D|$)/.test(due), ((await capi('billset.get', { _session: ses2 })).data || { building: {} }).building.bill_due_day], [true, '5']);
       if (process.env.SHOTS) await pg.screenshot({ path: path.join(process.env.SHOTS, 'billset-info-' + (isPhone ? 'phone' : 'desk') + '.png'), fullPage: isPhone });
+
+      /* ---- แท็บค่าน้ำ-ค่าไฟ / ค่าบริการ-ส่วนลด / ค่าปรับ (ไม่กลืน error — ล้มตรงไหนให้เห็นตรงนั้น) ---- */
+      const MODAL_GONE = () => !document.getElementById('modalRoot').innerHTML;
+      const modalClosed = () => pg.waitForFunction(MODAL_GONE, null, { timeout: 15000 });
+      const pickMethod = (page, mname) => page.locator('#modalRoot .bs-opt')
+        .filter({ hasText: new RegExp('^\\s*' + mname.replace(/[()]/g, '\\$&') + '\\s*$') }).click({ timeout: 5000 });
+      const cardText = async (page, no) => (await roomCard(page, no).innerText({ timeout: 5000 })).replace(/\s+/g, ' ');
+      const setup = (await capi('billset.get', { _session: ses2 })).data;
+      // เริ่มจากสภาพสะอาดทุกรอบ (คอม + มือถือ ใช้ข้อมูลชุดเดียวกัน)
+      for (const sv of setup.services) await capi('billService.delete', { _session: ses2, id: sv.id });
+      await capi('billBuilding.save', { _session: ses2, values: { bill_late_mode: 'ดอกเบี้ยผิดนัด', bill_late_interest: '5', bill_late_daily: '0', bill_late_cap: '0', bill_late_tiers: '[]' } });
+      await capi('billRoom.save', { _session: ses2, rooms: ['511'], patch: { lateFeeMode: '' } });
+      await capi('billRoom.save', { _session: ses2, rooms: ['115'], patch: { waterMethod: 'ไม่เก็บ', waterRate: '', waterParams: '{}', elecMethod: 'ไม่เก็บ', elecRate: '', elecParams: '{}' } });
+
+      // --- ค่าน้ำ-ค่าไฟ ---
+      await pg.click('.bs-tab[data-bs-tab="utility"]', { timeout: 5000 });
+      await pg.waitForFunction(() => document.querySelectorAll('#view .bs-grid .room').length === 24, null, { timeout: 10000 });
+      check(name + ': แท็บค่าน้ำ-ค่าไฟ เห็นการ์ด 24 ห้อง ทุกใบมี 💧 และ ⚡', await pg.$$eval('#view .bs-grid .room', els => els.every(e => /💧/.test(e.innerText) && /⚡/.test(e.innerText))), true);
+      check(name + ': แท็บค่าน้ำ-ค่าไฟ — จอไม่ล้นด้านข้าง', await noOverflow(pg), 0);
+      await roomCard(pg, '115').click({ timeout: 5000 });
+      await pg.click('.bs-bar >> text=กำหนดค่าน้ำ', { timeout: 5000 });
+      check(name + ': กำหนดค่าน้ำ — รายการวิธีคิดครบตามที่เซิร์ฟเวอร์ส่ง (' + setup.methods.length + ' แบบ รวมรายหัว)',
+        await pg.$$eval('#modalRoot .bs-opt', els => els.map(e => e.textContent.trim())), setup.methods);
+      await pickMethod(pg, 'เหมาจ่ายรายเดือน');
+      await pg.fill('#bsu_flat', '100', { timeout: 5000 });
+      await pg.click('#bsSave', { timeout: 5000 });
+      await modalClosed();
+      await pg.waitForFunction(() => [...document.querySelectorAll('#view .bs-grid .room')].some(e => e.querySelector('.no').textContent.trim() === '115' && /100 บาท\/เดือน/.test(e.innerText)), null, { timeout: 15000 });
+      check(name + ': น้ำเหมาจ่ายรายเดือน 100 → การ์ด 115 โชว์ "100 บาท/เดือน"', /💧 100 บาท\/เดือน/.test(await cardText(pg, '115')), true);
+      check(name + ': บันทึกน้ำแล้วยังเลือกห้อง 115 ไว้ (ตั้งไฟต่อได้)', /เลือก 1 ห้อง/.test(await pg.innerText('.bs-bar')), true);
+
+      await pg.click('.bs-bar >> text=กำหนดค่าไฟ', { timeout: 5000 });
+      check(name + ': กำหนดค่าไฟ — ไม่มีวิธี "เหมาจ่ายรายหัว"', (await pg.$$eval('#modalRoot .bs-opt', els => els.map(e => e.textContent.trim()))).length, setup.methods.length - 1);
+      await pickMethod(pg, 'คิดตามจริง');
+      await pg.fill('#bsu_rate', '8.5', { timeout: 5000 });
+      await pg.click('#bsSave', { timeout: 5000 });
+      await modalClosed();
+      await pg.waitForFunction(() => [...document.querySelectorAll('#view .bs-grid .room')].some(e => e.querySelector('.no').textContent.trim() === '115' && /8\.50 บาท\/หน่วย/.test(e.innerText)), null, { timeout: 15000 });
+      let g115 = ((await capi('billset.get', { _session: ses2 })).data.rooms.find(x => String(x.room) === '115')) || {};
+      check(name + ': ไฟคิดตามจริง 8.5 → การ์ด 115 โชว์ "8.50 บาท/หน่วย" และเก็บในระบบ',
+        [/⚡ 8\.50 บาท\/หน่วย/.test(await cardText(pg, '115')), g115.elecMethod, Number(g115.elecRate), JSON.parse(g115.waterParams).flat], [true, 'คิดตามจริง', 8.5, 100]);
+
+      // ขั้นบันได: เพิ่ม/ลบช่วงได้
+      await pg.click('.bs-bar >> text=กำหนดค่าน้ำ', { timeout: 5000 });
+      check(name + ': เปิดน้ำอีกครั้งเห็นวิธีที่ตั้งไว้ (เหมาจ่ายรายเดือน) พร้อมยอด 100',
+        [await pg.$eval('#modalRoot .bs-opt.on', e => e.textContent.trim()), await pg.inputValue('#bsu_flat')], ['เหมาจ่ายรายเดือน', '100']);
+      await pickMethod(pg, 'คิดตามจริง (แบบขั้นบันได)');
+      check(name + ': วิธีขั้นบันไดเริ่มด้วย 1 ช่วง', await pg.$$eval('#modalRoot .bs-tier', e => e.length), 1);
+      await pg.click('#bsTierAdd', { timeout: 5000 });
+      check(name + ': กด "เพิ่มช่วง" → 2 ช่วง', await pg.$$eval('#modalRoot .bs-tier', e => e.length), 2);
+      await pg.click('#bsTierDel_1', { timeout: 5000 });
+      check(name + ': กดลบช่วงที่ 2 → เหลือ 1 ช่วง', await pg.$$eval('#modalRoot .bs-tier', e => e.length), 1);
+      await pg.click('#bsTierAdd', { timeout: 5000 });
+      await pg.fill('#bst_to_0', '10');
+      await pg.fill('#bst_val_0', '5');
+      await pg.fill('#bst_val_1', '7');
+      await pg.click('#bsSave', { timeout: 5000 });
+      await modalClosed();
+      await pg.waitForFunction(() => [...document.querySelectorAll('#view .bs-grid .room')].some(e => e.querySelector('.no').textContent.trim() === '115' && /ขั้นบันได 2 ช่วง/.test(e.innerText)), null, { timeout: 15000 });
+      g115 = ((await capi('billset.get', { _session: ses2 })).data.rooms.find(x => String(x.room) === '115')) || {};
+      check(name + ': ขั้นบันไดบันทึกแล้ว (1–10 หน่วยละ 5, 11 ขึ้นไปหน่วยละ 7)',
+        [g115.waterMethod, JSON.parse(g115.waterParams).tiers], ['คิดตามจริง (แบบขั้นบันได)', [{ from: 1, to: 10, rate: 5 }, { from: 11, to: null, rate: 7 }]]);
+
+      // ดูตัวอย่างการคำนวณ: เหมา 25 ถึง 5 หน่วย เกินคิดหน่วยละ 150 ใช้ 6 หน่วย = 175 (ข้อความมาจากเซิร์ฟเวอร์ ไม่ได้คิดในเบราว์เซอร์)
+      await pg.click('.bs-bar >> text=กำหนดค่าน้ำ', { timeout: 5000 });
+      await pickMethod(pg, 'คิดตามจริง (บวกส่วนต่างจากราคาขั้นต่ำ)');
+      await pg.fill('#bsu_minFlat', '25');
+      await pg.fill('#bsu_minUnits', '5');
+      await pg.fill('#bsu_rate', '150');
+      await pg.fill('#bsu_units', '6');
+      await pg.click('#modalRoot >> text=ดูตัวอย่างการคำนวณ', { timeout: 5000 });
+      await pg.waitForFunction(() => /175/.test((document.getElementById('bsuOut') || {}).innerText || ''), null, { timeout: 10000 });
+      check(name + ': ดูตัวอย่างการคำนวณ (บวกส่วนต่าง 25 / 5 หน่วย / 150 / ใช้ 6) โชว์ 175', /175/.test(await pg.innerText('#bsuOut')), true);
+      check(name + ': ดูตัวอย่างแล้วยังไม่บันทึกอะไร', ((await capi('billset.get', { _session: ses2 })).data.rooms.find(x => String(x.room) === '115') || {}).waterMethod, 'คิดตามจริง (แบบขั้นบันได)');
+      await pg.click('#modalRoot >> text=ยกเลิก', { timeout: 5000 });
+
+      // --- ค่าบริการ-ส่วนลด ---
+      await pg.click('.bs-tab[data-bs-tab="service"]', { timeout: 5000 });
+      await pg.waitForSelector('#bsSvcAdd', { timeout: 10000 });
+      check(name + ': แท็บค่าบริการ ยังไม่มีรายการ → ไม่มีผังห้อง', [await pg.$$eval('#view .bs-svc', e => e.length), await pg.$$eval('#view .bs-grid .room', e => e.length)], [0, 0]);
+      await pg.click('#bsSvcAdd', { timeout: 5000 });
+      await pg.fill('#f_name', 'ค่าบริการสาธารณูปโภคส่วนกลาง');
+      await pg.click('#bsPartAdd', { timeout: 5000 });
+      await pg.fill('#bsp_name_0', 'น้ำ');
+      await pg.fill('#bsp_amt_0', '100');
+      await pg.check('#bsp_water_0');
+      await pg.click('#bsPartAdd', { timeout: 5000 });
+      await pg.fill('#bsp_name_1', 'เน็ต');
+      await pg.fill('#bsp_amt_1', '200');
+      await pg.click('#bsSave', { timeout: 5000 });
+      await modalClosed();
+      await pg.waitForFunction(() => document.querySelectorAll('#view .bs-svc').length === 1 && document.querySelectorAll('#view .bs-grid .room').length === 24, null, { timeout: 15000 });
+      const svc = ((await capi('billset.get', { _session: ses2 })).data.services || [])[0] || {};
+      check(name + ': เพิ่มค่าบริการ + รายการย่อย (น้ำ 100 ติ๊กเป็นค่าน้ำ / เน็ต 200)',
+        [svc.name, JSON.parse(svc.parts)], ['ค่าบริการสาธารณูปโภคส่วนกลาง', [{ name: 'น้ำ', amount: 100, isWater: true }, { name: 'เน็ต', amount: 200, isWater: false }]]);
+      for (const no of ['111', '112', '114']) await roomCard(pg, no).click({ timeout: 5000 });
+      await pg.click('.bs-bar >> text=ตั้งยอดค่าบริการ', { timeout: 5000 });
+      check(name + ': ฟอร์มตั้งยอดเติมผลรวมรายการย่อย 300 ให้เอง', await pg.inputValue('#f_amount'), '300');
+      await pg.click('#bsSave', { timeout: 5000 });
+      await modalClosed();
+      await pg.click('.bs-bar >> text=ล้าง', { timeout: 5000 });
+      await roomCard(pg, '115').click({ timeout: 5000 });
+      await pg.click('.bs-bar >> text=ตั้งยอดค่าบริการ', { timeout: 5000 });
+      await pg.fill('#f_amount', '450');
+      await pg.click('#bsSave', { timeout: 5000 });
+      await modalClosed();
+      await pg.waitForFunction(() => [...document.querySelectorAll('#view .bs-grid .room')].some(e => e.querySelector('.no').textContent.trim() === '115' && /450/.test(e.innerText)), null, { timeout: 15000 });
+      const rs = (await capi('billset.get', { _session: ses2 })).data.roomServices.map(x => String(x.room) + '=' + Number(x.amount)).sort();
+      check(name + ': ผูก 300 ให้ 111,112,114 และ 450 ให้ 115', rs, ['111=300', '112=300', '114=300', '115=450']);
+      check(name + ': ห้อง 115 (450) มีป้าย "ยอดไม่เท่ารายการย่อย" ห้อง 111 (300) ไม่มี',
+        [/ยอดไม่เท่ารายการย่อย/.test(await cardText(pg, '115')), /ยอดไม่เท่ารายการย่อย/.test(await cardText(pg, '111')), /300/.test(await cardText(pg, '111'))], [true, false, true]);
+      check(name + ': แท็บค่าบริการ — จอไม่ล้นด้านข้าง', await noOverflow(pg), 0);
+      // เอาออกจากห้อง
+      await pg.click('.bs-bar >> text=ล้าง', { timeout: 5000 });
+      await roomCard(pg, '115').click({ timeout: 5000 });
+      await pg.click('.bs-bar >> text=เอาออกจากห้อง', { timeout: 5000 });
+      await pg.click('#cfmBtn', { timeout: 5000 });
+      await pg.waitForFunction(() => /ไม่ผูก/.test([...document.querySelectorAll('#view .bs-grid .room')].find(e => e.querySelector('.no').textContent.trim() === '115').innerText), null, { timeout: 15000 });
+      check(name + ': เอาค่าบริการออกจากห้อง 115 → เหลือ 3 ห้อง', (await capi('billset.get', { _session: ses2 })).data.roomServices.length, 3);
+
+      // --- ค่าปรับ ---
+      await pg.click('.bs-tab[data-bs-tab="late"]', { timeout: 5000 });
+      await pg.waitForSelector('[data-bs-edit="late"]', { timeout: 10000 });
+      check(name + ': ค่าปรับเริ่มต้น "ดอกเบี้ยผิดนัด" 5% ต่อปี และไม่มีข้อความเตือนสัญญา',
+        [/ดอกเบี้ยผิดนัด/.test(await pg.innerText('#bsLateSummary')), /5(\.0+)?\s*%/.test(await pg.innerText('#bsLateSummary')), /ต้องเขียนข้อค่าปรับในสัญญาก่อน/.test(await pg.innerText('#view'))], [true, true, false]);
+      await pg.click('[data-bs-edit="late"]', { timeout: 5000 });
+      await pg.selectOption('#f_bill_late_mode', 'รายวัน');
+      check(name + ': เปลี่ยนเป็น "รายวัน" → เห็นข้อความเตือน "ต้องเขียนข้อค่าปรับในสัญญาก่อน"', /ต้องเขียนข้อค่าปรับในสัญญาก่อน/.test(await pg.innerText('#modalRoot')), true);
+      await pg.selectOption('#f_bill_late_mode', 'ดอกเบี้ยผิดนัด');
+      check(name + ': กลับเป็น "ดอกเบี้ยผิดนัด" → ข้อความเตือนหาย', /ต้องเขียนข้อค่าปรับในสัญญาก่อน/.test(await pg.innerText('#modalRoot')), false);
+      await pg.fill('#bsl_overdue', '10000');
+      await pg.fill('#bsl_days', '30');
+      await pg.click('#modalRoot >> text=ดูตัวอย่างการคำนวณ', { timeout: 5000 });
+      await pg.waitForFunction(() => /41\.10/.test((document.getElementById('bslOut') || {}).innerText || ''), null, { timeout: 10000 });
+      check(name + ': ตัวอย่างค่าปรับดอกเบี้ย (ค้าง 10,000 เลย 30 วัน) = 41.10', /41\.10/.test(await pg.innerText('#bslOut')), true);
+      await pg.selectOption('#f_bill_late_mode', 'รายวัน');
+      await pg.fill('#bsl_daily', '20');
+      await pg.fill('#bsl_cap', '200');
+      await pg.click('#bsSave', { timeout: 5000 });
+      await modalClosed();
+      await pg.waitForFunction(() => /ต้องเขียนข้อค่าปรับในสัญญาก่อน/.test(document.getElementById('view').innerText), null, { timeout: 15000 });
+      const lb = (await capi('billset.get', { _session: ses2 })).data.building;
+      check(name + ': บันทึกค่าปรับรายวัน 20/วัน เพดาน 200 → การ์ดค่าปรับโชว์ข้อความเตือนสัญญา', [lb.bill_late_mode, Number(lb.bill_late_daily), Number(lb.bill_late_cap)], ['รายวัน', 20, 200]);
+      // ขั้นบันไดของค่าปรับ
+      await pg.click('[data-bs-edit="late"]', { timeout: 5000 });
+      await pg.selectOption('#f_bill_late_mode', 'ขั้นบันได');
+      await pg.click('#bsTierAdd', { timeout: 5000 });
+      await pg.fill('#bst_to_0', '5');
+      await pg.fill('#bst_val_0', '20');
+      await pg.fill('#bst_val_1', '50');
+      await pg.fill('#bsl_overdue', '1000');
+      await pg.fill('#bsl_days', '8');
+      await pg.click('#modalRoot >> text=ดูตัวอย่างการคำนวณ', { timeout: 5000 });
+      await pg.waitForFunction(() => /250\.00/.test((document.getElementById('bslOut') || {}).innerText || ''), null, { timeout: 10000 });
+      check(name + ': ตัวอย่างค่าปรับขั้นบันได (1–5 วัน 20/วัน, 6 วันขึ้นไป 50/วัน, เลย 8 วัน) = 250', /250\.00/.test(await pg.innerText('#bslOut')), true);
+      await pg.click('#modalRoot >> text=ยกเลิก', { timeout: 5000 });
+      // คืนค่าเริ่มต้นให้รอบถัดไป
+      await capi('billBuilding.save', { _session: ses2, values: { bill_late_mode: 'ดอกเบี้ยผิดนัด', bill_late_daily: '0', bill_late_cap: '0' } });
+      // ผังห้อง: ยกเว้นค่าปรับห้อง 511 / คืนให้ใช้ค่าทั้งตึก
+      await roomCard(pg, '511').click({ timeout: 5000 });
+      await pg.click('.bs-bar >> text=ไม่คิดค่าปรับห้องนี้', { timeout: 5000 });
+      await pg.waitForFunction(() => [...document.querySelectorAll('#view .bs-grid .room')].some(e => e.querySelector('.no').textContent.trim() === '511' && /ยกเว้น/.test(e.innerText)), null, { timeout: 15000 });
+      check(name + ': "ไม่คิดค่าปรับห้องนี้" → การ์ด 511 โชว์ "ยกเว้น" (lateFeeMode ปิด)',
+        [/ยกเว้น/.test(await cardText(pg, '511')), ((await capi('billset.get', { _session: ses2 })).data.rooms.find(x => String(x.room) === '511') || {}).lateFeeMode], [true, 'ปิด']);
+      await pg.click('.bs-bar >> text=ใช้ค่าทั้งตึก', { timeout: 5000 });
+      await pg.waitForFunction(() => [...document.querySelectorAll('#view .bs-grid .room')].some(e => e.querySelector('.no').textContent.trim() === '511' && !/ยกเว้น/.test(e.innerText)), null, { timeout: 15000 });
+      check(name + ': "ใช้ค่าทั้งตึก" → คืนเป็นว่าง',
+        [/ยกเว้น/.test(await cardText(pg, '511')), ((await capi('billset.get', { _session: ses2 })).data.rooms.find(x => String(x.room) === '511') || {}).lateFeeMode], [false, '']);
+      check(name + ': แท็บค่าปรับ — จอไม่ล้นด้านข้าง', await noOverflow(pg), 0);
+      // เปิดแท็บเอง: ค่าบริการ/ค่าปรับ/น้ำไฟ ทุกแท็บไม่ล้นแม้มีรายการเยอะ + สลับแท็บล้างห้องที่เลือก
+      await roomCard(pg, '511').click({ timeout: 5000 });
+      await pg.click('.bs-tab[data-bs-tab="utility"]', { timeout: 5000 });
+      check(name + ': สลับแท็บแล้วล้างห้องที่เลือก', /เลือก 0 ห้อง/.test(await pg.innerText('.bs-bar')), true);
+      if (process.env.SHOTS) await pg.screenshot({ path: path.join(process.env.SHOTS, 'billset-utility-' + (isPhone ? 'phone' : 'desk') + '.png'), fullPage: isPhone });
+      await pg.click('.bs-tab[data-bs-tab="rent"]', { timeout: 5000 });
 
       // ฟอร์มห้องบน Cloudflare: ช่องค่าเช่าเป็นข้อความ + ลิงก์ไปแก้ที่แท็บค่าเช่าห้อง (ราคาจริงอยู่ที่ตั้งค่าบิล)
       await pg.evaluate(() => formRoom({ room: '111', floor: 1, status: 'มีผู้เช่า', rent: 3800 }));
@@ -777,6 +954,13 @@ function makeCtx(db) {
         check('ผู้ดูอย่างเดียว: แท็บค่าเช่าห้องดูได้ 24 ห้อง แต่แตะเลือกไม่ได้ ไม่มีแถบล่าง/ปุ่มเลือกทั้งชั้น',
           [(await vp.$$('#view .bs-grid .room')).length, (await vp.$$('#view .room.bs-on')).length, (await vp.$$('.bs-bar')).length,
            /เลือกทั้งชั้น/.test(await vp.innerText('#view').catch(() => ''))], [24, 0, 0, false]);
+        for (const t of ['utility', 'service', 'late']) {
+          await vp.click('.bs-tab[data-bs-tab="' + t + '"]', { timeout: 5000 });
+          await vp.waitForSelector('#view .bs-grid .room', { timeout: 10000 });
+          await roomCard(vp, '111').click({ timeout: 5000 });
+          check('ผู้ดูอย่างเดียว: แท็บ ' + t + ' ดูได้ ไม่มีแถบล่าง/ปุ่มเพิ่ม-แก้-ลบ และแตะเลือกไม่ได้',
+            [(await vp.locator('.bs-bar').count()), (await vp.locator('#view [data-bs-edit], #bsSvcAdd, #view .bs-svc .btn').count()), (await vp.locator('#view .room.bs-on').count())], [0, 0, 0]);
+        }
         check('ผู้ดูอย่างเดียว: ไม่มี JS error', verrs, []);
         await vctx.close();
         await capi('billBuilding.save', { _session: ses2, values: { bill_tax_id: '' } });

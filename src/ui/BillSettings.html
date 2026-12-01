@@ -12,7 +12,7 @@
      bsRoomGrid(decorate)      ผังห้องแยกชั้นที่แตะเลือกได้ · decorate(room) -> { cls, sub }
      bsActionBar(buttons)      แถบล่างค้าง "เลือก n ห้อง" + ปุ่ม [{ label, onclick }] (onclick สร้างด้วย jsq())
      bsSelectedRooms()         ห้องที่เลือกอยู่ (แถวจาก billset.get ตามลำดับผัง)
-     bsSave(action, payload)   เรียก API → แจ้งผล → ล้างห้องที่เลือก → โหลดข้อมูลใหม่ (คืน Promise ผลของ API)
+     bsSave(action, payload)   เรียก API → แจ้งผล → โหลดข้อมูลใหม่ (คืน Promise ผลของ API · ห้องที่เลือกยังอยู่)
    ปุ่มที่เปิดฟอร์มแก้ไขตั้งชื่อขึ้นต้น bsForm… — ผู้ดูอย่างเดียวจะไม่เห็นปุ่มเหล่านี้ (EDIT_ENTRYPOINTS)
    ตัวเลือก/ค่าเริ่มต้นทุกอย่างมาจากเซิร์ฟเวอร์ (billset.get) ไม่ฝังตัวเลขธุรกิจไว้ที่นี่
    ========================================================= */
@@ -35,7 +35,7 @@ var BS_VIEWS = {};
 ROUTES.billSettings = {
   load: function(){
     return callApi('billset.get').then(function(d){
-      d.years = [];
+      d.years = [];                 // load() อ่าน data.years ไปเติมตัวเลือกปีบนแถบหัว — หน้านี้ไม่ผูกกับปี จึงบอกชัด ๆ ว่าไม่มีปีของตัวเอง
       BS.data = d;
       bsPruneSelection();
       return d;
@@ -114,12 +114,12 @@ function bsMoney(v){
 }
 
 /**
- * บันทึกผ่าน API → แจ้งผล → ล้างห้องที่เลือก → โหลดข้อมูลใหม่เงียบ ๆ
+ * บันทึกผ่าน API → แจ้งผล → โหลดข้อมูลใหม่เงียบ ๆ (ห้องที่เลือกไว้ยังเลือกอยู่ — ตั้งน้ำแล้วตั้งไฟต่อกับห้องชุดเดิมได้
+ * ล้างด้วยปุ่ม "ล้าง/ไม่เลือก" หรือเมื่อสลับแท็บเท่านั้น)
  * สำเร็จ: resolve ผลของ API หลังหน้าวาดใหม่แล้ว · ไม่สำเร็จ: แจ้งข้อความแล้ว reject (ฟอร์มยังเปิดอยู่ แก้แล้วกดใหม่ได้)
  */
 function bsSave(action, payload){
   return callApi(action, payload || {}).then(function(res){
-    BS.selected = {};
     toast(res && res.rooms ? 'บันทึกแล้ว ' + res.rooms.length + ' ห้อง'
         : (res && res.saved === 0 ? 'ไม่มีอะไรเปลี่ยนแปลง' : 'บันทึกแล้ว'), 'ok');
     return load({ quiet: true }).then(function(){ return res; });
@@ -428,5 +428,655 @@ function bsSubmitRent(btn){
   var rooms = BS.form.rooms.map(function(r){ return String(r.room); });
   var undo = bsBusy(btn);
   bsSave('billRoom.save', { rooms: rooms, patch: patch }).then(function(){ closeModal(); }, undo);
+}
+
+/* ============================================================
+   ตัวช่วยร่วมของฟอร์มด้านล่าง: ช่องตัวเลข · ตัวแก้ขั้นบันได
+   ============================================================ */
+
+function bsOn(v){ return v === true || String(v).toLowerCase() === 'true'; }
+
+function bsParseObj(s){
+  try { var o = JSON.parse(s || '{}'); return o && typeof o === 'object' && !Array.isArray(o) ? o : {}; }
+  catch (e) { return {}; }
+}
+function bsParseArr(s){
+  try { var o = JSON.parse(s || '[]'); return Array.isArray(o) ? o : []; }
+  catch (e) { return []; }
+}
+
+function bsNumField(id, label, val, o){
+  o = o || {};
+  return '<div class="f' + (o.full ? ' full' : '') + '"><label for="' + id + '">' + esc(label) + '</label>' +
+    '<input type="number" step="any" min="0" class="inp" id="' + id + '" value="' + (val == null || val === '' ? '' : esc(val)) +
+    '" placeholder="' + esc(o.ph || '') + '" inputmode="decimal">' +
+    (o.hint ? '<div class="hint">' + esc(o.hint) + '</div>' : '') + '</div>';
+}
+
+function bsVal(id){ var el = document.getElementById(id); return el ? String(el.value).trim() : ''; }
+
+/** ตัวเลข ≥ 0 จากค่าที่เก็บไว้ในฟอร์ม · ว่าง/ไม่ใช่ตัวเลข → throw ข้อความไทย */
+function bsNeedNum(v, label){
+  if (v === '' || v == null) throw new Error(label + ': กรุณากรอก');
+  var n = Number(v);
+  if (!isFinite(n) || n < 0) throw new Error(label + ': ต้องเป็นตัวเลขตั้งแต่ 0 ขึ้นไป');
+  return n;
+}
+
+/* ---- ขั้นบันได (ค่าน้ำ-ไฟ: ต่อหน่วย · ค่าปรับ: ต่อวัน) — แถวเก็บที่ BS.form.tiers = [{to, mode:'per'|'flat', val}] ---- */
+
+function bsTiersFrom(list, per){
+  var rows = (Array.isArray(list) ? list : []).map(function(t){
+    var flat = t.flat != null && t.flat !== '';
+    var v = flat ? t.flat : t[per];
+    return { to: t.to == null ? '' : String(t.to), mode: flat ? 'flat' : 'per', val: v == null ? '' : String(v) };
+  });
+  if (!rows.length) rows.push({ to: '', mode: 'per', val: '' });
+  rows[rows.length - 1].to = '';
+  return rows;
+}
+
+function bsTierSync(){
+  var f = BS.form;
+  if (!f || !f.tiers) return;
+  f.tiers.forEach(function(t, i){
+    var to = document.getElementById('bst_to_' + i), md = document.getElementById('bst_mode_' + i), va = document.getElementById('bst_val_' + i);
+    if (to) t.to = i === f.tiers.length - 1 ? '' : to.value.trim();
+    if (md) t.mode = md.value;
+    if (va) t.val = va.value.trim();
+  });
+}
+
+function bsTierHtml(){
+  var f = BS.form, daily = f.tierPer === 'daily';
+  var unit = daily ? 'วัน' : 'หน่วย';
+  var rows = f.tiers.map(function(t, i){
+    var last = i === f.tiers.length - 1;
+    var prev = i ? Number(f.tiers[i - 1].to) : 0;
+    var from = i === 0 ? 1 : (f.tiers[i - 1].to !== '' && isFinite(prev) ? prev + 1 : '?');
+    return '<div class="bs-tier" data-i="' + i + '">' +
+      '<div class="bs-tier-h"><b>ช่วงที่ ' + (i + 1) + '</b><span class="muted">ตั้งแต่ ' + esc(from) + ' ' + unit + '</span>' +
+        '<button type="button" class="btn sm" id="bsTierDel_' + i + '" onclick="bsTierDel(' + i + ')"' + (f.tiers.length < 2 ? ' disabled' : '') + '>ลบช่วงนี้</button></div>' +
+      '<div class="bs-tier-g">' +
+        '<div class="f"><label for="bst_to_' + i + '">ถึง (' + unit + ')</label>' +
+          '<input type="number" min="1" step="1" class="inp" id="bst_to_' + i + '" value="' + esc(t.to) + '" ' +
+          (last ? 'disabled placeholder="ขึ้นไป"' : 'placeholder=""') + ' inputmode="numeric"></div>' +
+        '<div class="f"><label for="bst_mode_' + i + '">คิดแบบ</label><select class="sel" id="bst_mode_' + i + '">' +
+          '<option value="per"' + (t.mode === 'per' ? ' selected' : '') + '>' + (daily ? 'ต่อวัน' : 'ต่อหน่วย') + '</option>' +
+          '<option value="flat"' + (t.mode === 'flat' ? ' selected' : '') + '>เหมาจ่าย</option></select></div>' +
+        '<div class="f"><label for="bst_val_' + i + '">จำนวนเงิน (บาท)</label>' +
+          '<input type="number" min="0" step="any" class="inp" id="bst_val_' + i + '" value="' + esc(t.val) + '" inputmode="decimal"></div>' +
+      '</div></div>';
+  }).join('');
+  return rows + '<button type="button" class="btn sm" id="bsTierAdd" onclick="bsTierAdd()">➕ เพิ่มช่วง</button>';
+}
+
+function bsTierBox(){ return '<div class="bs-sec" id="bsTiers">' + bsTierHtml() + '</div>'; }
+function bsTierRender(){ var b = document.getElementById('bsTiers'); if (b) b.innerHTML = bsTierHtml(); }
+
+function bsTierAdd(){
+  bsTierSync();
+  var f = BS.form;
+  f.tiers.push({ to: '', mode: 'per', val: '' });
+  bsTierRender();
+  var el = document.getElementById('bst_to_' + (f.tiers.length - 2));
+  if (el) el.focus();
+}
+
+function bsTierDel(i){
+  bsTierSync();
+  var f = BS.form;
+  if (f.tiers.length < 2) return;
+  f.tiers.splice(i, 1);
+  f.tiers[f.tiers.length - 1].to = '';
+  bsTierRender();
+}
+
+/** อ่านขั้นบันไดจากฟอร์ม → [{from,to,rate|daily|flat}] · ข้อมูลไม่ครบ → throw (เซิร์ฟเวอร์ตรวจซ้ำอีกชั้น) */
+function bsTierCollect(){
+  bsTierSync();
+  var f = BS.form, out = [], prevTo = 0;
+  f.tiers.forEach(function(t, i){
+    var at = 'ช่วงที่ ' + (i + 1), last = i === f.tiers.length - 1;
+    var rec = { from: prevTo + 1, to: null };
+    if (!last) {
+      if (t.to === '' || !isFinite(Number(t.to))) throw new Error(at + ': กรอก "ถึง"');
+      rec.to = Number(t.to);
+      prevTo = rec.to;
+    }
+    rec[t.mode === 'flat' ? 'flat' : f.tierPer] = bsNeedNum(t.val, at + ' จำนวนเงิน');
+    out.push(rec);
+  });
+  return out;
+}
+
+/* ============================================================
+   แท็บ: ค่าน้ำ-ค่าไฟ — เลือกวิธี (รายการจากเซิร์ฟเวอร์) แล้วกรอกช่องตามวิธี
+   ============================================================ */
+
+var BS_SIDES = {
+  water: { label: 'น้ำ', ic: '💧', method: 'waterMethod', rate: 'waterRate', params: 'waterParams' },
+  elec:  { label: 'ไฟ',  ic: '⚡', method: 'elecMethod',  rate: 'elecRate',  params: 'elecParams' }
+};
+
+/** ช่องกรอกของแต่ละวิธี (ชื่อวิธีมาจากเซิร์ฟเวอร์ — ตารางนี้บอกแค่ว่าวิธีไหนใช้ช่องอะไร · ชื่อที่ไม่รู้จัก = ช่องราคาต่อหน่วย) */
+var BS_UTIL_INPUTS = {
+  'ไม่เก็บ': [],
+  'เหมาจ่ายรายเดือน': ['flat'],
+  'เหมาจ่ายรายหัว': ['perHead'],
+  'คิดตามจริง': ['rate'],
+  'คิดตามจริง (ขั้นต่ำเป็นจำนวนเงิน)': ['rate', 'minAmount'],
+  'คิดตามจริง (ขั้นต่ำเป็นยูนิต)': ['minUnits', 'minFlat', 'rate'],
+  'คิดตามจริง (บวกส่วนต่างจากราคาขั้นต่ำ)': ['minUnits', 'minFlat', 'rate'],
+  'คิดตามจริง (แบบขั้นบันได)': ['tiers'],
+  'อ้างอิงตามใบแจ้งหนี้': []
+};
+var BS_UTIL_LABELS = {
+  flat: 'ยอดเหมา (บาท/เดือน)', perHead: 'ราคาต่อคน (บาท/คน)', rate: 'ราคาต่อหน่วย (บาท/หน่วย)',
+  minAmount: 'ขั้นต่ำ (บาท)', minUnits: 'ใช้ไม่เกิน (หน่วย)', minFlat: 'เหมาจ่ายเมื่อไม่เกินที่กำหนด (บาท)',
+  persons: 'จำนวนคนในห้อง'
+};
+
+function bsUtilInputs(m){ return BS_UTIL_INPUTS[m] || ['rate']; }
+
+/** ค่าที่ตั้งไว้ของห้องนี้ฝั่งน้ำ/ไฟ → { vals:{rate,flat,...}, tiers:[] } */
+function bsUtilValues(r, side){
+  var s = BS_SIDES[side], p = bsParseObj(r[s.params]), v = {};
+  ['flat', 'perHead', 'minAmount', 'minUnits', 'minFlat'].forEach(function(k){ if (p[k] != null && p[k] !== '') v[k] = p[k]; });
+  if (r[s.rate] != null && r[s.rate] !== '') v.rate = r[s.rate];
+  var ins = bsUtilInputs(r[s.method]);
+  ['flat', 'perHead'].forEach(function(k){ if (ins.indexOf(k) >= 0 && v[k] == null && v.rate != null) v[k] = v.rate; });
+  return { vals: v, tiers: Array.isArray(p.tiers) ? p.tiers : [] };
+}
+
+/** ข้อความสั้นบนการ์ดห้อง: "100 บาท/เดือน" · "8.50 บาท/หน่วย" · "ยังไม่ได้กำหนด" */
+function bsUtilSummary(r, side){
+  var m = r[BS_SIDES[side].method];
+  if (!m) return 'ยังไม่ได้กำหนด';
+  var ins = bsUtilInputs(m);
+  if (!ins.length) return m;
+  var u = bsUtilValues(r, side), v = u.vals;
+  var has = function(k){ return v[k] != null && v[k] !== ''; };
+  if (ins.indexOf('flat') >= 0) return has('flat') ? bsMoney(v.flat) + ' บาท/เดือน' : m + ' (ยังไม่ใส่ยอด)';
+  if (ins.indexOf('perHead') >= 0) return has('perHead') ? bsMoney(v.perHead) + ' บาท/คน' : m + ' (ยังไม่ใส่ราคา)';
+  if (ins.indexOf('tiers') >= 0) return 'ขั้นบันได ' + u.tiers.length + ' ช่วง';
+  var t = has('rate') ? money(v.rate, 2) + ' บาท/หน่วย' : '(ยังไม่ใส่ราคา)';
+  if (has('minAmount')) t += ' · ขั้นต่ำ ' + bsMoney(v.minAmount) + ' บาท';
+  if (has('minFlat') && has('minUnits')) t += ' · ไม่เกิน ' + bsMoney(v.minUnits) + ' หน่วย เหมา ' + bsMoney(v.minFlat);
+  return t;
+}
+
+function bsUtilDeco(r){
+  var cls = r.status === 'มีผู้เช่า' ? 's-ok' : (r.status === 'ว่าง' ? 's-info' : 's-warn');
+  return { cls: cls,
+    sub: '<span class="bs-l">' + BS_SIDES.water.ic + ' ' + esc(bsUtilSummary(r, 'water')) + '</span>' +
+         '<span class="bs-l">' + BS_SIDES.elec.ic + ' ' + esc(bsUtilSummary(r, 'elec')) + '</span>' };
+}
+
+BS_VIEWS.utility = function(d){
+  return card('💧⚡ ค่าน้ำ-ค่าไฟรายห้อง', bsRoomGrid(bsUtilDeco),
+      '<span class="fs12 muted">การ์ดบน = ค่าน้ำ · ล่าง = ค่าไฟ</span>') +
+    bsActionBar([
+      { label: 'กำหนดค่าน้ำ', onclick: 'bsFormUtil(' + jsq('water') + ')' },
+      { label: 'กำหนดค่าไฟ',  onclick: 'bsFormUtil(' + jsq('elec') + ')' }
+    ]);
+};
+
+function bsUtilOptsHtml(methods, cur){
+  return methods.map(function(m){
+    var on = m === cur;
+    return '<label class="bs-opt' + (on ? ' on' : '') + '" data-m="' + esc(m) + '"><input type="radio" name="bsMethod" value="' + esc(m) + '"' +
+      (on ? ' checked' : '') + ' onchange="bsUtilPick(this.value)"><span>' + esc(m) + '</span></label>';
+  }).join('');
+}
+
+function bsUtilFieldsHtml(){
+  var f = BS.form, m = f.method;
+  if (!m) return '<div class="fs12 muted">เลือกวิธีคิดด้านบนก่อน</div>';
+  var ins = bsUtilInputs(m);
+  var html = '';
+  var plain = ins.filter(function(k){ return k !== 'tiers'; });
+  if (f.side === 'water' && ins.indexOf('perHead') >= 0) plain.push('persons');
+  if (plain.length) {
+    html += '<div class="fgrid">' + plain.map(function(k){
+      return bsNumField('bsu_' + k, BS_UTIL_LABELS[k], f.vals[k], k === 'persons' ? { hint: 'เว้นว่าง = ไม่เปลี่ยนจำนวนคนของห้อง' } : {});
+    }).join('') + '</div>';
+  }
+  if (ins.indexOf('tiers') >= 0) html += bsTierBox();
+  if (!ins.length) html += '<div class="bs-note">วิธีนี้ไม่ต้องกรอกราคา</div>';
+  return html;
+}
+
+function bsUtilStash(){
+  var f = BS.form;
+  ['rate', 'flat', 'perHead', 'minAmount', 'minUnits', 'minFlat', 'persons', 'units'].forEach(function(k){
+    var el = document.getElementById('bsu_' + k);
+    if (el) f.vals[k] = String(el.value).trim();
+  });
+  bsTierSync();
+}
+
+function bsUtilPick(m){
+  bsUtilStash();
+  BS.form.method = m;
+  document.getElementById('bsuFields').innerHTML = bsUtilFieldsHtml();
+  var opts = document.querySelectorAll('#bsuOpts .bs-opt');
+  for (var i = 0; i < opts.length; i++) opts[i].classList.toggle('on', opts[i].getAttribute('data-m') === m);
+}
+
+/** ฟอร์มกำหนดค่าน้ำ/ค่าไฟของทุกห้องที่เลือก */
+function bsFormUtil(side){
+  var rooms = bsSelectedRooms();
+  if (!rooms.length) { toast('แตะเลือกห้องก่อน', 'err'); return; }
+  var s = BS_SIDES[side], d = BS.data;
+  var methods = (d.methods || []).filter(function(m){ return side === 'water' || bsUtilInputs(m).indexOf('perHead') < 0; });
+  var sig = function(r){ return JSON.stringify([r[s.method] || '', bsUtilValues(r, side)]); };
+  var same = rooms.every(function(r){ return sig(r) === sig(rooms[0]); });
+  var m0 = same ? (rooms[0][s.method] || '') : '';
+  if (methods.indexOf(m0) < 0) m0 = '';
+  var u = same && m0 ? bsUtilValues(rooms[0], side) : { vals: {}, tiers: [] };
+  var vals = {};
+  Object.keys(u.vals).forEach(function(k){ vals[k] = String(u.vals[k]); });
+  var pc = bsCommon(rooms, 'persons');
+  vals.persons = pc !== null && pc > 0 ? String(pc) : '';
+  vals.units = '';
+  BS.form = { kind: 'util', side: side, rooms: rooms, method: m0, vals: vals, tiers: bsTiersFrom(u.tiers, 'rate'), tierPer: 'rate' };
+  openModal(s.ic + ' กำหนดค่า' + s.label + ' · ' + rooms.length + ' ห้อง',
+    bsPickedHtml(rooms) +
+    (same ? '' : '<div class="bs-note warn mb12">ห้องที่เลือกตั้งไว้ไม่เหมือนกัน — เลือกวิธีแล้วบันทึก จะใช้ค่าเดียวกันกับทุกห้อง</div>') +
+    '<div class="bs-opts" id="bsuOpts">' + bsUtilOptsHtml(methods, m0) + '</div>' +
+    '<div id="bsuFields">' + bsUtilFieldsHtml() + '</div>' +
+    '<div class="bs-sec"><div class="fgrid">' +
+      bsNumField('bsu_units', 'จำนวนหน่วยตัวอย่าง', '', { hint: 'ใช้ดูตัวอย่างเท่านั้น ไม่บันทึก' }) +
+      '<div class="f"><label>&nbsp;</label><button type="button" class="btn" id="bsuPrev" onclick="bsUtilPreview()">ดูตัวอย่างการคำนวณ</button></div>' +
+    '</div><div id="bsuOut"></div></div>',
+    bsFormFoot('บันทึก ' + rooms.length + ' ห้อง'), true);
+  document.getElementById('bsSave').onclick = function(){ bsSubmitUtil(this); };
+}
+
+/** อ่านวิธี + ค่าที่กรอก → { method, rate, params } หรือ throw */
+function bsUtilCollect(){
+  bsUtilStash();
+  var f = BS.form, m = f.method;
+  if (!m) throw new Error('เลือกวิธีคิดก่อน');
+  var out = { method: m, rate: '', params: {} };
+  bsUtilInputs(m).forEach(function(k){
+    if (k === 'tiers') { out.params.tiers = bsTierCollect(); return; }
+    var n = bsNeedNum(f.vals[k], BS_UTIL_LABELS[k]);
+    if (k === 'rate') out.rate = n; else out.params[k] = n;
+  });
+  return out;
+}
+
+function bsUtilPreview(){
+  var c, units, persons;
+  try {
+    c = bsUtilCollect();
+    units = BS.form.vals.units === '' ? 0 : bsNeedNum(BS.form.vals.units, 'จำนวนหน่วยตัวอย่าง');
+    persons = BS.form.vals.persons === '' ? 0 : bsNeedNum(BS.form.vals.persons, 'จำนวนคน');
+  } catch (e) { toast(e.message, 'err'); return; }
+  var cfg = {};
+  Object.keys(c.params).forEach(function(k){ cfg[k] = c.params[k]; });
+  if (c.rate !== '') cfg.rate = c.rate;
+  callApi('billCalc.preview', { kind: 'utility', method: c.method, cfg: cfg, units: units, persons: persons }).then(function(r){
+    var out = document.getElementById('bsuOut');
+    if (out) out.innerHTML = '<div class="bs-total">' + esc(r.text) + '</div>';
+  }, function(e){ toast((e && e.message) || String(e), 'err'); });
+}
+
+function bsSubmitUtil(btn){
+  var c;
+  try { c = bsUtilCollect(); } catch (e) { toast(e.message, 'err'); return; }
+  var f = BS.form, s = BS_SIDES[f.side], patch = {};
+  patch[s.method] = c.method;
+  patch[s.rate] = c.rate;
+  patch[s.params] = JSON.stringify(c.params);
+  if (f.side === 'water' && bsUtilInputs(c.method).indexOf('perHead') >= 0 && f.vals.persons !== '') patch.persons = f.vals.persons;
+  var rooms = f.rooms.map(function(r){ return String(r.room); });
+  var undo = bsBusy(btn);
+  bsSave('billRoom.save', { rooms: rooms, patch: patch }).then(function(){ closeModal(); }, undo);
+}
+
+/* ============================================================
+   แท็บ: ค่าบริการ-ส่วนลด — รายการ + ผังห้องของรายการที่เลือก
+   ============================================================ */
+
+function bsSvcFind(id){
+  var l = (BS.data && BS.data.services) || [];
+  for (var i = 0; i < l.length; i++) if (String(l[i].id) === String(id)) return l[i];
+  return null;
+}
+function bsSvcLinks(id){
+  return ((BS.data && BS.data.roomServices) || []).filter(function(r){ return String(r.serviceId) === String(id); });
+}
+function bsPartsSum(s){
+  return Math.round((s.partsList || []).reduce(function(a, p){ return a + bsNum(p.amount); }, 0) * 100) / 100;
+}
+
+function bsSvcItemHtml(s, edit){
+  var kinds = (BS.data && BS.data.serviceKinds) || [];
+  var parts = s.partsList || [];
+  var on = String(s.id) === String(BS.svc);
+  return '<div class="bs-svc' + (on ? ' on' : '') + '" data-svc="' + esc(s.id) + '" onclick="bsSvcPick(' + jsq(s.id) + ')">' +
+    '<div class="bs-svc-m"><b>' + esc(s.name) + '</b> ' +
+      '<span class="b ' + (kinds.length && s.kind !== kinds[0] ? 'warn' : 'info') + '">' + esc(s.kind) + '</span> ' +
+      (bsOn(s.active) ? '' : '<span class="b mute">ปิดใช้</span>') +
+      '<div class="fs12 muted">' + esc(s.calc) + ' · ' + esc(s.taxTag) + ' · ผูกกับ ' + bsSvcLinks(s.id).length + ' ห้อง</div>' +
+      '<div class="fs12">' + (parts.length
+        ? parts.map(function(p){ return esc(p.name) + ' ' + bsMoney(p.amount) + (bsOn(p.isWater) ? ' 💧' : ''); }).join(' · ') + ' = <b>' + bsMoney(bsPartsSum(s)) + '</b>'
+        : '<span class="faint">ไม่มีรายการย่อย</span>') + '</div></div>' +
+    (edit ? '<div class="bs-svc-a">' +
+      '<button type="button" class="btn sm" data-bs-edit="svc" onclick="event.stopPropagation();bsFormService(' + jsq(s.id) + ')">✏️ แก้ไข</button>' +
+      '<button type="button" class="btn sm dgr" onclick="event.stopPropagation();bsDelService(' + jsq(s.id) + ')">ลบ</button></div>' : '') +
+  '</div>';
+}
+
+function bsSvcDeco(cur){
+  var links = {};
+  bsSvcLinks(cur.id).forEach(function(l){ links[String(l.room)] = l; });
+  var sum = bsPartsSum(cur), hasParts = (cur.partsList || []).length > 0;
+  return function(r){
+    var l = links[String(r.room)];
+    if (!l) return { cls: '', sub: '<span class="bs-l faint">ไม่ผูก</span>' };
+    var diff = hasParts && Math.round(bsNum(l.amount) * 100) !== Math.round(sum * 100);
+    return { cls: 's-ok',
+      sub: '<span class="bs-l bs-sum">' + bsMoney(l.amount) + ' บาท</span>' +
+           (diff ? '<span class="b warn wrap bs-flag">ยอดไม่เท่ารายการย่อย</span>' : '') };
+  };
+}
+
+BS_VIEWS.service = function(d){
+  var list = d.services || [];
+  if (!bsSvcFind(BS.svc)) BS.svc = list.length ? String(list[0].id) : '';
+  var cur = bsSvcFind(BS.svc);
+  var add = d.canEdit ? '<button type="button" class="btn sm pri" id="bsSvcAdd" onclick="bsFormService(' + jsq('') + ')">➕ เพิ่มค่าบริการ</button>' : '';
+  var listHtml = list.length ? list.map(function(s){ return bsSvcItemHtml(s, d.canEdit); }).join('')
+    : '<div class="empty"><div class="big">🧾</div>ยังไม่มีค่าบริการหรือส่วนลด' + (d.canEdit ? ' — กด "เพิ่มค่าบริการ"' : '') + '</div>';
+  return card('🧾 ค่าบริการและส่วนลด', listHtml, add) +
+    (cur ? '<div class="mt12"></div>' + card('🚪 ผังห้อง — ' + esc(cur.name), bsRoomGrid(bsSvcDeco(cur)),
+        '<span class="fs12 muted">เลือกห้องแล้วตั้งยอดต่อเดือนของรายการนี้</span>') +
+      bsActionBar([
+        { label: 'ตั้งยอดค่าบริการ', onclick: 'bsFormSvcAmount()' },
+        { label: 'เอาออกจากห้อง', onclick: 'bsSvcUnlink()' }
+      ]) : '');
+};
+
+function bsSvcPick(id){
+  BS.svc = String(id);
+  BS.selected = {};
+  bsRender();
+}
+
+/* ---- ฟอร์มค่าบริการ + รายการย่อย ---- */
+
+function bsPartSync(){
+  var f = BS.form;
+  if (!f || !f.parts) return;
+  f.parts.forEach(function(p, i){
+    var n = document.getElementById('bsp_name_' + i), a = document.getElementById('bsp_amt_' + i), w = document.getElementById('bsp_water_' + i);
+    if (n) p.name = n.value.trim();
+    if (a) p.amount = a.value.trim();
+    if (w) p.isWater = w.checked;
+  });
+}
+
+function bsPartsHtml(){
+  var f = BS.form;
+  return f.parts.map(function(p, i){
+    return '<div class="bs-part"><div class="fgrid">' +
+      '<div class="f"><label for="bsp_name_' + i + '">ชื่อรายการย่อย</label><input type="text" class="inp" id="bsp_name_' + i + '" value="' + esc(p.name) + '"></div>' +
+      '<div class="f"><label for="bsp_amt_' + i + '">จำนวนเงิน (บาท)</label><input type="number" min="0" step="any" class="inp" id="bsp_amt_' + i +
+        '" value="' + esc(p.amount) + '" inputmode="decimal" oninput="bsPartTotal()"></div></div>' +
+      '<div class="bs-part-f"><label class="bs-chk"><input type="checkbox" id="bsp_water_' + i + '"' + (p.isWater ? ' checked' : '') + '> เป็นค่าน้ำ (เทียบกับบิลการประปา)</label>' +
+      '<button type="button" class="btn sm" id="bsPartDel_' + i + '" onclick="bsPartDel(' + i + ')">ลบ</button></div></div>';
+  }).join('') +
+  '<button type="button" class="btn sm" id="bsPartAdd" onclick="bsPartAdd()">➕ เพิ่มรายการย่อย</button>' +
+  '<div class="bs-total" id="bsPartTotal"></div>';
+}
+
+function bsPartRender(){ var b = document.getElementById('bsParts'); if (b) { b.innerHTML = bsPartsHtml(); bsPartTotal(); } }
+
+function bsPartTotal(){
+  var box = document.getElementById('bsPartTotal'), f = BS.form;
+  if (!box || !f) return;
+  bsPartSync();
+  var sum = f.parts.reduce(function(a, p){ return a + bsNum(p.amount); }, 0);
+  box.innerHTML = f.parts.length ? 'ผลรวมรายการย่อย <b>' + bsMoney(Math.round(sum * 100) / 100) + ' บาท</b>' : 'ยังไม่มีรายการย่อย (ไม่ใส่ก็ได้)';
+}
+
+function bsPartAdd(){ bsPartSync(); BS.form.parts.push({ name: '', amount: '', isWater: false }); bsPartRender(); }
+function bsPartDel(i){ bsPartSync(); BS.form.parts.splice(i, 1); bsPartRender(); }
+
+function bsFormService(id){
+  var d = BS.data, s = id ? bsSvcFind(id) : null;
+  if (id && !s) return;
+  var rec = s ? { name: s.name, kind: s.kind, calc: s.calc, taxTag: s.taxTag, active: String(bsOn(s.active)), note: s.note || '' }
+              : { name: '', kind: '', calc: '', taxTag: '', active: 'true', note: '' };
+  var specs = [
+    { key: 'name', label: 'ชื่อรายการ', full: true, ph: 'ชื่อที่จะแสดงบนบิล' },
+    { key: 'kind', label: 'ประเภท', type: 'select', options: d.serviceKinds || [], blank: false },
+    { key: 'calc', label: 'วิธีคิด', type: 'select', options: d.serviceCalcs || [], blank: false },
+    { key: 'taxTag', label: 'ป้ายภาษี', type: 'select', options: d.serviceTaxTags || [], blank: false },
+    { key: 'active', label: 'สถานะ', type: 'select', blank: false, options: [{ value: 'true', label: 'เปิดใช้' }, { value: 'false', label: 'ปิดใช้' }] },
+    { key: 'note', label: 'หมายเหตุ', type: 'textarea', full: true }
+  ];
+  BS.form = { kind: 'svc', id: s ? String(s.id) : '', parts: (s ? s.partsList || [] : []).map(function(p){
+    return { name: String(p.name || ''), amount: String(p.amount == null ? '' : p.amount), isWater: bsOn(p.isWater) };
+  }) };
+  openModal(s ? '✏️ แก้ไขค่าบริการ' : '➕ เพิ่มค่าบริการ',
+    fieldsHtml(specs, rec) +
+    '<div class="bs-sec"><b>รายการย่อย</b> <span class="fs12 muted">ไม่ใส่ก็ได้ — ใส่แล้วบิลจะแยกยอดตามสัดส่วน</span>' +
+    '<div id="bsParts" class="mt8">' + bsPartsHtml() + '</div></div>',
+    bsFormFoot('บันทึก'), true);
+  bsPartTotal();
+  document.getElementById('bsSave').onclick = function(){ bsSubmitService(this); };
+}
+
+function bsSubmitService(btn){
+  bsPartSync();
+  var f = BS.form;
+  var note = document.getElementById('f_note');
+  var rec = { name: bsVal('f_name'), kind: bsVal('f_kind'), calc: bsVal('f_calc'), taxTag: bsVal('f_taxTag'),
+    active: bsVal('f_active'), note: note ? note.value : '',
+    parts: f.parts.map(function(p){ return { name: p.name, amount: p.amount, isWater: p.isWater }; }) };
+  if (f.id) rec.id = f.id;
+  var undo = bsBusy(btn);
+  bsSave('billService.save', { record: rec }).then(function(res){
+    if (res && res.id) { BS.svc = String(res.id); bsRender(); }
+    closeModal();
+  }, undo);
+}
+
+function bsDelService(id){
+  var s = bsSvcFind(id);
+  if (!s) return;
+  confirmAction('ลบ "' + s.name + '" ? ห้องที่ผูกไว้จะถูกเอาออกด้วย และกู้คืนไม่ได้', function(){
+    bsSave('billService.delete', { id: id }).catch(function(){});
+  });
+}
+
+/* ---- ตั้งยอดรายห้อง ---- */
+
+function bsFormSvcAmount(){
+  var rooms = bsSelectedRooms(), cur = bsSvcFind(BS.svc);
+  if (!cur) return;
+  if (!rooms.length) { toast('แตะเลือกห้องก่อน', 'err'); return; }
+  var links = {};
+  bsSvcLinks(cur.id).forEach(function(l){ links[String(l.room)] = l; });
+  var amts = rooms.map(function(r){ return links[String(r.room)] ? bsNum(links[String(r.room)].amount) : null; });
+  var same = amts.every(function(a){ return a !== null && a === amts[0]; });
+  var hasParts = (cur.partsList || []).length > 0;
+  var pre = same ? amts[0] : (hasParts ? bsPartsSum(cur) : '');
+  BS.form = { kind: 'svcAmt', rooms: rooms, serviceId: String(cur.id) };
+  openModal('💰 ตั้งยอด · ' + cur.name,
+    bsPickedHtml(rooms) +
+    fieldsHtml([{ key: 'amount', label: 'ยอดต่อเดือน (บาท)', type: 'money',
+      hint: hasParts ? 'ผลรวมรายการย่อย = ' + bsMoney(bsPartsSum(cur)) + ' บาท · ยอดที่ไม่เท่ากันจะมีป้ายเตือนที่การ์ดห้อง' : '' }], { amount: pre }),
+    bsFormFoot('บันทึก ' + rooms.length + ' ห้อง'));
+  document.getElementById('bsSave').onclick = function(){
+    var el = document.getElementById('f_amount');
+    if (el.validity && el.validity.badInput) { toast('ยอดต่อเดือน: ต้องเป็นตัวเลข', 'err'); return; }
+    if (el.value.trim() === '') { toast('ยอดต่อเดือน: กรุณากรอก', 'err'); return; }
+    var undo = bsBusy(this);
+    bsSave('billRoomService.save', { rooms: rooms.map(function(r){ return String(r.room); }), serviceId: cur.id, amount: el.value.trim() })
+      .then(function(){ closeModal(); }, undo);
+  };
+}
+
+function bsSvcUnlink(){
+  var rooms = bsSelectedRooms(), cur = bsSvcFind(BS.svc);
+  if (!cur) return;
+  if (!rooms.length) { toast('แตะเลือกห้องก่อน', 'err'); return; }
+  confirmAction('เอา "' + cur.name + '" ออกจาก ' + rooms.length + ' ห้องที่เลือก?', function(){
+    bsSave('billRoomService.save', { rooms: rooms.map(function(r){ return String(r.room); }), serviceId: cur.id, amount: null }).catch(function(){});
+  });
+}
+
+/* ============================================================
+   แท็บ: ค่าปรับ — ค่าทั้งตึก (การ์ด + ฟอร์ม) และยกเว้นรายห้อง
+   ============================================================ */
+
+/** ช่องกรอกของแต่ละแบบ (ชื่อแบบมาจากเซิร์ฟเวอร์) · แบบรายวัน/ขั้นบันไดต้องมีข้อค่าปรับในสัญญา */
+var BS_LATE_INPUTS = { 'ดอกเบี้ยผิดนัด': ['interest'], 'รายวัน': ['daily', 'cap'], 'ขั้นบันได': ['tiers'], 'ปิด': [] };
+var BS_LATE_KEYS = { interest: 'bill_late_interest', daily: 'bill_late_daily', cap: 'bill_late_cap' };
+var BS_LATE_LABELS = { interest: 'ดอกเบี้ยผิดนัด (% ต่อปี)', daily: 'ค่าปรับต่อวัน (บาท/วัน)', cap: 'เพดานค่าปรับ (บาท)' };
+var BS_LATE_WARN = '⚠️ ต้องเขียนข้อค่าปรับในสัญญาก่อน จึงจะเรียกเก็บค่าปรับแบบนี้ได้ (ดอกเบี้ยผิดนัดตามกฎหมายเก็บได้โดยไม่ต้องมีข้อในสัญญา)';
+
+function bsLateInputs(m){ return BS_LATE_INPUTS[m] || []; }
+function bsLateNeedsContract(m){ var i = bsLateInputs(m); return i.indexOf('daily') >= 0 || i.indexOf('tiers') >= 0; }
+function bsLateIsOff(m){ return !!BS_LATE_INPUTS[m] && !BS_LATE_INPUTS[m].length; }
+
+function bsLateSummaryHtml(b){
+  var m = b.bill_late_mode, ins = bsLateInputs(m), lines = [];
+  if (ins.indexOf('interest') >= 0) lines.push('อัตรา ' + bsNum(b.bill_late_interest) + ' % ต่อปี');
+  if (ins.indexOf('daily') >= 0) {
+    lines.push('ค่าปรับ ' + bsMoney(b.bill_late_daily) + ' บาท/วัน');
+    lines.push(bsNum(b.bill_late_cap) > 0 ? 'เพดาน ' + bsMoney(b.bill_late_cap) + ' บาท' : 'เพดาน: ไม่เกิน วันในเดือน × ค่าปรับต่อวัน');
+  }
+  if (ins.indexOf('tiers') >= 0) {
+    var tiers = bsParseArr(b.bill_late_tiers);
+    if (!tiers.length) lines.push('ยังไม่ได้ตั้งช่วง');
+    tiers.forEach(function(t){
+      var range = t.to == null ? 'ตั้งแต่ ' + t.from + ' วัน' : 'วันที่ ' + t.from + '–' + t.to;
+      lines.push(range + ': ' + (t.flat != null ? 'เหมา ' + bsMoney(t.flat) + ' บาท' : bsMoney(t.daily) + ' บาท/วัน'));
+    });
+  }
+  return '<div><b>' + esc(m) + '</b></div>' + lines.map(function(l){ return '<div class="fs12">' + esc(l) + '</div>'; }).join('');
+}
+
+function bsLateDeco(r){
+  var cls = r.status === 'มีผู้เช่า' ? 's-ok' : (r.status === 'ว่าง' ? 's-info' : 's-warn');
+  var m = r.lateFeeMode || '';
+  var sub = !m ? '<span class="bs-l faint">ใช้ค่าทั้งตึก</span>'
+    : (bsLateIsOff(m) ? '<span class="b warn wrap bs-flag">ยกเว้น</span>' : '<span class="bs-l">' + esc(m) + '</span>');
+  return { cls: cls, sub: sub };
+}
+
+BS_VIEWS.late = function(d){
+  var b = d.building || {}, m = b.bill_late_mode;
+  var edit = d.canEdit ? '<button type="button" class="btn sm" data-bs-edit="late" onclick="bsFormLate()">✏️ แก้ไข</button>' : '';
+  var off = (d.lateModes || []).filter(bsLateIsOff)[0];
+  var buttons = [];
+  if (off) buttons.push({ label: 'ไม่คิดค่าปรับห้องนี้', onclick: 'bsLateRooms(' + jsq(off) + ')' });
+  buttons.push({ label: 'ใช้ค่าทั้งตึก', onclick: 'bsLateRooms(' + jsq('') + ')' });
+  return card('⏱️ ค่าปรับชำระล่าช้า (ทั้งตึก)',
+      '<div id="bsLateSummary">' + bsLateSummaryHtml(b) + '</div>' +
+      (bsLateNeedsContract(m) ? '<div class="bs-note warn mt12">' + esc(BS_LATE_WARN) + '</div>' : ''), edit) +
+    '<div class="mt12"></div>' +
+    card('🚪 ค่าปรับรายห้อง', bsRoomGrid(bsLateDeco), '<span class="fs12 muted">ห้องที่ยกเว้นจะไม่ถูกคิดค่าปรับ</span>') +
+    bsActionBar(buttons);
+};
+
+function bsLateRooms(mode){
+  var rooms = bsSelectedRooms();
+  if (!rooms.length) { toast('แตะเลือกห้องก่อน', 'err'); return; }
+  bsSave('billRoom.save', { rooms: rooms.map(function(r){ return String(r.room); }), patch: { lateFeeMode: mode } }).catch(function(){});
+}
+
+function bsLateFieldsHtml(){
+  var f = BS.form, ins = bsLateInputs(f.mode), html = '';
+  var plain = ins.filter(function(k){ return k !== 'tiers'; });
+  if (plain.length) {
+    html += '<div class="fgrid">' + plain.map(function(k){
+      return bsNumField('bsl_' + k, BS_LATE_LABELS[k], f.vals[k], k === 'cap' ? { hint: '0 หรือเว้นว่าง = ไม่เกิน วันในเดือน × ค่าปรับต่อวัน' } : {});
+    }).join('') + '</div>';
+  }
+  if (ins.indexOf('tiers') >= 0) html += bsTierBox();
+  return html;
+}
+
+function bsLateWarnHtml(){
+  return bsLateNeedsContract(BS.form.mode) ? '<div class="bs-note warn mb12">' + esc(BS_LATE_WARN) + '</div>' : '';
+}
+
+function bsLateStash(){
+  var f = BS.form;
+  ['interest', 'daily', 'cap', 'overdue', 'days'].forEach(function(k){
+    var el = document.getElementById('bsl_' + k);
+    if (el) f.vals[k] = String(el.value).trim();
+  });
+  bsTierSync();
+}
+
+function bsLateMode(){
+  bsLateStash();
+  BS.form.mode = document.getElementById('f_bill_late_mode').value;
+  document.getElementById('bsLateWarn').innerHTML = bsLateWarnHtml();
+  document.getElementById('bsLateFields').innerHTML = bsLateFieldsHtml();
+}
+
+function bsFormLate(){
+  var d = BS.data, b = d.building || {};
+  BS.form = { kind: 'late', mode: b.bill_late_mode, tierPer: 'daily', tiers: bsTiersFrom(bsParseArr(b.bill_late_tiers), 'daily'),
+    vals: { interest: b.bill_late_interest, daily: b.bill_late_daily, cap: b.bill_late_cap, overdue: '', days: '' } };
+  var opts = (d.lateModes || []).map(function(m){
+    return '<option value="' + esc(m) + '"' + (m === b.bill_late_mode ? ' selected' : '') + '>' + esc(m) + '</option>';
+  }).join('');
+  openModal('⏱️ ค่าปรับชำระล่าช้า (ทั้งตึก)',
+    '<div class="f full mb12"><label for="f_bill_late_mode">วิธีคิดค่าปรับ</label><select class="sel" id="f_bill_late_mode" onchange="bsLateMode()">' + opts + '</select></div>' +
+    '<div id="bsLateWarn">' + bsLateWarnHtml() + '</div>' +
+    '<div id="bsLateFields">' + bsLateFieldsHtml() + '</div>' +
+    '<div class="bs-sec"><div class="fgrid">' +
+      bsNumField('bsl_overdue', 'ยอดค้างตัวอย่าง (บาท)', '', { hint: 'ใช้ดูตัวอย่างเท่านั้น ไม่บันทึก' }) +
+      bsNumField('bsl_days', 'เลยกำหนดตัวอย่าง (วัน)', '') +
+      '<div class="f"><button type="button" class="btn" id="bslPrev" onclick="bsLatePreview()">ดูตัวอย่างการคำนวณ</button></div>' +
+    '</div><div id="bslOut"></div></div>',
+    bsFormFoot('บันทึก'), true);
+  document.getElementById('bsSave').onclick = function(){ bsSubmitLate(this); };
+}
+
+function bsLatePreview(){
+  var cfg, overdue, days;
+  try {
+    bsLateStash();
+    var f = BS.form, ins = bsLateInputs(f.mode);
+    cfg = { interest: 0, daily: 0, cap: 0, tiers: [] };
+    ['interest', 'daily', 'cap'].forEach(function(k){
+      if (ins.indexOf(k) >= 0) cfg[k] = f.vals[k] === '' && k === 'cap' ? 0 : bsNeedNum(f.vals[k], BS_LATE_LABELS[k]);
+    });
+    if (ins.indexOf('tiers') >= 0) cfg.tiers = bsTierCollect();
+    overdue = f.vals.overdue === '' ? 0 : bsNeedNum(f.vals.overdue, 'ยอดค้างตัวอย่าง');
+    days = f.vals.days === '' ? 0 : bsNeedNum(f.vals.days, 'เลยกำหนดตัวอย่าง');
+  } catch (e) { toast(e.message, 'err'); return; }
+  callApi('billCalc.preview', { kind: 'late', method: BS.form.mode, cfg: cfg, overdue: overdue, days: days }).then(function(r){
+    var out = document.getElementById('bslOut');
+    if (out) out.innerHTML = '<div class="bs-total">' + esc(r.text) + '</div>';
+  }, function(e){ toast((e && e.message) || String(e), 'err'); });
+}
+
+function bsSubmitLate(btn){
+  var values;
+  try {
+    bsLateStash();
+    var f = BS.form, ins = bsLateInputs(f.mode);
+    values = { bill_late_mode: f.mode };
+    ['interest', 'daily', 'cap'].forEach(function(k){
+      if (ins.indexOf(k) < 0) return;
+      values[BS_LATE_KEYS[k]] = String(f.vals[k] === '' && k === 'cap' ? 0 : bsNeedNum(f.vals[k], BS_LATE_LABELS[k]));
+    });
+    if (ins.indexOf('tiers') >= 0) values.bill_late_tiers = JSON.stringify(bsTierCollect());
+  } catch (e) { toast(e.message, 'err'); return; }
+  var undo = bsBusy(btn);
+  bsSave('billBuilding.save', { values: values }).then(function(){ closeModal(); }, undo);
 }
 </script>

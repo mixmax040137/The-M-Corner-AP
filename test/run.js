@@ -6,7 +6,7 @@ const SRC = path.join(__dirname, '..', 'src');
 const order = ['Config.gs','Util.gs','Setup.gs','Users.gs','Auth.gs','Settings.gs','Drive.gs','Ocr.gs',
                'Seed.gs','Finance.gs','Backup.gs','Migrate.gs',
                'Debt.gs','Purchase.gs','Maintenance.gs','Building.gs','Dashboard.gs',
-               'Api.gs','Sync.gs','Web.gs','Notify.gs'];
+               'BillCalc.gs','Api.gs','Sync.gs','Web.gs','Notify.gs'];
 order.forEach(f => vm.runInThisContext(fs.readFileSync(path.join(SRC, f), 'utf8'), { filename: f }));
 
 let pass = 0, fail = 0;
@@ -1936,6 +1936,36 @@ console.log('\n── 36. ปฏิทินงานรวม ──');
   [fix.id, lateJob.id].forEach(id => api('repair.delete', { _key: admKey, id: id }));
   api('ac.delete', { _key: admKey, id: acb.id }); api('building.delete', { _key: admKey, id: bld.id });
 }
+
+console.log('\n── สูตรค่าน้ำ-ค่าไฟ-ค่าปรับ ──');
+check('ตามจริง 8.50 × 11 = 93.50', billUtilityCharge_('คิดตามจริง', {rate:8.5}, 11).satang, 9350);
+check('ตามจริง 8.50 × 202 = 1,717', billUtilityCharge_('คิดตามจริง', {rate:8.5}, 202).satang, 171700);
+check('เหมาเดือน 100', billUtilityCharge_('เหมาจ่ายรายเดือน', {flat:100}, 0).satang, 10000);
+check('เหมาหัว 100 × 2 คน', billUtilityCharge_('เหมาจ่ายรายหัว', {perHead:100}, 0, 2).satang, 20000);
+check('ขั้นต่ำเงิน 15/หน่วย ขั้นต่ำ 100: 5 หน่วย', billUtilityCharge_('คิดตามจริง (ขั้นต่ำเป็นจำนวนเงิน)', {rate:15,minAmount:100}, 5).satang, 10000);
+check('ขั้นต่ำเงิน: 20 หน่วย = 300', billUtilityCharge_('คิดตามจริง (ขั้นต่ำเป็นจำนวนเงิน)', {rate:15,minAmount:100}, 20).satang, 30000);
+check('ขั้นต่ำยูนิต 7 เหมา 100: 5/7/8 หน่วย', [5,7,8].map(u => billUtilityCharge_('คิดตามจริง (ขั้นต่ำเป็นยูนิต)', {rate:15,minUnits:7,minFlat:100}, u).satang), [10000,10000,12000]);
+check('บวกส่วนต่าง 5 หน่วยเหมา 150 +25: 4/5/6', [4,5,6].map(u => billUtilityCharge_('คิดตามจริง (บวกส่วนต่างจากราคาขั้นต่ำ)', {rate:25,minUnits:5,minFlat:150}, u).satang), [15000,15000,17500]);
+check('ขั้นบันได 1–100@8, 101+@7: 200 หน่วย = 1,500', billUtilityCharge_('คิดตามจริง (แบบขั้นบันได)', {tiers:[{from:1,to:100,rate:8},{from:101,to:null,rate:7}]}, 200).satang, 150000);
+check('ขั้นบันได 1–5@25, 6+ เหมา 150: 4/5/6', [4,5,6].map(u => billUtilityCharge_('คิดตามจริง (แบบขั้นบันได)', {tiers:[{from:1,to:5,rate:25},{from:6,to:null,flat:150}]}, u).satang), [10000,12500,27500]);
+check('อ้างอิงบิล 11.22 × 34 = 381.48', billUtilityCharge_('อ้างอิงตามใบแจ้งหนี้', {billRate:11.22}, 34).satang, 38148);
+check('อ้างอิงบิล ยังไม่มีบิล → ไม่สมบูรณ์', billUtilityCharge_('อ้างอิงตามใบแจ้งหนี้', {billRate:null}, 34).incomplete, true);
+check('ข้อความตัวอย่างมียอดบาท', /93\.50/.test(billUtilityCharge_('คิดตามจริง', {rate:8.5}, 11).text), true);
+check('ราคาจากบิล 3,589 ÷ 320 ปัดขึ้น = 11.22', billRateFromBills_([{total:3589,units:320}]), 11.22);
+check('ราคาจากบิล 454.75 ÷ 27 ปัดขึ้น = 16.85 (Horga โชว์ 16.84)', billRateFromBills_([{total:454.75,units:27}]), 16.85);
+check('ราคาจากบิล 2 มิเตอร์ รวมกันก่อนหาร', billRateFromBills_([{total:1000,units:200},{total:500,units:50}]), 6);
+check('ดอกเบี้ยผิดนัด 5%/ปี ยอด 5,000 บาท 1 วัน = 0.69', billLateFee_('ดอกเบี้ยผิดนัด', {interest:5}, 500000, 1, 31), 69);
+check('ดอกเบี้ยผิดนัด 30 วัน = 20.55', billLateFee_('ดอกเบี้ยผิดนัด', {interest:5}, 500000, 30, 31), 2055);
+check('รายวัน 100 ไม่ตั้งเพดาน เดือน 31 วัน ช้า 40 วัน = 3,100', billLateFee_('รายวัน', {daily:100,cap:0}, 500000, 40, 31), 310000);
+check('รายวัน 100 เพดาน 500', billLateFee_('รายวัน', {daily:100,cap:500}, 500000, 8, 31), 50000);
+check('ขั้นบันได 1–5@20, 6–10@50 ช้า 8 วัน = 250', billLateFee_('ขั้นบันได', {tiers:[{from:1,to:5,daily:20},{from:6,to:10,daily:50}]}, 500000, 8, 31), 25000);
+check('ปิดค่าปรับ = 0', billLateFee_('ปิด', {}, 500000, 8, 31), 0);
+check('แบ่งรายการย่อย 100+200 กับยอด 450', billSplitParts_([{name:'น้ำ',amount:100,isWater:true},{name:'เน็ต',amount:200}], 45000), [15000,30000]);
+check('แบ่งรายการย่อย เศษให้ตัวสุดท้าย', billSplitParts_([{amount:100},{amount:200}], 10001), [3333,6668]);
+check('ปัดยอดรวมขึ้นบาทเต็ม 4,063.50 → 4,064', billRoundBill_([260000,26350,120000], 'ปัดยอดรวมขึ้นเป็นบาทเต็ม'), {lines:[260000,26350,120000], total:406400, adjust:50});
+check('ไม่ปัด', billRoundBill_([26350], 'ไม่ปัด').total, 26350);
+check('ปัดทุกรายการขึ้น', billRoundBill_([26350,9350], 'ปัดทุกรายการขึ้น').lines, [26400,9400]);
+check('bahtToSatang_ "2,600"', bahtToSatang_('2,600'), 260000);
 
 console.log('\n════════════════════════════');
 console.log(`ผ่าน ${pass} · ไม่ผ่าน ${fail}`);

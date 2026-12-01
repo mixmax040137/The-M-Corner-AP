@@ -11,7 +11,10 @@ var FORM = {
   rec: null,       // รายการที่กำลังแก้อยู่ (null = กำลังเพิ่มรายการใหม่)
   lines: [],       // รายการย่อยในบิล (ใช้กับช่องชนิด lines)
   todo: [],        // เช็คลิสต์งานซ่อม (ใช้กับช่องชนิด todo)
-  todoOptions: []  // ตัวเลือกประเภทงานของแต่ละข้อ
+  todoOptions: [], // ตัวเลือกประเภทงานของแต่ละข้อ
+  extra: {},       // ไฟล์ที่แนบให้เอง (รูปที่สแกน) แยกตามช่อง — อัปโหลดพร้อมไฟล์ที่เลือกในช่องนั้น
+  initial: {},     // ค่าตอนเปิดฟอร์ม — ช่องที่ยังไม่ถูกแตะ สแกนแล้วเติมทับได้ (เช่น วันที่ที่ตั้งเป็นวันนี้ไว้)
+  context: ''      // ชนิดฟอร์มสำหรับตัวอ่านรูป: finance | payment | purchase | ac | repair | building
 };
 
 /* ---------------- form engine ---------------- */
@@ -20,6 +23,7 @@ function fieldsHtml(specs, rec){
   rec = rec || {};
   FORM.specs = specs;
   FORM.keep = {};
+  FORM.extra = {};
   return '<div class="fgrid">' + specs.map(function(f){
     var v = rec[f.key];
     var id = 'f_' + f.key;
@@ -44,6 +48,7 @@ function fieldsHtml(specs, rec){
         '<input type="file" id="' + id + '" multiple accept="image/*,application/pdf" style="display:none" ' +
         'onchange="previewPicked(this,\'' + id + '\')"></label>' +
         '<div id="' + id + '_preview" class="thumbs mt8"></div>' +
+        '<div id="' + id + '_scan"></div>' +
         '<div id="' + id + '_ocr"></div>';
 
     } else if (f.type === 'todo') {
@@ -416,15 +421,25 @@ function previewPicked(input, id){
   var slot = document.getElementById(id + '_ocr');
   if (!slot) return;
   slot.innerHTML = '';
-  if (!ocrUsable() || !firstReadable(files)) return;
+  var file = firstReadable(files);
+  if (!ocrUsable() || !file) return;
 
-  var mode = (S.boot.settings && S.boot.settings.ocrAutofill) || 'ถามก่อนเติม';
-  if (mode === 'ไม่เติม') return;
-  if (mode === 'เติมให้เลย') return runOcr(id, true);
-
+  // แนบรูปในช่องสลิป/ใบเสร็จ → อ่านยอดเงินและวันที่แล้วกรอกให้ทันที ไม่ต้องกดอะไรเพิ่ม
+  // ช่องรูปอื่น (ภาพสินค้า ภาพก่อน/หลังซ่อม) มักไม่ใช่ใบเสร็จ — ให้ปุ่มไว้กดอ่านเองเมื่อต้องการ
+  if (isReceiptField(id) && ocrMode() === 'เติมให้เลย') return scanRun(file, slot, id, null);
+  if (ocrMode() === 'ไม่เติม' && !isReceiptField(id)) return;
   slot.innerHTML =
     '<button type="button" class="btn sm mt8" onclick="runOcr(\'' + id + '\')">' +
-    '🔎 อ่านข้อความจากรูปนี้ แล้วช่วยกรอกให้</button>';
+    '🔎 อ่านยอดเงินและวันที่จากรูปนี้</button>';
+}
+
+/** ช่องแนบไฟล์ที่เป็นสลิป/ใบเสร็จ (แนบแล้วอ่านให้เลย) */
+function isReceiptField(id){ return /^f_slips$/.test(String(id)); }
+
+/** แนบรูปแล้วให้ทำอะไร — ดู ocrAutofillMode_ ฝั่งเซิร์ฟเวอร์ (หน้าเว็บรุ่นเก่า/ค่าเก่าถือเป็น "เติมให้เลย") */
+function ocrMode(){
+  var v = S.boot && S.boot.settings && S.boot.settings.ocrAutofill;
+  return (v === 'ให้กดเติมเอง' || v === 'ไม่เติม') ? v : 'เติมให้เลย';
 }
 
 /** อ่านค่าจากฟอร์ม + อัปโหลดไฟล์ใหม่ แล้วคืน object พร้อมบันทึก */
@@ -438,7 +453,7 @@ function readForm(specs, bucket){
     if (!el) return;
     if (f.type === 'files') {
       uploads.push(
-        uploadFiles(el, bucket).then(function(refs){
+        uploadFiles(el, bucket, FORM.extra[f.key]).then(function(refs){
           out[f.key] = (FORM.keep[f.key] || []).concat(refs.map(function(r){ return r.url; }));
         })
       );
@@ -460,9 +475,12 @@ function readForm(specs, bucket){
 function openForm(opts){
   var rec = opts.record || {};
   FORM.ocr = opts.ocr || null;
+  FORM.context = ({ finance:'finance', debt:'payment', purchase:'purchase', ac:'ac', repair:'repair', building:'building' })
+                 [String(opts.action || '').split('.')[0]] || '';
   FORM.rec = rec.id ? rec : null;   // จำไว้ว่ากำลังแก้ของเดิม หรือกำลังเพิ่มใหม่
+  OCR_LAST = {};
   openModal(opts.title,
-    fieldsHtml(opts.fields, rec),
+    scanBarHtml() + fieldsHtml(opts.fields, rec),
     '<button class="btn" onclick="closeModal()">ยกเลิก</button>' +
     (rec.id && opts.onDelete ? '<button class="btn dgr" id="fDel">ลบรายการนี้</button>' : '') +
     '<button class="btn pri" id="fSave">' + (rec.id ? 'บันทึกการแก้ไข' : 'บันทึก') + '</button>',
@@ -474,6 +492,14 @@ function openForm(opts){
 
   recalcSums();
   recalcBill();
+
+  FORM.initial = {};
+  opts.fields.forEach(function(f){
+    var el = document.getElementById('f_' + f.key);
+    if (el && 'value' in el && f.type !== 'files') FORM.initial[f.key] = el.value;
+  });
+  // เปิดจากปุ่ม "สแกนสลิป" — เปิดหน้าเลือกรูป/กล้องต่อเลย (ยังอยู่ในจังหวะที่ผู้ใช้กด เบราว์เซอร์จึงยอม)
+  if (opts.scan) { var sp = document.getElementById('scanPick'); if (sp) sp.click(); }
 
   document.getElementById('fSave').onclick = function(){
     var btn = this;
@@ -531,35 +557,14 @@ function firstReadable(files){
   return null;
 }
 
-/**
- * @param {string} id  id ของช่องแนบไฟล์ เช่น f_slips
- * @param {boolean} auto true = เติมช่องที่ยังว่างให้เลยโดยไม่ต้องกด
- */
-function runOcr(id, auto){
+/** กดปุ่ม "อ่านยอดเงินและวันที่จากรูปนี้" ใต้ช่องแนบไฟล์ */
+function runOcr(id){
   var input = document.getElementById(id);
   var slot = document.getElementById(id + '_ocr');
   if (!input || !slot) return;
-
   var file = firstReadable(Array.prototype.slice.call(input.files || []));
   if (!file) { slot.innerHTML = '<div class="hint mt8">ไม่มีรูปที่อ่านได้ (รองรับรูปภาพและ PDF ไม่เกิน 8 MB)</div>'; return; }
-
-  slot.innerHTML = '<div class="ocr-box"><div class="hd"><span class="spin"></span> กำลังอ่านข้อความจาก ' +
-                   esc(file.name.slice(0, 28)) + '…</div></div>';
-
-  readAsDataUrl(file).then(function(p){
-    return callApi('ocr.read', { dataUrl: p.dataUrl, mimeType: p.mimeType });
-  }).then(function(r){
-    slot.innerHTML = ocrBoxHtml(id, r);
-    OCR_LAST[id] = r;
-    if (auto) {
-      var n = ocrApplyAll(id, true);
-      toast(n ? 'อ่านรูปแล้ว เติมให้ ' + n + ' ช่อง — ตรวจดูก่อนบันทึกนะ' : 'อ่านรูปแล้ว แต่ยังจับค่าที่ใช้ได้ไม่ได้', n ? 'ok' : '');
-    }
-  }).catch(function(e){
-    slot.innerHTML = '<div class="ocr-box"><div class="hd">⚠️ อ่านรูปไม่สำเร็จ</div>' +
-      '<div class="hint">' + esc(e.message || e) + '</div>' +
-      '<button type="button" class="btn sm mt8" onclick="runOcr(\'' + id + '\')">ลองอีกครั้ง</button></div>';
-  });
+  scanRun(file, slot, id, null);
 }
 
 var OCR_LAST = {};
@@ -573,7 +578,13 @@ function ocrPairs(r){
   if (m.amount && g.amount) out.push({ field: m.amount, label: 'จำนวนเงิน',  value: g.amount, show: baht(g.amount) });
   if (m.vendor && g.vendor) out.push({ field: m.vendor, label: 'ร้าน/ผู้ขาย', value: g.vendor, show: g.vendor });
   if (m.title  && g.title)  out.push({ field: m.title,  label: 'ชื่อรายการ',  value: g.title,  show: g.title });
-  if (m.note   && g.ref)    out.push({ field: m.note,   label: 'เลขอ้างอิง',  value: 'อ้างอิง ' + g.ref, show: g.ref });
+  if (m.kind && g.kind && selectHas('f_' + m.kind, g.kind)) {
+    out.push({ field: m.kind, label: 'หมวด', value: g.kind, show: g.kind });
+  }
+  var noteLine = slipNoteLine(g);
+  if (m.note && noteLine) {
+    out.push({ field: m.note, label: g.ref ? 'เลขอ้างอิง' : 'รายละเอียดสลิป', value: noteLine, show: noteLine, append: true });
+  }
   // ใบเสร็จหลายรายการ
   if (g.items && g.items.length > 1) {
     if (document.getElementById('f_lines')) {
@@ -589,38 +600,13 @@ function ocrPairs(r){
   return out;
 }
 
-function ocrBoxHtml(id, r){
-  var pairs = ocrPairs(r);
-  if (!pairs.length) {
-    return '<div class="ocr-box"><div class="hd">🔎 อ่านข้อความได้ แต่ยังจับค่าที่ใช้ได้ไม่ได้' +
-      '<span class="sp"><button type="button" class="btn sm" onclick="ocrToggleRaw(\'' + id + '\')">ดูข้อความที่อ่านได้</button></span></div>' +
-      '<div class="ocr-raw" id="' + id + '_raw" hidden>' + esc(r.text || '(ว่าง)') + '</div></div>';
-  }
-  return '<div class="ocr-box">' +
-    '<div class="hd">🔎 อ่านจากรูปได้แบบนี้ — กดเติมช่องที่ต้องการ' +
-      '<span class="sp">' +
-        '<button type="button" class="btn sm pri" onclick="ocrApplyAll(\'' + id + '\')">เติมทั้งหมด</button>' +
-        '<button type="button" class="btn sm" onclick="ocrToggleRaw(\'' + id + '\')">ข้อความเต็ม</button>' +
-      '</span></div>' +
-    '<div class="ocr-hits">' + pairs.map(function(p, i){
-      return '<div class="ocr-hit">' +
-        '<span class="k">' + esc(p.label) + '</span>' +
-        '<span class="v" title="' + esc(p.lines ? p.show : String(p.value)) + '">' + esc(p.show) + '</span>' +
-        '<button type="button" class="btn sm" onclick="ocrApplyOne(\'' + id + '\',' + i + ')">เติม</button>' +
-      '</div>';
-    }).join('') + '</div>' +
-    '<div class="ocr-raw" id="' + id + '_raw" hidden>' + esc(r.text || '(ว่าง)') + '</div>' +
-    '<div class="hint mt8">ตรวจความถูกต้องก่อนบันทึกเสมอ — แก้ในช่องได้ตามปกติ</div>' +
-  '</div>';
-}
-
 function ocrToggleRaw(id){
   var el = document.getElementById(id + '_raw');
   if (el) el.hidden = !el.hidden;
 }
 
 /** ใส่ค่าลงช่อง แล้วไฮไลต์ให้เห็นว่าช่องไหนถูกเติม */
-function ocrFill(fieldKey, value){
+function ocrFill(fieldKey, value, append){
   // เติมลงตารางรายการย่อย (ใบเสร็จที่มีของหลายอย่าง)
   if (fieldKey === '_lines') {
     var add = (value || []).map(function(it){
@@ -639,7 +625,14 @@ function ocrFill(fieldKey, value){
 
   var el = document.getElementById('f_' + fieldKey);
   if (!el) return false;
-  el.value = value;
+  if (append) {
+    // หมายเหตุ: ต่อท้ายของเดิม ไม่ลบสิ่งที่พิมพ์ไว้ · มีอยู่แล้วไม่ต่อซ้ำ
+    var cur = String(el.value || '');
+    if (cur.indexOf(value) >= 0) return false;
+    el.value = cur.trim() ? cur.replace(/\s+$/, '') + '\n' + value : value;
+  } else {
+    el.value = value;
+  }
   el.classList.add('ocr-filled');
   setTimeout(function(){ el.classList.remove('ocr-filled'); }, 1600);
   recalcSums();
@@ -650,7 +643,7 @@ function ocrApplyOne(id, idx){
   var r = OCR_LAST[id];
   if (!r) return;
   var p = ocrPairs(r)[idx];
-  if (p && ocrFill(p.field, p.value)) {
+  if (p && ocrFill(p.field, p.value, p.append)) {
     toast(p.lines ? 'เติม ' + p.value.length + ' รายการลงบิลแล้ว — ตรวจจำนวนกับราคาอีกครั้ง' : 'เติม' + p.label + 'แล้ว', 'ok');
   }
 }
@@ -673,12 +666,355 @@ function ocrApplyAll(id, onlyEmpty){
     } else {
       var el = document.getElementById('f_' + p.field);
       if (!el) return;
-      if (onlyEmpty && String(el.value || '').trim() !== '') return;
+      if (onlyEmpty && !p.append && String(el.value || '').trim() !== '') return;
     }
-    if (ocrFill(p.field, p.value)) { done[p.field] = true; n++; }
+    if (ocrFill(p.field, p.value, p.append)) { done[p.field] = true; n++; }
   });
   if (!onlyEmpty) toast(n ? 'เติมให้ ' + n + ' ช่องแล้ว — ตรวจดูก่อนบันทึก' : 'ช่องที่จะเติมไม่อยู่ในฟอร์มนี้', n ? 'ok' : 'err');
   return n;
+}
+
+/* ============================================================
+   📷 สแกนสลิป / ใบเสร็จ — กดปุ่มเดียว ระบบอ่านแล้วกรอกให้เลย
+
+   1) อ่าน QR ในเครื่อง (ไม่ส่งรูปไปไหน ได้ผลทันที)
+        • QR บนสลิปโอนเงินของธนาคารไทย → ธนาคารผู้โอน + เลขอ้างอิงรายการ (ใช้เช็คสลิปซ้ำ)
+        • QR รับเงิน / จ่ายบิล (Thai QR Payment / พร้อมเพย์) → ยอดเงิน ชื่อผู้รับ เลขอ้างอิงบิล
+      สลิปธนาคารไม่มียอดเงินและวันที่ใน QR — สองค่านี้ต้องอ่านจากตัวอักษรในรูป (ข้อ 2)
+   2) อ่านตัวอักษรในรูปด้วย Google Drive OCR (ตัวเดียวกับปุ่มอ่านรูปเดิม) → ยอดเงิน วันที่ เวลา ผู้รับ
+   3) กรอกช่องที่ยังไม่ได้แตะ ไฮไลต์ให้เห็น แนบรูปเป็นสลิปให้ และเตือนถ้าสลิปนี้เคยบันทึกแล้ว
+   ============================================================ */
+
+/** ช่องแนบไฟล์ที่จะเก็บรูปที่สแกน — สลิปก่อน ไม่มีค่อยเป็นช่องรูปภาพ */
+function scanTargetKey(){
+  var files = (FORM.specs || []).filter(function(f){ return f.type === 'files'; });
+  var pick = ['slips', 'photos', 'photosAfter'];
+  for (var i = 0; i < pick.length; i++) {
+    for (var j = 0; j < files.length; j++) if (files[j].key === pick[i]) return files[j];
+  }
+  return files[0] || null;
+}
+
+function scanBarHtml(){
+  if (!ocrUsable()) return '';
+  return '<div class="scan-bar">' +
+      '<label class="btn pri scan-btn" for="scanPick">📷 สแกนสลิป / ใบเสร็จ</label>' +
+      '<input type="file" id="scanPick" accept="image/*,application/pdf" hidden onchange="scanPicked(this)">' +
+      '<div class="scan-tip">ถ่ายรูปหรือเลือกรูปสลิป — ระบบอ่าน<b>ยอดเงิน วันที่ เวลา</b> และ QR แล้วกรอกให้อัตโนมัติ · แนบรูปเป็นสลิปให้ด้วย</div>' +
+    '</div><div id="scanOut"></div>';
+}
+
+function scanPicked(input){
+  var file = input.files && input.files[0];
+  input.value = '';                                   // เลือกรูปเดิมซ้ำได้
+  if (!file) return;
+  var out = document.getElementById('scanOut');
+  if (file.size > OCR_MAX || !/^image\/|pdf$/.test(file.type || '')) {
+    out.innerHTML = '<div class="ocr-box"><div class="hd">⚠️ ใช้รูปนี้ไม่ได้</div>' +
+      '<div class="hint">รองรับรูปภาพและ PDF ไม่เกิน 8 MB</div></div>';
+    return;
+  }
+
+  // แนบรูปเป็นสลิปทันที (สแกนใหม่ = แทนรูปที่สแกนก่อนหน้า)
+  var target = scanTargetKey();
+  if (target) {
+    FORM.extra[target.key] = [file];
+    var chip = document.getElementById('f_' + target.key + '_scan');
+    if (chip) chip.innerHTML = '<span class="b ok mt8">📷 ' + esc(file.name.slice(0, 30)) + ' · จากการสแกน</span>';
+  }
+
+  scanRun(file, out, 'scan', target);
+}
+
+/**
+ * อ่านรูปหนึ่งรูป (QR ในเครื่อง + ตัวอักษรผ่าน Google Drive) แล้วกรอกฟอร์ม
+ * @param {File} file
+ * @param {HTMLElement} out  ที่แสดงผล
+ * @param {string} key       ชื่อผลการอ่าน ('scan' = ปุ่มบนสุด · 'f_slips' ฯลฯ = แนบในช่องนั้น)
+ * @param {Object=} target   ช่องที่แนบรูปให้ (เฉพาะปุ่มสแกน)
+ */
+function scanRun(file, out, key, target){
+  out.innerHTML = '<div class="ocr-box"><div class="hd"><span class="spin"></span> กำลังอ่านยอดเงิน วันที่ และ QR ในรูป…</div></div>';
+  var ocrOn = !!(S.boot && S.boot.settings && S.boot.settings.ocrEnabled);
+  var qrP = scanQr(file);
+  var ocrP = ocrOn
+    ? shrinkForOcr(file).then(function(p){
+        return callApi('ocr.read', { dataUrl: p.dataUrl, mimeType: p.mimeType, context: FORM.context });
+      }).then(function(r){ return { ok: true, r: r }; }, function(e){ return { ok: false, error: e }; })
+    : Promise.resolve({ ok: false, error: new Error('การอ่านข้อความจากรูปถูกปิดอยู่') });
+
+  Promise.all([qrP, ocrP]).then(function(res){
+    if (!document.body.contains(out)) return;          // ปิดฟอร์มไปแล้วระหว่างรอ
+    var qrs = res[0], ocr = res[1];
+    var r = ocr.ok ? ocr.r : { text: '', lines: [], guess: {} };
+    r.guess = scanMerge(r.guess || {}, qrs);
+    r.qr = qrs;
+    OCR_LAST[key] = r;
+    var filled = ocrMode() === 'เติมให้เลย' ? scanApply(key) : [];
+    out.innerHTML = scanResultHtml(r, filled, target, ocr.ok ? null : ocr.error, key);
+    if (filled.length) toast('อ่านรูปแล้ว กรอกให้ ' + filled.length + ' ช่อง — ตรวจดูก่อนบันทึก', 'ok');
+    scanDupCheck(r.guess, key);
+  });
+}
+
+/** รวมผลจาก QR เข้ากับผลจากตัวอักษร — ค่าจาก QR แม่นกว่า (อ่านเป็นข้อมูล ไม่ได้เดาจากรูป) */
+function scanMerge(g, qrs){
+  g = Object.assign({}, g);
+  (qrs || []).forEach(function(q){
+    if (q.type === 'slip') {
+      g.ref = q.ref;
+      g.bank = g.bank || q.bank;
+      g.isSlip = true;
+    } else if (q.type === 'pay') {
+      if (q.amount) g.amount = q.amount;                 // ยอดในบิลที่ต้องจ่าย
+      g.vendor = g.vendor || q.name;
+      g.title = g.title || q.name;
+      g.kind = g.kind || kindFromName(q.name);
+      var refs = [q.ref1 && 'Ref1 ' + q.ref1, q.ref2 && 'Ref2 ' + q.ref2].filter(Boolean).join(' · ');
+      if (refs) g.billRefs = refs;
+    }
+  });
+  return g;
+}
+
+function kindFromName(name){
+  var n = String(name || '');
+  if (/การไฟฟ้า|\bPEA\b|\bMEA\b|ELECTRIC/i.test(n)) return 'ค่าไฟฟ้า';
+  if (/ประปา|\bPWA\b|\bMWA\b|WATERWORKS/i.test(n)) return 'ค่าน้ำประปา';
+  if (/3BB|TRUE ?ONLINE|AIS|FIBRE|FIBER|INTERNET|\bNT\b/i.test(n)) return 'ค่าอินเทอร์เน็ต';
+  return '';
+}
+
+/** บรรทัดหมายเหตุจากสลิป: "สลิปกสิกรไทย · เวลา 14:32 น. · อ้างอิง 0152…" */
+function slipNoteLine(g){
+  if (!g) return '';
+  var parts = [];
+  if (g.bank) parts.push('สลิป' + g.bank);
+  else if (g.isSlip) parts.push('สลิปโอนเงิน');
+  if (g.time && (g.isSlip || g.bank)) parts.push('เวลา ' + g.time + ' น.');
+  if (g.ref) parts.push('อ้างอิง ' + g.ref);
+  if (g.billRefs) parts.push(g.billRefs);
+  return parts.length > (g.bank || g.isSlip ? 1 : 0) ? parts.join(' · ') : '';
+}
+
+function selectHas(id, value){
+  var el = document.getElementById(id);
+  if (!el || !el.options) return false;
+  for (var i = 0; i < el.options.length; i++) if (el.options[i].value === value) return true;
+  return false;
+}
+
+/**
+ * กรอกจากผลสแกน — เฉพาะช่องที่ยังว่าง หรือ (รายการใหม่) ช่องที่ยังเป็นค่าตั้งต้นตอนเปิดฟอร์ม
+ * ช่องที่ผู้ใช้พิมพ์เองแล้วไม่ทับ · หมายเหตุต่อท้ายไม่ลบของเดิม
+ * @return {string[]} ชื่อช่องที่กรอกให้
+ */
+function scanApply(key){
+  var r = OCR_LAST[key || 'scan'];
+  if (!r) return [];
+  var done = {}, filled = [];
+  ocrPairs(r).forEach(function(p){
+    if (done[p.field] || p.multi) return;
+    if (p.field === '_lines') {
+      if ((FORM.lines || []).some(function(l){ return String(l.name || '').trim(); })) return;
+    } else if (!p.append) {
+      var el = document.getElementById('f_' + p.field);
+      if (!el) return;
+      var v = String(el.value || '');
+      var untouched = v.trim() === '' || (!FORM.rec && v === FORM.initial[p.field]);
+      if (!untouched) return;
+    }
+    if (ocrFill(p.field, p.value, p.append)) { done[p.field] = true; filled.push(p.label); }
+  });
+  return filled;
+}
+
+function scanResultHtml(r, filled, target, ocrErr, key){
+  key = key || 'scan';
+  var g = r.guess || {};
+  var pairs = ocrPairs(r);
+  var facts = [];
+  if (g.bank) facts.push('🏦 ' + esc(g.bank));
+  if (g.time) facts.push('🕒 ' + esc(g.time) + ' น.');
+  if (g.ref) facts.push('🔖 ' + esc(g.ref));
+  var qrPay = (r.qr || []).filter(function(q){ return q.type === 'pay'; })[0];
+  if (qrPay && qrPay.amount) facts.push('🔳 QR ระบุยอด ' + esc(baht(qrPay.amount)));
+
+  var head = filled.length
+    ? '✅ อ่านแล้ว กรอกให้ ' + filled.length + ' ช่อง (ไฮไลต์ไว้) — ตรวจก่อนบันทึก'
+    : pairs.length ? '🔎 อ่านได้แบบนี้ — กดเติมช่องที่ต้องการ' : '🔎 ยังจับยอดเงินหรือวันที่จากรูปนี้ไม่ได้ — กรอกเองได้ตามปกติ';
+
+  return '<div class="ocr-box scan-res">' +
+    '<div class="hd">' + head + '</div>' +
+    (facts.length ? '<div class="scan-facts">' + facts.map(function(f){ return '<span>' + f + '</span>'; }).join('') + '</div>' : '') +
+    (pairs.length ? '<div class="ocr-hits">' + pairs.map(function(p, i){
+      return '<div class="ocr-hit"><span class="k">' + esc(p.label) + '</span>' +
+        '<span class="v" title="' + esc(p.lines ? p.show : String(p.value)) + '">' + esc(p.show) + '</span>' +
+        '<button type="button" class="btn sm" onclick="ocrApplyOne(\'' + key + '\',' + i + ')">เติม</button></div>';
+    }).join('') + '</div>' : '') +
+    (pairs.length > 1 && !filled.length ? '<div class="row mt8"><button type="button" class="btn sm pri" onclick="ocrApplyAll(\'' + key + '\')">เติมทั้งหมด</button></div>' : '') +
+    '<div id="' + key + '_dup"></div>' +
+    (target ? '<div class="hint mt8">📎 แนบรูปนี้ในช่อง “' + esc(target.label) + '” ให้แล้ว</div>' : '') +
+    (ocrErr ? '<div class="hint mt8">⚠️ อ่านตัวอักษรไม่สำเร็จ: ' + esc(ocrErr.message || ocrErr) + (g.ref ? ' (อ่าน QR ได้)' : '') + '</div>' : '') +
+    (r.text ? '<div class="row mt8"><button type="button" class="btn sm" onclick="ocrToggleRaw(\'' + key + '\')">ข้อความที่อ่านได้</button></div>' +
+      '<div class="ocr-raw" id="' + key + '_raw" hidden>' + esc(r.text) + '</div>' : '') +
+  '</div>';
+}
+
+/** สลิปนี้เคยบันทึกแล้วหรือยัง (เทียบเลขอ้างอิงกับหมายเหตุของทุกรายการ) */
+function scanDupCheck(g, key){
+  var refs = [g && g.ref].filter(function(x){ return x && String(x).length >= 8; });
+  if (!refs.length) return;
+  callApi('slip.check', { refs: refs, exceptId: FORM.rec ? FORM.rec.id : '' }).then(function(hits){
+    var box = document.getElementById((key || 'scan') + '_dup');
+    if (!box || !hits || !hits.length) return;
+    box.innerHTML = '<div class="scan-dup">⚠️ <b>สลิปนี้อาจเคยบันทึกแล้ว</b> — เลขอ้างอิงเดียวกันอยู่ใน: ' +
+      hits.slice(0, 3).map(function(h){
+        return esc(h.label) + ' “' + esc(String(h.title || '').slice(0, 40)) + '”' + (h.date ? ' (' + esc(thDate(h.date)) + ')' : '');
+      }).join(', ') + '</div>';
+  }).catch(function(){ /* เช็คไม่ได้ก็ไม่ขวางการบันทึก */ });
+}
+
+/** ย่อรูปก่อนส่งไปอ่าน (สลิปจากมือถือใหญ่หลาย MB — ส่งช้าและหมดเวลา) · รูปที่แนบยังเป็นไฟล์เต็ม */
+function shrinkForOcr(file){
+  if (!/^image\/(jpeg|png|webp)/.test(file.type || '')) return readAsDataUrl(file);
+  return loadImage(file).then(function(img){
+    var w = img.naturalWidth, h = img.naturalHeight, max = 2000;
+    if (Math.max(w, h) <= max && file.size <= 1500000) return readAsDataUrl(file);
+    var k = Math.min(1, max / Math.max(w, h));
+    var c = document.createElement('canvas');
+    c.width = Math.round(w * k); c.height = Math.round(h * k);
+    var x = c.getContext('2d');
+    x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);   // PNG โปร่งใส → พื้นขาว ตัวอ่านจะได้เห็นตัวอักษร
+    x.drawImage(img, 0, 0, c.width, c.height);
+    return { name: file.name, mimeType: 'image/jpeg', dataUrl: c.toDataURL('image/jpeg', 0.88) };
+  }).catch(function(){ return readAsDataUrl(file); });
+}
+
+function loadImage(file){
+  return new Promise(function(resolve, reject){
+    var url = URL.createObjectURL(file);
+    var img = new Image();
+    img.onload = function(){ URL.revokeObjectURL(url); resolve(img); };
+    img.onerror = function(){ URL.revokeObjectURL(url); reject(new Error('เปิดรูปไม่ได้')); };
+    img.src = url;
+  });
+}
+
+/* ---------------- อ่าน QR ---------------- */
+
+/* ตัวอ่าน QR (jsQR) โหลดเมื่อใช้ครั้งแรกเท่านั้น หน้าเว็บจะได้ไม่หนักขึ้น
+   ล็อกด้วยค่าแฮช (SRI) — ถ้าไฟล์บนเซิร์ฟเวอร์กลางถูกแก้ เบราว์เซอร์จะไม่ยอมรัน */
+var JSQR_URL = 'https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js';
+var JSQR_SRI = 'sha384-b5Ya4Bq3qCyz39m2ISh+4DxjAIljdeFwK/BsXLuj9gugaNwAcj/ia15fxNZL9Nlx';
+var JSQR_P = null;
+function loadJsQr(){
+  if (window.jsQR) return Promise.resolve(window.jsQR);
+  if (JSQR_P) return JSQR_P;
+  JSQR_P = new Promise(function(resolve, reject){
+    var sc = document.createElement('script');
+    sc.src = JSQR_URL; sc.integrity = JSQR_SRI; sc.crossOrigin = 'anonymous';
+    sc.onload = function(){ window.jsQR ? resolve(window.jsQR) : reject(new Error('โหลดตัวอ่าน QR ไม่สำเร็จ')); };
+    sc.onerror = function(){ JSQR_P = null; reject(new Error('โหลดตัวอ่าน QR ไม่สำเร็จ')); };
+    document.head.appendChild(sc);
+  });
+  return JSQR_P;
+}
+
+/** หา QR ในรูป · คืนรายการผลที่แปลแล้ว (ไม่เจอ/อ่านไม่ได้ = []) */
+function scanQr(file){
+  if (!/^image\//.test(file.type || '')) return Promise.resolve([]);
+  return loadImage(file).then(function(img){
+    var native = (typeof BarcodeDetector === 'function')
+      ? new BarcodeDetector({ formats: ['qr_code'] }).detect(img)
+          .then(function(codes){ return codes.map(function(c){ return c.rawValue; }); }, function(){ return []; })
+      : Promise.resolve([]);
+    return native.then(function(found){
+      if (found.length) return found;
+      return loadJsQr().then(function(jsQR){
+        // ลองขนาดเล็กก่อน (เร็ว) ไม่เจอค่อยลองละเอียดขึ้น — QR บนสลิปมักเป็นจุดเล็ก ๆ มุมล่าง
+        var sizes = [1200, 2400];
+        for (var i = 0; i < sizes.length; i++) {
+          var d = imagePixels(img, sizes[i]);
+          var hit = jsQR(d.data, d.width, d.height, { inversionAttempts: 'attemptBoth' });
+          if (hit && hit.data) return [hit.data];
+        }
+        return [];
+      });
+    });
+  }).then(function(raws){
+    return raws.map(parseThaiQr).filter(function(q){ return q.type !== 'text' || q.raw; });
+  }).catch(function(){ return []; });
+}
+
+function imagePixels(img, max){
+  var w = img.naturalWidth, h = img.naturalHeight;
+  var k = Math.min(1, max / Math.max(w, h));
+  var c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
+  var x = c.getContext('2d');
+  x.drawImage(img, 0, 0, c.width, c.height);
+  return x.getImageData(0, 0, c.width, c.height);
+}
+
+/** แยกข้อมูลแบบ TLV (รหัส 2 หลัก + ความยาว 2 หลัก + ค่า) ที่ QR การเงินของไทยใช้ · รูปแบบผิด = null */
+function tlvParse(s){
+  var out = {}, i = 0;
+  s = String(s || '');
+  while (i < s.length) {
+    var id = s.substr(i, 2), len = s.substr(i + 2, 2);
+    if (!/^\d{2}$/.test(id) || !/^\d{2}$/.test(len)) return null;
+    var n = Number(len);
+    if (i + 4 + n > s.length) return null;
+    out[id] = s.substr(i + 4, n);
+    i += 4 + n;
+  }
+  return i === s.length && i > 0 ? out : null;
+}
+
+/** CRC-16/CCITT-FALSE ตามมาตรฐาน EMVCo (ใช้ตรวจว่า QR อ่านมาครบไม่เพี้ยน) */
+function crc16(s){
+  var crc = 0xFFFF;
+  for (var i = 0; i < s.length; i++) {
+    crc ^= (s.charCodeAt(i) & 0xFF) << 8;
+    for (var j = 0; j < 8; j++) crc = (crc & 0x8000) ? ((crc << 1) ^ 0x1021) & 0xFFFF : (crc << 1) & 0xFFFF;
+  }
+  return ('0000' + crc.toString(16).toUpperCase()).slice(-4);
+}
+
+/** รหัสธนาคารตามธนาคารแห่งประเทศไทย */
+var TH_BANK_CODES = {
+  '002':'กรุงเทพ', '004':'กสิกรไทย', '006':'กรุงไทย', '011':'ทีทีบี', '014':'ไทยพาณิชย์', '017':'ซิตี้แบงก์',
+  '022':'ซีไอเอ็มบี', '024':'ยูโอบี', '025':'กรุงศรี', '030':'ออมสิน', '033':'อาคารสงเคราะห์', '034':'ธ.ก.ส.',
+  '066':'อิสลาม', '067':'ทิสโก้', '069':'เกียรตินาคินภัทร', '070':'ไอซีบีซี', '071':'ไทยเครดิต', '073':'แลนด์ แอนด์ เฮ้าส์'
+};
+
+/**
+ * แปลข้อความใน QR
+ *   slip  QR บนสลิปโอนเงิน (มาตรฐานตรวจสอบสลิปของธนาคารไทย)
+ *         00 = [00 รหัสบริการ · 01 รหัสธนาคารผู้โอน · 02 เลขอ้างอิงรายการ] · 51 = TH · 91 = CRC
+ *   pay   QR รับเงิน/จ่ายบิล (EMVCo Thai QR) · 54 ยอดเงิน · 59 ชื่อผู้รับ · 30 [01 รหัสผู้เรียกเก็บ 02 Ref1 03 Ref2]
+ *   text  อย่างอื่น (เก็บข้อความดิบไว้)
+ */
+function parseThaiQr(raw){
+  var s = String(raw || '').trim();
+  var top = tlvParse(s);
+  if (top && top['00'] && top['91']) {
+    var sub = tlvParse(top['00']);
+    if (sub && sub['02']) {
+      return { type: 'slip', bank: TH_BANK_CODES[sub['01']] || '', bankCode: sub['01'] || '', ref: sub['02'],
+               crcOk: crc16(s.slice(0, -4)) === String(top['91']).toUpperCase(), raw: s };
+    }
+  }
+  if (top && top['00'] === '01' && top['63']) {
+    var bill = top['30'] ? tlvParse(top['30']) : null;
+    var add = top['62'] ? tlvParse(top['62']) : null;
+    var amt = top['54'] ? Number(top['54']) : null;
+    return { type: 'pay', amount: amt && isFinite(amt) && amt > 0 ? amt : null, name: top['59'] || '',
+             billerId: (bill && bill['01']) || '', ref1: (bill && bill['02']) || (add && (add['01'] || add['05'])) || '',
+             ref2: (bill && bill['03']) || '', crcOk: crc16(s.slice(0, -4)) === String(top['63']).toUpperCase(), raw: s };
+  }
+  return { type: 'text', raw: s };
 }
 
 function roomOptions(){ return S.boot ? S.boot.rooms : []; }
@@ -732,7 +1068,7 @@ function delDebt(id){
 /* ============================================================
    ฟอร์ม: รายการโอนใช้หนี้
    ============================================================ */
-function formDebtPayment(rec, ledger){
+function formDebtPayment(rec, ledger, scan){
   var debts = (S.cache[S.page] && S.cache[S.page].debts) || [];
   openForm({
     title: rec && rec.id ? 'แก้ไขรายการชำระ' : 'บันทึกการโอนใช้หนี้',
@@ -740,7 +1076,7 @@ function formDebtPayment(rec, ledger){
     // แก้รายการเดิมคงบัญชีเดิมไว้ — รายการที่มาจากอีกหน้า (ก้อนที่แสดงร่วม) ต้องไม่ถูกย้ายบัญชี
     action: 'debt.savePayment', base: { ledger: (rec && rec.ledger) || ledger }, bucket: 'debt',
     ocr: { date:'payDate', amount:'principal', note:'note' },
-    onDelete: delDebtPayment,
+    onDelete: delDebtPayment, scan: scan,
     fields: [
       { key:'payDate', label:'วันที่ชำระ', type:'date', required:true },
       { key:'channel', label:'ช่องทาง', type:'select', options:opt('payChannels') },
@@ -792,13 +1128,13 @@ function delDebtPayment(id){
 /* ============================================================
    ฟอร์ม: รายการซื้อของ
    ============================================================ */
-function formPurchase(rec){
+function formPurchase(rec, scan){
   openForm({
     title: rec && rec.id ? 'แก้ไขรายการซื้อ' : 'เพิ่มรายการซื้อของ',
     record: rec || { buyDate: today() },
     action: 'purchase.save', bucket: 'purchases', wide: true,
-    ocr: { date:'buyDate', amount:'price', vendor:'vendor', title:'item' },
-    onDelete: delPurchase,
+    ocr: { date:'buyDate', amount:'price', vendor:'vendor', title:'item', note:'note' },
+    onDelete: delPurchase, scan: scan,
     fields: [
       { key:'item',    label:'ชื่อบิล / รายการหลัก', type:'textarea', required:true, full:true,
         ph:'เช่น สั่งของเข้าหอ Shopee ร้าน ABC',
@@ -840,7 +1176,7 @@ function formAc(rec){
     title: rec && rec.id ? 'แก้ไขรายการล้างแอร์' : 'บันทึกการล้างแอร์',
     record: rec || { bookDate: today() },
     action: 'ac.save', bucket: 'ac',
-    ocr: { date:'serviceDate', amount:'cost', vendor:'technician' },
+    ocr: { date:'serviceDate', amount:'cost', vendor:'technician', note:'note' },
     onDelete: delAc,
     fields: [
       { key:'room',        label:'ห้อง', type:'select', options:roomOptions(), required:true, blank:false },
@@ -923,7 +1259,7 @@ function formRepair(rec){
     title: rec && rec.id ? 'แก้ไขงานซ่อม' : 'แจ้งซ่อม / บันทึกงานซ่อม',
     record: rec || { reportDate: today(), priority: 'ปกติ' },
     action: 'repair.save', bucket: 'roomRepair', wide: true,
-    ocr: { date:'repairDate', amount:'cost', vendor:'technician', title:'items' },
+    ocr: { date:'repairDate', amount:'cost', vendor:'technician', note:'note' },
     onDelete: delRepair,
     fields: [
       { key:'room',       label:'ห้อง', type:'select', options:roomOptions(), required:true, blank:false },
@@ -962,7 +1298,7 @@ function formBuilding(rec){
     title: rec && rec.id ? 'แก้ไขงานซ่อมตึก' : 'เพิ่มงานซ่อมแซมตึกโดยรวม',
     record: rec || { bookDate: today() },
     action: 'building.save', bucket: 'building', wide: true,
-    ocr: { date:'endDate', amount:'cost', vendor:'contractor', title:'title' },
+    ocr: { date:'endDate', amount:'cost', vendor:'contractor', title:'title', note:'note' },
     onDelete: delBuilding,
     fields: [
       { key:'zone',      label:'ส่วนของอาคาร', type:'select', options:opt('buildingZones'), required:true },
@@ -1045,12 +1381,13 @@ function delAsset(id){
 /* ============================================================
    ฟอร์ม: รายรับ-รายจ่ายหอ
    ============================================================ */
-function formFinance(rec){
+function formFinance(rec, scan){
   openForm({
     title: rec && rec.id ? 'แก้ไขรายการ' : 'บันทึกรายรับ-รายจ่าย',
     record: rec || { date: today(), channel: 'โอน QR' },
     action: 'finance.save', bucket: 'misc',
-    onDelete: delFinance,
+    ocr: { date:'date', amount:'amount', kind:'kind', note:'note' },
+    onDelete: delFinance, scan: scan,
     fields: [
       { key:'kind',   label:'รายการ', type:'select', options:opt('financeKinds'), required:true, blank:false,
         hint:'เลือก "รายรับค่าเช่า" หรือ "รายรับอื่น ๆ" ระบบจะนับเป็นฝั่งรายรับให้อัตโนมัติ' },
@@ -1062,6 +1399,22 @@ function formFinance(rec){
       { key:'note',   label:'หมายเหตุ', type:'textarea', full:true }
     ]
   });
+}
+
+/** ปุ่ม "สแกนสลิป" หน้าแรก — เลือกก่อนว่าเป็นรายการอะไร แล้วเปิดฟอร์มนั้นพร้อมหน้าเลือกรูป */
+function scanChooser(){
+  var opts = [
+    ['💸', 'รายจ่าย / รายรับของหอ', 'ค่าไฟ ค่าน้ำ ค่าเน็ต ค่าเช่าที่เก็บได้', 'formFinance(null,true)'],
+    ['💰', 'ชำระหนี้หลัก', 'บันทึกการโอนใช้หนี้ในหน้ารายการสรุปรวม', "formDebtPayment(null,'หนี้หลัก',true)"],
+    ['🧾', 'ชำระหนี้รอง', 'บันทึกการโอนใช้หนี้ในหน้าหนี้สิน', "formDebtPayment(null,'หนี้รอง',true)"],
+    ['🛒', 'ซื้อของเข้าหอ', 'ใบเสร็จร้านค้า / สลิปสั่งของออนไลน์', 'formPurchase(null,true)']
+  ];
+  openModal('📷 สแกนสลิป — เป็นรายการอะไร?',
+    '<div class="scan-pick">' + opts.map(function(o){
+      return '<button type="button" class="scan-opt" onclick="closeModal();' + o[3] + '">' +
+        '<span class="ic">' + o[0] + '</span><span><b>' + esc(o[1]) + '</b><small>' + esc(o[2]) + '</small></span></button>';
+    }).join('') + '</div>',
+    '<button class="btn" onclick="closeModal()">ยกเลิก</button>');
 }
 
 function delFinance(id){

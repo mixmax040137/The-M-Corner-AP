@@ -500,6 +500,11 @@ export class MCornerAP {
     delete clean._session; delete clean._key;
     const res = await this.callGas({ op: 'api', action, payload: clean, role });
     if (!res.ok) return { ok: false, error: res.error };
+    // อ่านรูป: Apps Script อ่านตัวอักษรให้ (ต้องใช้ Google Drive) แต่ตีความยอดเงิน/วันที่/สลิปด้วยโค้ดของฝั่งนี้
+    // จะได้ใช้ตัวแยกค่ารุ่นล่าสุดเสมอ แม้โค้ดใน Apps Script ยังไม่ได้อัปเดต
+    if (action === 'ocr.read' && res.data && Array.isArray(res.data.lines)) {
+      try { res.data.guess = this.app.ocrGuess(res.data.lines, payload.context); } catch (e) { /* ใช้ผลจาก Apps Script */ }
+    }
     return { ok: true, data: res.data };
   }
 

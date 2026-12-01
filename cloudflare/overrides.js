@@ -93,6 +93,8 @@ var CF_EXPORTS = {
     return { mainPaid: main.paid, mainRemaining: main.remaining, subPaid: sub.paid, subRemaining: sub.remaining };
   },
   makeDate: function (ms) { return new Date(ms); },
+  /** แปลงข้อความที่อ่านจากรูปเป็นค่าที่กรอกฟอร์มได้ ด้วยตัวแยกค่ารุ่นของ Cloudflare เอง */
+  ocrGuess: function (lines, context) { return ocrGuess_(lines || [], String(context || '')); },
   schemaVersion: SCHEMA_VERSION,
   version: APP.VERSION,
   internals: { Date: Date, Utilities: Utilities }

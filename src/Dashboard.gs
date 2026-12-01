@@ -339,7 +339,7 @@ function globalSearch_(q) {
         out.push({
           module: module, label: label, id: r.id || r.room,
           title: String(r[fields[0]] || r.room || ''),
-          detail: [r.room, r.year, r.buyDate || r.repairDate || r.payDate || r.endDate].filter(String).join(' · ')
+          detail: [r.room, r.year, r.buyDate || r.repairDate || r.payDate || r.endDate || r.date].filter(String).join(' · ')
         });
       }
     });
@@ -351,6 +351,7 @@ function globalSearch_(q) {
   scan(readRows_(SHEETS.AC_SERVICE), 'ac', 'ล้างแอร์', ['note', 'technician']);
   scan(readRows_(SHEETS.DEBT_PAYMENTS), 'debt', 'ชำระหนี้', ['installment', 'note', 'payer']);
   scan(readRows_(SHEETS.ROOMS), 'rooms', 'ห้อง', ['tenant', 'phone', 'note']);
+  scan(readRows_(SHEETS.FINANCE), 'finance', 'รายรับ-รายจ่าย', ['kind', 'note', 'billMonth', 'channel']);
 
   return out.slice(0, 60);
 }

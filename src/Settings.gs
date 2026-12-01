@@ -79,7 +79,7 @@ var SETTINGS_FORM = [
     items: [
       { key: 'ocr_enabled', type: 'select', options: ['เปิด', 'ปิด'] },
       { key: 'ocr_language', type: 'select', options: ['th', 'en'] },
-      { key: 'ocr_autofill', type: 'select', options: ['ถามก่อนเติม', 'เติมให้เลย', 'ไม่เติม'] }
+      { key: 'ocr_autofill', type: 'select', options: ['เติมให้เลย', 'ให้กดเติมเอง', 'ไม่เติม'] }
     ]
   },
   {
@@ -121,6 +121,7 @@ function listSettings_(role) {
   readRows_(SHEETS.SETTINGS).forEach(function (r) {
     if (SECRET_SETTINGS.indexOf(String(r.key)) < 0) current[String(r.key)] = String(r.value || '');
   });
+  if ('ocr_autofill' in current) current.ocr_autofill = ocrAutofillMode_();   // ค่ารุ่นเก่า "ถามก่อนเติม" → ชื่อใหม่
 
   var groups = SETTINGS_FORM.map(function (g) {
     return {
@@ -192,4 +193,17 @@ function saveSettings_(values) {
 
   if (changed.length) logActivity_('แก้ไขการตั้งค่า', changed.join(', '), '');
   return { saved: changed.length, changed: changed };
+}
+
+/**
+ * แนบรูปสลิป/ใบเสร็จแล้วให้ทำอะไร
+ *   เติมให้เลย    อ่านยอดเงิน วันที่ แล้วกรอกให้ทันที (ไม่ทับช่องที่ผู้ใช้พิมพ์เอง) — ค่าตั้งต้น
+ *   ให้กดเติมเอง  แสดงค่าที่อ่านได้ ให้กดเติมทีละช่อง
+ *   ไม่เติม       ไม่อ่านเองตอนแนบรูป (ยังกดปุ่มสแกนสลิปได้)
+ * ค่าเดิม "ถามก่อนเติม" เคยเป็นค่าตั้งต้นที่ซ่อนการอ่านไว้หลังปุ่ม จนผู้ใช้ไม่รู้ว่ามีระบบอ่านรูป
+ * จึงถือเป็น "เติมให้เลย" (คนที่อยากกดเองเลือก "ให้กดเติมเอง" ได้ในหน้าตั้งค่า)
+ */
+function ocrAutofillMode_() {
+  var v = String(getSetting_('ocr_autofill', 'เติมให้เลย') || '').trim();
+  return (v === 'ให้กดเติมเอง' || v === 'ไม่เติม') ? v : 'เติมให้เลย';
 }

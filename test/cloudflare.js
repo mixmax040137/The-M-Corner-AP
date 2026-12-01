@@ -48,9 +48,10 @@ G('setupSystem(); seedHistoricalData();');
 
 // Apps Script → Cloudflare: UrlFetchApp ของจริงเป็นแบบรอผลในตัว — เรียก Durable Object ตรง ๆ แบบเดียวกัน
 let cf = null;
+const gasMockFetch = gas.UrlFetchApp;   // ตัวจำลองเดิม (รวมการอ่านรูปผ่าน Drive)
 gas.UrlFetchApp = {
   fetch(url, opts) {
-    if (String(url).indexOf(CF_ORIGIN) !== 0) return { getResponseCode: () => 200, getContentText: () => '' };
+    if (String(url).indexOf(CF_ORIGIN) !== 0) return gasMockFetch.fetch(url, opts);
     net.cfCalls++;
     if (net.cfDown || !cf) throw new Error('Address unavailable: ' + url);
     const body = JSON.parse(opts.payload);
@@ -331,6 +332,24 @@ function makeCtx(db) {
   const bk = await capi('backup.backupNow', { _session: ses });
   check('สำรองข้อมูลลง Drive ผ่าน Cloudflare', bk.ok, true);
   check('คนแก้ไขได้สั่งสำรองไม่ได้ (เฉพาะผู้ดูแล)', (await capi('backup.backupNow', { _session: eses })).ok, false);
+  // อ่านรูปสลิป: Apps Script อ่านตัวอักษร · Cloudflare ตีความด้วยตัวแยกค่าของตัวเอง (แม้ Apps Script ยังเป็นโค้ดเก่า)
+  gas.module.exports.store.ocrText = ['โอนเงินสำเร็จ', '18 ต.ค. 67 14:32 น.', 'ธ.กสิกรไทย',
+    'เลขที่รายการ:', '015292143251ATF07188', 'จำนวน:', '1,500.00 บาท', 'ค่าธรรมเนียม:', '0.00 บาท'].join('\n');
+  const realGuess = gas.ocrGuess_;
+  gas.ocrGuess_ = () => ({ amount: null, date: '', items: [] });   // จำลอง Apps Script รุ่นเก่าที่ตีความสลิปไม่เป็น
+  const ocrR = await capi('ocr.read', { _session: eses, dataUrl: 'data:image/png;base64,QUJD', context: 'finance' });
+  gas.ocrGuess_ = realGuess;
+  check('อ่านรูปสลิปผ่าน Cloudflare ได้', ocrR.ok, true);
+  check('Cloudflare ตีความสลิปเอง: ยอด วันที่ เวลา ธนาคาร เลขอ้างอิง',
+    ocrR.ok && [ocrR.data.guess.amount, ocrR.data.guess.date, ocrR.data.guess.time, ocrR.data.guess.bank, ocrR.data.guess.ref],
+    [1500, '2024-10-18', '14:32', 'กสิกรไทย', '015292143251ATF07188']);
+  check('คนดูอย่างเดียวอ่านรูปไม่ได้', (await capi('ocr.read', { _session: vses, dataUrl: 'data:image/png;base64,QUJD' })).ok, false);
+  const fs1 = await capi('finance.save', { _session: ses, record: { date: '2024-10-18', kind: 'ค่าไฟฟ้า', amount: 1500,
+    note: 'สลิปกสิกรไทย · อ้างอิง 015292143251ATF07188' } });
+  const dupR = await capi('slip.check', { _session: ses, refs: ['015292143251ATF07188'] });
+  check('เช็คสลิปซ้ำบน Cloudflare', dupR.ok && dupR.data.length === 1 && dupR.data[0].id === fs1.data.id, true);
+  await capi('finance.delete', { _session: ses, id: fs1.data.id });
+
   check('Apps Script ไม่รับคำสั่งส่งต่อที่ไม่อยู่ในรายการ', clone(gas.syncHandle_({ op: 'api', secret: G("props_().getProperty('SYNC_SECRET')"), action: 'user.delete', role: 'ผู้ดูแล', payload: {} })).ok, false);
   check('Apps Script ไม่รับรหัสลับผิด', clone(gas.syncHandle_({ op: 'export', secret: 'x' })).ok, false);
   check('Cloudflare ไม่รับการเปลี่ยนแปลงที่รหัสลับผิด', (await post('/sync/apply', { secret: 'x', ops: [{ s: S.PURCHASES, k: 'A', r: null, t: Date.now() }] })).ok, false);

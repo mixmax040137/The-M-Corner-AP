@@ -414,7 +414,7 @@ check('api bootstrap สำเร็จ', boot.ok, true);
 check('bootstrap ส่ง 24 ห้อง', boot.data.rooms.length, 24);
 check('bootstrap ส่งตัวเลือกหมวดหมู่', boot.data.schema.purchaseCategories.length > 5, true);
 check('api คำสั่งผิดคืน error', api('ไม่มีจริง').ok, false);
-check("api ทุก route เรียกได้", Object.keys(API_ROUTES).length, 79);
+check("api ทุก route เรียกได้", Object.keys(API_ROUTES).length, 80);
 
 console.log('\n── 10. รายรับ-รายจ่ายรายเดือน ──');
 check('นำเข้า 32 รายการ', readRows_(SHEETS.FINANCE).length, 32);
@@ -764,6 +764,64 @@ console.log('\n── 18. อ่านข้อความจากรูป (O
   check('ชื่อสินค้าไม่โดนตัดตัวเลขในชื่อทิ้ง', r.data.guess.items[0].name, 'ปั๊มน้ำ 750W');
   check('จับคู่ช่องให้ฟอร์มซื้อของ', r.data.guess.fields.buyDate, '2026-09-01');
   check('เรียก Drive แล้วลบไฟล์ชั่วคราวทิ้ง', st.fetches.length >= 2, true);
+
+  // ---- สลิปโอนเงินจากแอปธนาคาร ----
+  const slip = t => ocrGuess_(ocrLines_(t.join('\n')), 'finance');
+  const kp = slip(['โอนเงินสำเร็จ', '18 ต.ค. 67 14:32 น.', 'นาย สมชาย ใจดี', 'ธ.กสิกรไทย', 'xxx-x-x1234-x',
+    'นาย มานะ รักงาน', 'ธ.ไทยพาณิชย์', 'xxx-x-x5678-x', 'เลขที่รายการ:', '015292143251ATF07188',
+    'จำนวน:', '1,500.00 บาท', 'ค่าธรรมเนียม:', '0.00 บาท']);
+  check('สลิป K PLUS: ยอดเงินอยู่บรรทัดถัดจาก "จำนวน:"', kp.amount, 1500);
+  check('สลิป K PLUS: วันที่ พ.ศ. 2 หลัก', kp.date, '2024-10-18');
+  check('สลิป K PLUS: เวลา', kp.time, '14:32');
+  check('สลิป K PLUS: เลขที่รายการอยู่บรรทัดถัดไป', kp.ref, '015292143251ATF07188');
+  check('สลิป K PLUS: รู้ว่าเป็นสลิป + ธนาคาร', [kp.isSlip, kp.bank], [true, 'กสิกรไทย']);
+  check('สลิปไม่ถูกแยกเป็นรายการสินค้า', kp.items.length, 0);
+  check('ฟอร์มรายรับ-รายจ่ายได้ช่องตรง', [kp.fields.date, kp.fields.amount], ['2024-10-18', 1500]);
+
+  const scb = slip(['SCB', 'ทำรายการสำเร็จ', '01 พ.ย. 2569 - 09:15', 'รหัสอ้างอิง: 202611011234567890', 'จาก',
+    'นาย สมชาย ใจดี', 'xxx-xxx123-4', 'ไปยัง', 'การไฟฟ้าส่วนภูมิภาค', 'จำนวนเงิน', '2,345.50', 'ยอดเงินคงเหลือ 15,000.00']);
+  check('สลิป SCB: ไม่เอายอดคงเหลือในบัญชีเป็นยอดโอน', scb.amount, 2345.5);
+  check('สลิป SCB: ผู้รับเงิน', scb.vendor, 'การไฟฟ้าส่วนภูมิภาค');
+  check('สลิป SCB: เดาหมวดค่าไฟฟ้าได้', scb.kind, 'ค่าไฟฟ้า');
+  check('สลิป SCB: วันที่ + เวลา', [scb.date, scb.time], ['2026-11-01', '09:15']);
+
+  const en = slip(['Transfer successful', 'Krungthai', '18 Oct 2026, 08:05', 'To: SOMSRI JAIDEE',
+    'Amount 980.00 THB', 'Fee 10.00 THB', 'Transaction ID 2026101812345678']);
+  check('สลิปภาษาอังกฤษ: ยอด/วันที่/ผู้รับ/อ้างอิง', [en.amount, en.date, en.vendor, en.ref, en.bank],
+    [980, '2026-10-18', 'SOMSRI JAIDEE', '2026101812345678', 'กรุงไทย']);
+  check('ปีในบรรทัดวันที่ไม่ถูกเดาเป็นยอดเงิน',
+    slip(['ใบเสร็จรับเงิน', '5 ม.ค. 2569', 'ค่าแรงช่าง 850.00']).amount, 850);
+
+  // ---- สลิปซ้ำ ----
+  const fin = api('finance.save', { _key: admKey, record: { date: '2026-10-18', kind: 'ค่าไฟฟ้า', amount: 1500,
+    note: 'สลิปกสิกรไทย · เวลา 14:32 น. · อ้างอิง 015292143251ATF07188' } });
+  check('บันทึกรายการพร้อมเลขอ้างอิงสลิป', fin.ok, true);
+  let dup = api('slip.check', { _key: admKey, refs: ['015292143251ATF07188'] });
+  check('สแกนสลิปเดิมซ้ำ → เจอรายการเดิม', [dup.ok, dup.data.length, dup.data[0] && dup.data[0].label], [true, 1, 'รายรับ-รายจ่าย']);
+  check('แก้รายการเดิม ไม่นับตัวเองเป็นสลิปซ้ำ',
+    api('slip.check', { _key: admKey, refs: ['015292143251ATF07188'], exceptId: fin.data.id }).data.length, 0);
+  check('เลขอ้างอิงสั้นเกินไม่เช็ค (กันชนมั่ว)', api('slip.check', { _key: admKey, refs: ['1500'] }).data.length, 0);
+  {
+    const realUser = global.Session.getActiveUser;
+    global.Session.getActiveUser = () => ({ getEmail: () => '' });   // คนนอก ไม่ใช่เจ้าของชีต
+    check('ยังไม่ล็อกอินเช็คสลิปไม่ได้', api('slip.check', { refs: ['015292143251ATF07188'] }).ok, false);
+    global.Session.getActiveUser = realUser;
+  }
+  check('ค้นหาทั้งระบบเจอรายการรายรับ-รายจ่ายด้วย',
+    api('app.search', { _key: admKey, q: '015292143251ATF07188' }).data.some(h => h.module === 'finance'), true);
+  api('finance.delete', { _key: admKey, id: fin.data.id });
+
+  // ---- แนบรูปแล้วกรอกให้เลย ----
+  check('ค่าตั้งต้นของระบบใหม่: แนบรูปแล้วกรอกให้เลย', DEFAULT_SETTINGS.filter(d => d.key === 'ocr_autofill')[0].value, 'เติมให้เลย');
+  setSetting_('ocr_autofill', 'ถามก่อนเติม');   // ค่าตั้งต้นรุ่นเก่าที่ซ่อนการอ่านไว้หลังปุ่ม
+  check('ค่ารุ่นเก่า "ถามก่อนเติม" ถือเป็นกรอกให้เลย', api('app.bootstrap', { _key: admKey }).data.settings.ocrAutofill, 'เติมให้เลย');
+  const ocrItem = () => api('settings.list', { _key: admKey }).data.groups
+    .reduce((a, g) => a.concat(g.items), []).filter(i => i.key === 'ocr_autofill')[0];
+  check('หน้าตั้งค่าแสดงค่าใหม่ ไม่ใช่ค่าที่ไม่มีในตัวเลือก', ocrItem().value, 'เติมให้เลย');
+  check('เลือก "ให้กดเติมเอง" ได้', api('settings.save', { _key: admKey, values: { ocr_autofill: 'ให้กดเติมเอง' } }).ok, true);
+  check('bootstrap ส่ง "ให้กดเติมเอง"', api('app.bootstrap', { _key: admKey }).data.settings.ocrAutofill, 'ให้กดเติมเอง');
+  check('ค่า "ถามก่อนเติม" เลือกใหม่ไม่ได้แล้ว', api('settings.save', { _key: admKey, values: { ocr_autofill: 'ถามก่อนเติม' } }).ok, false);
+  api('settings.save', { _key: admKey, values: { ocr_autofill: 'เติมให้เลย' } });
 
   setSetting_('ocr_enabled', 'ปิด');
   check('ปิดสวิตช์แล้วเรียกไม่ได้',

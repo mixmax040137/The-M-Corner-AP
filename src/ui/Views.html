@@ -27,7 +27,11 @@ ROUTES.dashboard = {
         }).join('') + '</div>'
       : '<div class="empty"><div class="big">✅</div>ไม่มีงานค้าง — ทุกอย่างเรียบร้อย</div>';
 
+    // ทางลัดสแกนสลิปบนหน้าแรก (แบบแอปบันทึกรายจ่าย: เปิดแอป → สแกน → บันทึก)
+    var quick = scanBtn('scanChooser()', 'pri scan-quick');
     return '' +
+      (quick ? '<div class="quick-bar mb12">' + quick +
+        '<span class="muted fs12">ถ่าย/เลือกรูปสลิป ระบบกรอกยอดเงินและวันที่ให้เอง</span></div>' : '') +
       '<div class="grid g4 mb12">' + kpis + '</div>' +
 
       '<div class="grid g2 mb12">' +
@@ -148,6 +152,7 @@ function renderDebt(d){
     '<div class="row mb12"><h3 style="margin:0;font-size:15px">' + esc(d.pageTitle) + '</h3>' +
     '<span class="sp"></span>' +
     '<button class="btn pri sm" onclick="formDebtPayment(null,\'' + d.ledger + '\')">+ บันทึกการชำระ</button>' +
+    scanBtn('formDebtPayment(null,\'' + d.ledger + '\',true)') +
     '<button class="btn sm" onclick="formDebt(null,\'' + d.ledger + '\')">+ เพิ่มก้อนหนี้</button></div>' +
     '<div class="pmeta" style="margin:0 0 7px"><span>ความคืบหน้าการชำระ</span><span><b>' + pct(d.percent) + '</b></span></div>' +
     progress(d.percent, 'lg ' + (d.percent >= 100 ? 'ok' : '')) +
@@ -317,7 +322,7 @@ ROUTES.purchases = {
             '</div></td></tr>';
         }).join('') + '</tbody></table></div>'
       : emptyBox('ยังไม่มีรายการซื้อใน' + yearLabel, '<button class="btn pri" onclick="formPurchase(null)">+ เพิ่มรายการซื้อ</button>'),
-      '<button class="btn pri sm" onclick="formPurchase(null)">+ เพิ่มรายการซื้อ</button>', true);
+      scanBtn('formPurchase(null,true)') + '<button class="btn pri sm" onclick="formPurchase(null)">+ เพิ่มรายการซื้อ</button>', true);
 
     return head + charts + cats + table;
   }
@@ -1066,7 +1071,7 @@ ROUTES.finance = {
             '</div></td></tr>';
         }).join('') + '</tbody></table></div>'
       : emptyBox('ยังไม่มีรายการใน' + yearLabel, '<button class="btn pri" onclick="formFinance(null)">+ บันทึกรายการ</button>'),
-      '<button class="btn pri sm" onclick="formFinance(null)">+ บันทึกรายรับ-รายจ่าย</button>', true);
+      scanBtn('formFinance(null,true)') + '<button class="btn pri sm" onclick="formFinance(null)">+ บันทึกรายรับ-รายจ่าย</button>', true);
 
     return head + charts + monthly + '<div class="grid g2 mt12 mb12">' + byKind + byYear + '</div>' + kinds + list;
   }

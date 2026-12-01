@@ -27,7 +27,7 @@ check('สร้างครบ 13 ชีต', Object.keys(SHEETS).length === 13
 check('รายการซื้อ 94 รายการ', readRows_(SHEETS.PURCHASES).length === 94);
 check('ยอดชำระหนี้ 5,049,654', Math.round(debtSummary_('หนี้หลัก', 'all').paid) === 5049654);
 check('รายรับ-รายจ่าย 32 รายการ', readRows_(SHEETS.FINANCE).length === 32);
-check('มีคำสั่ง API ครบ 79 คำสั่ง', Object.keys(API_ROUTES).length === 79);
+check('มีคำสั่ง API ครบ 80 คำสั่ง', Object.keys(API_ROUTES).length === 80);
 check('มีบัญชีผู้ดูแลคนแรกให้ล็อกอิน', !!findUser_('admin'), true);
 const adminKey = getSetting_('admin_token', ''), viewKey = getSetting_('view_token', '');
 check('มีกุญแจผู้ดูแลและกุญแจแชร์', !!(adminKey && viewKey && adminKey !== viewKey), true);
@@ -1399,6 +1399,185 @@ console.log('\n── build/AllInOne.gs ──');
 
     check('หน้าศูนย์แจ้งเตือนไม่มี JS error', errs7.length === 0, errs7.join(' | '));
     await p7.close();
+  }
+
+  /* ---------- สแกนสลิป: อ่าน QR จริงจากรูป + กรอกฟอร์มให้ ---------- */
+  console.log('\n── สแกนสลิป ──');
+  {
+    const crypto = require('crypto');
+    const FIX = path.join(ROOT, 'test', 'fixtures');
+    const JSQR = path.join(ROOT, 'cloudflare', 'node_modules', 'jsqr', 'dist', 'jsQR.js');
+    const forms = fs.readFileSync(path.join(ROOT, 'src', 'ui', 'Forms.html'), 'utf8');
+    const sri = (forms.match(/JSQR_SRI = '([^']+)'/) || [])[1];
+    const url = (forms.match(/JSQR_URL = '([^']+)'/) || [])[1];
+    if (!fs.existsSync(JSQR)) {
+      check('มีตัวอ่าน QR สำหรับทดสอบ (cd cloudflare && npm install)', false);
+    } else {
+      check('ค่าแฮช (SRI) ของตัวอ่าน QR ตรงกับไฟล์จริง',
+        sri === 'sha384-' + crypto.createHash('sha384').update(fs.readFileSync(JSQR)).digest('base64'), sri);
+      const qrp = JSON.parse(fs.readFileSync(path.join(FIX, 'qr-payloads.json'), 'utf8'));
+      // ผลอ่านตัวอักษรของสลิปตัวอย่าง — ใช้ตัวแยกค่าจริงฝั่งเซิร์ฟเวอร์ (ตัวอ่าน Drive ทดสอบในเบราว์เซอร์ไม่ได้)
+      const slipText = ['โอนเงินสำเร็จ', '18 ต.ค. 67 14:32 น.', 'นาย สมชาย ใจดี', 'ธ.กสิกรไทย', 'xxx-x-x1234-x',
+        'นาย มานะ รักงาน', 'ธ.ไทยพาณิชย์', 'xxx-x-x5678-x', 'เลขที่รายการ: 015292143251ATF07188',
+        'จำนวน: 1,500.00 บาท', 'ค่าธรรมเนียม: 0.00 บาท'].join('\n');
+      const slipOcr = { text: slipText, lines: ocrLines_(slipText), guess: ocrGuess_(ocrLines_(slipText), 'finance'), engine: 'test' };
+
+      const p8 = await b.newPage({ viewport: { width: 1300, height: 950 } });
+      const errs8 = [];
+      p8.on('pageerror', e => errs8.push(e.message));
+      await p8.route(url, r => r.fulfill({ path: JSQR, contentType: 'text/javascript', headers: { 'Access-Control-Allow-Origin': '*' } }));
+      await p8.goto('file://' + file);
+      await p8.waitForTimeout(900);
+      // ต่อคำสั่งที่ฟอร์มเรียกเข้าตัวจำลอง แล้วจดว่าส่งอะไรไปบ้าง
+      await p8.evaluate(o => {
+        window.__calls = [];
+        window.__ocrMode = 'slip';
+        var real = window.callApi;
+        window.callApi = function(a, p){
+          window.__calls.push({ a: a, p: p });
+          if (a === 'ocr.read') return Promise.resolve(window.__ocrMode === 'slip' ? o : { text: '', lines: [], guess: {} });
+          if (a === 'slip.check') return Promise.resolve((p.refs || []).indexOf('015292143251ATF07188') >= 0
+            ? [{ label: 'รายรับ-รายจ่าย', id: 'FIN-OLD', title: 'ค่าไฟฟ้า', date: '2024-10-18' }] : []);
+          if (a === 'file.upload') return Promise.resolve(p.files.map(function(f, i){ return { url: 'https://drive/f' + i, name: f.name }; }));
+          if (a === 'finance.save') return Promise.resolve({ id: 'FIN-NEW', year: 2024 });
+          return real(a, p);
+        };
+      }, slipOcr);
+
+      // ปุ่มบนหน้า
+      await p8.evaluate(() => go('dashboard')); await p8.waitForTimeout(500);
+      check('หน้าแรกมีปุ่มสแกนสลิป', /สแกนสลิป/.test(await p8.$eval('#view', e => e.innerText)));
+      await p8.evaluate(() => scanChooser()); await p8.waitForTimeout(150);
+      check('กดแล้วเลือกได้ 4 แบบ (รายรับ-จ่าย · หนี้หลัก · หนี้รอง · ซื้อของ)', (await p8.$$('.scan-opt')).length === 4);
+      await p8.evaluate(() => closeModal());
+      await p8.evaluate(() => go('finance')); await p8.waitForTimeout(500);
+      check('หน้ารายรับ-รายจ่ายมีปุ่มสแกนสลิป', /สแกนสลิป/.test(await p8.$eval('#view', e => e.innerText)));
+
+      // สแกนสลิปในฟอร์มรายรับ-รายจ่าย
+      await p8.evaluate(() => formFinance(null)); await p8.waitForTimeout(200);
+      check('ฟอร์มมีปุ่มสแกนสลิปอยู่บนสุด', await p8.$('.modal-b > .scan-bar #scanPick') !== null);
+      await p8.setInputFiles('#scanPick', path.join(FIX, 'slip-kplus.png'));
+      await p8.waitForSelector('.scan-res', { timeout: 15000 });
+      await p8.waitForTimeout(300);
+      const got = await p8.evaluate(() => ({
+        date: document.getElementById('f_date').value, amount: document.getElementById('f_amount').value,
+        note: document.getElementById('f_note').value, extra: (FORM.extra.slips || []).length,
+        qr: (OCR_LAST.scan.qr || []).map(q => q.type + ':' + q.bank + ':' + q.ref + ':' + q.crcOk),
+        res: document.querySelector('.scan-res').innerText,
+        ocrPayload: (__calls.filter(c => c.a === 'ocr.read')[0] || {}).p || {}
+      }));
+      check('อ่าน QR บนสลิปจากรูปจริงได้ (ธนาคาร + เลขอ้างอิง + checksum ถูก)',
+        got.qr.join() === 'slip:กสิกรไทย:015292143251ATF07188:true', got.qr.join());
+      check('กรอกวันที่จากสลิปให้ (ทับวันนี้ที่ตั้งไว้ตอนเปิดฟอร์ม)', got.date === '2024-10-18', got.date);
+      check('กรอกยอดเงินจากสลิปให้', got.amount === '1500', got.amount);
+      check('หมายเหตุมีธนาคาร เวลา และเลขอ้างอิง', /กสิกรไทย/.test(got.note) && /14:32/.test(got.note) && /015292143251ATF07188/.test(got.note), got.note);
+      check('แนบรูปที่สแกนเป็นสลิปให้แล้ว', got.extra === 1);
+      check('บอกว่ากรอกให้กี่ช่อง', /กรอกให้ \d ช่อง/.test(got.res), got.res.slice(0, 80));
+      check('เตือนว่าสลิปนี้อาจเคยบันทึกแล้ว', /เคยบันทึกแล้ว/.test(got.res), got.res.slice(0, 200));
+      check('ส่งรูปไปอ่านพร้อมบอกชนิดฟอร์ม', got.ocrPayload.context === 'finance' && /^data:image\//.test(got.ocrPayload.dataUrl || ''));
+
+      // บันทึก → รูปที่สแกนถูกอัปโหลดและผูกกับรายการ
+      await p8.click('#fSave');
+      await p8.waitForTimeout(600);
+      const saved = await p8.evaluate(() => ({
+        up: (__calls.filter(c => c.a === 'file.upload')[0] || {}).p,
+        rec: ((__calls.filter(c => c.a === 'finance.save')[0] || {}).p || {}).record
+      }));
+      check('บันทึกแล้วอัปโหลดรูปที่สแกน', !!(saved.up && saved.up.files.length === 1));
+      check('รายการที่บันทึกผูกรูปสลิปและค่าที่อ่านได้',
+        !!(saved.rec && saved.rec.slips && saved.rec.slips[0] === 'https://drive/f0' && saved.rec.amount === 1500 && saved.rec.date === '2024-10-18'),
+        JSON.stringify(saved.rec || {}).slice(0, 200));
+
+      // QR จ่ายบิล: ไม่มีตัวอักษรให้อ่านเลยก็ยังได้ยอดและหมวดจาก QR · ช่องที่พิมพ์เองไม่ถูกทับ
+      await p8.evaluate(() => { window.__ocrMode = 'none'; formFinance(null); }); await p8.waitForTimeout(200);
+      await p8.fill('#f_note', 'จดเอง');
+      await p8.setInputFiles('#scanPick', path.join(FIX, 'bill-pea.png'));
+      await p8.waitForSelector('.scan-res', { timeout: 15000 });
+      const bill = await p8.evaluate(() => ({ amount: document.getElementById('f_amount').value,
+        kind: document.getElementById('f_kind').value, note: document.getElementById('f_note').value }));
+      check('QR จ่ายบิล: ได้ยอดเงินจาก QR', bill.amount === '2345.5', bill.amount);
+      check('QR จ่ายบิล: เดาหมวดค่าไฟฟ้าจากชื่อผู้รับเงิน', bill.kind === 'ค่าไฟฟ้า', bill.kind);
+      check('หมายเหตุที่พิมพ์ไว้ไม่ถูกลบ แต่ต่อท้าย Ref ของบิล', /^จดเอง\n/.test(bill.note) && /Ref1 020012345678/.test(bill.note), bill.note);
+      await p8.evaluate(() => closeModal());
+
+      await p8.evaluate(() => { window.__ocrMode = 'none'; formFinance(null); }); await p8.waitForTimeout(150);
+      await p8.fill('#f_amount', '999');
+      await p8.setInputFiles('#scanPick', path.join(FIX, 'bill-pea.png'));
+      await p8.waitForSelector('.scan-res', { timeout: 15000 });
+      check('ยอดที่ผู้ใช้พิมพ์เองไม่ถูกทับ', await p8.$eval('#f_amount', e => e.value) === '999');
+      await p8.evaluate(() => closeModal());
+
+      // แนบรูปใบเสร็จในช่อง "สลิป / ใบเสร็จ" → อ่านและกรอกให้ทันที ไม่ต้องกดปุ่มอะไรเพิ่ม
+      await p8.evaluate(() => { window.__ocrMode = 'slip'; window.__calls = []; formFinance(null); }); await p8.waitForTimeout(200);
+      await p8.setInputFiles('#f_slips', path.join(FIX, 'slip-kplus.png'));
+      await p8.waitForSelector('#f_slips_ocr .scan-res', { timeout: 15000 });
+      await p8.waitForTimeout(200);
+      const att = await p8.evaluate(() => ({
+        date: document.getElementById('f_date').value, amount: document.getElementById('f_amount').value,
+        note: document.getElementById('f_note').value, extra: Object.keys(FORM.extra).length,
+        res: document.querySelector('#f_slips_ocr .scan-res').innerText, ocr: __calls.filter(c => c.a === 'ocr.read').length
+      }));
+      check('แนบรูปใบเสร็จ → อ่านเองทันที', att.ocr === 1);
+      check('แนบรูปใบเสร็จ → กรอกวันที่และยอดเงินให้เลย', att.date === '2024-10-18' && att.amount === '1500', att.date + ' / ' + att.amount);
+      check('แนบรูปใบเสร็จ → หมายเหตุมีเลขอ้างอิงจาก QR', /015292143251ATF07188/.test(att.note), att.note);
+      check('แนบเองแล้ว ไม่แนบซ้ำอีกรอบ', att.extra === 0);
+      check('แนบรูปใบเสร็จ → เตือนสลิปซ้ำด้วย', /เคยบันทึกแล้ว/.test(att.res));
+      await p8.evaluate(() => closeModal());
+
+      // ช่องภาพสินค้าไม่ใช่ใบเสร็จ — ไม่อ่านเอง แต่มีปุ่มให้กด
+      await p8.evaluate(() => { window.__calls = []; formPurchase(null); }); await p8.waitForTimeout(200);
+      await p8.setInputFiles('#f_photos', path.join(FIX, 'slip-kplus.png'));
+      await p8.waitForTimeout(400);
+      check('ภาพสินค้า: ไม่อ่านเอง', await p8.evaluate(() => __calls.filter(c => c.a === 'ocr.read').length) === 0);
+      check('ภาพสินค้า: มีปุ่มให้กดอ่านเอง', /อ่านยอดเงินและวันที่/.test(await p8.$eval('#f_photos_ocr', e => e.innerText)));
+      await p8.click('#f_photos_ocr button');
+      await p8.waitForSelector('#f_photos_ocr .scan-res', { timeout: 15000 });
+      check('กดปุ่มแล้วอ่านและกรอกราคาให้', await p8.$eval('#f_price', e => e.value) === '1500');
+      await p8.evaluate(() => closeModal());
+
+      // ตั้งค่า "ให้กดเติมเอง" → อ่านแล้วแสดงค่า แต่ไม่กรอกเอง
+      await p8.evaluate(() => { S.boot.settings.ocrAutofill = 'ให้กดเติมเอง'; formFinance(null); }); await p8.waitForTimeout(200);
+      await p8.setInputFiles('#scanPick', path.join(FIX, 'slip-kplus.png'));
+      await p8.waitForSelector('.scan-res', { timeout: 15000 });
+      check('ให้กดเติมเอง: ไม่กรอกเอง', await p8.$eval('#f_amount', e => e.value) === '');
+      await p8.evaluate(() => ocrApplyAll('scan'));
+      check('ให้กดเติมเอง: กด "เติมทั้งหมด" แล้วกรอก', await p8.$eval('#f_amount', e => e.value) === '1500');
+      await p8.evaluate(() => { S.boot.settings.ocrAutofill = 'เติมให้เลย'; closeModal(); });
+
+      // ตัวแปล QR
+      const qr = await p8.evaluate(q => ({
+        crc: crc16('123456789'),
+        bill: parseThaiQr(q.bill),
+        bad: parseThaiQr(q.bill.slice(0, -1) + (q.bill.slice(-1) === '0' ? '1' : '0')),
+        junk: parseThaiQr('https://example.com/x')
+      }), qrp);
+      check('CRC-16/CCITT-FALSE ตามมาตรฐาน (ค่าตรวจ 29B1)', qr.crc === '29B1', qr.crc);
+      check('แปล QR จ่ายบิล: ยอด ชื่อ Ref1 Ref2', qr.bill.type === 'pay' && qr.bill.amount === 2345.5 &&
+        qr.bill.name === 'PROVINCIAL ELECTRICITY' && qr.bill.ref1 === '020012345678' && qr.bill.ref2 === '112569' && qr.bill.crcOk === true);
+      check('QR ที่อ่านเพี้ยน → รู้ว่า checksum ไม่ตรง', qr.bad.crcOk === false);
+      check('QR ทั่วไป (ลิงก์) ไม่ถูกตีความเป็นเงิน', qr.junk.type === 'text');
+
+      // ปุ่มสแกนในฟอร์มอื่น
+      for (const f of ['formDebtPayment(null,"หนี้หลัก")', 'formPurchase(null)', 'formAc(null)', 'formRepair(null)', 'formBuilding(null)']) {
+        await p8.evaluate(x => eval(x), f); await p8.waitForTimeout(120);
+        check('ปุ่มสแกนสลิปในฟอร์ม ' + f.split('(')[0], await p8.$('#scanPick') !== null);
+        await p8.evaluate(() => closeModal());
+      }
+      check('หน้าสแกนสลิปไม่มี JS error', errs8.length === 0, errs8.join(' | '));
+      await p8.screenshot({ path: OUT + '/scan.png' });
+      await p8.close();
+    }
+  }
+  {
+    // โหมดดูอย่างเดียว: ไม่มีปุ่มสแกน (บันทึกไม่ได้อยู่แล้ว)
+    const p9 = await b.newPage({ viewport: { width: 1300, height: 900 } });
+    await p9.goto('file://' + f2);
+    await p9.waitForTimeout(900);
+    await p9.evaluate(() => go('finance')); await p9.waitForTimeout(500);
+    check('ดูอย่างเดียว: ไม่มีปุ่มสแกนสลิป', !/สแกนสลิป/.test(await p9.$eval('#view', e => e.innerText)));
+    await p9.evaluate(() => go('dashboard')); await p9.waitForTimeout(500);
+    check('ดูอย่างเดียว: หน้าแรกไม่มีปุ่มสแกนสลิป', !/สแกนสลิป/.test(await p9.$eval('#view', e => e.innerText)));
+    await p9.close();
   }
 
   console.log('\n════════════════════════════');

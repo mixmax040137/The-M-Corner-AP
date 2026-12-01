@@ -9,6 +9,7 @@
     "deploy": "node build.js && wrangler deploy"
   },
   "devDependencies": {
+    "jsqr": "1.4.0",
     "wrangler": "4.158.0"
   }
 }

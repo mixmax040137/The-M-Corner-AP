@@ -86,7 +86,7 @@ var API_ROUTES = {
         currency: getSetting_('currency', 'บาท'),
         defaultDueDay: Number(getSetting_('default_due_day', 20)),
         ocrEnabled: String(getSetting_('ocr_enabled', 'เปิด')).indexOf('เปิด') === 0,
-        ocrAutofill: getSetting_('ocr_autofill', 'ถามก่อนเติม'),
+        ocrAutofill: ocrAutofillMode_(),
         shareLinkEnabled: shareLinkEnabled_()
       },
       version: dataVersion_(),
@@ -106,6 +106,8 @@ var API_ROUTES = {
   'app.alertsSeen': function (p) { return markAlertsSeen_(p); },
   'sync.status': function () { return syncStatus_(); },
   'app.search': function (p) { return globalSearch_(p.q); },
+  // สลิปนี้เคยบันทึกแล้วหรือยัง (ปุ่มสแกนสลิปเรียกหลังอ่าน QR/เลขอ้างอิงได้)
+  'slip.check': function (p) { return slipSeen_(p.refs, p.exceptId); },
 
   /* ---------- หนี้ (ใช้ร่วมกันทั้งหนี้หลักและหนี้รอง) ---------- */
   'debt.summary': function (p) { return debtSummary_(p.ledger || LEDGER_MAIN, p.year); },

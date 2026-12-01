@@ -110,6 +110,11 @@ function thaiDigits_(s) {
   });
 }
 
+var EN_MONTHS = {
+  'jan': 1, 'feb': 2, 'mar': 3, 'apr': 4, 'may': 5, 'jun': 6,
+  'jul': 7, 'aug': 8, 'sep': 9, 'sept': 9, 'oct': 10, 'nov': 11, 'dec': 12
+};
+
 var TH_MONTHS = {
   'ม.ค': 1, 'มกราคม': 1, 'ก.พ': 2, 'กุมภาพันธ์': 2, 'มี.ค': 3, 'มีนาคม': 3,
   'เม.ย': 4, 'เมษายน': 4, 'พ.ค': 5, 'พฤษภาคม': 5, 'มิ.ย': 6, 'มิถุนายน': 6,
@@ -120,18 +125,63 @@ var TH_MONTHS = {
 /** คำที่มักอยู่ข้างหน้ายอดเงินจริง ๆ ในสลิป/ใบเสร็จ */
 var AMOUNT_HINTS = /(จำนวนเงิน|ยอดเงิน|ยอดรวม|รวมทั้งสิ้น|รวมเงิน|รวม|สุทธิ|ราคา|total|amount|grand\s*total|net)/i;
 
-/** คำที่บอกว่าเลขบรรทัดนั้นไม่ใช่ยอดเงิน */
-var AMOUNT_SKIP = /(เลขที่|อ้างอิง|ref|no\.|บัญชี|โทร|tel|รหัส|barcode|เวลา|time|vat|ภาษี)/i;
+/** คำที่บอกว่าเลขบรรทัดนั้นไม่ใช่ยอดเงิน
+ *  ค่าธรรมเนียม/คงเหลือ: สลิปโอนเงินมีบรรทัด "ค่าธรรมเนียม 0.00 บาท" และบางธนาคารโชว์ยอดเงินคงเหลือในบัญชี */
+var AMOUNT_SKIP = /(เลขที่|อ้างอิง|ref|no\.|บัญชี|โทร|tel|รหัส|barcode|เวลา|time|vat|ภาษี|ค่าธรรมเนียม|fee|คงเหลือ|balance|available|ใช้ได้)/i;
+
+/** สลิปโอนเงิน/จ่ายบิลจากแอปธนาคาร */
+var SLIP_HINTS = /(โอนเงินสำเร็จ|ทำรายการสำเร็จ|จ่ายบิลสำเร็จ|ชำระเงินสำเร็จ|เติมเงินสำเร็จ|transfer\s*success|successful|รายการสำเร็จ|e-?slip|พร้อมเพย์|promptpay)/i;
+
+/** ธนาคาร — ชื่อที่พบในสลิป → ชื่อย่อที่จดลงหมายเหตุ */
+var SLIP_BANKS = [
+  [/กสิกร|k\s*plus|kbank|kasikorn|make\s*by\s*kbank/i, 'กสิกรไทย'],
+  [/ไทยพาณิชย์|scb\s*easy|\bscb\b|siam\s*commercial/i, 'ไทยพาณิชย์'],
+  [/กรุงไทย|krungthai|\bktb\b|เป๋าตัง|paotang/i, 'กรุงไทย'],
+  [/กรุงเทพ|bangkok\s*bank|bualuang|\bbbl\b/i, 'กรุงเทพ'],
+  [/กรุงศรี|krungsri|\bbay\b|kma/i, 'กรุงศรี'],
+  [/ทหารไทยธนชาต|\bttb\b|tmbthanachart/i, 'ทีทีบี'],
+  [/ออมสิน|\bgsb\b|mymo/i, 'ออมสิน'],
+  [/ธ\.?ก\.?ส|baac/i, 'ธ.ก.ส.'],
+  [/ยูโอบี|\buob\b/i, 'ยูโอบี'],
+  [/ซีไอเอ็มบี|\bcimb\b/i, 'ซีไอเอ็มบี'],
+  [/เกียรตินาคิน|\bkkp\b/i, 'เกียรตินาคินภัทร'],
+  [/แลนด์\s*แอนด์\s*เฮ้าส์|lh\s*bank/i, 'แลนด์ แอนด์ เฮ้าส์'],
+  [/อาคารสงเคราะห์|\bghb\b/i, 'อาคารสงเคราะห์'],
+  [/true\s*money|ทรูมันนี่/i, 'TrueMoney']
+];
+
+/** หมวดรายรับ-รายจ่ายที่เดาได้จากคำในสลิป/ใบแจ้งหนี้ (ชื่อต้องตรงกับตัวเลือกใน SCHEMA ชีต Finance) */
+var FINANCE_KIND_HINTS = [
+  [/การไฟฟ้า|ค่าไฟ|\bpea\b|\bmea\b|electricity/i, 'ค่าไฟฟ้า'],
+  [/ประปา|ค่าน้ำ|\bpwa\b|\bmwa\b|waterworks/i, 'ค่าน้ำประปา'],
+  [/อินเทอร์เน็ต|อินเตอร์เน็ต|internet|ไฟเบอร์|fiber|fibre|3bb|true\s*online|ais\s*fibre|\bnt\b|โทรคมนาคม/i, 'ค่าอินเทอร์เน็ต'],
+  [/ขยะ|garbage/i, 'ค่าเก็บขยะ'],
+  [/ภาษีที่ดิน|สิ่งปลูกสร้าง/i, 'ภาษีที่ดินและสิ่งปลูกสร้าง'],
+  [/ประกันภัย|insurance/i, 'ค่าประกันภัยอาคาร'],
+  [/ค่าเช่า|\brent\b/i, 'รายรับค่าเช่า']
+];
 
 /** ดึงตัวเลขเงินทั้งหมดในบรรทัด */
 function ocrAmountsIn_(line) {
+  return ocrAmountHits_(line).map(function (h) { return h.n; });
+}
+
+/**
+ * ตัวเลขเงินในบรรทัด พร้อมลักษณะที่บอกว่า "น่าจะเป็นยอดเงินจริง" แค่ไหน
+ * @return {{n:number, cur:boolean, dec:boolean, long:boolean}[]}
+ *   cur  มี บาท / ฿ / THB ต่อท้าย     dec  มีทศนิยมหรือจุลภาค (1,500.00)
+ *   long เลขติดกันยาว ๆ ไม่มีจุลภาค (มักเป็นเลขบัญชี/เลขอ้างอิง ไม่ใช่เงิน)
+ */
+function ocrAmountHits_(line) {
   var s = thaiDigits_(line);
   var out = [];
-  var re = /(?:^|[^\d.,])(\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+\.\d{2}|\d{3,})(?![\d.,]*%)/g;
+  var re = /(?:^|[^\d.,])(\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+\.\d{2}|\d{3,})(?![\d.,]*%)(\s*(?:บาท|฿|thb|baht))?/gi;
   var m;
   while ((m = re.exec(s)) !== null) {
-    var n = Number(m[1].replace(/,/g, ''));
-    if (isFinite(n) && n > 0) out.push(n);
+    var raw = m[1];
+    var n = Number(raw.replace(/,/g, ''));
+    if (!isFinite(n) || n <= 0) continue;
+    out.push({ n: n, cur: !!m[2], dec: /[.,]/.test(raw), long: /^\d{9,}$/.test(raw) });
   }
   return out;
 }
@@ -151,6 +201,10 @@ function ocrGuessDate_(lines) {
       return ocrIso_(y, TH_MONTHS[keys[i]], Number(m[1]));
     }
   }
+
+  // 18 Oct 2024 · 18 Oct 24 · 18-Oct-2024 (สลิปภาษาอังกฤษ)
+  var me = joined.match(/(?:^|[^\d])(\d{1,2})[\s\-]*(jan|feb|mar|apr|may|jun|jul|aug|sept|sep|oct|nov|dec)[a-z]*\.?[\s,\-]*(\d{2,4})(?![\d])/i);
+  if (me) return ocrIso_(ocrNormYear_(Number(me[3])), EN_MONTHS[me[2].toLowerCase()], Number(me[1]));
 
   // 2026-09-01 — ต้องเช็คก่อนแบบ วัน/เดือน/ปี ไม่งั้น 2026-03-10 จะถูกอ่านเป็น 26-03-10
   var m3 = joined.match(/(?:^|[^\d])(\d{4})-(\d{1,2})-(\d{1,2})(?![\d])/);
@@ -180,24 +234,83 @@ function ocrIso_(y, m, d) {
   return y + '-' + ('0' + m).slice(-2) + '-' + ('0' + d).slice(-2);
 }
 
-/** เดายอดเงิน — เอาบรรทัดที่มีคำใบ้ก่อน ถ้าไม่มีค่อยเอาเลขที่มากที่สุด */
+/**
+ * เดายอดเงิน — ให้คะแนนตัวเลขแต่ละตัว แล้วเอาตัวคะแนนสูงสุด (เท่ากันเอาค่ามากกว่า เพราะยอดรวมมักใหญ่สุด)
+ *   +3 อยู่บรรทัดที่มีคำใบ้ (จำนวนเงิน ยอดรวม รวมทั้งสิ้น …) หรืออยู่บรรทัดถัดจากคำใบ้ที่ไม่มีตัวเลข
+ *      (สลิปหลายธนาคารเขียน "จำนวน:" บรรทัดหนึ่ง แล้วยอดเงินอยู่บรรทัดถัดไป)
+ *   +3 มี "บาท / ฿ / THB" ต่อท้าย    +1 มีทศนิยม/จุลภาค
+ *   −4 อยู่บรรทัดวันที่ (ปี 2567 ไม่ใช่เงิน)   ตัดทิ้ง: เลขยาวติดกันไม่มีจุลภาค (เลขบัญชี/อ้างอิง)
+ */
 function ocrGuessAmount_(lines) {
-  var hinted = [];
-  var all = [];
+  var best = null;
+  var hintPending = false;
 
   lines.forEach(function (line) {
-    if (AMOUNT_SKIP.test(line)) return;
-    var nums = ocrAmountsIn_(line);
-    if (!nums.length) return;
-    all = all.concat(nums);
-    if (AMOUNT_HINTS.test(line)) hinted = hinted.concat(nums);
+    if (AMOUNT_SKIP.test(line)) { hintPending = false; return; }
+    var hits = ocrAmountHits_(line).filter(function (h) { return !h.long; });
+    var hinted = AMOUNT_HINTS.test(line) || /^(จำนวน|amount)(?![ก-๙a-z])/i.test(line);
+    var fromAbove = hintPending;
+    hintPending = hinted && !hits.length;
+    if (!hits.length) return;
+    var dateLine = ocrHasDate_(line);
+    hits.forEach(function (h) {
+      var score = (hinted || fromAbove ? 3 : 0) + (h.cur ? 3 : 0) + (h.dec ? 1 : 0) - (dateLine && !h.cur ? 4 : 0);
+      if (!best || score > best.score || (score === best.score && h.n > best.n)) best = { n: h.n, score: score };
+    });
   });
 
-  var pick = hinted.length ? hinted : all;
-  if (!pick.length) return null;
+  return best ? best.n : null;
+}
 
-  // ยอดรวมมักเป็นตัวใหญ่สุดในกลุ่มที่เข้าข่าย
-  return pick.reduce(function (a, b) { return b > a ? b : a; }, 0) || null;
+/** บรรทัดนี้มีวันที่อยู่ไหม (ชื่อเดือนไทย/อังกฤษ หรือ วัน/เดือน/ปี) */
+function ocrHasDate_(line) {
+  var s = thaiDigits_(line);
+  if (/\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{2,4}/.test(s)) return true;
+  if (/\d{1,2}\s*(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/i.test(s)) return true;
+  return Object.keys(TH_MONTHS).some(function (k) { return s.indexOf(k) >= 0; });
+}
+
+/** เวลาทำรายการบนสลิป เช่น "14:32 น." คืน "14:32" */
+function ocrGuessTime_(lines) {
+  for (var i = 0; i < lines.length; i++) {
+    var s = thaiDigits_(lines[i]);
+    if (!ocrHasDate_(s) && !/(เวลา|time|น\.)/i.test(s)) continue;
+    var m = s.match(/(?:^|[^\d])([01]?\d|2[0-3])[:.]([0-5]\d)(?::[0-5]\d)?(?![\d])/);
+    if (m) return ('0' + m[1]).slice(-2) + ':' + m[2];
+  }
+  return '';
+}
+
+/** ธนาคารที่ออกสลิป */
+function ocrGuessBank_(text) {
+  for (var i = 0; i < SLIP_BANKS.length; i++) if (SLIP_BANKS[i][0].test(text)) return SLIP_BANKS[i][1];
+  return '';
+}
+
+/** หมวดรายรับ-รายจ่าย (เฉพาะคำที่ชัดเจน — ไม่เจอก็ไม่เดา) */
+function ocrGuessKind_(text) {
+  for (var i = 0; i < FINANCE_KIND_HINTS.length; i++) {
+    if (FINANCE_KIND_HINTS[i][0].test(text)) return FINANCE_KIND_HINTS[i][1];
+  }
+  return '';
+}
+
+/** ชื่อผู้รับเงินบนสลิป — บรรทัดตัวอักษรถัดจาก "ไปยัง / ถึง / To / ผู้รับ" */
+function ocrGuessPayee_(lines) {
+  for (var i = 0; i < lines.length; i++) {
+    var l = lines[i];
+    var m = l.match(/^(?:ไปยัง|ไป|ถึง|ผู้รับ(?:เงิน)?|to|recipient)\s*[:：]?\s*(.*)$/i);
+    if (!m) continue;
+    var cands = [m[1]].concat(lines.slice(i + 1, i + 3));
+    for (var j = 0; j < cands.length; j++) {
+      var c = String(cands[j] || '').trim();
+      if (c.length < 3 || c.length > 60) continue;
+      if (/^[\dxX\s\-.,:/*]+$/.test(thaiDigits_(c))) continue;      // เลขบัญชี xxx-x-x1234-x
+      if (/^(ธ\.|ธนาคาร|bank|พร้อมเพย์|promptpay)/i.test(c)) continue;
+      return c;
+    }
+  }
+  return '';
 }
 
 /** เดาชื่อร้าน/ผู้ขาย — บรรทัดแรกที่เป็นตัวอักษรจริง ไม่ใช่เลขล้วน */
@@ -250,8 +363,13 @@ function ocrGuessItems_(lines) {
 /** เดาเลขที่อ้างอิง (สลิปโอนเงินมักมี) */
 function ocrGuessRef_(lines) {
   for (var i = 0; i < lines.length; i++) {
-    var m = thaiDigits_(lines[i]).match(/(?:เลขที่รายการ|เลขที่อ้างอิง|อ้างอิง|ref(?:erence)?(?:\s*no)?)[:\s.]*([A-Za-z0-9]{6,30})/i);
+    var m = thaiDigits_(lines[i]).match(/(?:เลขที่รายการ|เลขที่อ้างอิง|รหัสอ้างอิง|อ้างอิง|transaction\s*(?:id|no\.?|ref\.?)|ref(?:erence)?(?:\s*no)?)[:\s.]*([A-Za-z0-9]{6,30})/i);
     if (m) return m[1];
+    // ป้ายอยู่บรรทัดหนึ่ง เลขอยู่บรรทัดถัดไป
+    if (/^(เลขที่รายการ|เลขที่อ้างอิง|รหัสอ้างอิง|transaction\s*id|ref(?:erence)?\s*no\.?)\s*[:：]?$/i.test(lines[i]) && lines[i + 1]) {
+      var n = thaiDigits_(lines[i + 1]).match(/^([A-Za-z0-9]{6,30})$/);
+      if (n) return n[1];
+    }
   }
   return '';
 }
@@ -261,17 +379,27 @@ function ocrGuessRef_(lines) {
  * @param {string} context ชื่อฟอร์มที่กำลังเปิดอยู่ เช่น 'purchase' | 'payment' | 'repair'
  */
 function ocrGuess_(lines, context) {
+  var text = lines.join('\n');
   var amount = ocrGuessAmount_(lines);
   var date = ocrGuessDate_(lines);
-  var vendor = ocrGuessVendor_(lines);
-  var items = ocrGuessItems_(lines);
   var ref = ocrGuessRef_(lines);
+  var bank = ocrGuessBank_(text);
+  var isSlip = SLIP_HINTS.test(text) || !!(bank && ref);
+  var payee = isSlip ? ocrGuessPayee_(lines) : '';
+  // สลิปโอนเงิน: "ร้าน" คือผู้รับเงิน ไม่ใช่บรรทัดแรก (บรรทัดแรกของสลิปคือ "โอนเงินสำเร็จ" หรือชื่อธนาคาร)
+  var vendor = payee || (isSlip ? '' : ocrGuessVendor_(lines));
+  // สลิปไม่มีรายการสินค้า — ตัวเลขบนสลิปคือยอดโอน/ค่าธรรมเนียม ไม่ใช่ของที่ซื้อ
+  var items = isSlip ? [] : ocrGuessItems_(lines);
 
   var g = {
     amount: amount,
     date: date,
+    time: ocrGuessTime_(lines),
     vendor: vendor,
     ref: ref,
+    bank: bank,
+    isSlip: isSlip,
+    kind: ocrGuessKind_(text),
     items: items,
     // ชื่อรายการที่แนะนำ — เอารายการที่แพงที่สุด ถ้าไม่มีก็ใช้ชื่อร้าน
     title: items.length
@@ -284,10 +412,47 @@ function ocrGuess_(lines, context) {
     g.fields = { payDate: date, principal: amount, note: ref ? 'อ้างอิง ' + ref : '' };
   } else if (context === 'purchase') {
     g.fields = { buyDate: date, item: g.title, price: amount, vendor: vendor };
+  } else if (context === 'finance') {
+    g.fields = { date: date, amount: amount, kind: g.kind, note: ref ? 'อ้างอิง ' + ref : '' };
   } else if (context === 'repair' || context === 'building' || context === 'ac') {
     g.fields = { doneDate: date, detail: g.title, cost: amount, vendor: vendor };
   } else {
     g.fields = { date: date, detail: g.title, amount: amount, vendor: vendor };
   }
   return g;
+}
+
+/* ------------------------------------------------------------------ */
+/*  เช็คสลิปซ้ำ                                                         */
+/* ------------------------------------------------------------------ */
+
+/**
+ * หารายการที่มีเลขอ้างอิงเดียวกันอยู่แล้ว (ปุ่มสแกนสลิปจดเลขอ้างอิงลงหมายเหตุไว้ทุกครั้ง)
+ * กันบันทึกสลิปใบเดียวกันซ้ำสองครั้ง
+ * @param {string|string[]} refs    เลขอ้างอิงจาก QR บนสลิปหรือจากตัวอักษร (สั้นกว่า 8 ตัวไม่เช็ค — สั้นไปชนมั่ว)
+ * @param {string=} exceptId        รายการที่กำลังแก้อยู่ (ไม่นับตัวเอง)
+ */
+function slipSeen_(refs, exceptId) {
+  var list = (Array.isArray(refs) ? refs : [refs])
+    .map(function (r) { return String(r || '').trim(); })
+    .filter(function (r) { return /^[A-Za-z0-9]{8,40}$/.test(r); })
+    .slice(0, 5);
+  if (!list.length) return [];
+  var out = [];
+  function scan(name, label, fields, titleKey, dateKey) {
+    readRows_(name).forEach(function (r) {
+      if (exceptId && String(r.id) === String(exceptId)) return;
+      var hay = fields.map(function (f) { return String(r[f] || ''); }).join(' ');
+      if (list.some(function (ref) { return hay.indexOf(ref) >= 0; })) {
+        out.push({ label: label, id: r.id, title: String(r[titleKey] || ''), date: r[dateKey] || '' });
+      }
+    });
+  }
+  scan(SHEETS.FINANCE, 'รายรับ-รายจ่าย', ['note'], 'kind', 'date');
+  scan(SHEETS.DEBT_PAYMENTS, 'ชำระหนี้', ['note', 'installment'], 'note', 'payDate');
+  scan(SHEETS.PURCHASES, 'รายการซื้อของ', ['note', 'orderNo'], 'item', 'buyDate');
+  scan(SHEETS.BUILDING_REPAIRS, 'ซ่อมแซมตึก', ['note'], 'title', 'endDate');
+  scan(SHEETS.AC_SERVICE, 'ล้างแอร์', ['note'], 'room', 'serviceDate');
+  scan(SHEETS.ROOM_REPAIRS, 'ซ่อมแซมห้อง', ['note'], 'room', 'repairDate');
+  return out.slice(0, 10);
 }

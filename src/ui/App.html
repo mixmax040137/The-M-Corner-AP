@@ -322,7 +322,13 @@ function syncYearOptions(years){
 /* ---------------- โหมดดูอย่างเดียว ----------------
    ฝั่งเซิร์ฟเวอร์กันไว้แล้วในฟังก์ชัน api() ตรงนี้แค่ซ่อนปุ่มที่กดไปก็ทำไม่ได้
    เพื่อไม่ให้ผู้ที่เปิดด้วยลิงก์แชร์สับสน */
-var EDIT_ENTRYPOINTS = /\b(formDebt|formDebtPayment|formPurchase|formAc|formBulkAc|formRepair|formBuilding|formRoom|formFinance|formUser|delDebt|delDebtPayment|delPurchase|delAc|delRepair|delBuilding|delFinance|delUser|doImportJson|doRotateShare|doBackupNow|saveSettingsForm)\s*\(/;
+var EDIT_ENTRYPOINTS = /\b(scanChooser|formDebt|formDebtPayment|formPurchase|formAc|formBulkAc|formRepair|formBuilding|formRoom|formFinance|formUser|delDebt|delDebtPayment|delPurchase|delAc|delRepair|delBuilding|delFinance|delUser|doImportJson|doRotateShare|doBackupNow|saveSettingsForm)\s*\(/;
+
+/** ปุ่มสแกนสลิปบนหน้าต่าง ๆ — โชว์เมื่อเปิดใช้การอ่านรูปไว้ (ผู้ดูอย่างเดียวถูกซ่อนด้วย applyReadOnly) */
+function scanBtn(call, cls){
+  if (!(S.boot && S.boot.settings && S.boot.settings.ocrEnabled)) return '';
+  return '<button class="btn ' + (cls || 'sm') + '" onclick="' + call + '">📷 สแกนสลิป</button>';
+}
 
 function applyReadOnly(root){
   if (canEdit()) return;
@@ -996,10 +1002,10 @@ function onSearch(q){
   }, 420);
 }
 function jumpPage(module){
-  return ({purchases:'purchases', repairs:'repairs', building:'building', ac:'ac', debt:'debtMain', rooms:'rooms'})[module] || 'dashboard';
+  return ({purchases:'purchases', repairs:'repairs', building:'building', ac:'ac', debt:'debtMain', rooms:'rooms', finance:'finance'})[module] || 'dashboard';
 }
 function moduleIcon(module){
-  return ({purchases:'🛒', repairs:'🔧', building:'🏢', ac:'❄️', debt:'💰', rooms:'🚪'})[module] || '📄';
+  return ({purchases:'🛒', repairs:'🔧', building:'🏢', ac:'❄️', debt:'💰', rooms:'🚪', finance:'📒'})[module] || '📄';
 }
 
 /* ---------------- file upload ---------------- */
@@ -1008,8 +1014,9 @@ function moduleIcon(module){
  * อ่านไฟล์จาก <input type=file> เป็น dataURL แล้วส่งขึ้น Drive
  * คืน array ของ {id,name,url,thumb}
  */
-function uploadFiles(inputEl, bucket){
-  var files = Array.prototype.slice.call(inputEl.files || []);
+/** @param {File[]=} extra ไฟล์ที่ระบบแนบให้เอง (เช่น รูปจากปุ่มสแกนสลิป) */
+function uploadFiles(inputEl, bucket, extra){
+  var files = Array.prototype.slice.call(inputEl.files || []).concat(extra || []);
   if (!files.length) return Promise.resolve([]);
   var MAX = 12 * 1024 * 1024;
   var tooBig = files.filter(function(f){ return f.size > MAX; });

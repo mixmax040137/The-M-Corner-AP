@@ -2075,6 +2075,19 @@ setSetting_('share_link_enabled', 'เปิด');
   check('bill_logo อ้างรูปที่ไม่มี → ok:false', bs('billBuilding.save', { values: { bill_logo: 'nope' } }).ok, false);
   check('bill_logo อ้างรูปที่มี → ok', bs('billBuilding.save', { values: { bill_logo: f1.data.id } }).ok, true);
 
+  // ผู้ดูอย่างเดียวต้องไม่เห็นรูป QR บัญชี / เลขผู้เสียภาษีเต็ม
+  const qrF = bs('billFile.save', { dataUrl: png }).data;
+  const accQ = bs('billAccount.save', { record: { bank: 'ธนาคารคิวอาร์', accountName: 'ก', accountNo: '9876543210', qrImage: qrF.id } }).data;
+  bs('billBuilding.save', { values: { bill_tax_id: '1234567890123' } });
+  check('viewer ดูรูป QR บัญชีไม่ได้', vs('billFile.get', { id: qrF.id }).ok, false);
+  check('viewer ดูโลโก้ได้', vs('billFile.get', { id: f1.data.id }).ok, true);
+  check('admin ดูรูป QR บัญชีได้', bs('billFile.get', { id: qrF.id }).ok, true);
+  const vAll = vs('billset.get').data;
+  check('viewer: qrImage ว่างทุกบัญชี', vAll.accounts.every(x => x.qrImage === ''), true);
+  check('viewer: เลขผู้เสียภาษีถูกปิดบัง', vAll.building.bill_tax_id, '•••• 0123');
+  check('admin: เห็นรูป QR และเลขผู้เสียภาษีเต็ม', [bs('billset.get').data.accounts.filter(x => x.id === accQ.id)[0].qrImage, bs('billset.get').data.building.bill_tax_id], [qrF.id, '1234567890123']);
+  bs('billAccount.delete', { id: accQ.id });
+
   // ค่าทั้งตึก
   check('ค่าเริ่มต้นจาก DEFAULT_SETTINGS', [bs('billset.get').data.building.bill_due_day, bs('billset.get').data.building.bill_late_mode], ['10', 'ดอกเบี้ยผิดนัด']);
   check('billBuilding.save นับที่เปลี่ยน', bs('billBuilding.save', { values: { bill_due_day: 15, bill_name: 'ชื่อทดสอบ' } }).data, { saved: 2 });

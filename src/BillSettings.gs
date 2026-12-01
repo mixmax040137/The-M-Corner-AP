@@ -183,6 +183,13 @@ function billBuildingValues_() {
   return out;
 }
 
+/** ค่าทั้งตึก — ผู้ดูอย่างเดียวเห็นเลขผู้เสียภาษี 4 ตัวท้ายเท่านั้น */
+function billBuildingForRole_(canEdit) {
+  var b = billBuildingValues_();
+  if (!canEdit) b.bill_tax_id = billMask_(b.bill_tax_id);
+  return b;
+}
+
 function billRoomView_(roomRow, billRow) {
   var has = !!billRow;
   var base = billRow || {};
@@ -216,7 +223,7 @@ function billSettingsAll_(role) {
   }).sort(function (a, b) { return billNum_(a.order) - billNum_(b.order); });
 
   var accounts = readRows_(SHEETS.BILL_ACCOUNTS).map(function (a) {
-    if (!canEdit) { a.accountNo = billMask_(a.accountNo); a.promptpayId = billMask_(a.promptpayId); }
+    if (!canEdit) { a.accountNo = billMask_(a.accountNo); a.promptpayId = billMask_(a.promptpayId); a.qrImage = ''; }
     return a;
   }).sort(function (a, b) { return billNum_(a.order) - billNum_(b.order); });
 
@@ -228,7 +235,7 @@ function billSettingsAll_(role) {
     .sort(function (a, b) { return String(b.month).localeCompare(String(a.month)); });
 
   return {
-    building: billBuildingValues_(),
+    building: billBuildingForRole_(canEdit),
     rooms: rooms,
     services: services,
     roomServices: readRows_(SHEETS.BILL_ROOM_SERVICES),
@@ -633,10 +640,14 @@ function saveBillFile_(p) {
   return { id: row.id, size: size };
 }
 
-function billFile_(id) {
+function billFile_(id, role) {
   requireBillHost_();
   var f = findRow_(SHEETS.BILL_FILES, id);
   if (!f) throw new Error('ไม่พบรูปภาพ: ' + id);
+  if (roleRank_(role) < roleRank_(ROLE.EDITOR)) {
+    var isQr = readRows_(SHEETS.BILL_ACCOUNTS).some(function (a) { return String(a.qrImage) === String(id); });
+    if (isQr) throw new Error('บัญชีนี้เปิดดูได้อย่างเดียว จึงดูรูป QR บัญชีรับเงินไม่ได้');
+  }
   return { mime: f.mime, data: f.data };
 }
 

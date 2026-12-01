@@ -251,7 +251,7 @@ var API_ROUTES = {
   'billUtility.save': function (p) { return saveBillUtility_(p.record); },
   'billUtility.delete': function (p) { return deleteBillUtility_(p.id); },
   'billFile.save': function (p) { return saveBillFile_({ dataUrl: p.dataUrl }); },
-  'billFile.get': function (p) { return billFile_(p.id); },
+  'billFile.get': function (p, role) { return billFile_(p.id, role); },
   'billWater.check': function (p) { return billWaterCheck_(p.month); },
   'billQr.kind': function (p) { return billQrKind_(p.payload); },
   'billCalc.preview': function (p) { return billCalcPreview_(p); },

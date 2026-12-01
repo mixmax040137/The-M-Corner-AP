@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>กำลังเชื่อมบัญชี…</title>
+<style>body{font:16px/1.6 system-ui,'Leelawadee UI',sans-serif;margin:40px;color:#1b1f27;background:#f5f6f8}</style>
+</head>
+<body>
+<p id="msg">กำลังส่งผลการเชื่อมบัญชีกลับไปที่ M Hub…</p>
+<script>
+  // หน้ารับผลจาก Google / Microsoft แล้วส่งกลับหน้าต่างหลัก (ไม่เก็บอะไรไว้ที่นี่)
+  (function () {
+    var params = {};
+    var raw = (location.hash || '').replace(/^#/, '') + '&' + (location.search || '').replace(/^\?/, '');
+    raw.split('&').forEach(function (kv) { if (!kv) return; var i = kv.indexOf('='); var k = decodeURIComponent(i < 0 ? kv : kv.slice(0, i)); var v = i < 0 ? '' : decodeURIComponent(kv.slice(i + 1).replace(/\+/g, ' ')); params[k] = v; });
+    history.replaceState(null, '', location.pathname);
+    if (window.opener && !window.opener.closed) {
+      window.opener.postMessage({ type: 'larts-oauth', params: params }, location.origin);
+      setTimeout(function () { window.close(); }, 50);
+    } else {
+      document.getElementById('msg').textContent = 'ปิดหน้าต่างนี้แล้วกลับไปที่ M Hub เพื่อเชื่อมบัญชีใหม่อีกครั้ง';
+    }
+  })();
+</script>
+</body>
+</html>

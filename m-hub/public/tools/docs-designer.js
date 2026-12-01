@@ -312,10 +312,12 @@ export function designerTab(shared) {
   const resultBox = h('div');
   const outTypeWrap = h('span');
   const renderOutType = () => {
-    const optsList = design.layout === 'grid' ? [['combined', 'PDF ไฟล์เดียว (พร้อมพิมพ์)']] : [['combined', 'PDF รวมไฟล์เดียว (พร้อมพิมพ์)'], ['separate', 'PDF แยกรายคน'], ['png', 'PNG แยกรายคน']];
+    // shared.jobSink: เครื่องมืออื่น (เช่น Mail Sender) เก็บไฟล์รายคนไว้เอง ไม่ดาวน์โหลด
+    const optsList = shared.jobSink ? [['separate', 'PDF แยกรายคน (เก็บไว้ในงานนี้ ใช้แนบอีเมล)']] : design.layout === 'grid' ? [['combined', 'PDF ไฟล์เดียว (พร้อมพิมพ์)']] : [['combined', 'PDF รวมไฟล์เดียว (พร้อมพิมพ์)'], ['separate', 'PDF แยกรายคน'], ['png', 'PNG แยกรายคน']];
+    if (shared.jobSink) opts.output = 'separate';
     if (!optsList.some((o) => o[0] === opts.output)) opts.output = 'combined';
     outTypeWrap.replaceChildren(field('รูปแบบผลลัพธ์', select(optsList, opts.output, (v) => { opts.output = v; out.el.hidden = v === 'combined'; })));
-    out.el.hidden = opts.output === 'combined';
+    out.el.hidden = opts.output === 'combined' || !!shared.jobSink;
   };
   let cancel = false;
 
@@ -323,9 +325,10 @@ export function designerTab(shared) {
     const r = rows();
     if (!r.length) return toast('ใส่ข้อมูลรายชื่อในขั้นที่ 1 ก่อน', 'warn');
     if (!design.fields.length) return toast('ยังไม่มีช่องข้อความ', 'warn');
+    if (shared.jobSink && design.layout === 'grid') return toast('แบบนี้วางหลายชิ้นต่อหน้า ใช้แนบรายคนไม่ได้ — เลือกแบบ 1 ชิ้นต่อหน้า เช่น เกียรติบัตร', 'warn');
     let sink = null;
     if (opts.output !== 'combined') {
-      try { sink = await openSink(out.mode, { zipName: `เอกสาร-${r.length}-ไฟล์.zip`, dirId: 'mhub-docs-out' }); }
+      try { sink = shared.jobSink ? await shared.jobSink() : await openSink(out.mode, { zipName: `เอกสาร-${r.length}-ไฟล์.zip`, dirId: 'mhub-docs-out' }); }
       catch (e) { if (e.name !== 'AbortError') toast(e.message, 'error'); return; }
     }
     cancel = false;
@@ -401,7 +404,7 @@ export function designerTab(shared) {
         } else {
           const res = await sink.close();
           shared.setGenerated(generated, 'เกียรติบัตร/เอกสาร PDF');
-          resultBox.replaceChildren(h('div.note.ok', `สร้าง ${res.count} ไฟล์ → ${res.where}`), h('div.hint', 'แนบไฟล์เหล่านี้ให้แต่ละคนได้ในแท็บ “อีเมลเป็นชุด”'));
+          resultBox.replaceChildren(h('div.note.ok', `สร้าง ${res.count} ไฟล์ → ${res.where}`), shared.jobSink ? null : h('div.hint', 'แนบไฟล์เหล่านี้ให้แต่ละคนได้ในแท็บ “อีเมลเป็นชุด”'));
         }
       }
     } catch (e) {

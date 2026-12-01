@@ -56,6 +56,8 @@ var API_ROUTES = {
       user: whoAmI(p),
       canEdit: roleRank_(role) >= roleRank_(ROLE.EDITOR),
       isAdmin: role === ROLE.ADMIN,
+      // เมนู "ตั้งค่าบิล" มีเฉพาะบน Cloudflare (ตาราง Bill* อยู่ที่นั่นอย่างเดียว) — เว็บ Apps Script ซ่อนเมนูนี้
+      billSettings: onCloudflare_(),
       floors: FLOORS,
       rooms: ROOMS,
       schema: {

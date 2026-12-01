@@ -188,6 +188,7 @@ function makeCtx(db) {
   check('การเข้าใช้งาน (Sessions) ไม่ข้ามไปอีกฝั่ง', gasRows(S.SESSIONS).some(x => JSON.stringify(x).indexOf(ses) >= 0), false);
   let boot = await capi('app.bootstrap', { _session: ses });
   check('bootstrap บน Cloudflare', [boot.ok, boot.data && boot.data.isAdmin, boot.data && boot.data.rooms.length], [true, true, 24]);
+  check('bootstrap บน Cloudflare เปิดเมนูตั้งค่าบิล (billSettings)', boot.data && boot.data.billSettings, true);
   check('ลิงก์แชร์ชี้มาที่ Cloudflare', ((await capi('share.links', { _session: ses })).data || {}).viewUrl.indexOf(CF_ORIGIN + '?key=') === 0, true);
   check('ไม่ล็อกอินเรียกข้อมูลไม่ได้', (await capi('debt.summary', {})).needLogin, true);
 
@@ -597,30 +598,42 @@ function makeCtx(db) {
     // เปิดด้วยเบราว์เซอร์จริง: ล็อกอิน → หน้าภาพรวมค่าเช่า
     const { chromium, devices } = require('playwright');
     const browser = await chromium.launch();
-    for (const [name, opt] of [['คอม', { viewport: { width: 1366, height: 900 } }], ['มือถือ', devices['iPhone 13']]]) {
+    // ส่งคำขอของเบราว์เซอร์ไปที่ worker จริง (เว็บบิลค่าเช่า → rent/server.mjs · ระบบหลัก → Durable Object)
+    const routeTo = (bctx, re, handle) => bctx.route(re, async route => {
+      const q = route.request();
+      const u = new URL(q.url());
+      const res = await handle(u.pathname + u.search,
+        { method: q.method(), headers: q.headers(), body: q.method() === 'POST' ? q.postData() : undefined });
+      route.fulfill({ status: res.status, headers: Object.fromEntries(res.headers), body: Buffer.from(await res.arrayBuffer()) });
+    });
+    const login = async (pg, user, pass) => {
+      await pg.waitForSelector('#authRoot input', { timeout: 20000 });
+      await (await pg.$$('#authRoot input'))[0].fill(user);
+      await pg.fill('#authRoot input[type=password]', pass);
+      await pg.keyboard.press('Enter');
+    };
+    const loginAsOwner = pg => login(pg, 'owner', 'Owner#2026pass');
+    const noOverflow = pg => pg.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+    // การ์ดห้องที่เลขห้องตรงเป๊ะ (ไม่ใช่แค่มีตัวเลขนี้อยู่ในข้อความ)
+    const roomCard = (pg, no) => pg.locator('#view .bs-grid .room').filter({ has: pg.locator('.no', { hasText: new RegExp('^' + no + '$') }) });
+    const phone = Object.assign({}, devices['iPhone 13'], { viewport: { width: 360, height: 740 } });
+    for (const [name, opt] of [['คอม', { viewport: { width: 1366, height: 900 } }], ['มือถือ 360px', phone]]) {
+      const isPhone = name !== 'คอม';
       const bctx = await browser.newContext(opt);
       const pg = await bctx.newPage();
       const errs = [];
       pg.on('pageerror', e => errs.push(String(e)));
-      await bctx.route(/^https:\/\/rent\.example\.workers\.dev\//, async route => {
-        const q = route.request();
-        const u = new URL(q.url());
-        const res = await rget(u.pathname + u.search,
-          { method: q.method(), headers: q.headers(), body: q.method() === 'POST' ? q.postData() : undefined });
-        route.fulfill({ status: res.status, headers: Object.fromEntries(res.headers), body: Buffer.from(await res.arrayBuffer()) });
-      });
+      await routeTo(bctx, /^https:\/\/rent\.example\.workers\.dev\//, rget);
       await bctx.route(/fonts\.(googleapis|gstatic)/, rt => rt.abort());
       await pg.goto(RENT + '/');
-      await pg.waitForSelector('#authRoot input', { timeout: 20000 });
-      await (await pg.$$('#authRoot input'))[0].fill('owner');
-      await pg.fill('#authRoot input[type=password]', 'Owner#2026pass');
-      await pg.keyboard.press('Enter');
+      await loginAsOwner(pg);
       const ok = await pg.waitForFunction(() => /อัตราเข้าพัก/.test(document.getElementById('view').innerText), null, { timeout: 30000 }).then(() => true, () => false);
       check(name + ': ล็อกอินแล้วเห็นภาพรวมค่าเช่า + ผังห้อง', ok, true);
       // หลังล็อกอินครั้งแรกระบบถามว่าจะตั้ง PIN ไหม — ตอบ "ไว้ก่อน" แบบผู้ใช้จริง
       await pg.getByText('ไว้ก่อน').click({ timeout: 5000 }).catch(() => {});
       const nav = await pg.$$eval('.nav-item', els => els.map(e => e.innerText.trim()));
-      check(name + ': เมนูเฉพาะงานค่าเช่า 4 หน้า', nav.length, 4);
+      check(name + ': เมนูเฉพาะงานค่าเช่า 5 หน้า (มี "ตั้งค่าบิล")', [nav.length, nav.some(t => /ตั้งค่าบิล/.test(t))], [5, true]);
+      check(name + ': หัวข้อ "ระบบ" ในเมนูขึ้นครั้งเดียว', await pg.$$eval('.nav-sec', els => els.filter(e => e.textContent.trim() === 'ระบบ').length), 1);
       check(name + ': ชื่อเว็บที่หัวเมนู', /M Corner Rent/.test(await pg.innerText('.brand')), true);
       check(name + ': ผังห้องครบ 24 ห้อง', (await pg.$$('#view .room')).length, 24);
       await pg.evaluate(() => go('finance'));
@@ -628,10 +641,146 @@ function makeCtx(db) {
       check(name + ': เปิดหน้ารายรับ-รายจ่ายของระบบหลักได้', /รายรับ/.test(await pg.innerText('#view')), true);
       await pg.evaluate(() => go('rentHome'));
       await pg.waitForTimeout(800);
-      if (process.env.SHOTS) await pg.screenshot({ path: path.join(process.env.SHOTS, 'rent-' + (name === 'คอม' ? 'desk' : 'phone') + '.png') });
-      check(name + ': จอไม่ล้นด้านข้าง', await pg.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
+      if (process.env.SHOTS) await pg.screenshot({ path: path.join(process.env.SHOTS, 'rent-' + (isPhone ? 'phone' : 'desk') + '.png') });
+      check(name + ': จอไม่ล้นด้านข้าง', await noOverflow(pg), 0);
+
+      /* ---- ตั้งค่าบิล: เมนู → แท็บค่าเช่าห้อง → เลือกหลายห้อง → บันทึก ---- */
+      // ตั้งค่าเริ่มก่อนทุกรอบ ให้ทั้งรอบคอมและมือถือพิสูจน์การแก้จากหน้าเว็บจริง (ไม่ใช่ค่าที่ค้างจากรอบก่อน)
+      await capi('billBuilding.save', { _session: ses2, values: { bill_due_day: '10' } });
+      await capi('billRoom.save', { _session: ses2, rooms: ['111'], patch: { rentRoom: 2750, rentFurniture: 0 } });
+      if (isPhone) await pg.click('#tab-more');            // มือถือ: เมนูอยู่ในลิ้นชัก "เพิ่มเติม"
+      await pg.click('#nav-billSettings', { timeout: 5000 }).catch(() => {});
+      const opened = await pg.waitForSelector('#view .bs-tabs', { timeout: 15000 }).then(() => true, () => false);
+      check(name + ': กดเมนู "ตั้งค่าบิล" แล้วเห็นแถบแท็บ', [opened, await pg.innerText('#pageTitle')], [true, 'ตั้งค่าบิล']);
+      await pg.click('.bs-tab[data-bs-tab="rent"]').catch(() => {});
+      await pg.waitForSelector('#view .bs-grid .room', { timeout: 10000 }).catch(() => {});
+      check(name + ': แท็บค่าเช่าห้องเห็นการ์ด 24 ห้อง', (await pg.$$('#view .bs-grid .room')).length, 24);
+      await roomCard(pg, '111').click({ timeout: 5000 }).catch(() => {});
+      await pg.click('.bs-floor[data-floor="2"] >> text=เลือกทั้งชั้น', { timeout: 5000 }).catch(() => {});
+      check(name + ': แตะ 111 + "เลือกทั้งชั้น" ชั้น 2 → แถบล่าง "เลือก 6 ห้อง"',
+        /เลือก 6 ห้อง/.test(await pg.innerText('.bs-bar', { timeout: 3000 }).catch(() => '')), true);
+      check(name + ': ห้องที่เลือกมีเครื่องหมายบนการ์ด', (await pg.$$('#view .room.bs-on')).length, 6);
+      await pg.click('.bs-bar >> text=กำหนดค่าเช่า', { timeout: 5000 }).catch(() => {});
+      await pg.fill('#f_rentRoom', '2600', { timeout: 5000 }).catch(() => {});
+      await pg.fill('#f_rentFurniture', '1200', { timeout: 5000 }).catch(() => {});
+      await pg.click('#bsSave', { timeout: 5000 }).catch(() => {});
+      const shows3800 = await pg.waitForFunction(() => {
+        const c = [...document.querySelectorAll('#view .bs-grid .room')].find(e => e.querySelector('.no').textContent.trim() === '111');
+        return !!c && /3,800/.test(c.innerText) && !document.getElementById('modalRoot').innerHTML;
+      }, null, { timeout: 15000 }).then(() => true, () => false);
+      check(name + ': กรอกค่าห้อง 2600 เฟอร์ฯ 1200 แล้วบันทึก → การ์ด 111 โชว์ 3,800', shows3800, true);
+      const gs = (await capi('billset.get', { _session: ses2 })).data || { rooms: [] };
+      const r212 = gs.rooms.find(x => String(x.room) === '212') || {};
+      check(name + ': ห้องทั้งชั้น 2 ได้ค่าเดียวกัน และค่าเช่าในทะเบียนห้องตามมา (212)',
+        [Number(r212.rentRoom), Number(r212.rentFurniture), Number(r212.rent), r212.rentMismatch], [2600, 1200, 3800, false]);
+      check(name + ': บันทึกแล้วล้างห้องที่เลือก', /เลือก 0 ห้อง/.test(await pg.innerText('.bs-bar').catch(() => '')), true);
+      check(name + ': แท็บค่าเช่าห้อง — จอไม่ล้นด้านข้าง', await noOverflow(pg), 0);
+
+      // เลื่อนลงสุด: การ์ดแถวสุดท้ายต้องไม่ถูกแถบล่างบัง · มือถือ: แถบล่างต้องไม่ทับแถบเมนูล่าง
+      await roomCard(pg, '514').click({ timeout: 5000 }).catch(() => {});
+      await pg.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+      await pg.waitForTimeout(250);
+      const cover = await pg.evaluate(() => {
+        const rooms = document.querySelectorAll('#view .bs-grid .room');
+        const bar = document.querySelector('.bs-bar');
+        if (!rooms.length || !bar) return null;
+        const tab = document.getElementById('tabBar').getBoundingClientRect();
+        const b = bar.getBoundingClientRect();
+        return { last: rooms[rooms.length - 1].getBoundingClientRect().bottom, barTop: b.top, barBottom: b.bottom,
+                 tabTop: tab.height ? tab.top : innerHeight };
+      });
+      check(name + ': เลื่อนสุดแล้วการ์ดแถวสุดท้ายไม่ถูกแถบล่างบัง', !!cover && cover.last < cover.barTop, true);
+      await pg.evaluate(() => window.scrollTo(0, 0));
+      await pg.waitForTimeout(150);
+      const top = await pg.evaluate(() => {
+        const bar = document.querySelector('.bs-bar');
+        const tab = document.getElementById('tabBar').getBoundingClientRect();
+        const b = bar ? bar.getBoundingClientRect() : null;
+        return b && { top: b.top, bottom: b.bottom, tabTop: tab.height ? tab.top : innerHeight };
+      });
+      check(name + ': แถบล่างค้างอยู่ในจอ (เห็นได้ทั้งตอนอยู่บนสุด) และไม่ทับแถบเมนูล่าง',
+        !!top && top.top < top.tabTop && top.bottom <= top.tabTop + 1, true);
+      if (process.env.SHOTS) await pg.screenshot({ path: path.join(process.env.SHOTS, 'billset-rent-' + (isPhone ? 'phone' : 'desk') + '.png'), fullPage: isPhone });
+
+      // แท็บข้อมูลหอ: แก้วันครบกำหนดเป็น 5 → โหลดหน้าใหม่ยังเป็น 5
+      await pg.click('.bs-tab[data-bs-tab="info"]').catch(() => {});
+      await pg.click('[data-bs-edit="cycle"]', { timeout: 5000 }).catch(() => {});
+      await pg.fill('#f_bill_due_day', '5', { timeout: 5000 }).catch(() => {});
+      await pg.click('#bsSave', { timeout: 5000 }).catch(() => {});
+      await pg.waitForFunction(() => !document.getElementById('modalRoot').innerHTML, null, { timeout: 15000 }).catch(() => {});
+      check(name + ': แท็บข้อมูลหอ — จอไม่ล้นด้านข้าง', await noOverflow(pg), 0);
+      await pg.reload();
+      await pg.waitForSelector('#view .bs-tabs', { timeout: 20000 }).catch(() => {});
+      await pg.click('.bs-tab[data-bs-tab="info"]').catch(() => {});
+      const due = await pg.innerText('[data-bs-k="bill_due_day"]', { timeout: 5000 }).catch(() => '');
+      check(name + ': แก้วันครบกำหนดเป็น 5 แล้วบันทึก → โหลดใหม่ยังเป็น 5',
+        [/(^|\D)5(\D|$)/.test(due), ((await capi('billset.get', { _session: ses2 })).data || { building: {} }).building.bill_due_day], [true, '5']);
+      if (process.env.SHOTS) await pg.screenshot({ path: path.join(process.env.SHOTS, 'billset-info-' + (isPhone ? 'phone' : 'desk') + '.png'), fullPage: isPhone });
+
+      // ฟอร์มห้องบน Cloudflare: ช่องค่าเช่าเป็นข้อความ + ลิงก์ไปแก้ที่แท็บค่าเช่าห้อง (ราคาจริงอยู่ที่ตั้งค่าบิล)
+      await pg.evaluate(() => formRoom({ room: '111', floor: 1, status: 'มีผู้เช่า', rent: 3800 }));
+      const rentBox = await pg.evaluate(() => { const el = document.getElementById('f_rent'); return el ? [el.tagName, el.textContent.trim()] : null; });
+      check(name + ': ฟอร์มห้อง — ช่องค่าเช่าเป็นข้อความ ไม่ใช่ช่องกรอก', rentBox, ['DIV', '3,800 บาท']);
+      await pg.click('#modalRoot >> text=ค่าเช่าห้อง →', { timeout: 5000 }).catch(() => {});
+      await pg.waitForSelector('.bs-tab.on[data-bs-tab="rent"]', { timeout: 10000 }).catch(() => {});
+      check(name + ': ลิงก์ในฟอร์มห้องพาไปแท็บค่าเช่าห้อง',
+        [await pg.$eval('.bs-tab.on', e => e.dataset.bsTab).catch(() => ''), await pg.evaluate(() => !document.getElementById('modalRoot').innerHTML)], ['rent', true]);
       check(name + ': ไม่มี JS error', errs, []);
       await bctx.close();
+
+      /* ---- ระบบหลักบน Cloudflare ก็มีเมนู "ตั้งค่าบิล" หน้าเดียวกัน ---- */
+      const mctx = await browser.newContext(opt);
+      const mp = await mctx.newPage();
+      const merrs = [];
+      mp.on('pageerror', e => merrs.push(String(e)));
+      await routeTo(mctx, /^https:\/\/mcorner\.example\.workers\.dev\//, (p, init) => cf.fetch(new Request(CF_ORIGIN + p, init)));
+      await mctx.route(/fonts\.(googleapis|gstatic)/, rt => rt.abort());
+      await mp.goto(CF_ORIGIN + '/');
+      await loginAsOwner(mp);
+      await mp.waitForFunction(() => /หนี้/.test(document.getElementById('view').innerText), null, { timeout: 30000 }).catch(() => {});
+      await mp.getByText('ไว้ก่อน').click({ timeout: 5000 }).catch(() => {});
+      const mnav = await mp.$$eval('.nav-item', els => els.map(e => e.innerText.trim()));
+      check(name + ': ระบบหลักบน Cloudflare มีเมนู "ตั้งค่าบิล"', mnav.some(t => /ตั้งค่าบิล/.test(t)), true);
+      check(name + ': ระบบหลัก — หัวข้อ "ระบบ" ในเมนูขึ้นครั้งเดียว', await mp.$$eval('.nav-sec', els => els.filter(e => e.textContent.trim() === 'ระบบ').length), 1);
+      if (isPhone) await mp.click('#tab-more');
+      await mp.click('#nav-billSettings', { timeout: 5000 }).catch(() => {});
+      await mp.waitForSelector('#view .bs-tabs', { timeout: 15000 }).catch(() => {});
+      await mp.click('.bs-tab[data-bs-tab="rent"]').catch(() => {});
+      await mp.waitForSelector('#view .bs-grid .room', { timeout: 10000 }).catch(() => {});
+      check(name + ': ระบบหลัก — แท็บค่าเช่าห้องเห็นการ์ด 24 ห้อง (ข้อมูลชุดเดียวกัน: 111 = 3,800)',
+        [(await mp.$$('#view .bs-grid .room')).length, /3,800/.test(await roomCard(mp, '111').innerText().catch(() => ''))], [24, true]);
+      check(name + ': ระบบหลัก — จอไม่ล้นด้านข้าง', await noOverflow(mp), 0);
+      check(name + ': ระบบหลัก — ไม่มี JS error', merrs, []);
+      await mctx.close();
+
+      if (!isPhone) {
+        /* ---- ผู้ดูอย่างเดียว: ดูได้ แต่ไม่มีปุ่มแก้/แถบเลือกห้อง · เลขผู้เสียภาษีโชว์แค่ 4 ตัวท้าย ---- */
+        await capi('billBuilding.save', { _session: ses2, values: { bill_tax_id: '0000000004321' } });   // เลขทดสอบ ไม่ใช่เลขจริง
+        const vctx = await browser.newContext(opt);
+        const vp = await vctx.newPage();
+        const verrs = [];
+        vp.on('pageerror', e => verrs.push(String(e)));
+        await routeTo(vctx, /^https:\/\/rent\.example\.workers\.dev\//, rget);
+        await vctx.route(/fonts\.(googleapis|gstatic)/, rt => rt.abort());
+        await vp.goto(RENT + '/');
+        await login(vp, 'viewer', 'Viewer#2026pass');
+        await vp.waitForFunction(() => /อัตราเข้าพัก/.test(document.getElementById('view').innerText), null, { timeout: 30000 }).catch(() => {});
+        await vp.getByText('ไว้ก่อน').click({ timeout: 5000 }).catch(() => {});
+        await vp.click('#nav-billSettings', { timeout: 5000 }).catch(() => {});
+        await vp.waitForSelector('#view .bs-tabs', { timeout: 15000 }).catch(() => {});
+        const vinfo = await vp.innerText('#view').catch(() => '');
+        check('ผู้ดูอย่างเดียว: เปิดตั้งค่าบิลได้ ไม่มีปุ่มแก้ไข และเลขผู้เสียภาษีโชว์แค่ 4 ตัวท้าย',
+          [(await vp.$$('#view [data-bs-edit]')).length, /•••• 4321/.test(vinfo), vinfo.indexOf('0000000004321') >= 0], [0, true, false]);
+        await vp.click('.bs-tab[data-bs-tab="rent"]').catch(() => {});
+        await vp.waitForSelector('#view .bs-grid .room', { timeout: 10000 }).catch(() => {});
+        await roomCard(vp, '111').click({ timeout: 5000 }).catch(() => {});
+        check('ผู้ดูอย่างเดียว: แท็บค่าเช่าห้องดูได้ 24 ห้อง แต่แตะเลือกไม่ได้ ไม่มีแถบล่าง/ปุ่มเลือกทั้งชั้น',
+          [(await vp.$$('#view .bs-grid .room')).length, (await vp.$$('#view .room.bs-on')).length, (await vp.$$('.bs-bar')).length,
+           /เลือกทั้งชั้น/.test(await vp.innerText('#view').catch(() => ''))], [24, 0, 0, false]);
+        check('ผู้ดูอย่างเดียว: ไม่มี JS error', verrs, []);
+        await vctx.close();
+        await capi('billBuilding.save', { _session: ses2, values: { bill_tax_id: '' } });
+      }
     }
     await browser.close();
     cf.env.RENT_URL = '';

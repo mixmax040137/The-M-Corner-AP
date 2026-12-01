@@ -203,6 +203,17 @@ console.log('\n── build/AllInOne.gs ──');
   check('CSS ถูกฝังมาด้วย', await pg.evaluate(() => getComputedStyle(document.querySelector('.nav')).width) !== 'auto');
   const navCount = await pg.$$eval('.nav-item', e => e.length);
   check('เมนู 12 หน้า', navCount === 12, 'ได้ ' + navCount);
+  // ตั้งค่าบิลเก็บบน Cloudflare อย่างเดียว — เว็บ Apps Script (ตัวสำรอง) ต้องไม่มีเมนูนี้ และเข้าทาง #billSettings ไม่ได้
+  {
+    const navText = await pg.$$eval('.nav-item', e => e.map(x => x.innerText).join(' | '));
+    check('เว็บ Apps Script ไม่มีเมนู "ตั้งค่าบิล"', !/ตั้งค่าบิล/.test(navText), navText);
+    check('bootstrap ของ Apps Script บอกว่าไม่มีตั้งค่าบิล', await pg.evaluate(() => S.boot.billSettings) === false,
+      String(await pg.evaluate(() => S.boot.billSettings)));
+    await pg.evaluate(() => go('billSettings'));
+    await pg.waitForTimeout(300);
+    const at = await pg.evaluate(() => ({ page: S.page, title: document.getElementById('pageTitle').textContent }));
+    check('เปิดหน้าตั้งค่าบิลบน Apps Script ไม่ได้ (พาไปหน้าแรกแทน)', at.page !== 'billSettings' && at.title !== 'ตั้งค่าบิล', JSON.stringify(at));
+  }
 
   for (const p of ['dashboard','calendar','debtMain','debtSub','purchases','finance','ac','repairs','building','rooms','reports','settings']) {
     await pg.evaluate(x => go(x), p);

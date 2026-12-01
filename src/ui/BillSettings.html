@@ -1,0 +1,432 @@
+<script>
+/* =========================================================
+   BillSettings.html — หน้า "ตั้งค่าบิล" (มีเฉพาะตอนรันบน Cloudflare)
+
+   ข้อมูลทั้งหน้ามาจากคำสั่งเดียว billset.get แล้วสลับแท็บในเครื่อง ไม่ต้องโหลดใหม่
+   แท็บแบบผังห้อง (แบบหน้าตั้งค่าของ Horga): แตะการ์ดห้องเพื่อเลือก — ทีละห้อง / ทั้งชั้น / ทั้งหมด —
+   แล้วกดปุ่มบนแถบล่างค้าง เปิดฟอร์มที่ตั้งค่าให้ทุกห้องที่เลือกพร้อมกัน
+
+   ตัวช่วยที่แท็บอื่นใช้ต่อ:
+     BS                        สถานะหน้า { tab, data, selected:{ '111': true } }
+     BS_VIEWS[id] = fn(data)   ตัววาดแท็บ — ใส่แล้วแท็บขึ้นในแถบเอง เรียงตาม BS_TABS
+     bsRoomGrid(decorate)      ผังห้องแยกชั้นที่แตะเลือกได้ · decorate(room) -> { cls, sub }
+     bsActionBar(buttons)      แถบล่างค้าง "เลือก n ห้อง" + ปุ่ม [{ label, onclick }] (onclick สร้างด้วย jsq())
+     bsSelectedRooms()         ห้องที่เลือกอยู่ (แถวจาก billset.get ตามลำดับผัง)
+     bsSave(action, payload)   เรียก API → แจ้งผล → ล้างห้องที่เลือก → โหลดข้อมูลใหม่ (คืน Promise ผลของ API)
+   ปุ่มที่เปิดฟอร์มแก้ไขตั้งชื่อขึ้นต้น bsForm… — ผู้ดูอย่างเดียวจะไม่เห็นปุ่มเหล่านี้ (EDIT_ENTRYPOINTS)
+   ตัวเลือก/ค่าเริ่มต้นทุกอย่างมาจากเซิร์ฟเวอร์ (billset.get) ไม่ฝังตัวเลขธุรกิจไว้ที่นี่
+   ========================================================= */
+
+var BS = { tab: 'info', data: null, selected: {}, form: null };
+
+/** แถบแท็บ (ลำดับแบบ Horga) — แท็บที่ยังไม่มีตัววาดใน BS_VIEWS จะไม่ขึ้น */
+var BS_TABS = [
+  { id:'info',    label:'ข้อมูลหอ' },
+  { id:'rent',    label:'ค่าเช่าห้อง' },
+  { id:'utility', label:'ค่าน้ำ-ค่าไฟ' },
+  { id:'service', label:'ค่าบริการ-ส่วนลด' },
+  { id:'late',    label:'ค่าปรับ' },
+  { id:'account', label:'บัญชีรับเงิน' },
+  { id:'bills',   label:'บิลไฟ-ประปา' }
+];
+
+var BS_VIEWS = {};
+
+ROUTES.billSettings = {
+  load: function(){
+    return callApi('billset.get').then(function(d){
+      d.years = [];
+      BS.data = d;
+      bsPruneSelection();
+      return d;
+    });
+  },
+  render: function(d){
+    var tabs = bsTabList();
+    if (!BS_VIEWS[BS.tab]) BS.tab = tabs[0].id;
+    return bsTabStrip(tabs) +
+      (d.canEdit ? '' : '<div class="bs-note mb12">🔒 บัญชีนี้ดูได้อย่างเดียว — แก้ค่าตั้งบิลได้เฉพาะผู้ดูแลและผู้ที่แก้ไขได้</div>') +
+      BS_VIEWS[BS.tab](d);
+  },
+  after: function(){ bsCenterTab(); }
+};
+
+/* ---------------- แท็บ ---------------- */
+
+function bsTabList(){
+  return BS_TABS.filter(function(t){ return typeof BS_VIEWS[t.id] === 'function'; });
+}
+
+function bsTabStrip(tabs){
+  return '<div class="bs-tabs" id="bsTabs" role="tablist" aria-label="หมวดตั้งค่าบิล">' + tabs.map(function(t){
+    var on = t.id === BS.tab;
+    return '<button type="button" class="bs-tab' + (on ? ' on' : '') + '" role="tab" aria-selected="' + on + '" ' +
+      'data-bs-tab="' + esc(t.id) + '" onclick="bsTab(' + jsq(t.id) + ')">' + esc(t.label) + '</button>';
+  }).join('') + '</div>';
+}
+
+/** เลื่อนแถบแท็บให้แท็บที่เปิดอยู่อยู่กลาง (เลื่อนเฉพาะแถบ ไม่ขยับหน้าจอขึ้นลง) */
+function bsCenterTab(){
+  var strip = document.getElementById('bsTabs');
+  var on = strip && strip.querySelector('.bs-tab.on');
+  if (on) strip.scrollLeft = Math.max(0, on.offsetLeft - (strip.clientWidth - on.offsetWidth) / 2);
+}
+
+function bsTab(id){
+  if (typeof BS_VIEWS[id] !== 'function') return;
+  BS.tab = id;
+  BS.selected = {};
+  bsRender();
+}
+
+/** เปิดแท็บของหน้าตั้งค่าบิลจากที่อื่น (เช่น ลิงก์ในฟอร์มห้อง) */
+function bsOpenTab(id){
+  BS.tab = id;
+  BS.selected = {};
+  if (S.page === 'billSettings' && BS.data) bsRender();
+  else go('billSettings');
+}
+
+/** วาดหน้าใหม่จากข้อมูลที่มีอยู่ (สลับแท็บ/เลือกห้อง) — ไม่เรียกเซิร์ฟเวอร์ ตำแหน่งที่เลื่อนไว้ไม่เปลี่ยน */
+function bsRender(){
+  if (S.page !== 'billSettings' || !BS.data) return;
+  var view = document.getElementById('view');
+  view.innerHTML = ROUTES.billSettings.render(BS.data);
+  labelCells(view);
+  applyReadOnly(view);
+  ROUTES.billSettings.after(BS.data);
+}
+
+/* ---------------- ตัวช่วยทั่วไป ---------------- */
+
+function bsCanEdit(){ return !!(BS.data && BS.data.canEdit); }
+
+/** ตัวเลขจากค่าที่เซิร์ฟเวอร์ส่งมา (ว่าง/ไม่ใช่ตัวเลข = 0) */
+function bsNum(v){
+  var n = Number(String(v == null ? '' : v).replace(/,/g, ''));
+  return isFinite(n) ? n : 0;
+}
+
+/** 3800 → "3,800" · 3800.5 → "3,800.50" (โชว์สตางค์เฉพาะตอนมี) */
+function bsMoney(v){
+  var n = bsNum(v);
+  return money(n, n % 1 ? 2 : 0);
+}
+
+/**
+ * บันทึกผ่าน API → แจ้งผล → ล้างห้องที่เลือก → โหลดข้อมูลใหม่เงียบ ๆ
+ * สำเร็จ: resolve ผลของ API หลังหน้าวาดใหม่แล้ว · ไม่สำเร็จ: แจ้งข้อความแล้ว reject (ฟอร์มยังเปิดอยู่ แก้แล้วกดใหม่ได้)
+ */
+function bsSave(action, payload){
+  return callApi(action, payload || {}).then(function(res){
+    BS.selected = {};
+    toast(res && res.rooms ? 'บันทึกแล้ว ' + res.rooms.length + ' ห้อง'
+        : (res && res.saved === 0 ? 'ไม่มีอะไรเปลี่ยนแปลง' : 'บันทึกแล้ว'), 'ok');
+    return load({ quiet: true }).then(function(){ return res; });
+  }, function(e){
+    toast((e && e.message) || String(e), 'err');
+    throw e;
+  });
+}
+
+/** ปุ่มยกเลิก/บันทึกท้ายฟอร์ม (ปุ่มบันทึกมี id="bsSave") */
+function bsFormFoot(saveLabel){
+  return '<button type="button" class="btn" onclick="closeModal()">ยกเลิก</button>' +
+         '<button type="button" class="btn pri" id="bsSave">' + esc(saveLabel || 'บันทึก') + '</button>';
+}
+
+/** ปุ่มบันทึกระหว่างรอ — คืนฟังก์ชันที่กดคืนสภาพเดิม */
+function bsBusy(btn){
+  var label = btn.textContent;
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spin"></span> กำลังบันทึก…';
+  return function(){ btn.disabled = false; btn.textContent = label; };
+}
+
+/* ---------------- ผังห้องเลือกหลายห้อง ---------------- */
+
+function bsRooms(){ return (BS.data && BS.data.rooms) || []; }
+function bsFloorOf(r){ return String(r.floor || String(r.room).charAt(0)); }
+
+function bsSelectedRooms(){
+  return bsRooms().filter(function(r){ return !!BS.selected[String(r.room)]; });
+}
+
+/** หลังโหลดข้อมูลใหม่ ทิ้งห้องที่ไม่มีแล้วออกจากที่เลือก */
+function bsPruneSelection(){
+  var keep = {};
+  bsRooms().forEach(function(r){ if (BS.selected[String(r.room)]) keep[String(r.room)] = true; });
+  BS.selected = keep;
+}
+
+function bsToggle(room){
+  room = String(room);
+  if (BS.selected[room]) delete BS.selected[room];
+  else BS.selected[room] = true;
+  bsRender();
+}
+
+function bsPickFloor(floor, on){
+  bsRooms().forEach(function(r){
+    if (bsFloorOf(r) !== String(floor)) return;
+    if (on) BS.selected[String(r.room)] = true;
+    else delete BS.selected[String(r.room)];
+  });
+  bsRender();
+}
+
+function bsPickAll(on){
+  BS.selected = {};
+  if (on) bsRooms().forEach(function(r){ BS.selected[String(r.room)] = true; });
+  bsRender();
+}
+
+/**
+ * ผังห้องแยกชั้น (ใช้ roomFloors เดิม) + ปุ่ม "เลือกทั้งชั้น / ไม่เลือก" ทุกชั้น + "เลือกทั้งหมด"
+ * decorate(room) -> { cls, sub } — การ์ดที่เลือกอยู่ได้คลาส bs-on (ขอบ + เครื่องหมาย ✓)
+ * ผู้ดูอย่างเดียว: ดูได้แต่แตะเลือกไม่ได้
+ */
+function bsRoomGrid(decorate){
+  var edit = bsCanEdit();
+  var byFloor = {}, floors = [];
+  bsRooms().forEach(function(r){
+    var f = bsFloorOf(r);
+    if (!byFloor[f]) { byFloor[f] = []; floors.push(f); }
+    byFloor[f].push(r);
+  });
+  floors.sort(function(a, b){ return (Number(a) - Number(b)) || a.localeCompare(b); });
+
+  var deco = function(r){
+    var d = decorate(r) || {};
+    var on = edit && !!BS.selected[String(r.room)];
+    return { cls: (d.cls || '') + (on ? ' bs-on' : ''), sub: d.sub || '',
+             onclick: edit ? 'bsToggle(' + jsq(r.room) + ')' : '' };
+  };
+  var all = bsRooms().length, n = bsSelectedRooms().length;
+  var tools = edit
+    ? '<div class="bs-tools"><span class="fs12 muted">แตะการ์ดห้องเพื่อเลือก · เลือกได้หลายห้อง</span>' +
+        '<span class="sp row">' +
+          '<button type="button" class="btn sm" onclick="bsPickAll(true)"' + (n === all ? ' disabled' : '') + '>เลือกทั้งหมด</button>' +
+          (n ? '<button type="button" class="btn sm" onclick="bsPickAll(false)">ไม่เลือกเลย</button>' : '') +
+        '</span></div>'
+    : '';
+
+  return '<div class="bs-grid' + (edit ? '' : ' ro') + '">' + tools + floors.map(function(f){
+    var list = byFloor[f];
+    var picked = edit ? list.filter(function(r){ return BS.selected[String(r.room)]; }).length : 0;
+    return '<section class="bs-floor" data-floor="' + esc(f) + '">' +
+      '<div class="bs-floor-h"><b>ชั้น ' + esc(f) + '</b>' +
+        '<span class="fs12 muted">' + list.length + ' ห้อง' + (picked ? ' · เลือก ' + picked : '') + '</span>' +
+        (edit ? '<span class="sp row">' +
+          '<button type="button" class="btn sm" onclick="bsPickFloor(' + jsq(f) + ',true)"' + (picked === list.length ? ' disabled' : '') + '>เลือกทั้งชั้น</button>' +
+          '<button type="button" class="btn sm" onclick="bsPickFloor(' + jsq(f) + ',false)"' + (picked ? '' : ' disabled') + '>ไม่เลือก</button>' +
+        '</span>' : '') +
+      '</div>' + roomFloors(list, deco) + '</section>';
+  }).join('') + '</div>';
+}
+
+/** แถบล่างค้าง: "เลือก n ห้อง" + ปุ่มที่เปิดฟอร์มของห้องที่เลือก (ยังไม่เลือก = ปุ่มกดไม่ได้) */
+function bsActionBar(buttons){
+  if (!bsCanEdit()) return '';
+  var n = bsSelectedRooms().length;
+  return '<div class="bs-bar" role="region" aria-label="ห้องที่เลือก">' +
+    '<div class="bs-bar-n"><b>เลือก ' + n + ' ห้อง</b>' +
+      (n ? '<button type="button" class="btn sm" onclick="bsPickAll(false)">ล้าง</button>'
+         : '<span class="fs12 muted">แตะการ์ดห้องด้านบน</span>') +
+    '</div>' +
+    '<div class="bs-bar-b">' + (buttons || []).map(function(b){
+      return '<button type="button" class="btn pri"' + (n ? '' : ' disabled') + ' onclick="' + b.onclick + '">' + esc(b.label) + '</button>';
+    }).join('') + '</div>' +
+  '</div>';
+}
+
+/** รายชื่อห้องที่เลือกไว้ (หัวฟอร์ม) */
+function bsPickedHtml(rooms){
+  return '<div class="bs-picked">ห้องที่เลือก (' + rooms.length + '): <b>' +
+    rooms.map(function(r){ return esc(r.room); }).join(', ') + '</b></div>';
+}
+
+/** ค่าของช่องนี้ ถ้าทุกห้องที่เลือกเท่ากัน · ไม่เท่ากัน = null (ช่องว่าง = คงค่าเดิมของแต่ละห้อง) */
+function bsCommon(rooms, key){
+  var v = bsNum(rooms[0][key]);
+  return rooms.every(function(r){ return bsNum(r[key]) === v; }) ? v : null;
+}
+
+/* ============================================================
+   แท็บ: ข้อมูลหอ (ค่าทั้งตึก bill_* ในตารางตั้งค่าเดิม)
+   ============================================================ */
+
+function bsInfoGroups(d){
+  return [
+    { id:'issuer', title:'🏢 ผู้ออกบิล', fields:[
+      { key:'bill_name',          label:'ชื่อที่แสดงบนบิล', full:true },
+      { key:'bill_business_type', label:'ประเภทผู้ออกบิล' },
+      { key:'bill_tax_id',        label:'เลขประจำตัวผู้เสียภาษี', hint:'พิมพ์บนใบเสร็จ · ผู้ดูอย่างเดียวเห็นแค่ 4 ตัวท้าย' },
+      { key:'bill_address',       label:'ที่อยู่บนบิล', type:'textarea', full:true },
+      { key:'bill_phone',         label:'เบอร์โทรบนบิล' },
+      { key:'bill_email',         label:'อีเมลบนบิล' },
+      { key:'bill_signer',        label:'ชื่อผู้วางบิล/ผู้รับเงิน', full:true }
+    ] },
+    { id:'cycle', title:'🗓️ รอบบิลและการปัดเศษ', fields:[
+      { key:'bill_issue_day', label:'วันออกบิล (วันที่ของเดือน)', type:'number',
+        hint:'1–31 · เดือนไหนมีวันน้อยกว่านี้ ใช้วันสุดท้ายของเดือน',
+        show: function(v){ return 'วันที่ ' + v + ' ของเดือน'; } },
+      { key:'bill_due_day',   label:'วันครบกำหนดชำระ (วันที่ของเดือนถัดไป)', type:'number', hint:'1–31',
+        show: function(v){ return 'วันที่ ' + v + ' ของเดือนถัดไป'; } },
+      { key:'bill_round_total', label:'การปัดเศษยอดบิล', type:'select', options: (d && d.roundModes) || [], blank:false, full:true }
+    ] },
+    { id:'text', title:'📝 ข้อความบนบิล', fields:[
+      { key:'bill_copy_mode',      label:'รูปแบบต้นฉบับ/สำเนา', full:true },
+      { key:'bill_non_vat_note',   label:'ข้อความกรณีไม่จด VAT', full:true },
+      { key:'bill_footer_invoice', label:'ข้อความท้ายใบแจ้งหนี้', type:'textarea', full:true },
+      { key:'bill_footer_receipt', label:'ข้อความท้ายใบเสร็จ', type:'textarea', full:true }
+    ] }
+  ];
+}
+
+BS_VIEWS.info = function(d){
+  var b = d.building || {};
+  var groups = bsInfoGroups(d);
+  var cardOf = function(g){
+    return card(g.title, '<dl class="bs-kv">' + g.fields.map(function(f){
+      var v = b[f.key];
+      var txt = (v == null || String(v).trim() === '') ? '<span class="faint">–</span>' : esc(f.show ? f.show(v) : v);
+      return '<dt>' + esc(f.label) + '</dt><dd data-bs-k="' + esc(f.key) + '">' + txt + '</dd>';
+    }).join('') + '</dl>',
+    d.canEdit ? '<button type="button" class="btn sm" data-bs-edit="' + esc(g.id) + '" onclick="bsFormInfo(' + jsq(g.id) + ')">✏️ แก้ไข</button>' : '');
+  };
+  return '<div class="grid g2 mb12">' + bsBillHeadPreview(b) + cardOf(groups[1]) + '</div>' +
+         '<div class="grid g2">' + cardOf(groups[0]) + cardOf(groups[2]) + '</div>';
+};
+
+/** หัวบิลย่อ ๆ จากค่าที่ตั้งไว้ — ให้เห็นว่าข้อมูลจะไปโผล่บนบิลแบบไหน */
+function bsBillHeadPreview(b){
+  var line = function(s){ return s ? '<div>' + esc(s) + '</div>' : ''; };
+  var contact = [b.bill_phone ? 'โทร ' + b.bill_phone : '', b.bill_email || ''].filter(Boolean).join(' · ');
+  return card('👀 ตัวอย่างหัวบิล',
+    '<div class="bs-head">' +
+      '<div class="bs-head-n">' + esc(b.bill_name || '–') + '</div>' +
+      line(b.bill_address) +
+      (b.bill_tax_id ? '<div>เลขประจำตัวผู้เสียภาษี ' + esc(b.bill_tax_id) + '</div>' : '') +
+      line(contact) +
+    '</div>' +
+    '<div class="fs12 muted mt8">ย่อจากหัวใบแจ้งหนี้/ใบเสร็จ — แก้ข้อมูลได้ที่การ์ด "ผู้ออกบิล"</div>');
+}
+
+/** ฟอร์มแก้ค่าทั้งตึกทีละกลุ่ม */
+function bsFormInfo(id){
+  var d = BS.data;
+  var g = d && bsInfoGroups(d).filter(function(x){ return x.id === id; })[0];
+  if (!g) return;
+  var specs = g.fields.map(function(f){
+    return { key: f.key, label: f.label, type: f.type, options: f.options, blank: f.blank, full: f.full, hint: f.hint };
+  });
+  openModal(g.title, fieldsHtml(specs, d.building || {}), bsFormFoot('บันทึก'));
+  document.getElementById('bsSave').onclick = function(){
+    var values = {}, bad = [];
+    specs.forEach(function(f){
+      var el = document.getElementById('f_' + f.key);
+      if (!el) return;
+      if (el.validity && el.validity.badInput) bad.push(f.label);
+      values[f.key] = el.value;
+    });
+    if (bad.length) { toast(bad.join(', ') + ': ต้องเป็นตัวเลข', 'err'); return; }
+    var undo = bsBusy(this);
+    bsSave('billBuilding.save', { values: values }).then(function(){ closeModal(); }, undo);
+  };
+}
+
+/* ============================================================
+   แท็บ: ค่าเช่าห้อง (ค่าห้อง + ค่าเฟอร์นิเจอร์ รายห้อง)
+   ราคาจริงอยู่ที่ BillRooms · ค่าเช่าในทะเบียนห้อง (Rooms.rent) ตามมาเองตอนบันทึก
+   ถ้าถูกแก้ที่อื่นจนไม่ตรง ขึ้นป้ายให้เจ้าของยืนยันเอง ไม่แยกยอดเดาให้
+   ============================================================ */
+
+function bsRentTotal(r){ return Math.round((bsNum(r.rentRoom) + bsNum(r.rentFurniture)) * 100) / 100; }
+
+function bsRentDeco(r){
+  var cls = r.status === 'มีผู้เช่า' ? 's-ok' : (r.status === 'ว่าง' ? 's-info' : 's-warn');
+  return {
+    cls: cls,
+    sub: '<span class="bs-l">ห้อง ' + bsMoney(r.rentRoom) + '</span>' +
+         '<span class="bs-l">เฟอร์ฯ ' + bsMoney(r.rentFurniture) + '</span>' +
+         '<span class="bs-l bs-sum">รวม ' + bsMoney(bsRentTotal(r)) + '</span>' +
+         (r.rentMismatch
+           ? '<span class="b warn wrap bs-flag">ค่าเช่าในทะเบียนห้องไม่ตรง</span>' +
+             '<span class="bs-l">ทะเบียน ' + bsMoney(r.rent) + '</span>'
+           : '')
+  };
+}
+
+BS_VIEWS.rent = function(d){
+  var mism = (d.rooms || []).filter(function(r){ return r.rentMismatch; });
+  var note = mism.length
+    ? '<div class="bs-note warn mb12">⚠️ ค่าเช่าในทะเบียนห้องไม่ตรงกับที่ตั้งไว้ ' + mism.length + ' ห้อง (' +
+        mism.map(function(r){ return esc(r.room); }).join(', ') + ') — อาจถูกแก้จากที่อื่น ' +
+        (d.canEdit ? 'เลือกห้องแล้วกด "กำหนดค่าเช่า" เพื่อยืนยันยอดที่ถูกต้อง' : '') + '</div>'
+    : '';
+  return note +
+    card('🚪 ค่าเช่าห้อง', bsRoomGrid(bsRentDeco), '<span class="fs12 muted">ค่าห้อง + ค่าเฟอร์นิเจอร์ = ค่าเช่ารวมต่อเดือน</span>') +
+    bsActionBar([{ label: 'กำหนดค่าเช่า', onclick: 'bsFormRent()' }]);
+};
+
+/** ฟอร์มค่าเช่าของทุกห้องที่เลือก — ช่องที่เว้นว่างไว้ = คงค่าเดิมของแต่ละห้อง */
+function bsFormRent(){
+  var rooms = bsSelectedRooms();
+  if (!rooms.length) { toast('แตะเลือกห้องก่อน', 'err'); return; }
+  var rec = { rentRoom: bsCommon(rooms, 'rentRoom'), rentFurniture: bsCommon(rooms, 'rentFurniture') };
+  var mixedHint = 'ตอนนี้แต่ละห้องไม่เท่ากัน · เว้นว่าง = คงค่าเดิมของแต่ละห้อง';
+  var fields = [
+    { key:'rentRoom', label:'ค่าห้อง (บาท/เดือน)', type:'money', oninput:'bsRentPreview()',
+      ph: rec.rentRoom === null ? 'ไม่เปลี่ยน' : '', hint: rec.rentRoom === null ? mixedHint : '' },
+    { key:'rentFurniture', label:'ค่าเฟอร์นิเจอร์ (บาท/เดือน)', type:'money', oninput:'bsRentPreview()',
+      ph: rec.rentFurniture === null ? 'ไม่เปลี่ยน' : '', hint: rec.rentFurniture === null ? mixedHint : '' }
+  ];
+  var mism = rooms.filter(function(r){ return r.rentMismatch; });
+  BS.form = { rooms: rooms };
+  openModal('💰 กำหนดค่าเช่า · ' + rooms.length + ' ห้อง',
+    bsPickedHtml(rooms) + fieldsHtml(fields, rec) +
+    '<div class="bs-total" id="bsRentPreview"></div>' +
+    (mism.length
+      ? '<div class="bs-note warn mt12">ค่าเช่าในทะเบียนห้องไม่ตรง: ' + mism.map(function(r){
+          return 'ห้อง ' + esc(r.room) + ' ทะเบียน ' + bsMoney(r.rent) + ' บาท';
+        }).join(' · ') + ' — บันทึกแล้วทะเบียนจะเปลี่ยนเป็นยอดรวมด้านบน</div>'
+      : '') +
+    '<p class="fs12 muted mt12">บันทึกแล้วค่าเช่าในทะเบียนห้องจะเปลี่ยนเป็นยอดรวม (ค่าห้อง + ค่าเฟอร์นิเจอร์) ให้เอง</p>',
+    bsFormFoot('บันทึก ' + rooms.length + ' ห้อง'));
+  bsRentPreview();
+  document.getElementById('bsSave').onclick = function(){ bsSubmitRent(this); };
+}
+
+/** ยอดรวมต่อเดือนตามที่กรอก (ช่องว่างใช้ค่าเดิมของแต่ละห้อง) */
+function bsRentPreview(){
+  var box = document.getElementById('bsRentPreview');
+  if (!box || !BS.form) return;
+  var val = function(k){
+    var el = document.getElementById('f_' + k);
+    return el && el.value.trim() !== '' && isFinite(Number(el.value)) ? Number(el.value) : null;
+  };
+  var a = val('rentRoom'), b = val('rentFurniture');
+  var totals = BS.form.rooms.map(function(r){
+    return Math.round(((a === null ? bsNum(r.rentRoom) : a) + (b === null ? bsNum(r.rentFurniture) : b)) * 100) / 100;
+  });
+  var lo = Math.min.apply(null, totals), hi = Math.max.apply(null, totals);
+  box.innerHTML = 'ค่าเช่ารวมต่อเดือน <b>' + bsMoney(lo) + (hi !== lo ? '–' + bsMoney(hi) : '') + ' บาท</b>' +
+    (hi !== lo ? ' <span class="fs12 muted">(แต่ละห้องไม่เท่ากัน)</span>' : '');
+}
+
+function bsSubmitRent(btn){
+  var patch = {}, bad = [];
+  [['rentRoom', 'ค่าห้อง'], ['rentFurniture', 'ค่าเฟอร์นิเจอร์']].forEach(function(k){
+    var el = document.getElementById('f_' + k[0]);
+    if (!el) return;
+    if (el.validity && el.validity.badInput) bad.push(k[1]);
+    else if (el.value.trim() !== '') patch[k[0]] = el.value.trim();
+  });
+  if (bad.length) { toast(bad.join(', ') + ': ต้องเป็นตัวเลข', 'err'); return; }
+  if (!Object.keys(patch).length) { toast('กรอกค่าห้องหรือค่าเฟอร์นิเจอร์อย่างน้อย 1 ช่อง', 'err'); return; }
+  var rooms = BS.form.rooms.map(function(r){ return String(r.room); });
+  var undo = bsBusy(btn);
+  bsSave('billRoom.save', { rooms: rooms, patch: patch }).then(function(){ closeModal(); }, undo);
+}
+</script>

@@ -61,8 +61,9 @@ function fieldsHtml(specs, rec){
       inner = '<div id="' + id + '" class="lines">' + linesTableHtml() + '</div>';
 
     } else if (f.type === 'computed') {
+      // f.text = ข้อความคงที่ (ช่องที่แก้ที่อื่น) · ไม่มี = ช่องผลรวมที่ recalcSums เติมให้ · ทั้งคู่ไม่ถูกบันทึก (readForm ข้าม)
       inner = '<div class="inp" id="' + id + '" style="background:var(--surface-2);font-weight:600;' +
-              'font-variant-numeric:tabular-nums;cursor:default">0</div>';
+              'font-variant-numeric:tabular-nums;cursor:default">' + (f.text != null ? esc(f.text) : '0') + '</div>';
 
     } else if (f.type === 'date') {
       inner = '<input type="date" class="inp" id="' + id + '" value="' + esc(v || '') + '">';
@@ -1328,6 +1329,14 @@ function delBuilding(id){
    ฟอร์ม: ข้อมูลห้อง
    ============================================================ */
 function formRoom(rec){
+  // บน Cloudflare ราคาจริงอยู่ที่ "ตั้งค่าบิล › ค่าเช่าห้อง" (ค่าห้อง + เฟอร์ฯ) แล้วค่าเช่าในทะเบียนตามมาเอง
+  // ช่องนี้จึงเป็นแค่ข้อความ + ลิงก์ไปแก้ที่นั่น (ไม่ส่งค่ากลับ — readForm ข้ามช่อง computed)
+  var rent = rec && rec.rent != null && rec.rent !== '' ? Number(rec.rent) : null;
+  var rentField = (S.boot && S.boot.billSettings)
+    ? { key:'rent', label:'ค่าเช่า/เดือน (บาท)', type:'computed',
+        text: rent === null || isNaN(rent) ? '–' : money(rent, rent % 1 ? 2 : 0) + ' บาท',
+        hint: '<a href="javascript:void(0)" onclick="closeModal();bsOpenTab(\'rent\')">แก้ที่ ตั้งค่าบิล › ค่าเช่าห้อง →</a>' }
+    : { key:'rent', label:'ค่าเช่า/เดือน (บาท)', type:'money' };
   openForm({
     title: 'ข้อมูลห้อง ' + (rec ? rec.room : ''),
     record: rec, action: 'room.save',
@@ -1337,7 +1346,7 @@ function formRoom(rec){
       { key:'status', label:'สถานะ', type:'select', options:opt('roomStatuses'), blank:false },
       { key:'tenant', label:'ชื่อผู้เช่า' },
       { key:'phone',  label:'เบอร์ติดต่อ' },
-      { key:'rent',   label:'ค่าเช่า/เดือน (บาท)', type:'money' },
+      rentField,
       { key:'moveIn', label:'วันที่เข้าอยู่', type:'date' },
       { key:'note',   label:'หมายเหตุ', type:'textarea', full:true }
     ]

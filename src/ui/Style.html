@@ -923,4 +923,70 @@ button.sync-pill:active{transform:translateY(1px)}
 .ctip .r b{color:var(--ink);font-variant-numeric:tabular-nums;margin-left:auto}
 .ctip .r span{color:var(--muted)}
 
+/* ============ ตั้งค่าบิล (BillSettings.html) ============ -----------
+   แถบแท็บเลื่อนแนวนอนแบบ Horga · ผังห้องที่แตะเลือกได้หลายห้อง
+   แถบล่างค้าง "เลือก n ห้อง" — ลอยอยู่เหนือแถบเมนูล่างของมือถือ
+   และกลับเข้าที่ท้ายหน้าเมื่อเลื่อนสุด (การ์ดแถวสุดท้ายจึงไม่ถูกบัง)
+-------------------------------------------------------------------- */
+.bs-tabs{
+  position:relative;display:flex;gap:2px;overflow-x:auto;margin:-6px 0 14px;
+  border-bottom:1px solid var(--line);scrollbar-width:none;-webkit-overflow-scrolling:touch;
+}
+.bs-tabs::-webkit-scrollbar{display:none}
+.bs-tab{
+  flex:none;background:0;border:0;border-bottom:2px solid transparent;margin-bottom:-1px;
+  padding:10px 14px;font:inherit;font-size:13.5px;font-weight:500;color:var(--muted);
+  white-space:nowrap;cursor:pointer;border-radius:var(--r-sm) var(--r-sm) 0 0;
+}
+.bs-tab:hover{color:var(--ink);background:var(--surface-2)}
+.bs-tab.on{color:var(--brand);border-bottom-color:var(--brand);font-weight:600}
+.bs-note{padding:10px 12px;border-radius:var(--r-sm);background:var(--info-soft);color:var(--info);font-size:13px;line-height:1.6}
+.bs-note.warn{background:var(--warn-soft);color:var(--warn)}
+
+.bs-grid{display:flex;flex-direction:column;gap:16px}
+.bs-tools,.bs-floor-h{display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap}
+.bs-floor-h{margin-bottom:8px}
+.bs-floor-h b{font-family:var(--font-display);font-size:14.5px}
+.bs-tools .sp,.bs-floor-h .sp{margin-left:auto;gap:6px}
+.bs-grid .floor-tag{display:none}          /* ชื่อชั้นอยู่ที่หัวชั้นพร้อมปุ่มเลือกแล้ว */
+.bs-grid .room{user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
+.bs-grid.ro .room{cursor:default}
+.bs-grid.ro .room:hover{transform:none;box-shadow:none;border-color:var(--line)}
+.room .bs-l{display:block}
+.room .bs-sum{color:var(--ink);font-weight:600;margin-top:1px}
+.room .bs-flag{margin:5px 0 2px;font-size:10.5px;padding:2px 7px}
+.room.bs-on{border-color:var(--brand);background:var(--brand-soft);box-shadow:inset 0 0 0 1px var(--brand)}
+.room.bs-on .dot{width:18px;height:18px;top:6px;right:6px;background:var(--brand)}
+.room.bs-on .dot::after{content:'✓';display:flex;align-items:center;justify-content:center;height:100%;
+  color:var(--brand-ink);font-size:11px;font-weight:700}
+
+.bs-bar{
+  position:sticky;bottom:12px;z-index:40;margin-top:12px;
+  display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;
+  background:var(--surface);border:1px solid var(--line);border-radius:var(--r);
+  box-shadow:var(--sh-lg);padding:10px 14px;
+}
+.bs-bar-n{display:flex;align-items:center;gap:8px;font-size:14px;font-variant-numeric:tabular-nums}
+.bs-bar-b{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap}
+.bs-picked{font-size:13px;margin-bottom:12px;overflow-wrap:anywhere}
+.bs-total{margin-top:12px;padding:10px 12px;border-radius:var(--r-sm);background:var(--surface-2);
+  font-size:13.5px;font-variant-numeric:tabular-nums}
+.bs-kv{display:grid;grid-template-columns:minmax(0,40%) minmax(0,1fr);gap:7px 14px;margin:0;font-size:13px}
+.bs-kv dt{color:var(--muted)}
+.bs-kv dd{margin:0;overflow-wrap:anywhere;white-space:pre-line}
+.bs-head{border:1px dashed var(--line);border-radius:var(--r-sm);padding:12px 14px;font-size:12.5px;line-height:1.6;color:var(--ink-2)}
+.bs-head div{white-space:pre-line;overflow-wrap:anywhere}
+.bs-head .bs-head-n{font-family:var(--font-display);font-size:16px;font-weight:600;color:var(--ink)}
+@media (max-width:760px){
+  /* แถบเมนูล่างของมือถือสูง 55px — ลอยเหนือมันเล็กน้อย */
+  .bs-bar{bottom:calc(62px + env(safe-area-inset-bottom));padding:9px 11px}
+  .bs-bar-b{width:100%}
+  .bs-bar-b .btn{flex:1 1 0;justify-content:center}
+  .bs-tab{padding:10px 12px}
+}
+@media (max-width:420px){
+  .bs-kv{grid-template-columns:minmax(0,1fr);gap:2px}
+  .bs-kv dd{margin-bottom:8px}
+}
+
 </style>

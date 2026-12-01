@@ -38,7 +38,8 @@ GS_ORDER.forEach(f => {
 /* ---------- Index.html ---------- */
 let html = read(path.join(SRC, 'ui', 'Index.html'));
 [['Style','ui/Style.html'], ['App','ui/App.html'], ['Auth','ui/Auth.html'],
- ['Views','ui/Views.html'], ['Settings','ui/Settings.html'], ['Forms','ui/Forms.html']]
+ ['Views','ui/Views.html'], ['Settings','ui/Settings.html'], ['Forms','ui/Forms.html'],
+ ['BillSettings','ui/BillSettings.html']]
   .forEach(([name, rel]) => {
     const tag = new RegExp(`<\\?!=\\s*include\\('ui/${name}'\\);?\\s*\\?>`);
     if (!tag.test(html)) throw new Error('ไม่พบจุดแทรก ui/' + name + ' ใน Index.html');
@@ -54,7 +55,7 @@ if (/include\(/.test(html)) throw new Error('ยังมี include() ตกค
 ----------------------------------------------------- */
 {
   const seen = {}, dup = [];
-  ['App', 'Auth', 'Views', 'Settings', 'Forms'].forEach(name => {
+  ['App', 'Auth', 'Views', 'Settings', 'Forms', 'BillSettings'].forEach(name => {
     const src = read(path.join(SRC, 'ui', name + '.html'));
     const re = /^function\s+([A-Za-z_$][\w$]*)\s*\(/gm;
     let m;
@@ -100,7 +101,7 @@ if (/include\(/.test(html)) throw new Error('ยังมี include() ตกค
   const api = read(path.join(SRC, 'Api.gs'));
   const block = api.slice(api.indexOf('schema: {'), api.indexOf('settings: {'));
   const keys = new Set([...block.matchAll(/^\s*(\w+):/gm)].map(m => m[1]));
-  const all = ['App', 'Auth', 'Views', 'Settings', 'Forms']
+  const all = ['App', 'Auth', 'Views', 'Settings', 'Forms', 'BillSettings']
     .map(n => read(path.join(SRC, 'ui', n + '.html'))).join('\n');
   const bad = [...new Set([...all.matchAll(/opt\('([^']+)'\)/g)].map(m => m[1]))]
     .filter(k => !keys.has(k));
@@ -114,7 +115,7 @@ if (/include\(/.test(html)) throw new Error('ยังมี include() ตกค
    ซึ่งเป็นปุ่มที่ผู้ใช้กดจริงในตาราง
 ----------------------------------------------------------- */
 {
-  const all = ['App', 'Auth', 'Views', 'Settings', 'Forms']
+  const all = ['App', 'Auth', 'Views', 'Settings', 'Forms', 'BillSettings']
     .map(n => read(path.join(SRC, 'ui', n + '.html'))).join('\n');
   const declared = new Set();
   let m;

@@ -495,6 +495,7 @@ check('ผู้ดูแลเห็นลิงก์ Google Sheet', api('app.
 check('ผู้ดูแลแก้ไขได้ (canEdit)', api('app.bootstrap', { _key: adminKey }).data.canEdit, true);
 check('ผู้ดูลิงก์แชร์แก้ไม่ได้ (canEdit)', api('app.bootstrap', { _key: viewKey }).data.canEdit, false);
 check('ผู้ดูลิงก์แชร์ไม่ใช่ผู้ดูแล', api('app.bootstrap', { _key: viewKey }).data.isAdmin, false);
+check('Apps Script ไม่เปิดเมนูตั้งค่าบิล (billSettings = false)', api('app.bootstrap', { _key: adminKey }).data.billSettings, false);
 api('purchase.delete', { _key: adminKey, id: added.data.id });
 
 const rotated = api('share.rotateToken', { _key: adminKey }).data;

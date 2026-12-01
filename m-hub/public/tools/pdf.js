@@ -1,8 +1,8 @@
 // เครื่องมือ: รวม / แยก / แปลง PDF (ทำในเครื่อง ไม่ต้องใช้ Acrobat)
-import { h, btn, field, select, toast, progressBar, safeName, splitExt, naturalCompare, dropZone, pickFiles, text, download, tabs, nextFrame, formatBytes, card } from '../core/ui.js';
+import { h, setKids, btn, field, select, toast, progressBar, safeName, splitExt, naturalCompare, dropZone, pickFiles, text, download, tabs, nextFrame, formatBytes, card } from '../core/ui.js';
 import { icon } from '../core/icons.js';
 import { outputChooser, openSink } from '../core/output.js';
-import { pdfLib, openPdf, renderPdfPage } from '../core/pdf.js';
+import { pdfLib, openPdf, renderPdfPage, pageLines } from '../core/pdf.js';
 import { IMAGE_RE, decodeImage, drawResized, targetSize } from '../core/image.js';
 
 // "1-3, 5, 8-" → [[1,3],[5,5],[8,n]] (เลขหน้าเริ่มที่ 1)
@@ -81,62 +81,269 @@ function mergeTab() {
   ];
 }
 
-// ---------- แยก / ดึงหน้า ----------
+// ---------- แยก / ดึงหน้า / หมุน ----------
+// แยกเป็นรายการก่อน (ยังไม่บันทึก) → ดูตัวอย่าง/ข้อความในไฟล์ ตั้งชื่อ หมุน เลือก → บันทึกที่เลือก หรือบันทึกทั้งหมด
+async function renderPage(doc, pageNo, width, extra = 0) {
+  const page = await doc.getPage(pageNo);
+  const rotation = (page.rotate + extra) % 360;
+  const vp1 = page.getViewport({ scale: 1, rotation });
+  const vp = page.getViewport({ scale: width / vp1.width, rotation });
+  const c = h('canvas', { width: Math.round(vp.width), height: Math.round(vp.height) });
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, c.width, c.height);
+  await page.render({ canvasContext: ctx, viewport: vp }).promise;
+  return c;
+}
+const rangeLabel = (rs) => rs.map(([a, b]) => (a === b ? a : `${a}-${b}`)).join(',');
+const stripPdf = (s) => String(s || '').replace(/\.pdf$/i, '').trim();
+
+export function nameFromPattern(tpl, { base, label, index, total, line }) {
+  const w = String(total).length;
+  return String(tpl || '').replace(/\{ชื่อไฟล์\}/g, base).replace(/\{หน้า\}/g, label).replace(/\{ลำดับ\}/g, String(index + 1).padStart(w, '0')).replace(/\{ข้อความ\}/g, line || '').replace(/\s+/g, ' ').trim();
+}
+
 function splitTab() {
-  let src = null, n = 0;
-  const state = { mode: 'each', spec: '', rotate: 0 };
+  let src = null, n = 0, jsDoc = null, libDoc = null, base = '';
+  const state = { mode: 'each', spec: '', rotate: 0, pattern: '{ชื่อไฟล์} หน้า {หน้า}' };
+  let items = []; // { ranges, pages: [เลขหน้า], name, rotate, selected, saved, lines: Map(page → lines) }
   const info = h('div.muted', 'ยังไม่ได้เลือกไฟล์');
   const specWrap = h('span');
   const out = outputChooser('pdf-split');
   const result = h('div');
   const prog = progressBar();
+  const listBox = h('div.pdf-split', { hidden: true });
   const drawSpec = () => specWrap.replaceChildren(state.mode === 'each' ? '' : field(state.mode === 'ranges' ? 'ช่วงหน้า (แต่ละช่วงเป็น 1 ไฟล์)' : 'หน้าที่ต้องการ', text(state.spec, (v) => (state.spec = v), { placeholder: state.mode === 'ranges' ? 'เช่น 1-3, 4-6, 7-' : 'เช่น 2, 5-7' })));
   drawSpec();
+
+  let loading = null;
   const load = async (entries) => {
     const f = entries.find((x) => /\.pdf$/i.test(x.file.name));
     if (!f) return;
-    try { const d = await loadPdf(f.file); src = f.file; n = d.getPageCount(); info.textContent = `${src.name} · ${n} หน้า`; }
-    catch (e) { toast('เปิดไม่ได้: ' + e.message, 'error'); }
+    info.textContent = `กำลังเปิด ${f.file.name}…`;
+    loading = (async () => {
+      try {
+        const d = await loadPdf(f.file);
+        const js = await openPdf(f.file);
+        if (jsDoc) jsDoc.destroy();
+        src = f.file; n = d.getPageCount(); libDoc = d; jsDoc = js; base = safeName(splitExt(src.name)[0]);
+        info.textContent = `${src.name} · ${n} หน้า · ${formatBytes(src.size)}`;
+        items = []; listBox.hidden = true; setKids(result);
+      } catch (e) { info.textContent = src ? `${src.name} · ${n} หน้า` : 'ยังไม่ได้เลือกไฟล์'; toast('เปิดไม่ได้: ' + e.message, 'error'); }
+    })();
+    await loading;
+    loading = null;
   };
   const drop = h('div.drop', h('p', 'ลากไฟล์ PDF มาวาง หรือ'), btn('เลือกไฟล์ PDF', async () => load(await pickFiles({ accept: '.pdf,application/pdf', multiple: false })), { kind: 'primary', ic: 'file' }));
   dropZone(drop, load);
-  async function run() {
+
+  // ---------- ข้อความในหน้า (ชั้นข้อความ หรือ OCR เมื่อผู้ใช้เปิดใช้) ----------
+  let useOcr = false;
+  async function linesOf(pageNo) {
+    let lines = await pageLines(jsDoc, pageNo);
+    if (!lines.length && useOcr) {
+      const { recognizeLines } = await import('../core/ocr.js');
+      const c = await renderPage(jsDoc, pageNo, 1800);
+      lines = (await recognizeLines(c, { langs: 'tha+eng' })).map((l) => l.text);
+      c.width = 0;
+    }
+    return lines;
+  }
+
+  // ---------- สร้างรายการไฟล์ ----------
+  async function build() {
+    if (loading) await loading; // ไฟล์ยังเปิดไม่เสร็จ รอก่อน
     if (!src) return toast('เลือกไฟล์ PDF ก่อน', 'warn');
     let groups;
     try {
       groups = state.mode === 'each' ? Array.from({ length: n }, (_, i) => [[i + 1, i + 1]])
         : state.mode === 'ranges' ? parseRanges(state.spec, n).map((r) => [r]) : [parseRanges(state.spec, n)];
     } catch (e) { return toast(e.message, 'error'); }
-    const base = safeName(splitExt(src.name)[0]);
-    const { PDFDocument } = await pdfLib();
-    const doc = await loadPdf(src);
-    const label = (rs) => rs.map(([a, b]) => (a === b ? a : `${a}-${b}`)).join(',');
-    if (groups.length === 1) {
-      const o = await PDFDocument.create();
-      await copyPages(o, doc, expand(groups[0]), state.rotate);
-      download(new Blob([await o.save()], { type: 'application/pdf' }), `${base} หน้า ${label(groups[0])}.pdf`);
-      result.replaceChildren(h('div.note.ok', `ได้ไฟล์ ${o.getPageCount()} หน้า`));
-      return;
-    }
-    let sink;
-    try { sink = await openSink(out.mode, { zipName: `${base}-แยกหน้า.zip`, dirId: 'mhub-pdf-out' }); }
-    catch (e) { if (e.name !== 'AbortError') toast(e.message, 'error'); return; }
-    for (let i = 0; i < groups.length; i++) {
-      prog.set(i, groups.length);
-      const o = await PDFDocument.create();
-      await copyPages(o, doc, expand(groups[i]), state.rotate);
-      await sink.write(`${base} หน้า ${label(groups[i])}.pdf`, new Blob([await o.save()], { type: 'application/pdf' }));
-      if (i % 10 === 9) await nextFrame();
+    items = groups.map((rs, i) => ({ ranges: rs, pages: expand(rs).map((x) => x + 1), name: nameFromPattern(state.pattern, { base, label: rangeLabel(rs), index: i, total: groups.length }), rotate: 0, selected: false, saved: false }));
+    setKids(result);
+    listBox.hidden = false;
+    drawList();
+    listBox.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  // ภาพย่อแบบโหลดเมื่อเลื่อนมาเห็น
+  let thumbQ = Promise.resolve();
+  const io = 'IntersectionObserver' in window ? new IntersectionObserver((ents) => {
+    for (const e of ents) if (e.isIntersecting) { io.unobserve(e.target); e.target.__load(); }
+  }, { rootMargin: '200px' }) : null;
+  function thumb(it) {
+    const box = h('div.pdf-thumb', { title: 'ดูตัวอย่าง', onclick: () => preview(items.indexOf(it)) });
+    const rot = (state.rotate + it.rotate) % 360;
+    if (it.thumb && it.thumbRot === rot) { box.append(it.thumb); return box; } // ใช้ภาพย่อเดิม ไม่วาดใหม่
+    box.__load = () => { thumbQ = thumbQ.then(async () => { if (!box.isConnected) return; try { const c = await renderPage(jsDoc, it.pages[0], 120, rot); it.thumb = c; it.thumbRot = rot; box.replaceChildren(c); } catch { /* ข้าม */ } }); };
+    if (io) io.observe(box); else box.__load();
+    return box;
+  }
+
+  const head = h('div.row.wrap');
+  const rows = h('div.list');
+  function drawHead() {
+    const sel = items.filter((x) => x.selected).length;
+    const all = h('input', { type: 'checkbox', 'aria-label': 'เลือกทั้งหมด', checked: sel === items.length && sel > 0, onchange: (e) => { for (const x of items) x.selected = e.target.checked; drawList(); } });
+    all.indeterminate = sel > 0 && sel < items.length;
+    setKids(head, 
+      h('label.check', all, h('span', `เลือก ${sel} / ${items.length} ไฟล์`)),
+      h('span.spacer'),
+      btn(`บันทึกที่เลือก (${sel})`, () => save(items.filter((x) => x.selected)), { kind: 'primary', ic: 'save', disabled: !sel }),
+      btn(`บันทึกทั้งหมด (${items.length})`, () => save(items), { ic: 'download' }));
+  }
+  function drawList() {
+    drawHead();
+    const names = new Map();
+    for (const x of items) { const k = safeName(stripPdf(x.name), 'x').toLowerCase(); names.set(k, (names.get(k) || 0) + 1); }
+    setKids(rows, ...items.map((it, i) => {
+      const dup = names.get(safeName(stripPdf(it.name), 'x').toLowerCase()) > 1;
+      const rot = (state.rotate + it.rotate) % 360;
+      return h('div.list-item.pdf-item' + (it.selected ? '.sel' : ''), { 'data-i': i },
+        h('input', { type: 'checkbox', checked: it.selected, 'aria-label': 'เลือก ' + it.name, onchange: (e) => { it.selected = e.target.checked; drawHead(); e.target.closest('.pdf-item').classList.toggle('sel', it.selected); } }),
+        thumb(it),
+        h('div.pdf-item-main',
+          h('div.row.pdf-name', h('input', { type: 'text', value: it.name, 'aria-label': `ชื่อไฟล์ที่ ${i + 1}`, class: dup ? 'dup' : '', onchange: (e) => { it.name = stripPdf(e.target.value) || it.name; drawList(); } }), h('span.muted', '.pdf')),
+          h('div.small.muted', `หน้า ${rangeLabel(it.ranges)} · ${it.pages.length} หน้า${rot ? ` · หมุน ${rot}°` : ''}`, dup ? h('span.status-warn', ' · ชื่อซ้ำ (จะต่อท้าย (2))') : null, it.saved ? h('span.status-ok', ' · บันทึกแล้ว') : null)),
+        btn('', () => { it.rotate = (it.rotate + 90) % 360; drawList(); }, { ic: 'rotate', kind: 'icon-only sm', title: 'หมุนไฟล์นี้ 90°' }),
+        btn('ดู', () => preview(i), { ic: 'eye', kind: 'sm' }),
+        btn('', () => save([it]), { ic: 'download', kind: 'icon-only sm', title: 'บันทึกไฟล์นี้' }));
+    }));
+  }
+
+  const patIn = text(state.pattern, (v) => (state.pattern = v), { 'aria-label': 'รูปแบบชื่อไฟล์' });
+  listBox.append(
+    h('h3.card-title', icon('files'), 'ไฟล์ที่แยกได้ — ตรวจและตั้งชื่อก่อนบันทึก'),
+    h('div.row.wrap.pdf-pattern',
+      field('ตั้งชื่อทุกไฟล์ตามรูปแบบ', patIn, 'ใช้ {ชื่อไฟล์} {หน้า} {ลำดับ} และ {ข้อความ} (บรรทัดที่เลือกจากหน้าดูตัวอย่าง)'),
+      btn('ใช้รูปแบบนี้', () => applyPattern(), { kind: 'sm' })),
+    head, rows,
+    h('div.hint', 'กด “ดู” เพื่อเปิดดูทุกหน้าและข้อความในไฟล์ · คลิกบรรทัดข้อความเพื่อใช้เป็นชื่อไฟล์ หรือใช้บรรทัดเดียวกันตั้งชื่อทุกไฟล์ (เช่น ชื่อคนในเกียรติบัตร)'));
+
+  let lineIdx = null; // { offset: ลำดับหน้าในไฟล์, k: ลำดับบรรทัด }
+  async function applyPattern() {
+    const needLine = /\{ข้อความ\}/.test(state.pattern);
+    if (needLine && !lineIdx) return toast('เปิด “ดู” แล้วกด “ใช้บรรทัดนี้กับทุกไฟล์” เพื่อเลือกบรรทัดของ {ข้อความ} ก่อน', 'warn', 6000);
+    let empty = 0;
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      let line = '';
+      if (needLine) {
+        prog.set(i, items.length, `อ่านข้อความ ${i + 1} / ${items.length}`);
+        const p = it.pages[Math.min(lineIdx.offset, it.pages.length - 1)];
+        line = (await linesOf(p))[lineIdx.k] || '';
+        if (!line) empty++;
+      }
+      it.name = nameFromPattern(state.pattern, { base, label: rangeLabel(it.ranges), index: i, total: items.length, line }) || it.name;
     }
     prog.hide();
-    const res = await sink.close();
-    result.replaceChildren(h('div.note.ok', `แยกได้ ${res.count} ไฟล์ → ${res.where}`));
+    drawList();
+    toast(empty ? `ตั้งชื่อแล้ว — ${empty} ไฟล์ไม่มีข้อความในบรรทัดนั้น ตรวจชื่ออีกครั้ง` : 'ตั้งชื่อทุกไฟล์แล้ว', empty ? 'warn' : 'ok', 5000);
   }
+
+  // ---------- หน้าดูตัวอย่าง ----------
+  function preview(i0) {
+    let i = i0, pi = 0;
+    const view = h('div.pdf-view');
+    const pageNav = h('div.row.wrap');
+    const linesBox = h('div.pdf-lines');
+    const nameIn = h('input', { type: 'text', 'aria-label': 'ชื่อไฟล์', onchange: () => { items[i].name = stripPdf(nameIn.value) || items[i].name; nameIn.value = items[i].name; drawList(); } });
+    const selBox = h('input', { type: 'checkbox', onchange: () => { items[i].selected = selBox.checked; drawList(); } });
+    const pos = h('span.muted');
+    let token = 0;
+    async function draw() {
+      const it = items[i];
+      const my = ++token;
+      nameIn.value = it.name;
+      selBox.checked = it.selected;
+      pos.textContent = `ไฟล์ ${i + 1} / ${items.length}`;
+      const pg = it.pages[pi];
+      setKids(pageNav, 
+        it.pages.length > 1 ? btn('', () => { pi = (pi - 1 + it.pages.length) % it.pages.length; draw(); }, { ic: 'left', kind: 'icon-only sm', title: 'หน้าก่อน' }) : null,
+        h('span', `หน้า ${pi + 1} / ${it.pages.length} ในไฟล์นี้ (หน้า ${pg} ของต้นฉบับ)`),
+        it.pages.length > 1 ? btn('', () => { pi = (pi + 1) % it.pages.length; draw(); }, { ic: 'right', kind: 'icon-only sm', title: 'หน้าถัดไป' }) : null,
+        h('span.spacer'),
+        btn('หมุน 90°', () => { it.rotate = (it.rotate + 90) % 360; drawList(); draw(); }, { ic: 'rotate', kind: 'sm ghost' }));
+      setKids(view, h('div.muted', 'กำลังแสดง…'));
+      setKids(linesBox, h('div.muted.small', 'กำลังอ่านข้อความ…'));
+      const w = Math.min(900, Math.max(320, (dlg.clientWidth || 800) - 48));
+      const c = await renderPage(jsDoc, pg, w * Math.min(2, window.devicePixelRatio || 1), (state.rotate + it.rotate) % 360);
+      if (my !== token) return;
+      c.style.width = '100%';
+      setKids(view, c);
+      const lines = await linesOf(pg);
+      if (my !== token) return;
+      setKids(linesBox, 
+        h('div.small', h('b', 'ข้อความในหน้านี้'), ' — คลิกบรรทัดเพื่อใช้เป็นชื่อไฟล์'),
+        lines.length ? h('div.pdf-line-list', lines.slice(0, 60).map((l, k) => h('div.pdf-line',
+          h('button.chip', { type: 'button', title: 'ใช้เป็นชื่อไฟล์นี้', onclick: () => { it.name = safeName(l, it.name); nameIn.value = it.name; drawList(); toast('ตั้งชื่อไฟล์นี้แล้ว', 'ok', 1500); } }, l),
+          items.length > 1 ? h('button.linklike.small', { type: 'button', onclick: async () => {
+            lineIdx = { offset: pi, k };
+            if (!/\{ข้อความ\}/.test(state.pattern)) { state.pattern = '{ข้อความ}'; patIn.value = state.pattern; }
+            await applyPattern();
+            nameIn.value = items[i].name;
+          } }, 'ใช้บรรทัดนี้กับทุกไฟล์') : null)))
+          : h('div.pr-stack', h('div.muted.small', 'หน้านี้ไม่มีชั้นข้อความ (อาจเป็นภาพสแกน)'),
+            !useOcr ? btn('อ่านข้อความด้วย OCR (ไทย/อังกฤษ)', async () => { useOcr = true; draw(); }, { kind: 'sm', ic: 'scan' }) : h('div.muted.small', 'OCR ไม่พบข้อความ')));
+    }
+    const close = () => { token++; dlg.close(); dlg.remove(); };
+    const go = (d) => { i = (i + d + items.length) % items.length; pi = 0; draw(); };
+    const dlg = h('dialog.dialog.pr-dialog.pdf-preview',
+      h('div.row.wrap', btn('', () => go(-1), { ic: 'left', kind: 'icon-only sm', title: 'ไฟล์ก่อนหน้า (←)' }), pos, btn('', () => go(1), { ic: 'right', kind: 'icon-only sm', title: 'ไฟล์ถัดไป (→)' }),
+        h('span.spacer'), btn('', close, { ic: 'x', kind: 'icon-only sm', title: 'ปิด' })),
+      h('div.row.pdf-name', nameIn, h('span.muted', '.pdf')),
+      pageNav, view, linesBox,
+      h('div.row.wrap', h('label.check', selBox, h('span', 'เลือกไฟล์นี้')), h('span.spacer'),
+        btn('บันทึกไฟล์นี้', () => save([items[i]]), { kind: 'primary', ic: 'download' }), btn('ปิด', close)));
+    dlg.addEventListener('cancel', (e) => { e.preventDefault(); close(); });
+    dlg.addEventListener('keydown', (e) => {
+      if (e.target.tagName === 'INPUT') return;
+      if (e.key === 'ArrowRight') { e.preventDefault(); go(1); } else if (e.key === 'ArrowLeft') { e.preventDefault(); go(-1); }
+    });
+    document.body.append(dlg);
+    dlg.showModal();
+    draw();
+  }
+
+  // ---------- บันทึก ----------
+  async function bytesOf(it) {
+    const { PDFDocument } = await pdfLib();
+    const o = await PDFDocument.create();
+    await copyPages(o, libDoc, it.pages.map((p) => p - 1), (state.rotate + it.rotate) % 360);
+    o.setTitle(stripPdf(it.name));
+    return new Blob([await o.save()], { type: 'application/pdf' });
+  }
+  async function save(list) {
+    if (!list.length) return toast('ยังไม่ได้เลือกไฟล์', 'warn');
+    const fname = (it) => safeName(stripPdf(it.name), `${base} หน้า ${rangeLabel(it.ranges)}`) + '.pdf';
+    try {
+      if (list.length === 1) {
+        const blob = await bytesOf(list[0]);
+        download(blob, fname(list[0]));
+        list[0].saved = true;
+        setKids(result, h('div.note.ok', `บันทึก “${fname(list[0])}” (${list[0].pages.length} หน้า · ${formatBytes(blob.size)}) แล้ว`));
+      } else {
+        const sink = await openSink(out.mode, { zipName: `${base}-แยกหน้า.zip`, dirId: 'mhub-pdf-out' });
+        for (let k = 0; k < list.length; k++) {
+          prog.set(k, list.length, `บันทึก ${k + 1} / ${list.length}`);
+          await sink.write(fname(list[k]), await bytesOf(list[k]));
+          list[k].saved = true;
+          if (k % 10 === 9) await nextFrame();
+        }
+        prog.hide();
+        const res = await sink.close();
+        setKids(result, h('div.note.ok', `บันทึก ${res.count} ไฟล์ → ${res.where}`));
+      }
+    } catch (e) { prog.hide(); if (e.name !== 'AbortError') toast(e.message, 'error'); return; }
+    drawList();
+  }
+
   return [card(null, drop, info,
     h('div.grid3',
       field('วิธีแยก', select([['each', 'แยกทุกหน้า (หน้าละไฟล์)'], ['ranges', 'แยกตามช่วงหน้า'], ['pick', 'ดึงเฉพาะหน้าที่ต้องการ (ไฟล์เดียว)']], state.mode, (v) => { state.mode = v; drawSpec(); })),
-      specWrap, rotateSel(state)),
-    out.el, h('div.row', btn('เริ่มแยกไฟล์', run, { kind: 'primary big', ic: 'scissors' })), prog.el, result)];
+      specWrap, field('หมุนทุกหน้า', select([[0, 'ไม่หมุน'], [90, 'หมุนขวา 90°'], [180, 'กลับหัว 180°'], [270, 'หมุนซ้าย 90°']], state.rotate, (v) => { state.rotate = +v; if (items.length) drawList(); }))),
+    h('div.row', btn('แยกไฟล์', build, { kind: 'primary big', ic: 'scissors' }), h('span.muted.small', 'ยังไม่บันทึก — ตรวจ ตั้งชื่อ และเลือกไฟล์ได้ก่อน'))),
+  card(null, listBox, out.el, prog.el, result)];
 }
 
 // ---------- รูปเป็น PDF ----------

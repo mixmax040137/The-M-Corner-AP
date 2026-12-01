@@ -37,29 +37,32 @@ export async function renderPdfPage(doc, pageNo = 1, targetWidth = 2000) {
   return canvas;
 }
 
+// ข้อความของหน้าเดียว แยกเป็นบรรทัดตามตำแหน่งจริงบนหน้า (แก้สระไทยที่เพี้ยนแล้ว)
+const thaiFix = (t) => t.replace(/\u0E4D\u0E32/g, '\u0E33').replace(/\u0E4D([\u0E48-\u0E4B])\u0E32/g, '$1\u0E33'); // ํา → ำ
+export async function pageLines(doc, p) {
+  const page = await doc.getPage(p);
+  const tc = await page.getTextContent();
+  const lines = [];
+  let line = '';
+  let lastY = null, lastEnd = null;
+  for (const it of tc.items) {
+    if (!('str' in it)) continue;
+    const x = it.transform[4], y = it.transform[5];
+    const size = Math.hypot(it.transform[2], it.transform[3]) || 12;
+    if (lastY !== null && Math.abs(y - lastY) > size * 0.5) { lines.push(line); line = ''; lastEnd = null; }
+    if (lastEnd !== null && x - lastEnd > size * 0.25 && !line.endsWith(' ') && !it.str.startsWith(' ')) line += ' ';
+    line += it.str;
+    lastY = y;
+    lastEnd = x + (it.width || 0);
+    if (it.hasEOL) { lines.push(line); line = ''; lastY = null; lastEnd = null; }
+  }
+  if (line) lines.push(line);
+  return lines.map((l) => repairThaiMarks(thaiFix(l.replace(/\s+/g, ' ').trim()))).filter(Boolean);
+}
+
 // ดึงข้อความจาก PDF โดยเว้นวรรค/ขึ้นบรรทัดตามตำแหน่งจริงบนหน้า
 export async function extractText(doc, maxPages = 30) {
   const pages = [];
-  for (let p = 1; p <= Math.min(doc.numPages, maxPages); p++) {
-    const page = await doc.getPage(p);
-    const tc = await page.getTextContent();
-    let lines = [];
-    let line = '';
-    let lastY = null, lastEnd = null;
-    for (const it of tc.items) {
-      if (!('str' in it)) continue;
-      const x = it.transform[4], y = it.transform[5];
-      const size = Math.hypot(it.transform[2], it.transform[3]) || 12;
-      if (lastY !== null && Math.abs(y - lastY) > size * 0.5) { lines.push(line); line = ''; lastEnd = null; }
-      if (lastEnd !== null && x - lastEnd > size * 0.25 && !line.endsWith(' ') && !it.str.startsWith(' ')) line += ' ';
-      line += it.str;
-      lastY = y;
-      lastEnd = x + (it.width || 0);
-      if (it.hasEOL) { lines.push(line); line = ''; lastY = null; lastEnd = null; }
-    }
-    if (line) lines.push(line);
-    pages.push(lines.map((l) => l.replace(/\s+/g, ' ').trim()).join('\n'));
-  }
-  const thaiFix = (t) => t.replace(/\u0E4D\u0E32/g, '\u0E33').replace(/\u0E4D([\u0E48-\u0E4B])\u0E32/g, '$1\u0E33'); // ํา → ำ
-  return repairThaiMarks(thaiFix(pages.join('\n\n'))).replace(/\n{3,}/g, '\n\n').trim();
+  for (let p = 1; p <= Math.min(doc.numPages, maxPages); p++) pages.push((await pageLines(doc, p)).join('\n'));
+  return pages.join('\n\n').replace(/\n{3,}/g, '\n\n').trim();
 }

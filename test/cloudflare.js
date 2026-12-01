@@ -513,6 +513,82 @@ function makeCtx(db) {
   check('ล็อกอินใหม่ได้หลังจับคู่ใหม่', !!ses2, true);
 
   /* ================================================================ */
+  section('15. เว็บบิลค่าเช่า (M Corner Rent) — เว็บแยก ข้อมูลชุดเดียวกัน');
+  {
+    const rentWorker = (await import(path.join(ROOT, 'rent', 'server.mjs'))).default;
+    const RENT = 'https://rent.example.workers.dev';
+    const env = { MAIN: { fetch: r => cf.fetch(r) }, MAIN_ORIGIN: CF_ORIGIN };
+    const rget = (p, init) => rentWorker.fetch(new Request(RENT + p, init), env);
+    cf.env.RENT_URL = RENT;
+
+    let r = await rget('/');
+    let page = await r.text();
+    check('เปิดเว็บบิลค่าเช่าได้', r.status, 200);
+    check('เป็นหน้าของเว็บบิลค่าเช่า (ชื่อ + เมนูค่าเช่า)', /<title>M Corner Rent<\/title>/.test(page) && page.indexOf('ROUTES.rentHome') > 0, true);
+    check('มีลิงก์กลับไประบบหลัก', page.indexOf('var MAIN_URL = "' + CF_ORIGIN + '"') > 0, true);
+    check('ไม่มีแท็ก template ค้าง', /<\?/.test(page), false);
+    page = await (await rget('/?key=' + adminKey)).text();
+    check('ลิงก์กุญแจใช้กับเว็บบิลค่าเช่าได้', page.indexOf('var USER_ROLE  = "ผู้ดูแล"') > 0, true);
+    const mf = await (await rget('/manifest.webmanifest')).json();
+    check('ติดตั้งเป็นแอปแยกได้ (manifest ของตัวเอง)', [mf.short_name, mf.start_url], ['M Rent', '/']);
+    check('ไอคอนของตัวเอง', (await rget('/icon-192.png')).headers.get('content-type'), 'image/png');
+    check('service worker โหลดได้', (await rget('/sw.js')).status, 200);
+    const post2 = (action, payload) => rget('/api', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, payload }) }).then(x => x.json());
+    const boot = await post2('app.bootstrap', { _session: ses2 });
+    check('ใช้บัญชีผู้ใช้เดียวกับระบบหลัก', [boot.ok, boot.data && boot.data.isAdmin], [true, true]);
+    const rooms = await post2('room.list', { _session: ses2 });
+    check('เห็นห้องชุดเดียวกับระบบหลัก', JSON.stringify(rooms.data), JSON.stringify((await capi('room.list', { _session: ses2 })).data));
+    check('หน้าตั้งค่าการเชื่อมต่อเข้าจากเว็บนี้ไม่ได้', (await rget('/setup')).status, 404);
+    check('ช่องทางซิงก์เข้าจากเว็บนี้ไม่ได้', (await rget('/sync/apply', { method: 'POST', body: '{}' })).status, 404);
+    check('ระบบหลักมีลิงก์ไปเว็บบิลค่าเช่า', (await (await req('/')).text()).indexOf('var RENT_URL = "' + RENT + '"') > 0, true);
+    r = await req('/rent');
+    check('เปิด /rent ที่ระบบหลักตรง ๆ → พาไปเว็บบิลค่าเช่า', [r.status, r.headers.get('location')], [302, RENT + '/']);
+
+    // เปิดด้วยเบราว์เซอร์จริง: ล็อกอิน → หน้าภาพรวมค่าเช่า
+    const { chromium, devices } = require('playwright');
+    const browser = await chromium.launch();
+    for (const [name, opt] of [['คอม', { viewport: { width: 1366, height: 900 } }], ['มือถือ', devices['iPhone 13']]]) {
+      const bctx = await browser.newContext(opt);
+      const pg = await bctx.newPage();
+      const errs = [];
+      pg.on('pageerror', e => errs.push(String(e)));
+      await bctx.route(/^https:\/\/rent\.example\.workers\.dev\//, async route => {
+        const q = route.request();
+        const u = new URL(q.url());
+        const res = await rget(u.pathname + u.search,
+          { method: q.method(), headers: q.headers(), body: q.method() === 'POST' ? q.postData() : undefined });
+        route.fulfill({ status: res.status, headers: Object.fromEntries(res.headers), body: Buffer.from(await res.arrayBuffer()) });
+      });
+      await bctx.route(/fonts\.(googleapis|gstatic)/, rt => rt.abort());
+      await pg.goto(RENT + '/');
+      await pg.waitForSelector('#authRoot input', { timeout: 20000 });
+      await (await pg.$$('#authRoot input'))[0].fill('owner');
+      await pg.fill('#authRoot input[type=password]', 'Owner#2026pass');
+      await pg.keyboard.press('Enter');
+      const ok = await pg.waitForFunction(() => /อัตราเข้าพัก/.test(document.getElementById('view').innerText), null, { timeout: 30000 }).then(() => true, () => false);
+      check(name + ': ล็อกอินแล้วเห็นภาพรวมค่าเช่า + ผังห้อง', ok, true);
+      // หลังล็อกอินครั้งแรกระบบถามว่าจะตั้ง PIN ไหม — ตอบ "ไว้ก่อน" แบบผู้ใช้จริง
+      await pg.getByText('ไว้ก่อน').click({ timeout: 5000 }).catch(() => {});
+      const nav = await pg.$$eval('.nav-item', els => els.map(e => e.innerText.trim()));
+      check(name + ': เมนูเฉพาะงานค่าเช่า 4 หน้า', nav.length, 4);
+      check(name + ': ชื่อเว็บที่หัวเมนู', /M Corner Rent/.test(await pg.innerText('.brand')), true);
+      check(name + ': ผังห้องครบ 24 ห้อง', (await pg.$$('#view .room')).length, 24);
+      await pg.evaluate(() => go('finance'));
+      await pg.waitForFunction(() => /รายรับ/.test(document.getElementById('view').innerText), null, { timeout: 15000 }).catch(() => {});
+      check(name + ': เปิดหน้ารายรับ-รายจ่ายของระบบหลักได้', /รายรับ/.test(await pg.innerText('#view')), true);
+      await pg.evaluate(() => go('rentHome'));
+      await pg.waitForTimeout(800);
+      if (process.env.SHOTS) await pg.screenshot({ path: path.join(process.env.SHOTS, 'rent-' + (name === 'คอม' ? 'desk' : 'phone') + '.png') });
+      check(name + ': จอไม่ล้นด้านข้าง', await pg.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
+      check(name + ': ไม่มี JS error', errs, []);
+      await bctx.close();
+    }
+    await browser.close();
+    cf.env.RENT_URL = '';
+  }
+
+  /* ================================================================ */
   section('14. เวลาไทยบน Cloudflare (เครื่องเป็น UTC) ตรงกับ Apps Script');
   const probe = `
     const app = (await import(${JSON.stringify(path.join(ROOT, 'cloudflare', 'dist', 'app.mjs'))})).createApp({});

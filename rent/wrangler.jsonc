@@ -1,0 +1,12 @@
+{
+  // M Corner Rent — ระบบบิลค่าเช่า (เว็บแยก ใช้ข้อมูลชุดเดียวกับระบบหลัก)
+  // deploy หลังระบบหลัก (cloudflare/) เสมอ เพราะหน้าเว็บมาจากระบบหลัก
+  "name": "m-corner-rent",
+  "main": "server.mjs",
+  "compatibility_date": "2025-10-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "services": [{ "binding": "MAIN", "service": "m-corner-ap" }],
+  "vars": { "MAIN_ORIGIN": "https://m-corner-ap.mcorner-ap.workers.dev" },
+  "observability": { "enabled": true }
+}

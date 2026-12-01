@@ -55,6 +55,16 @@ const swReg = "<script>if('serviceWorker' in navigator){addEventListener('load',
 const at = html.lastIndexOf('</body>');
 html = html.slice(0, at) + swReg + html.slice(at);
 
+/* ---------- เว็บบิลค่าเช่า (M Corner Rent): หน้าเดียวกัน + Rent.html เปลี่ยนเมนู ----------
+   ข้อมูลชุดเดียวกับระบบหลัก เปิดผ่านเว็บ m-corner-rent (rent/server.mjs ส่งต่อมาที่ /rent ของเว็บนี้) */
+const rentUi = read(path.join(SRC, 'ui', 'Rent.html')).trimEnd();
+let rentHtml = html.slice(0, html.lastIndexOf('<script>boot();</script>')) + rentUi + '\n' + html.slice(html.lastIndexOf('<script>boot();</script>'));
+if (rentHtml.indexOf('PAGES = [') < 0 || rentHtml.indexOf('<script>boot();</script>') < rentHtml.indexOf('ROUTES.rentHome')) {
+  throw new Error('ใส่ Rent.html ไม่ถูกตำแหน่ง (ต้องอยู่ก่อน boot())');
+}
+rentHtml = rentHtml.replace('<meta name="theme-color" content="#1f2a44">', '<meta name="theme-color" content="#0f5c52">')
+                   .replace('<meta name="apple-mobile-web-app-title" content="M Corner">', '<meta name="apple-mobile-web-app-title" content="M Rent">');
+
 /* ---------- assets.mjs ---------- */
 const WEB = path.join(__dirname, 'web');
 const b64 = f => fs.readFileSync(path.join(WEB, f)).toString('base64');
@@ -64,12 +74,19 @@ const files = {
   '/favicon.svg': { type: 'image/svg+xml', cache: 'public, max-age=86400', text: read(path.join(WEB, 'icon.svg')) },
   '/icon-192.png': { type: 'image/png', cache: 'public, max-age=86400', b64: b64('icon-192.png') },
   '/icon-512.png': { type: 'image/png', cache: 'public, max-age=86400', b64: b64('icon-512.png') },
-  '/apple-touch-icon.png': { type: 'image/png', cache: 'public, max-age=86400', b64: b64('apple-touch-icon.png') }
+  '/apple-touch-icon.png': { type: 'image/png', cache: 'public, max-age=86400', b64: b64('apple-touch-icon.png') },
+  // ไอคอนและ manifest ของเว็บบิลค่าเช่า (เว็บ m-corner-rent ขอ /manifest.webmanifest → ส่งต่อมาเป็น /rent/manifest.webmanifest)
+  '/rent/manifest.webmanifest': { type: 'application/manifest+json', cache: 'public, max-age=3600', text: read(path.join(WEB, 'rent', 'manifest.webmanifest')) },
+  '/rent/favicon.svg': { type: 'image/svg+xml', cache: 'public, max-age=86400', text: read(path.join(WEB, 'rent', 'icon.svg')) },
+  '/rent/icon-192.png': { type: 'image/png', cache: 'public, max-age=86400', b64: b64('rent/icon-192.png') },
+  '/rent/icon-512.png': { type: 'image/png', cache: 'public, max-age=86400', b64: b64('rent/icon-512.png') },
+  '/rent/apple-touch-icon.png': { type: 'image/png', cache: 'public, max-age=86400', b64: b64('rent/apple-touch-icon.png') }
 };
 let assets = '/* สร้างอัตโนมัติโดย cloudflare/build.js — อย่าแก้ไฟล์นี้ */\n';
 assets += 'const b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));\n';
 assets += 'export const ASSETS = {\n';
 assets += '  index: ' + JSON.stringify(html) + ',\n';
+assets += '  rentIndex: ' + JSON.stringify(rentHtml) + ',\n';
 assets += '  setup: ' + JSON.stringify(read(path.join(WEB, 'setup.html'))) + ',\n';
 assets += '  files: {\n';
 Object.keys(files).forEach(p => {

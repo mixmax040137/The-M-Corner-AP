@@ -12,5 +12,7 @@
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["MCornerAP"] }
   ],
+  // เว็บบิลค่าเช่า (rent/) — ใช้ทำลิงก์ข้ามเว็บ และพาคนที่เปิด /rent ตรง ๆ ไปที่เว็บนั้น
+  "vars": { "RENT_URL": "https://m-corner-rent.mcorner-ap.workers.dev" },
   "observability": { "enabled": true }
 }

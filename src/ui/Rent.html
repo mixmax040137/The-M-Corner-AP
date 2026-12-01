@@ -1,0 +1,108 @@
+<script>
+/* =========================================================
+   Rent.html — หน้าเว็บ "M Corner Rent" (ระบบบิลค่าเช่า)
+
+   เป็นอีกเว็บหนึ่ง (m-corner-rent) แต่ใช้ข้อมูลชุดเดียวกับ The M Corner AP:
+   ห้อง ผู้เช่า บัญชีผู้ใช้ รายรับ-รายจ่าย และการสำรองลง Google Sheet
+   ใช้โครงหน้า ล็อกอิน/PIN ฟอร์ม และปุ่มสแกนสลิปตัวเดียวกับระบบหลัก
+   ต่างกันแค่เมนูและหน้าที่เน้นงานค่าเช่า
+
+   ไฟล์นี้ถูกใส่เฉพาะตอนประกอบหน้าเว็บบิลค่าเช่า (cloudflare/build.js)
+   ระบบหลักและ Apps Script ไม่มีไฟล์นี้
+   ========================================================= */
+
+PAGES = [
+  { id:'rentHome', ic:'🏠', label:'ภาพรวมค่าเช่า', sub:'ห้องพัก ผู้เช่า และรายรับค่าเช่า', sec:'ค่าเช่า', tab:'ภาพรวม' },
+  { id:'rooms',    ic:'🚪', label:'ผังห้อง',       sub:'สถานะห้องและผู้เช่า', tab:'ผังห้อง' },
+  { id:'finance',  ic:'📒', label:'รายรับ-รายจ่าย', sub:'รายรับค่าเช่าและค่าใช้จ่ายของหอ (ข้อมูลเดียวกับระบบหลัก)', tab:'รายรับ-จ่าย' },
+  { id:'settings', ic:'⚙️', label:'ตั้งค่า',        sub:'บัญชี · ธีม · ผู้ใช้', sec:'ระบบ' }
+];
+
+/** เปิดหน้าไหนก่อน — ตาม #hash ถ้ามี ไม่งั้นหน้าภาพรวมค่าเช่า */
+function startPage(b){
+  var hash = (location.hash || '').replace('#', '');
+  return PAGES.some(function(p){ return p.id === hash; }) ? hash : 'rentHome';
+}
+
+/** มุมล่างซ้าย: ผู้ใช้ + ลิงก์กลับไประบบหลัก */
+function navFootHtml(b){
+  var u = b.user || {};
+  return '<b style="color:#c7d0e0">' + esc(u.name || u.label || '') + '</b>' +
+    (u.username ? ' <span style="opacity:.7">@' + esc(u.username) + '</span>' : '') +
+    '<br><span style="opacity:.8">' + esc(u.role && u.role !== 'none' ? u.role : u.via || '') + '</span>' +
+    (typeof MAIN_URL === 'string' && MAIN_URL
+      ? '<br><a href="' + esc(safeUrl(MAIN_URL)) + '" target="_blank" rel="noopener">🏢 เปิดระบบหลัก ↗</a>' : '') +
+    (u.signedIn && u.username ? '<br><a href="javascript:void(0)" onclick="confirmLogout()">ออกจากระบบ</a>' : '');
+}
+
+var RENT_INCOME_KIND = 'รายรับค่าเช่า';
+
+ROUTES.rentHome = {
+  load: function(){
+    return Promise.all([
+      callApi('room.list'),
+      callApi('finance.list', { year: S.year === 'all' ? 'all' : S.year })
+    ]).then(function(res){
+      var rows = res[1] || [];
+      var years = {};
+      rows.forEach(function(r){ if (r.year) years[r.year] = true; });
+      years[new Date().getFullYear()] = true;
+      return { floors: res[0], finance: rows,
+               years: Object.keys(years).map(Number).sort(function(a, b){ return b - a; }) };
+    });
+  },
+  render: function(d){
+    var flat = [];
+    d.floors.forEach(function(f){ f.rooms.forEach(function(r){ flat.push(r); }); });
+    var occ = flat.filter(function(r){ return r.status === 'มีผู้เช่า'; });
+    var vacant = flat.filter(function(r){ return r.status === 'ว่าง'; }).length;
+    var contracted = occ.reduce(function(a, r){ return a + (Number(r.rent) || 0); }, 0);
+
+    var now = new Date();
+    var ym = now.getFullYear() * 100 + (now.getMonth() + 1);
+    var rent = d.finance.filter(function(r){ return r.kind === RENT_INCOME_KIND; });
+    var byMonth = {};
+    rent.forEach(function(r){
+      var k = (Number(r.year) || 0) * 100 + (Number(r.month) || 0);
+      byMonth[k] = (byMonth[k] || 0) + (Number(r.amount) || 0);
+    });
+    var thisMonth = byMonth[ym] || 0;
+    var monthLabel = TH_MON[now.getMonth()] + ' ' + displayYear(now.getFullYear());
+
+    var head = '<div class="grid g4 mb12">' +
+      kpi('มีผู้เช่า', occ.length + '/' + flat.length + ' ห้อง',
+          pct(flat.length ? occ.length / flat.length * 100 : 0) + ' อัตราเข้าพัก · ว่าง ' + vacant + ' ห้อง', 'accent') +
+      kpi('ค่าเช่าตามที่ตั้งไว้/เดือน', baht(contracted), 'รวมค่าเช่าห้องที่มีผู้เช่า') +
+      kpi('รับค่าเช่าแล้ว ' + monthLabel, baht(thisMonth),
+          contracted ? 'คิดเป็น ' + pct(Math.min(100, thisMonth / contracted * 100)) + ' ของค่าเช่าที่ตั้งไว้' : 'บันทึกในหน้ารายรับ-รายจ่าย',
+          thisMonth >= contracted && contracted ? 'good' : '') +
+      kpi('รายการรับค่าเช่า' + (S.year === 'all' ? '' : ' ปี ' + displayYear(S.year)), rent.length + ' รายการ',
+          baht(rent.reduce(function(a, r){ return a + (Number(r.amount) || 0); }, 0))) +
+    '</div>';
+
+    var grid = card('🚪 ผังห้อง', roomFloors(flat, function(r){
+      var cls = r.status === 'มีผู้เช่า' ? 's-ok' : (r.status === 'ว่าง' ? 's-info' : 's-warn');
+      return { cls: cls, sub: esc(r.tenant || r.status || '') + (r.rent ? '<br>' + money(r.rent) + ' ฿' : ''),
+               onclick: 'openRoom(' + jsq(r.room) + ')' };
+    }), '<span class="fs12 muted">เขียว = มีผู้เช่า · ฟ้า = ว่าง · ส้ม = ปิดปรับปรุง · คลิกห้องเพื่อดูรายละเอียด</span>');
+
+    // รับค่าเช่ารายเดือนของปีที่เลือก (จากหน้ารายรับ-รายจ่าย)
+    var y = S.year === 'all' ? now.getFullYear() : Number(S.year);
+    var months = TH_MON.map(function(name, i){ return { label: name, total: byMonth[y * 100 + i + 1] || 0 }; });
+    var bars = months.some(function(x){ return x.total; })
+      ? barChart(months, 'label', 'total', function(x){ return x.total ? money(x.total) + ' ฿' : '–'; })
+      : '<div class="empty">ยังไม่มีรายการรับค่าเช่าในปีนี้</div>';
+    var monthly = card('💰 รับค่าเช่ารายเดือน · ปี ' + displayYear(y), bars,
+      '<button class="btn sm" onclick="go(\'finance\')">ดูรายรับ-รายจ่าย →</button>');
+
+    var plan = card('🛠️ กำลังพัฒนา', '<ol class="rent-plan">' +
+      '<li><b>เฟส 1 — ออกบิลแทน Horga</b>: จดมิเตอร์น้ำ-ไฟบนมือถือ · ออกบิลทั้งตึกในคลิกเดียว · รูปบิลพร้อม QR พร้อมเพย์ส่งทาง LINE · รับชำระ/ใบเสร็จ</li>' +
+      '<li><b>เฟส 2</b>: ผู้เช่า สัญญาเช่า เงินประกัน ย้ายเข้า-ย้ายออก</li>' +
+      '<li><b>เฟส 3</b>: ส่งบิลและเตือนค้างชำระผ่าน LINE OA อัตโนมัติ</li>' +
+      '<li><b>เฟส 4–5</b>: พัสดุ สต็อกอุปกรณ์ รายงาน และเลิกใช้ Horga</li>' +
+      '</ol><div class="hint">เมนูใหม่จะเพิ่มที่เว็บนี้ทีละเฟส ข้อมูลทั้งหมดอยู่ชุดเดียวกับระบบหลัก</div>');
+
+    return head + grid + '<div class="grid g2 mt12">' + monthly + plan + '</div>';
+  }
+};
+</script>

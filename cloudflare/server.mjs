@@ -440,7 +440,15 @@ export class MCornerAP {
     const path = url.pathname.replace(/\/+$/, '') || '/';
     try {
       if (request.method === 'GET' || request.method === 'HEAD') {
-        if (path === '/') return this.page(url);
+        if (path === '/') return this.page(url, 'main');
+        if (path === '/rent') {
+          // หน้าเว็บบิลค่าเช่า — เปิดผ่านเว็บ m-corner-rent เท่านั้น (rent/server.mjs ส่งต่อมาพร้อมหัว X-Via-Rent)
+          // เปิดตรงที่นี่ = พาไปเว็บนั้น จะได้มี manifest/ไอคอน/การล็อกอินของเว็บบิลค่าเช่าเอง
+          if (!request.headers.get('x-via-rent') && this.env.RENT_URL) {
+            return Response.redirect(String(this.env.RENT_URL).replace(/\/+$/, '') + '/' + url.search, 302);
+          }
+          return this.page(url, 'rent');
+        }
         if (path === '/setup') return html(ASSETS.setup, { 'Cache-Control': 'no-store' });
         if (path === '/healthz') return json({ ok: true, version: this.app.version, paired: this.paired() });
         const asset = ASSETS.files[path];
@@ -468,13 +476,29 @@ export class MCornerAP {
     }
   }
 
-  page(url) {
-    if (!this.paired()) return Response.redirect(this.origin + '/setup', 302);
+  /** @param {'main'|'rent'} edition  ระบบหลัก หรือ เว็บบิลค่าเช่า (ข้อมูลชุดเดียวกัน ต่างกันที่เมนู) */
+  page(url, edition) {
+    if (!this.paired()) {
+      if (edition === 'rent') return new Response('ระบบยังไม่ได้ตั้งค่า', { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+      return Response.redirect(this.origin + '/setup', 302);
+    }
     const vars = this.app.page(url.searchParams.get('key') || '');
     this.commit();
-    const out = ASSETS.index
+    // ลิงก์ข้ามไปอีกเว็บ (มุมล่างซ้ายของเมนู)
+    let links;
+    if (edition === 'rent') {
+      vars.appName = 'M Corner Rent';
+      vars.subtitle = 'ระบบบิลค่าเช่า';
+      links = { MAIN_URL: this.origin };
+    } else {
+      links = { RENT_URL: String(this.env.RENT_URL || '') };
+    }
+    const inject = '<script>' + Object.keys(links).map(k => 'var ' + k + ' = ' +
+      JSON.stringify(links[k]).replace(/</g, '\\u003c') + ';').join('') + '</script>\n';
+    const out = (edition === 'rent' ? ASSETS.rentIndex : ASSETS.index)
       .replace(/<\?!=\s*(\w+)\s*\?>/g, (m, k) => String(vars[k] == null ? '' : vars[k]))
-      .replace(/<\?=\s*(\w+)\s*\?>/g, (m, k) => escapeHtml(vars[k]));
+      .replace(/<\?=\s*(\w+)\s*\?>/g, (m, k) => escapeHtml(vars[k]))
+      .replace('</head>', inject + '</head>');
     return html(out, { 'Cache-Control': 'no-store' });
   }
 

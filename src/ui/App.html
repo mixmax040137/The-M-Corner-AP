@@ -164,6 +164,9 @@ function navFootHtml(b){
     (u.username ? ' <span style="opacity:.7">@' + esc(u.username) + '</span>' : '') +
     '<br><span style="opacity:.8">' + esc(u.role && u.role !== 'none' ? u.role : u.via || '') + '</span>' +
     (b.sheetUrl ? '<br><a href="' + esc(safeUrl(b.sheetUrl)) + '" target="_blank" rel="noopener">เปิด Google Sheet ↗</a>' : '') +
+    // เว็บบิลค่าเช่า (M Corner Rent) — มีเฉพาะตอนเปิดจาก Cloudflare (เซิร์ฟเวอร์ใส่ RENT_URL ให้)
+    (typeof RENT_URL === 'string' && RENT_URL
+      ? '<br><a href="' + esc(safeUrl(RENT_URL)) + '" target="_blank" rel="noopener">💳 ระบบบิลค่าเช่า ↗</a>' : '') +
     (u.signedIn && u.username
       ? '<br><a href="javascript:void(0)" onclick="confirmLogout()">ออกจากระบบ</a>'
       : '');

@@ -36,6 +36,9 @@ function billMoneyText_(satang) {
 /** จำนวนหน่วยเป็นข้อความ */
 function billUnitsText_(u) { return String(billClean_(u)); }
 
+/** ปัดเศษสตางค์ขึ้น (ตัดเศษลอยตัวก่อน) */
+function billCeil_(x) { return Math.ceil(billClean_(x)); }
+
 function billHas_(v) { return v !== null && v !== undefined && v !== ''; }
 
 /**
@@ -49,15 +52,20 @@ function billUtilityCharge_(method, cfg, units, persons) {
   var out = { satang: 0, incomplete: false, text: '' };
   var uTxt = billUnitsText_(u);
   var rTxt = billMoneyText_(rate);
-  var real = Math.round(rate * u);
+  var real = billCeil_(rate * u);
   var i;
 
+  if (BILL_UTIL_METHODS.indexOf(method) < 0) {
+    out.incomplete = true;
+    out.text = 'ไม่รู้จักวิธีคิด: ' + method;
+    return out;
+  }
   if (method === 'เหมาจ่ายรายเดือน') {
     out.satang = bahtToSatang_(cfg.flat);
     out.text = 'เหมาจ่ายรายเดือน ' + billMoneyText_(out.satang) + ' บาท';
   } else if (method === 'เหมาจ่ายรายหัว') {
     var p = Math.max(0, billNum_(persons)), ph = bahtToSatang_(cfg.perHead);
-    out.satang = Math.round(ph * p);
+    out.satang = billCeil_(ph * p);
     out.text = billMoneyText_(ph) + ' บาท × ' + billUnitsText_(p) + ' คน = ' + billMoneyText_(out.satang) + ' บาท';
   } else if (method === 'คิดตามจริง') {
     out.satang = real;
@@ -83,23 +91,23 @@ function billUtilityCharge_(method, cfg, units, persons) {
       out.satang = minF2;
       out.text = uTxt + ' หน่วย ไม่เกิน ' + billUnitsText_(minU2) + ' หน่วย เหมา ' + billMoneyText_(minF2) + ' บาท';
     } else {
-      out.satang = minF2 + Math.round(rate * (u - minU2));
+      out.satang = minF2 + billCeil_(rate * (u - minU2));
       out.text = 'เหมา ' + billMoneyText_(minF2) + ' บาท + (' + rTxt + ' บาท × ' + billUnitsText_(u - minU2) +
         ' หน่วยที่เกิน) = ' + billMoneyText_(out.satang) + ' บาท';
     }
   } else if (method === 'คิดตามจริง (แบบขั้นบันได)') {
     var tiers = cfg.tiers || [], parts = [], sum = 0;
     for (i = 0; i < tiers.length; i++) {
-      var t = tiers[i], from = billNum_(t.from);
-      if (u < from) continue;
+      var t = tiers[i], lower = billNum_(t.from) - 1;
+      if (u <= lower) continue;
       if (billHas_(t.flat)) {
         var f = bahtToSatang_(t.flat);
         sum += f;
         parts.push('เหมา ' + billMoneyText_(f));
       } else {
-        var inTier = (billHas_(t.to) ? Math.min(u, billNum_(t.to)) : u) - (from - 1);
+        var inTier = (billHas_(t.to) ? Math.min(u, billNum_(t.to)) : u) - lower;
         if (inTier <= 0) continue;
-        var tr = billRateSatang_(t.rate), amt = Math.round(tr * inTier);
+        var tr = billRateSatang_(t.rate), amt = billCeil_(tr * inTier);
         sum += amt;
         parts.push(billMoneyText_(tr) + ' × ' + billUnitsText_(inTier) + ' = ' + billMoneyText_(amt));
       }
@@ -113,11 +121,14 @@ function billUtilityCharge_(method, cfg, units, persons) {
       out.text = 'ยังไม่มีบิลจริงของเดือนนี้ — กรอกยอดบิลการไฟฟ้า/การประปาก่อน';
     } else {
       var brs = billRateSatang_(cfg.billRate);
-      out.satang = Math.round(brs * u);
+      out.satang = billCeil_(brs * u);
       out.text = billMoneyText_(brs) + ' บาท (จากบิลจริง) × ' + uTxt + ' หน่วย = ' + billMoneyText_(out.satang) + ' บาท';
     }
-  } else {
+  } else if (method === 'ไม่เก็บ') {
     out.text = 'ไม่เก็บ = 0.00 บาท';
+  } else {
+    out.incomplete = true;
+    out.text = 'ไม่รู้จักวิธีคิด: ' + method;
   }
   return out;
 }
@@ -140,6 +151,7 @@ function billRateFromBills_(bills) {
  */
 function billLateFee_(mode, cfg, overdueSatang, daysLate, daysInMonth) {
   cfg = cfg || {};
+  if (BILL_LATE_MODES.indexOf(mode) < 0) throw new Error('ไม่รู้จักแบบค่าปรับ: ' + mode);
   var days = Math.floor(billNum_(daysLate));
   if (days <= 0) return 0;
   var i;
@@ -187,6 +199,7 @@ function billSplitParts_(parts, amountSatang) {
 
 /** ปัดเศษบิล → {lines, total, adjust} (สตางค์) · adjust = ส่วนที่บวกเพิ่มจากการปัด */
 function billRoundBill_(lineSatangs, mode) {
+  if (BILL_ROUND_MODES.indexOf(mode) < 0) throw new Error('ไม่รู้จักแบบปัดเศษ: ' + mode);
   var src = lineSatangs || [], lines = [], sum = 0, i;
   for (i = 0; i < src.length; i++) { lines.push(Math.round(billNum_(src[i]))); sum += lines[i]; }
   if (mode === 'ปัดยอดรวมขึ้นเป็นบาทเต็ม') {

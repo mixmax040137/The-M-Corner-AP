@@ -1966,6 +1966,12 @@ check('ปัดยอดรวมขึ้นบาทเต็ม 4,063.50 →
 check('ไม่ปัด', billRoundBill_([26350], 'ไม่ปัด').total, 26350);
 check('ปัดทุกรายการขึ้น', billRoundBill_([26350,9350], 'ปัดทุกรายการขึ้น').lines, [26400,9400]);
 check('bahtToSatang_ "2,600"', bahtToSatang_('2,600'), 260000);
+check('เศษหน่วย 8.50 × 0.333 ปัดสตางค์ขึ้น = 284', billUtilityCharge_('คิดตามจริง', {rate:8.5}, 0.333).satang, 284);
+check('ขั้นบันไดไม่ตกช่อง 100.5 หน่วย = 803.50', billUtilityCharge_('คิดตามจริง (แบบขั้นบันได)', {tiers:[{from:1,to:100,rate:8},{from:101,to:null,rate:7}]}, 100.5).satang, 80350);
+check('ขั้นบันไดเหมา 5.5 หน่วย = 125 + 150', billUtilityCharge_('คิดตามจริง (แบบขั้นบันได)', {tiers:[{from:1,to:5,rate:25},{from:6,to:null,flat:150}]}, 5.5).satang, 27500);
+check('วิธีคิดที่ไม่รู้จัก → ไม่สมบูรณ์', billUtilityCharge_('xyz', {rate:8}, 5).incomplete, true);
+check('แบบค่าปรับที่ไม่รู้จัก → โยนข้อผิดพลาด', (function () { try { billLateFee_('xyz', {}, 100, 1, 30); return false; } catch (e) { return true; } })(), true);
+check('แบบปัดเศษที่ไม่รู้จัก → โยนข้อผิดพลาด', (function () { try { billRoundBill_([100], 'xyz'); return false; } catch (e) { return true; } })(), true);
 
 console.log('\n════════════════════════════');
 console.log(`ผ่าน ${pass} · ไม่ผ่าน ${fail}`);

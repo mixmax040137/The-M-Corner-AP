@@ -177,12 +177,19 @@ export class Store {
     return r && r.m != null ? Number(r.m) : Infinity;
   }
 
-  /** ล้างข้อมูลทั้งหมด (ก่อนย้ายข้อมูลจาก Apps Script มาตั้งต้นใหม่) — ค่าตั้งของการเชื่อมต่อยังอยู่ */
-  wipeData() {
+  /**
+   * ล้างข้อมูลทั้งหมด (ก่อนย้ายข้อมูลจาก Apps Script มาตั้งต้นใหม่) — ค่าตั้งของการเชื่อมต่อยังอยู่
+   * @param {string[]} [keep] ชื่อตารางที่ไม่ล้าง (ตาราง Bill* มีแต่บน Cloudflare — ล้างแล้วไม่มีที่ไหนกู้คืน)
+   */
+  wipeData(keep) {
+    const ks = (keep || []).map(String);
+    const del = (table, col) => ks.length
+      ? this.sql.exec('DELETE FROM ' + table + ' WHERE ' + col + ' NOT IN (' + ks.map(() => '?').join(',') + ')', ...ks)
+      : this.sql.exec('DELETE FROM ' + table);
     this.tx(() => {
-      this.sql.exec('DELETE FROM cells');
-      this.sql.exec('DELETE FROM sheets');
-      this.sql.exec('DELETE FROM rowmeta');
+      del('cells', 'sheet');
+      del('sheets', 'name');
+      del('rowmeta', 'sheet');
       this.sql.exec('DELETE FROM outbox');
       this.sql.exec("DELETE FROM props WHERE k NOT IN ('SYNC_SECRET','GAS_URL','GAS_SHEET_URL','__data_version') AND k NOT LIKE '__setup%'");
     });
@@ -638,13 +645,14 @@ export class MCornerAP {
       }
       // ตั้งแต่ตรงนี้ไม่มีการรอ (await) — คำขออื่นแทรกกลางไม่ได้ ล้าง-นำเข้า-บันทึก จบในรวดเดียว
       const t = Date.now();
-      this.store.wipeData();
+      this.store.wipeData(this.app.billSheets());
       this.store.delProp('SYNC_SECRET');
       this.store.delProp('GAS_URL');        // ยังไม่ถือว่าเชื่อมแล้ว จนกว่าจะนำเข้าครบ
       this.boot();
       try {
         this.store.setProp('SCHEMA_VERSION', String(exp.schemaVersion));
-        const ops = Object.keys(exp.sheets || {}).map(name => ({ s: name, all: exp.sheets[name], t }));
+        const bill = this.app.billSheets();
+        const ops = Object.keys(exp.sheets || {}).filter(name => bill.indexOf(name) < 0).map(name => ({ s: name, all: exp.sheets[name], t }));
         this.app.applyOps(ops, { strict: true });
         this.app.ensureAll();
         this.store.setProp('SYNC_SECRET', p.secret);
@@ -658,7 +666,7 @@ export class MCornerAP {
       } catch (e) {
         // นำเข้าไม่ครบ — ไม่ปล่อยให้ระบบเปิดใช้บนข้อมูลครึ่ง ๆ กลาง ๆ
         console.error('pair import', e && e.stack || e);
-        this.store.wipeData();
+        this.store.wipeData(this.app.billSheets());
         this.store.delProp('SYNC_SECRET');
         this.store.delProp('GAS_URL');
         this.boot();

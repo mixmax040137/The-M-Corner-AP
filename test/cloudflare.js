@@ -152,7 +152,7 @@ function makeCtx(db) {
   r = await post('/setup/pair', { gasUrl: GAS_URL, adminKey });
   check('เชื่อมสำเร็จ', r.ok, true);
   if (!r.ok) console.log(r);
-  const names = Object.keys(S).map(k => S[k]).filter(n => n !== S.SESSIONS);
+  const names = Object.keys(S).map(k => S[k]).filter(n => n !== S.SESSIONS && !/^Bill/.test(n));   // ตาราง Bill* ไม่ซิงก์ — อย่าอ่านฝั่ง Apps Script (อ่านแล้วมันสร้างชีตให้)
   names.filter(n => n !== S.LOG).forEach(n => check('ย้ายครบ: ' + n + ' (' + gasRows(n).length + ' แถว)', cfRows(n), gasRows(n)));
   check('Apps Script จดรหัสลับและที่อยู่ Cloudflare', [!!G("props_().getProperty('SYNC_SECRET')"), G("props_().getProperty('CF_URL')")], [true, CF_ORIGIN]);
   check('ไม่มีอะไรค้างส่งหลังย้าย', cf.store.outboxCount(), 0);
@@ -509,8 +509,57 @@ function makeCtx(db) {
   check('จับคู่ใหม่ได้', r.ok, true);
   v = await post('/setup/verify', { adminKey });
   check('หลังจับคู่ใหม่ ข้อมูลตรงกันทั้งหมด', [v.allSame, v.sheets.filter(x => !x.same).map(x => x.name)], [true, []]);
-  const ses2 = (await capi('auth.login', { username: 'owner', password: 'Owner#2026pass' })).data.session;
+  let ses2 = (await capi('auth.login', { username: 'owner', password: 'Owner#2026pass' })).data.session;
   check('ล็อกอินใหม่ได้หลังจับคู่ใหม่', !!ses2, true);
+
+  /* ================================================================ */
+  section('14b. ข้อมูลตั้งค่าบิล (มีแต่บน Cloudflare) ต้องไม่หายตอนเชื่อมต่อใหม่');
+  {
+    const bs = await capi('billRoom.save', { _session: ses2, rooms: ['111'], patch: { rentRoom: 2750 } });
+    const ba = await capi('billAccount.save', { _session: ses2, record: { bank: 'ธนาคารทดสอบ', accountName: 'เอ็ม คอร์เนอร์', accountNo: '1234567890', promptpayType: 'ไม่มี' } });
+    check('บันทึกตั้งค่าบิลได้ (ห้อง 111 + บัญชีรับเงิน)', [bs.ok, ba.ok], [true, true]);
+    const billView = async () => {
+      const g = await capi('billset.get', { _session: ses2 });
+      const room = ((g.data || {}).rooms || []).find(x => String(x.room) === '111');
+      const acc = ((g.data || {}).accounts || []).some(x => x.bank === 'ธนาคารทดสอบ');
+      return [room && Number(room.rentRoom), acc];
+    };
+    check('เห็นค่าที่บันทึกไว้ก่อนเชื่อมใหม่', await billView(), [2750, true]);
+    r = await post('/setup/pair', { gasUrl: GAS_URL, adminKey });
+    check('เชื่อมต่อใหม่สำเร็จ', r.ok, true);
+    const ses3 = (await capi('auth.login', { username: 'owner', password: 'Owner#2026pass' })).data.session;
+    const billView3 = async () => {
+      const g = await capi('billset.get', { _session: ses3 });
+      const room = ((g.data || {}).rooms || []).find(x => String(x.room) === '111');
+      const acc = ((g.data || {}).accounts || []).some(x => x.bank === 'ธนาคารทดสอบ');
+      return [room && Number(room.rentRoom), acc];
+    };
+    check('ข้อมูลตั้งค่าบิลยังอยู่หลังเชื่อมต่อใหม่', await billView3(), [2750, true]);
+
+    net.exportCorrupt = true;
+    r = await post('/setup/pair', { gasUrl: GAS_URL, adminKey });
+    net.exportCorrupt = false;
+    check('นำเข้าล้มเหลว → ไม่สำเร็จ', r.ok, false);
+    r = await post('/setup/pair', { gasUrl: GAS_URL, adminKey });
+    check('จับคู่ใหม่หลังล้มเหลวได้', r.ok, true);
+    const ses4 = (await capi('auth.login', { username: 'owner', password: 'Owner#2026pass' })).data.session;
+    const g4 = await capi('billset.get', { _session: ses4 });
+    ses2 = ses4;
+    check('ข้อมูลตั้งค่าบิลยังอยู่แม้นำเข้าล้มเหลวมาก่อน',
+      [Number(((g4.data.rooms || []).find(x => String(x.room) === '111') || {}).rentRoom), (g4.data.accounts || []).some(x => x.bank === 'ธนาคารทดสอบ')], [2750, true]);
+
+    v = await post('/setup/verify', { adminKey });
+    check('ตรวจเทียบสองฝั่งไม่มีตาราง Bill', v.sheets.filter(s => /^Bill/.test(s.name)).length, 0);
+    const pushed = [];
+    const origPush = cf.store.pending.push.bind(cf.store.pending);
+    cf.store.pending.push = ops => { pushed.push(...ops); return origPush(ops); };
+    check('ส่งทั้งชุดสำเร็จ', (await post('/setup/push', { adminKey })).ok, true);
+    cf.store.pending.push = origPush;
+    check('ส่งทั้งชุดไม่มี op ของตาราง Bill', [pushed.length > 0, pushed.filter(o => /^Bill/.test(o.s)).length], [true, 0]);
+    check('Apps Script ไม่มีชีต BillRooms/BillAccounts', G("SpreadsheetApp.getActiveSpreadsheet().getSheets().map(function(s){return s.getName();})").filter(n => /^Bill/.test(n)), []);
+    const bk = await capi('backup.export', { _session: ses4 });
+    check('สำรองข้อมูลบน Cloudflare มีตารางบิล', [bk.ok, !!(bk.data && bk.data.sheets && bk.data.sheets.BillRooms)], [true, true]);
+  }
 
   /* ================================================================ */
   section('15. เว็บบิลค่าเช่า (M Corner Rent) — เว็บแยก ข้อมูลชุดเดียวกัน');

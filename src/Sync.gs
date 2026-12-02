@@ -353,6 +353,7 @@ function installSyncTrigger_() {
  *   apply   รับ op จาก Cloudflare
  *   api     ทำคำสั่งที่ต้องใช้ Drive/อีเมลแทน Cloudflare (ตรวจสิทธิ์ผู้ใช้มาแล้วที่ Cloudflare)
  *   ping    ตรวจว่ายังเชื่อมกันอยู่
+ *   billBackup  เขียนไฟล์สำรองข้อมูลบิล/รูปลง Drive (รุ่น 1.12.0 ขึ้นไป)
  */
 function syncHandle_(body) {
   body = body || {};
@@ -386,6 +387,7 @@ function syncHandle_(body) {
       return { ok: true, applied: n };
     }
     if (body.op === 'api') return syncProxyApi_(body);
+    if (body.op === 'billBackup') return billBackupReceive_(body);   // ตัวหลักส่งข้อมูลบิล/รูปมาเขียนลง Drive (รุ่นเก่าไม่รู้จัก → ตอบ "ไม่รู้จักคำสั่ง" ตัวหลักจะรอให้อัปเดต)
     return { ok: false, error: 'ไม่รู้จักคำสั่ง: ' + body.op };
   } catch (e) {
     return { ok: false, error: String(e && e.message ? e.message : e) };

@@ -1,6 +1,6 @@
 /**
  * The M Corner AP — ระบบบริหารหอพัก
- * ไฟล์นี้สร้างอัตโนมัติจากโฟลเดอร์ src/ เมื่อ 2026-12-02 09:19 UTC
+ * ไฟล์นี้สร้างอัตโนมัติจากโฟลเดอร์ src/ เมื่อ 2026-12-02 10:47 UTC
  *
  * ⚠️ อย่าแก้ไฟล์นี้โดยตรง — แก้ที่ src/ แล้วรัน  node build/bundle.js
  *
@@ -22,7 +22,7 @@
 var APP = {
   NAME: 'The M Corner AP',
   SUBTITLE: 'ระบบบริหารหอพัก',
-  VERSION: '1.11.0',
+  VERSION: '1.12.0',
   TIMEZONE: 'Asia/Bangkok',
   CURRENCY: 'THB'
 };
@@ -4243,6 +4243,8 @@ function importAll_(payload) {
     var fresh = incoming.filter(function (r) { return !existing[String(r[idKey])]; });
     stat[name] = bulkInsert_(name, fresh);
   });
+  var billSet = billSettingsRestore_(data.billSettings, mode);
+  if (billSet) stat['ค่าตั้งบิล'] = billSet;
   logActivity_('นำเข้าข้อมูลสำรอง', mode, stat);
   return stat;
 }
@@ -4363,6 +4365,123 @@ function installBackupTrigger() {
 
 function scheduledBackup() {
   return backupToDrive_();
+}
+
+/* ------------------------------------------------------------------ */
+/*  สำรองข้อมูลบิลลง Google Drive (ตัวหลักบน Cloudflare ส่งมาให้ — งานนี้ต้องใช้ Drive)  */
+/* ------------------------------------------------------------------ */
+
+var BILL_BACKUP_FOLDER = 'บิล';
+var BILL_BACKUP_IMAGES = 'รูป';
+
+/** ค่าตั้งที่เกี่ยวกับบิล (แถวในชีต Settings) — ไปกับไฟล์สำรองบิลด้วย */
+function isBillSettingKey_(key) {
+  key = String(key == null ? '' : key);
+  return /^bill_/.test(key) || key === 'fan_rooms';
+}
+
+/**
+ * ข้อมูลที่ต้องสำรองฝั่งบิล: ทุกตาราง BILL_SHEETS + ค่าตั้งบิล (ไม่มีแถวลับ)
+ * ตารางอยู่ใน sheets (กู้ด้วยปุ่ม "กู้คืนจากไฟล์สำรอง" เดิมได้) ส่วนค่าตั้งแยกไว้ที่ billSettings
+ * ไม่ยัดเข้า sheets.Settings เพราะการกู้แบบ "แทนที่" จะล้างค่าตั้งอื่นทั้งหมดทิ้ง
+ */
+function billBackupDump_() {
+  var out = { app: APP.NAME, version: APP.VERSION, kind: 'bill', exportedAt: nowStamp_(), sheets: {}, billSettings: [] };
+  BILL_SHEETS.forEach(function (name) {
+    out.sheets[name] = readRows_(name).map(function (r) {
+      var c = {};
+      Object.keys(r).forEach(function (key) { if (key !== '_row') c[key] = r[key]; });
+      return c;
+    });
+  });
+  readRows_(SHEETS.SETTINGS).forEach(function (r) {
+    if (!isBillSettingKey_(r.key) || isSecretRow_(SHEETS.SETTINGS, r)) return;
+    var c = {};
+    Object.keys(r).forEach(function (key) { if (key !== '_row') c[key] = r[key]; });
+    out.billSettings.push(c);
+  });
+  out.counts = {};
+  Object.keys(out.sheets).forEach(function (n) { out.counts[n] = out.sheets[n].length; });
+  out.counts['ค่าตั้งบิล'] = out.billSettings.length;
+  return out;
+}
+
+/** กู้ค่าตั้งบิลจากไฟล์สำรอง — แบบเพิ่ม: เติมเฉพาะที่ยังไม่มี · แบบแทนที่: เขียนทับ (เฉพาะค่าตั้งบิล ไม่แตะอย่างอื่น) */
+function billSettingsRestore_(rows, mode) {
+  if (!Array.isArray(rows) || !onCloudflare_()) return 0;
+  var have = {};
+  readRows_(SHEETS.SETTINGS).forEach(function (r) { have[String(r.key)] = true; });
+  var n = 0;
+  rows.forEach(function (r) {
+    if (!r || !isBillSettingKey_(r.key) || isSecretRow_(SHEETS.SETTINGS, r)) return;
+    if (have[String(r.key)] && mode !== 'replace') return;
+    setSetting_(String(r.key), r.value == null ? '' : r.value);
+    n++;
+  });
+  return n;
+}
+
+function billBackupFolder_() { return subFolder_(backupFolder_(), BILL_BACKUP_FOLDER); }
+function billImageFolder_() { return subFolder_(billBackupFolder_(), BILL_BACKUP_IMAGES); }
+
+function billImageExt_(mime) {
+  var m = String(mime || '').toLowerCase();
+  if (m === 'image/jpeg' || m === 'image/jpg') return 'jpg';
+  if (m === 'image/png') return 'png';
+  if (m === 'image/webp') return 'webp';
+  if (m === 'image/gif') return 'gif';
+  if (m === 'image/heic') return 'heic';
+  if (m === 'application/pdf') return 'pdf';
+  return 'bin';
+}
+
+/** ชื่อไฟล์รูปใน Drive = <รหัส>.<นามสกุล> (ชื่อเดิม = ส่งซ้ำแล้วข้าม) */
+function billImageName_(id, mime) {
+  return String(id).replace(/[^A-Za-z0-9_-]/g, '_') + '.' + billImageExt_(mime);
+}
+
+/**
+ * รับคำสั่ง billBackup จากตัวหลัก (op ใน syncHandle_)
+ *   kind 'json'   { name, content, counts }  เขียนไฟล์ข้อมูลบิล แล้วลบชุดเก่าเกินจำนวนที่ตั้ง
+ *   kind 'images' { images: [{ id, mime, data(base64) }] }  เขียนเป็นไฟล์รูป ชื่อเดิมมีแล้วข้าม
+ */
+function billBackupReceive_(body) {
+  var kind = String(body.kind || '');
+  if (kind === 'json') {
+    var name = String(body.name || '');
+    if (!/^bill-\d{4}-\d{2}-\d{2}-\d{4}\.json$/.test(name)) return { ok: false, error: 'ชื่อไฟล์สำรองบิลไม่ถูกต้อง' };
+    var content = String(body.content || '');
+    if (content.length < 2) return { ok: false, error: 'ไฟล์สำรองบิลว่างเปล่า' };
+    var folder = billBackupFolder_();
+    var file = folder.createFile(Utilities.newBlob(content, 'application/json', name));
+    var removed = pruneBackups_(folder);
+    try {
+      syncBegin_();
+      try { withScriptLock_(function () { logActivity_('สำรองข้อมูลบิลลง Drive', name, body.counts || ''); }, 25000); }
+      finally { syncEnd_(); }
+    } catch (e) { /* บันทึกประวัติไม่ได้ ก็ไม่ทำให้การสำรองล้มเหลว */ }
+    return { ok: true, name: name, url: file.getUrl(), removed: removed, folderUrl: folder.getUrl() };
+  }
+  if (kind === 'images') {
+    var imgFolder = billImageFolder_();
+    var done = [], failed = [], created = 0, existed = 0;
+    (body.images || []).forEach(function (im) {
+      var id = String(im && im.id || '');
+      try {
+        if (!id) throw new Error('ไม่มีรหัสรูป');
+        var fname = billImageName_(id, im.mime);
+        if (imgFolder.getFilesByName(fname).hasNext()) { done.push(id); existed++; return; }
+        var bytes = Utilities.base64Decode(String(im.data || ''));
+        if (!bytes || !bytes.length) throw new Error('ข้อมูลรูปว่างเปล่า');
+        imgFolder.createFile(Utilities.newBlob(bytes, String(im.mime || 'application/octet-stream'), fname));
+        done.push(id); created++;
+      } catch (e) {
+        failed.push({ id: id, error: String(e && e.message || e).slice(0, 120) });
+      }
+    });
+    return { ok: true, done: done, failed: failed, created: created, existed: existed };
+  }
+  return { ok: false, error: 'ชนิดคำขอสำรองบิลไม่ถูกต้อง' };
 }
 
 
@@ -7984,26 +8103,67 @@ function billMeterSaveRoom_(room, list, mine, roomRow, by) {
  * (ไม่งั้นระบบจะบวกเพิ่มเป็นหมื่นหน่วยเงียบ ๆ) · ตรวจจุดที่เพิ่งเขียน และจุดถัดไปที่ใช้จุดนี้เป็นเลขก่อน
  */
 function billMeterCheckRollovers_(work, writes) {
+  var bad = billMeterRolloverProblem_(work, writes);
+  if (bad) {
+    throw new Error('เลขที่วนกลับเป็น 0 ใช้ได้เมื่อมิเตอร์หมุนครบรอบจริงเท่านั้น (เลขเดือนนี้ต้องน้อยกว่าเลขก่อน' +
+      (bad.before ? ' ' + bad.before.value : '') + ' และเลขที่วนกลับต้องมากกว่าเลขก่อน) — ถ้าเลขไม่ได้วน ให้เอาเลขที่วนกลับออก');
+  }
+}
+
+/** จุดของมิเตอร์ชนิดเดียว เรียงตามเดือน/ลำดับจุด (เฉพาะจุดที่มีเลข) */
+function billMeterSortedPts_(work, kind) {
+  var list = [];
+  work.forEach(function (p) {
+    var ti = BILL_METER_TYPES.indexOf(p.type);
+    if (p.kind !== kind || ti < 0 || !billMeterHasValue_(p.value)) return;
+    list.push({ p: p, key: String(p.month) + '|' + ti });
+  });
+  list.sort(function (a, b) { return a.key < b.key ? -1 : a.key > b.key ? 1 : 0; });
+  return list;
+}
+
+/** คืนจุดแรกที่เลขวนกลับไม่สมเหตุสมผล { p, before } หรือ null ถ้าไม่มีปัญหา */
+function billMeterRolloverProblem_(work, writes) {
+  var found = null;
   BILL_METER_KINDS.forEach(function (kind) {
-    var list = [];
-    work.forEach(function (p) {
-      var ti = BILL_METER_TYPES.indexOf(p.type);
-      if (p.kind !== kind || ti < 0 || !billMeterHasValue_(p.value)) return;
-      list.push({ p: p, key: String(p.month) + '|' + ti });
-    });
-    list.sort(function (a, b) { return a.key < b.key ? -1 : a.key > b.key ? 1 : 0; });
+    var list = billMeterSortedPts_(work, kind);
     list.forEach(function (it, i) {
+      if (found) return;
       var p = it.p, before = i > 0 ? list[i - 1].p : null;
       if (!billMeterHasValue_(p.rolloverAt)) return;
       if (!writes[p.id] && !(before && writes[before.id])) return;
       var legOk = before && !(p.type === 'มิเตอร์ใหม่') && !(before.type === 'ถอดมิเตอร์เก่า' && p.type === 'มิเตอร์ใหม่') &&
         Number(p.value) < Number(before.value) && Number(p.rolloverAt) > Number(before.value);
-      if (!legOk) {
-        throw new Error('เลขที่วนกลับเป็น 0 ใช้ได้เมื่อมิเตอร์หมุนครบรอบจริงเท่านั้น (เลขเดือนนี้ต้องน้อยกว่าเลขก่อน' +
-          (before ? ' ' + before.value : '') + ' และเลขที่วนกลับต้องมากกว่าเลขก่อน) — ถ้าเลขไม่ได้วน ให้เอาเลขที่วนกลับออก');
-      }
+      if (!legOk) found = { p: p, before: before };
     });
   });
+  return found;
+}
+
+/**
+ * ถ้าลบจุดเหล่านี้ (victims) จุดถัดไปที่ใส่ "เลขที่วนกลับเป็น 0" จะยังเป็นรอบวนจริงอยู่ไหม
+ * คืนข้อความภาษาไทยบอกห้อง/เดือนที่ต้องแก้ก่อน หรือ '' ถ้าลบได้
+ */
+function billMeterDeleteBlock_(found, rows, victims) {
+  var gone = {};
+  victims.forEach(function (v) { gone[v.id] = true; });
+  var mine = rows.filter(function (r) { return String(r.room) === String(found.room); });
+  var after = mine.filter(function (r) { return !gone[r.id]; });
+  var writes = {};
+  BILL_METER_KINDS.forEach(function (kind) {
+    var oldList = billMeterSortedPts_(mine, kind), prevOf = {};
+    oldList.forEach(function (it, i) { prevOf[it.p.id] = i > 0 ? oldList[i - 1].p.id : null; });
+    var newList = billMeterSortedPts_(after, kind);
+    newList.forEach(function (it, i) {
+      var pid = i > 0 ? newList[i - 1].p.id : null;
+      if (prevOf[it.p.id] !== pid) writes[it.p.id] = true;   // จุดที่เลขก่อนหน้าเปลี่ยนไป
+    });
+  });
+  var bad = billMeterRolloverProblem_(after, writes);
+  if (!bad) return '';
+  return 'ลบเลขนี้ไม่ได้ เพราะห้อง ' + found.room + ' รอบ ' + billMonthThai_(String(bad.p.month)) +
+    ' ใส่ "เลขที่วนกลับเป็น 0" ไว้ และจะไม่ตรงกับเลขก่อนหน้าหลังลบ (หน่วยจะผิด) — ไปแก้รอบ ' + billMonthThai_(String(bad.p.month)) +
+    ' ของห้อง ' + found.room + ' ก่อน (เอาเลขที่วนกลับออก หรือแก้เลขให้ถูก) แล้วค่อยลบ';
 }
 
 function billMeterDropPhoto_(id) {
@@ -8062,7 +8222,10 @@ function deleteBillMeter_(p) {
   if (!reason) throw new Error('ต้องใส่เหตุผลที่ลบเลขมิเตอร์');
   var found = findRow_(SHEETS.BILL_METERS, p.id);
   if (!found) throw new Error('ไม่พบเลขมิเตอร์: ' + p.id);
-  var victims = billMeterVictims_(found, readRows_(SHEETS.BILL_METERS));
+  var allRows = readRows_(SHEETS.BILL_METERS);
+  var victims = billMeterVictims_(found, allRows);
+  var block = billMeterDeleteBlock_(found, allRows, victims);
+  if (block) throw new Error(block);
   victims.slice().sort(function (a, b) { return b._row - a._row; }).forEach(function (v) { deleteRow_(SHEETS.BILL_METERS, v._row, v); });
   victims.forEach(function (v) {
     if (v.photo) billMeterDropPhoto_(v.photo);
@@ -8088,12 +8251,44 @@ function billMeterEffect_(id) {
     if (found.type === 'ประจำเดือน' ? m <= String(found.month) : m < String(found.month)) return;
     if (next === null || m < next) next = m;
   });
+  var block = billMeterDeleteBlock_(found, rows, billMeterVictims_(found, rows));
+  if (block) return { text: block, blocked: true };
   if (next === null) return { text: 'ไม่มีรอบถัดไปที่ได้รับผล' };
   var info = billMeterUnits_(pts, next), label = 'รอบ ' + billMonthThai_(next);
   if (info.units === null) return { text: label + ' จะต้องใส่เลขตั้งต้นก่อน' };
   if (info.negative) return { text: label + ' จะติดลบ (เลขน้อยกว่าเลขก่อน)' };
   var src = info.prevFrom === 'ตั้งต้น' ? 'เลขตั้งต้น' : 'เลขรอบ ' + billMonthThai_(info.prevFrom);
   return { text: label + ' จะไปใช้' + src + (info.months > 1 ? ' (รวม ' + info.months + ' เดือน)' : '') };
+}
+
+/**
+ * งานล้างรูปกำพร้า (B4): บอกว่ารหัสรูปไหนในรายการ "ยังมีที่อ้างถึง" — คืน { รหัส: true }
+ * ที่อ้างถึงได้: BillMeters.photo (+ประวัติการแก้ history), BillUtilities.photo, BillAccounts.qrImage,
+ * ค่าตั้ง bill_logo / bill_signature — สแกนทุกเซลล์ของทุกตารางบิล (ยกเว้น BillFiles) + ทั้งชีต Settings แบบหาข้อความ
+ * (ฝั่งปลอดภัย: จับคู่แบบข้อความย่อย รหัสที่โผล่ตรงไหนก็ถือว่ายังใช้อยู่ — ตั้งใจให้พลาดไปทางเก็บไว้มากกว่าลบ) · ถ้าอ่านตารางไม่ได้ให้ throw — ผู้เรียกต้องไม่ลบอะไรเลย
+ */
+function billImageRefsAmong_(ids) {
+  var parts = [];
+  var add = function (rows) {
+    rows.forEach(function (r) {
+      Object.keys(r).forEach(function (k) {
+        var v = r[k];
+        if (v !== null && v !== undefined && v !== '') parts.push(String(v));
+      });
+    });
+  };
+  BILL_SHEETS.forEach(function (name) {
+    if (name === SHEETS.BILL_FILES) return;
+    add(readRows_(name));
+  });
+  add(readRows_(SHEETS.SETTINGS));
+  var hay = parts.join('\n');
+  var out = {};
+  (ids || []).forEach(function (id) {
+    id = String(id || '');
+    if (id && hay.indexOf(id) >= 0) out[id] = true;
+  });
+  return out;
 }
 
 
@@ -8746,6 +8941,7 @@ function installSyncTrigger_() {
  *   apply   รับ op จาก Cloudflare
  *   api     ทำคำสั่งที่ต้องใช้ Drive/อีเมลแทน Cloudflare (ตรวจสิทธิ์ผู้ใช้มาแล้วที่ Cloudflare)
  *   ping    ตรวจว่ายังเชื่อมกันอยู่
+ *   billBackup  เขียนไฟล์สำรองข้อมูลบิล/รูปลง Drive (รุ่น 1.12.0 ขึ้นไป)
  */
 function syncHandle_(body) {
   body = body || {};
@@ -8779,6 +8975,7 @@ function syncHandle_(body) {
       return { ok: true, applied: n };
     }
     if (body.op === 'api') return syncProxyApi_(body);
+    if (body.op === 'billBackup') return billBackupReceive_(body);   // ตัวหลักส่งข้อมูลบิล/รูปมาเขียนลง Drive (รุ่นเก่าไม่รู้จัก → ตอบ "ไม่รู้จักคำสั่ง" ตัวหลักจะรอให้อัปเดต)
     return { ok: false, error: 'ไม่รู้จักคำสั่ง: ' + body.op };
   } catch (e) {
     return { ok: false, error: String(e && e.message ? e.message : e) };

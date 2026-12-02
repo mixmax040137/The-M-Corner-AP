@@ -1647,6 +1647,48 @@ console.log('\n── build/AllInOne.gs ──');
     await p9.close();
   }
 
+  {
+    // B2: ล้างรูปค้างในเครื่อง (IndexedDB mt-photos) ตอนเปิดหน้าจดมิเตอร์ · รูปที่คิวอ้างถึงต้องไม่ถูกลบ
+    const p10 = await b.newPage({ viewport: { width: 1300, height: 900 } });
+    await p10.goto(require('url').pathToFileURL(file).href);
+    await p10.waitForTimeout(700);
+    const r = await p10.evaluate(async () => {
+      const DAY = 86400000, now = Date.now();
+      const key = (room, days) => 'ph-ไฟ-2026-11-' + room + '-' + (now - days * DAY);
+      const K = { oldFree: key('101', 40), oldQueued: key('102', 40), oldOrphan: key('103', 45), oldEdit: key('104', 50), fresh: key('105', 2), sent: key('106', 1), edge: key('107', 29) };
+      for (const k of Object.values(K)) await mtPhotoPut(k, 'data:image/png;base64,AA==');
+      window.localStorage.setItem('mt-queue-v1', JSON.stringify([
+        { k: 'ไฟ|2026-11|102', room: '102', kind: 'ไฟ', month: '2026-11', at: 1, entries: [{ room: '102', kind: 'ไฟ', month: '2026-11', type: 'ประจำเดือน', value: '5', pk: K.oldQueued }] },
+        { k: 'ไฟ|2026-11|103', room: '103', kind: 'ไฟ', month: '2026-11', at: 2, entries: [{ room: '103', kind: 'ไฟ', month: '2026-11', type: 'ประจำเดือน', value: '', pk: K.oldOrphan }] }
+      ]));
+      MT.edits = { '104': { pk: K.oldEdit } };
+      mtSentMark(K.sent);
+      const n = await mtPhotoClean(now);
+      const left = {};
+      for (const [name, k] of Object.entries(K)) left[name] = (await mtPhotoGet(k)) !== null;
+      MT_PH_MEM = {};
+      const left2 = {};
+      for (const [name, k] of Object.entries(K)) left2[name] = (await mtPhotoGet(k)) !== null;
+      window.localStorage.removeItem('mt-queue-v1'); MT.edits = {};
+      for (const k of Object.values(K)) await mtPhotoDel(k);
+      return { n, left2, sentList: mtSentRead() };
+    });
+    check('ล้างรูป: ลบรูปเก่า > 30 วันที่ไม่มีใครอ้างถึง และรูปที่ส่งแล้ว', r.left2.oldFree === false && r.left2.sent === false && r.n === 2, JSON.stringify(r));
+    check('ล้างรูป: ไม่ลบรูปที่คิวอ้างถึง (รวมรูปกำพร้า) แม้เก่ากว่า 30 วัน', r.left2.oldQueued === true && r.left2.oldOrphan === true, JSON.stringify(r.left2));
+    check('ล้างรูป: ไม่ลบรูปที่พิมพ์ค้างบนหน้าจอ และรูปใหม่/อายุ 29 วัน', r.left2.oldEdit === true && r.left2.fresh === true && r.left2.edge === true, JSON.stringify(r.left2));
+    check('ล้างรูป: รายชื่อ "ส่งแล้ว" ถูกเคลียร์', r.sentList.length === 0, JSON.stringify(r.sentList));
+    // ที่เก็บรูปใช้ไม่ได้ (โหมดส่วนตัว) → ไม่พัง ไม่ขวาง
+    const bad = await p10.evaluate(async () => {
+      const real = window.indexedDB.open;
+      window.indexedDB.open = function(){ throw new Error('blocked'); };
+      let out; try { out = await mtPhotoClean(); } catch (e) { out = 'THROW'; }
+      window.indexedDB.open = real;
+      return out;
+    });
+    check('ล้างรูป: IndexedDB ใช้ไม่ได้ → ข้ามเงียบ ๆ ไม่ error', bad === 0, String(bad));
+    await p10.close();
+  }
+
   console.log('\n════════════════════════════');
   console.log(`ผ่าน ${pass} · ไม่ผ่าน ${fail}`);
   await b.close();

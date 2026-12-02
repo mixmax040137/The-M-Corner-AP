@@ -2356,6 +2356,21 @@ onCloudflare_ = () => true;
   check('ไม่มีรูป ไม่มีเลข → ปฏิเสธ', ms([{ room: '113', month: '2026-12', value: '' }]).data.results[0].ok, false);
   check('ลบจุด → รูปถูกลบ', (bs('billMeter.delete', { id: row('112', '2026-12').id, reason: 'ถ่ายผิดห้อง' }), billBlobGet_(C)), null);
 
+  // ลบเลขรอบก่อน ต้องไม่ทำให้รอบถัดไปที่ "วนกลับเป็น 0" ผิด
+  const rid = (room, m, t) => readRows_(SHEETS.BILL_METERS).filter(r => r.room === room && r.kind === 'น้ำ' && r.month === m && r.type === (t || 'ประจำเดือน'))[0].id;
+  ms([{ room: '114', kind: 'น้ำ', month: '2028-03', type: 'ตั้งต้น', value: 20 }, { room: '114', kind: 'น้ำ', month: '2028-03', value: 9950 }, { room: '114', kind: 'น้ำ', month: '2028-04', value: 30, rolloverAt: 10000 }]);
+  const eff = bs('billMeter.effect', { id: rid('114', '2028-03') }).data;
+  check('ลบรอบก่อนที่ทำให้รอบวนผิด → effect บอก blocked + ห้อง/เดือน', [eff.blocked, /ห้อง 114/.test(eff.text), /เม\.ย\. 2571/.test(eff.text)], [true, true, true]);
+  const dl = bs('billMeter.delete', { id: rid('114', '2028-03'), reason: 'ทดสอบ' });
+  check('ลบรอบก่อนที่ทำให้รอบวนผิด → ปฏิเสธ + ข้อมูลไม่หาย', [dl.ok, /ห้อง 114/.test(dl.error || ''), readRows_(SHEETS.BILL_METERS).filter(r => r.room === '114' && r.kind === 'น้ำ' && r.month === '2028-03').length], [false, true, 2]);
+  check('ลบรอบที่ใส่เลขวนเอง (2028-04) ได้', bs('billMeter.delete', { id: rid('114', '2028-04'), reason: 'ทดสอบ' }).ok, true);
+  check('ลบ 2028-03 ได้เมื่อไม่มีรอบวนตามหลัง', bs('billMeter.delete', { id: rid('114', '2028-03'), reason: 'ทดสอบ' }).ok, true);
+  // ลบแล้วรอบวนยังถูกต้อง → อนุญาต
+  ms([{ room: '114', kind: 'น้ำ', month: '2028-05', type: 'ตั้งต้น', value: 9900 }, { room: '114', kind: 'น้ำ', month: '2028-05', value: 9950 }, { room: '114', kind: 'น้ำ', month: '2028-06', value: 30, rolloverAt: 10000 }]);
+  check('ลบรอบก่อนแล้วรอบวนยังถูกต้อง → effect ไม่ blocked', !bs('billMeter.effect', { id: rid('114', '2028-05') }).data.blocked, true);
+  check('ลบรอบก่อนแล้วรอบวนยังถูกต้อง → ลบได้ หน่วยรอบวน 130', (bs('billMeter.delete', { id: rid('114', '2028-05'), reason: 'ทดสอบ' }).ok, bs('billMeter.get', { kind: 'น้ำ', month: '2028-06' }).data.rooms.filter(r => r.room === '114')[0].units), 130);
+  ['2028-06', '2028-05'].forEach(m => readRows_(SHEETS.BILL_METERS).filter(r => r.room === '114' && r.kind === 'น้ำ' && r.month === m).forEach(r => bs('billMeter.delete', { id: r.id, reason: 'ล้าง' })));
+
   // สรุปรอบ
   const sm = bs('billMeter.get', { month: '2026-11' }).data;
   check('สรุป: ห้องที่ยังไม่จดอยู่ใน missing', [sm.summary.total === sm.rooms.length, sm.summary.missing.indexOf('115') >= 0, sm.summary.missing.indexOf('111') < 0], [true, true, true]);
@@ -2373,6 +2388,112 @@ onCloudflare_ = () => true;
   onCloudflare_ = () => false;
   check('Apps Script จริง: billMeter.save ถูกปฏิเสธ', bs('billMeter.save', { entries: [] }).ok, false);
   onCloudflare_ = () => true;
+}
+onCloudflare_ = _cfHost;
+
+console.log('\n── สำรองข้อมูลบิลลง Drive (ฝั่ง Apps Script เขียนไฟล์) ──');
+onCloudflare_ = () => true;
+{
+  const mock = require('./mock-gas.js').store;
+  const filesIn = n => (mock.folders.get(n) || []);
+  setSetting_('backup_keep', '30');
+  const dump = billBackupDump_();
+  check('ไฟล์สำรองบิล: ชนิด bill และมีครบทุกตาราง BILL_SHEETS', dump.kind === 'bill' && BILL_SHEETS.every(n => Array.isArray(dump.sheets[n])), true);
+  check('ไฟล์สำรองบิล: ไม่มีตารางอื่น (ไม่มี Users/Sessions/Settings ใน sheets)', Object.keys(dump.sheets).every(n => BILL_SHEETS.indexOf(n) >= 0), true);
+  check('ไฟล์สำรองบิล: ค่าตั้งบิลมี bill_name', dump.billSettings.some(r => r.key === 'bill_name'), true);
+  check('ไฟล์สำรองบิล: ไม่มีแถวลับ (admin_token ฯลฯ)', dump.billSettings.every(r => SECRET_SETTINGS.indexOf(r.key) < 0) && JSON.stringify(dump).indexOf(getSetting_('admin_token', 'x')) < 0, true);
+  check('ไฟล์สำรองบิล: ค่าตั้งเฉพาะ bill_/fan_rooms', dump.billSettings.every(r => /^bill_/.test(r.key) || r.key === 'fan_rooms'), true);
+
+  // ไฟล์ข้อมูล
+  const jr = billBackupReceive_({ kind: 'json', name: 'bill-2026-12-02-0200.json', content: JSON.stringify(dump), counts: dump.counts });
+  check('เขียนไฟล์ข้อมูลบิลลง Drive สำเร็จ', jr.ok && jr.name === 'bill-2026-12-02-0200.json', true);
+  check('ไฟล์ข้อมูลอยู่ในโฟลเดอร์ "บิล"', filesIn('บิล').map(f => f.getName()), ['bill-2026-12-02-0200.json']);
+  check('ชื่อไฟล์ผิดรูปถูกปฏิเสธ', billBackupReceive_({ kind: 'json', name: '../x.json', content: '{}' }).ok, false);
+  check('ชนิดคำขอแปลกถูกปฏิเสธ', billBackupReceive_({ kind: 'zzz' }).ok, false);
+  setSetting_('backup_keep', '2');
+  billBackupReceive_({ kind: 'json', name: 'bill-2026-12-03-0200.json', content: '{"a":1}' });
+  billBackupReceive_({ kind: 'json', name: 'bill-2026-12-04-0200.json', content: '{"a":1}' });
+  check('เก็บย้อนหลังตาม backup_keep (2 ชุด)', filesIn('บิล').length, 2);
+  setSetting_('backup_keep', '30');
+
+  // รูป
+  const png = Buffer.from('PNGDATA-1').toString('base64'), jpg = Buffer.from('JPGDATA-2').toString('base64');
+  const ir = billBackupReceive_({ kind: 'images', images: [{ id: 'IMG-AAA', mime: 'image/png', data: png }, { id: 'IMG-BBB', mime: 'image/jpeg', data: jpg }] });
+  check('เขียนรูป 2 รูปสำเร็จ', [ir.ok, ir.done, ir.created, ir.existed, ir.failed.length], [true, ['IMG-AAA', 'IMG-BBB'], 2, 0, 0]);
+  check('ไฟล์รูปชื่อ <รหัส>.<นามสกุล> ในโฟลเดอร์ "รูป"', filesIn('รูป').map(f => f.getName()).sort(), ['IMG-AAA.png', 'IMG-BBB.jpg']);
+  check('เนื้อไฟล์รูปเป็นไบต์จริง ไม่ใช่ข้อความ base64', Buffer.from(filesIn('รูป')[0]._blob.b).toString('utf8'), 'PNGDATA-1');
+  const ir2 = billBackupReceive_({ kind: 'images', images: [{ id: 'IMG-AAA', mime: 'image/png', data: png }, { id: 'IMG-CCC', mime: 'image/webp', data: png }] });
+  check('ส่งซ้ำ: ชื่อเดิมข้าม ไม่สร้างไฟล์ซ้ำ', [ir2.done, ir2.created, ir2.existed, filesIn('รูป').length], [['IMG-AAA', 'IMG-CCC'], 1, 1, 3]);
+  const ir3 = billBackupReceive_({ kind: 'images', images: [{ id: 'IMG-EMPTY', mime: 'image/png', data: '' }, { id: 'IMG-DDD', mime: 'image/png', data: png }] });
+  check('รูปเสียรูปเดียวไม่ขวางรูปอื่น', [ir3.ok, ir3.done, ir3.failed.map(f => f.id)], [true, ['IMG-DDD'], ['IMG-EMPTY']]);
+  check('รหัสรูปแปลก ๆ ถูกทำให้เป็นชื่อไฟล์ปลอดภัย', billImageName_('a/b c', 'image/jpeg'), 'a_b_c.jpg');
+
+  // ผ่านประตู doPost / syncHandle_
+  const secret = props_().getProperty(SYNC_PROP.SECRET) || 'S3CRET';
+  props_().setProperty(SYNC_PROP.SECRET, secret);
+  check('billBackup ด้วยรหัสลับผิด → ปฏิเสธ', syncHandle_({ op: 'billBackup', secret: 'x', kind: 'images', images: [] }).ok, false);
+  check('billBackup ด้วยรหัสลับถูก → รับ', syncHandle_({ op: 'billBackup', secret: secret, kind: 'images', images: [] }).ok, true);
+
+  // กู้คืนผ่านปุ่มกู้คืนเดิม
+  setSetting_('bill_name', 'ชื่อเดิม');
+  setSetting_('backup_keep', '17');
+  const st1 = importAll_({ data: { sheets: {}, billSettings: [{ key: 'bill_name', value: 'ชื่อจากไฟล์' }, { key: 'bill_late_cap', value: '77' }, { key: 'admin_token', value: 'EVIL' }, { key: 'backup_keep', value: '1' }] }, mode: 'merge' });
+  check('กู้ค่าตั้งบิลแบบเพิ่ม: ไม่ทับค่าที่มีอยู่', getSetting_('bill_name', ''), 'ชื่อเดิม');
+  check('กู้ค่าตั้งบิลแบบเพิ่ม: ไม่แตะแถวลับ/ค่าที่ไม่ใช่ของบิล', [getSetting_('admin_token', '') !== 'EVIL', getSetting_('backup_keep', '')], [true, '17']);
+  importAll_({ data: { sheets: {}, billSettings: [{ key: 'bill_name', value: 'ชื่อจากไฟล์' }] }, mode: 'replace' });
+  check('กู้ค่าตั้งบิลแบบแทนที่: ทับเฉพาะค่าตั้งบิล ค่าอื่นอยู่ครบ', [getSetting_('bill_name', ''), getSetting_('backup_keep', '')], ['ชื่อจากไฟล์', '17']);
+  setSetting_('backup_keep', '30');
+  const bigDump = JSON.parse(JSON.stringify(dump));
+  let imp; try { imp = importAll_({ data: bigDump, mode: 'merge' }); } catch (e) { imp = String(e); }
+  check('importAll_ รับไฟล์สำรองบิลได้ (ตารางบิล)', typeof imp === 'object' && BILL_SHEETS.every(n => n in imp), true);
+}
+onCloudflare_ = _cfHost;
+
+console.log('\n── B3 คิวค้างส่งเก่าห้ามทับเลขที่บันทึกใหม่กว่า ──');
+onCloudflare_ = () => true;
+{
+  const bs = (action, p) => api(action, Object.assign({ _key: adminKey }, p || {}));
+  const tick = () => { const t0 = Date.now(); while (Date.now() - t0 < 5); };      // เวลาบันทึกเป็นมิลลิวินาที — ให้แต่ละครั้งห่างกัน
+  const ms = (entries) => (tick(), bs('billMeter.save', { entries: entries.map(e => Object.assign({ kind: 'ไฟ', month: '2029-01', type: 'ประจำเดือน', base: '' }, e)) }).data.results[0]);
+  const row = (room) => bs('billMeter.get', { kind: 'ไฟ', month: '2029-01' }).data.rooms.filter(r => r.room === room)[0];
+  const png = (n) => 'data:image/png;base64,' + Buffer.from('b3-photo-' + n).toString('base64');
+  ['116', '117'].forEach(r => api('room.save', { _key: adminKey, record: { room: r, floor: 1, status: 'มีผู้เช่า', rent: 3000 } }));
+  ms([{ room: '116', type: 'ตั้งต้น', value: 100 }, { room: '116', value: 150 }]);
+  const base0 = row('116').updatedAt;                      // หน้าจอโหลดตอนนี้ → คิวจะจำ base นี้
+  const live = ms([{ room: '116', value: 160, base: base0, reason: 'จดสดครั้งที่สอง' }]);        // บันทึกสดสำเร็จ (เวลาใหม่กว่า)
+  check('บันทึกสดสำเร็จ → เลข 160', [live.ok, row('116').cur], [true, 160]);
+  const stale = ms([{ room: '116', value: 155, base: base0, reason: 'จากคิวเก่า' }]);           // คิวเก่าส่งทีหลังด้วย base เดิม
+  check('คิวเก่า (base เดิม) ส่งทีหลังเลขต่างกัน → ไม่ทับ ได้ conflict พร้อมเลขในระบบ', [stale.ok, stale.conflict && stale.conflict.value, row('116').cur], [false, 160, 160]);
+  check('conflict บอกเวลาบันทึกล่าสุดที่ตรงกับแถวจริง', stale.conflict.updatedAt, row('116').updatedAt);
+  check('ไม่มีประวัติเพิ่มจากคิวเก่า (ประวัติ 1 รายการ)', row('116').history.length, 1);
+  const Pn = bs('billFile.save', { dataUrl: png('new') }).data.id;
+  const stale2 = ms([{ room: '116', value: 155, photo: Pn, base: base0, reason: 'x' }]);
+  check('คิวเก่าที่มีรูปใหม่ → ไม่ทับ แถวไม่มีรูปของคิวเก่า', [stale2.ok, !!stale2.conflict, row('116').photo || ''], [false, true, '']);
+  check('คิวเก่าส่งซ้ำเลขเดียวกับที่บันทึกแล้ว → ok ไม่เพิ่มประวัติ', [ms([{ room: '116', value: 160, base: base0 }]).ok, row('116').history.length], [true, 1]);
+  // เลขในคิวที่เจ้าของเลือกเก็บต้องไม่หาย: "ใช้เลขในเครื่อง" → ส่งด้วย base ล่าสุดของระบบ + เหตุผล
+  const useMine = ms([{ room: '116', value: 155, base: stale.conflict.updatedAt, reason: 'เลือกใช้เลขจากเครื่องที่ส่งค้าง' }]);
+  check('เลือกใช้เลขในเครื่องหลังชน → บันทึก 155 มีประวัติ 2 รายการ', [useMine.ok, row('116').cur, row('116').history.length], [true, 155, 2]);
+  // ห้องที่คิวส่งด้วย base ว่าง แต่ระหว่างนั้นมีแถวถูกสร้างแล้ว
+  const q1 = ms([{ room: '117', type: 'ตั้งต้น', value: 10 }]);
+  const live2 = ms([{ room: '117', value: 40 }]);
+  const stale3 = ms([{ room: '117', value: 35 }]);
+  check('แถวใหม่: บันทึกสดสร้างไปแล้ว คิวเก่า base ว่างเลขต่าง → conflict ไม่ทับ', [q1.ok, live2.ok, stale3.ok, !!stale3.conflict, row('117').cur], [true, true, false, true, 40]);
+}
+onCloudflare_ = _cfHost;
+
+console.log('\n── B3 รูปที่อัปโหลดไว้ถูกลบไปแล้ว → ข้อความข้อผิดพลาดที่หน้าจับ ──');
+onCloudflare_ = () => true;
+{
+  const bs = (action, p) => api(action, Object.assign({ _key: adminKey }, p || {}));
+  const ms = (entries) => bs('billMeter.save', { entries: entries.map(e => Object.assign({ kind: 'ไฟ', month: '2029-02', type: 'ประจำเดือน', base: '' }, e)) }).data.results[0];
+  api('room.save', { _key: adminKey, record: { room: '118', floor: 1, status: 'มีผู้เช่า', rent: 3000 } });
+  ms([{ room: '118', type: 'ตั้งต้น', value: 10 }]);
+  const gone = bs('billFile.save', { dataUrl: 'data:image/png;base64,' + Buffer.from('b3-gone').toString('base64') }).data.id;
+  billBlobDelete_(gone);      // เหมือนเซิร์ฟเวอร์ล้างรูปกำพร้าไปแล้ว
+  const r = ms([{ room: '118', value: 20, photo: gone }]);
+  check('อ้างรูปที่ถูกลบ → ปฏิเสธด้วยข้อความ "ไม่พบรูปที่อ้างถึง" (หน้าเว็บจับข้อความนี้)', [r.ok, /ไม่พบรูปที่อ้างถึง/.test(r.error)], [false, true]);
+  const r2 = ms([{ room: '118', value: 20 }]);
+  check('ลองใหม่โดยไม่ส่งช่องรูป → บันทึกเลขได้', r2.ok, true);
 }
 onCloudflare_ = _cfHost;
 

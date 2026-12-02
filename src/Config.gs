@@ -8,7 +8,7 @@
 var APP = {
   NAME: 'The M Corner AP',
   SUBTITLE: 'ระบบบริหารหอพัก',
-  VERSION: '1.11.0',
+  VERSION: '1.12.0',
   TIMEZONE: 'Asia/Bangkok',
   CURRENCY: 'THB'
 };

@@ -140,13 +140,13 @@ global.Utilities = {
 let fileSeq = 0;
 store.folders = new Map();          // ชื่อโฟลเดอร์ -> รายชื่อไฟล์ข้างใน
 const iter = list => { let i = 0; return { hasNext: () => i < list.length, next: () => list[i++] }; };
-const mkFile = (name, folderName, parent) => {
+const mkFile = (name, folderName, parent, blob) => {
   const id = 'FILE' + (++fileSeq).toString().padStart(20, '0');
   const created = new Date(Date.now() + fileSeq * 1000);
   const f = {
-    getId: () => id, getName: () => name, getMimeType: () => 'application/json',
+    getId: () => id, getName: () => name, getMimeType: () => (blob && blob.m) || 'application/json', _blob: blob,
     getUrl: () => 'https://drive.google.com/file/d/' + id + '/view',
-    getSize: () => 2048, getDateCreated: () => created,
+    getSize: () => (blob && blob.b ? blob.b.length : 2048), getDateCreated: () => created,
     getLastUpdated: () => store.lastUpdated || created,
     setSharing: () => f,
     getParents: () => iter(parent ? [parent] : []),
@@ -171,7 +171,8 @@ const mkFolder = (name, parent) => { const me = {
   getParents: () => iter(parent ? [parent] : []),
   getFoldersByName: n => ({ hasNext: () => true, next: () => mkFolder(n, me) }),
   createFolder: n => mkFolder(n, me),
-  createFile: blob => mkFile(blob.n, name, me),
+  createFile: blob => mkFile(blob.n, name, me, blob),
+  getFilesByName: n => { const list = (store.folders.get(name) || []).filter(f => f.getName() === n); let i = 0; return { hasNext: () => i < list.length, next: () => list[i++] }; },
   getFiles: () => {
     const list = (store.folders.get(name) || []).slice();
     let i = 0;

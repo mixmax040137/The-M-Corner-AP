@@ -99,6 +99,8 @@ function importAll_(payload) {
     var fresh = incoming.filter(function (r) { return !existing[String(r[idKey])]; });
     stat[name] = bulkInsert_(name, fresh);
   });
+  var billSet = billSettingsRestore_(data.billSettings, mode);
+  if (billSet) stat['ค่าตั้งบิล'] = billSet;
   logActivity_('นำเข้าข้อมูลสำรอง', mode, stat);
   return stat;
 }
@@ -219,4 +221,121 @@ function installBackupTrigger() {
 
 function scheduledBackup() {
   return backupToDrive_();
+}
+
+/* ------------------------------------------------------------------ */
+/*  สำรองข้อมูลบิลลง Google Drive (ตัวหลักบน Cloudflare ส่งมาให้ — งานนี้ต้องใช้ Drive)  */
+/* ------------------------------------------------------------------ */
+
+var BILL_BACKUP_FOLDER = 'บิล';
+var BILL_BACKUP_IMAGES = 'รูป';
+
+/** ค่าตั้งที่เกี่ยวกับบิล (แถวในชีต Settings) — ไปกับไฟล์สำรองบิลด้วย */
+function isBillSettingKey_(key) {
+  key = String(key == null ? '' : key);
+  return /^bill_/.test(key) || key === 'fan_rooms';
+}
+
+/**
+ * ข้อมูลที่ต้องสำรองฝั่งบิล: ทุกตาราง BILL_SHEETS + ค่าตั้งบิล (ไม่มีแถวลับ)
+ * ตารางอยู่ใน sheets (กู้ด้วยปุ่ม "กู้คืนจากไฟล์สำรอง" เดิมได้) ส่วนค่าตั้งแยกไว้ที่ billSettings
+ * ไม่ยัดเข้า sheets.Settings เพราะการกู้แบบ "แทนที่" จะล้างค่าตั้งอื่นทั้งหมดทิ้ง
+ */
+function billBackupDump_() {
+  var out = { app: APP.NAME, version: APP.VERSION, kind: 'bill', exportedAt: nowStamp_(), sheets: {}, billSettings: [] };
+  BILL_SHEETS.forEach(function (name) {
+    out.sheets[name] = readRows_(name).map(function (r) {
+      var c = {};
+      Object.keys(r).forEach(function (key) { if (key !== '_row') c[key] = r[key]; });
+      return c;
+    });
+  });
+  readRows_(SHEETS.SETTINGS).forEach(function (r) {
+    if (!isBillSettingKey_(r.key) || isSecretRow_(SHEETS.SETTINGS, r)) return;
+    var c = {};
+    Object.keys(r).forEach(function (key) { if (key !== '_row') c[key] = r[key]; });
+    out.billSettings.push(c);
+  });
+  out.counts = {};
+  Object.keys(out.sheets).forEach(function (n) { out.counts[n] = out.sheets[n].length; });
+  out.counts['ค่าตั้งบิล'] = out.billSettings.length;
+  return out;
+}
+
+/** กู้ค่าตั้งบิลจากไฟล์สำรอง — แบบเพิ่ม: เติมเฉพาะที่ยังไม่มี · แบบแทนที่: เขียนทับ (เฉพาะค่าตั้งบิล ไม่แตะอย่างอื่น) */
+function billSettingsRestore_(rows, mode) {
+  if (!Array.isArray(rows) || !onCloudflare_()) return 0;
+  var have = {};
+  readRows_(SHEETS.SETTINGS).forEach(function (r) { have[String(r.key)] = true; });
+  var n = 0;
+  rows.forEach(function (r) {
+    if (!r || !isBillSettingKey_(r.key) || isSecretRow_(SHEETS.SETTINGS, r)) return;
+    if (have[String(r.key)] && mode !== 'replace') return;
+    setSetting_(String(r.key), r.value == null ? '' : r.value);
+    n++;
+  });
+  return n;
+}
+
+function billBackupFolder_() { return subFolder_(backupFolder_(), BILL_BACKUP_FOLDER); }
+function billImageFolder_() { return subFolder_(billBackupFolder_(), BILL_BACKUP_IMAGES); }
+
+function billImageExt_(mime) {
+  var m = String(mime || '').toLowerCase();
+  if (m === 'image/jpeg' || m === 'image/jpg') return 'jpg';
+  if (m === 'image/png') return 'png';
+  if (m === 'image/webp') return 'webp';
+  if (m === 'image/gif') return 'gif';
+  if (m === 'image/heic') return 'heic';
+  if (m === 'application/pdf') return 'pdf';
+  return 'bin';
+}
+
+/** ชื่อไฟล์รูปใน Drive = <รหัส>.<นามสกุล> (ชื่อเดิม = ส่งซ้ำแล้วข้าม) */
+function billImageName_(id, mime) {
+  return String(id).replace(/[^A-Za-z0-9_-]/g, '_') + '.' + billImageExt_(mime);
+}
+
+/**
+ * รับคำสั่ง billBackup จากตัวหลัก (op ใน syncHandle_)
+ *   kind 'json'   { name, content, counts }  เขียนไฟล์ข้อมูลบิล แล้วลบชุดเก่าเกินจำนวนที่ตั้ง
+ *   kind 'images' { images: [{ id, mime, data(base64) }] }  เขียนเป็นไฟล์รูป ชื่อเดิมมีแล้วข้าม
+ */
+function billBackupReceive_(body) {
+  var kind = String(body.kind || '');
+  if (kind === 'json') {
+    var name = String(body.name || '');
+    if (!/^bill-\d{4}-\d{2}-\d{2}-\d{4}\.json$/.test(name)) return { ok: false, error: 'ชื่อไฟล์สำรองบิลไม่ถูกต้อง' };
+    var content = String(body.content || '');
+    if (content.length < 2) return { ok: false, error: 'ไฟล์สำรองบิลว่างเปล่า' };
+    var folder = billBackupFolder_();
+    var file = folder.createFile(Utilities.newBlob(content, 'application/json', name));
+    var removed = pruneBackups_(folder);
+    try {
+      syncBegin_();
+      try { withScriptLock_(function () { logActivity_('สำรองข้อมูลบิลลง Drive', name, body.counts || ''); }, 25000); }
+      finally { syncEnd_(); }
+    } catch (e) { /* บันทึกประวัติไม่ได้ ก็ไม่ทำให้การสำรองล้มเหลว */ }
+    return { ok: true, name: name, url: file.getUrl(), removed: removed, folderUrl: folder.getUrl() };
+  }
+  if (kind === 'images') {
+    var imgFolder = billImageFolder_();
+    var done = [], failed = [], created = 0, existed = 0;
+    (body.images || []).forEach(function (im) {
+      var id = String(im && im.id || '');
+      try {
+        if (!id) throw new Error('ไม่มีรหัสรูป');
+        var fname = billImageName_(id, im.mime);
+        if (imgFolder.getFilesByName(fname).hasNext()) { done.push(id); existed++; return; }
+        var bytes = Utilities.base64Decode(String(im.data || ''));
+        if (!bytes || !bytes.length) throw new Error('ข้อมูลรูปว่างเปล่า');
+        imgFolder.createFile(Utilities.newBlob(bytes, String(im.mime || 'application/octet-stream'), fname));
+        done.push(id); created++;
+      } catch (e) {
+        failed.push({ id: id, error: String(e && e.message || e).slice(0, 120) });
+      }
+    });
+    return { ok: true, done: done, failed: failed, created: created, existed: existed };
+  }
+  return { ok: false, error: 'ชนิดคำขอสำรองบิลไม่ถูกต้อง' };
 }

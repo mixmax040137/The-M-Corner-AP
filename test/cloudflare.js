@@ -28,6 +28,7 @@ const clone = v => JSON.parse(JSON.stringify(v));
 /*  Apps Script จำลอง (โลกแยก)                                         */
 /* ------------------------------------------------------------------ */
 const GAS_URL = 'https://script.google.com/macros/s/AKfycbTESTTESTTESTTESTTESTTEST/exec';
+const GAS_URL2 = 'https://script.google.com/macros/s/AKfycbOTHEROTHEROTHEROTHEROTHER/exec';   // Apps Script อีกชุด (ทดสอบย้ายไป Drive ใหม่) — ตอบเหมือนชุดเดิม
 const CF_ORIGIN = 'https://mcorner.example.workers.dev';
 const net = { gasDown: false, cfDown: false, gasCalls: 0, cfCalls: 0 };
 
@@ -64,14 +65,24 @@ gas.UrlFetchApp = {
 // Cloudflare → Apps Script: fetch ไปที่ /exec = doPost
 const realFetch = global.fetch;
 global.fetch = async (url, init) => {
-  if (String(url) === GAS_URL) {
+  if (String(url) === GAS_URL || String(url) === GAS_URL2) {
     net.gasCalls++;
     if (net.gasDown) throw new TypeError('fetch failed');
     const req = JSON.parse(init.body);
+    if (req.op === 'billBackup') {
+      (net.bbk = net.bbk || []).push({ kind: req.kind, n: (req.images || []).length, ids: (req.images || []).map(x => x.id), b64: (req.images || []).reduce((a, x) => a + x.data.length, 0), name: req.name });
+      if (net.oldGas) return new Response(JSON.stringify({ ok: false, error: 'ไม่รู้จักคำสั่ง: billBackup' }), { status: 200 });   // Apps Script รุ่นเก่าตอบแบบนี้
+    }
     if (net.exportFail && req.op === 'export') return new Response(JSON.stringify({ ok: false, error: 'หมดเวลา' }), { status: 200 });
-    const out = gas.doPost({ postData: { contents: init.body } });
+    let sendBody = init.body, badFailed = [];
+    if (net.badImg && req.op === 'billBackup' && req.kind === 'images') {   // รูปบางรูป Apps Script เขียนลง Drive ไม่ได้
+      badFailed = req.images.filter(i => net.badImg.has(i.id)).map(i => ({ id: i.id, error: 'เขียนไฟล์ไม่ได้' }));
+      sendBody = JSON.stringify(Object.assign({}, req, { images: req.images.filter(i => !net.badImg.has(i.id)) }));
+    }
+    const out = gas.doPost({ postData: { contents: sendBody } });
     if (net.gasReplyLost && req.op === 'apply') throw new DOMException('The operation timed out.', 'TimeoutError');
     let text = out.text;
+    if (badFailed.length) { const j = JSON.parse(text); j.failed = (j.failed || []).concat(badFailed); text = JSON.stringify(j); }
     if (net.exportCorrupt && req.op === 'export') { const j = JSON.parse(text); j.sheets.Purchases.push(null); text = JSON.stringify(j); }
     return new Response(text, { status: 200, headers: { 'Content-Type': 'application/json' } });
   }
@@ -608,6 +619,335 @@ function makeCtx(db) {
     check('หลังจับคู่ใหม่ เปิดรูปทั้ง 3 ได้ครบ', after, [1, 2, 3].map(i => png(i).split(',')[1]));
     check('หลังจับคู่ใหม่ แถว BillMeters ยังอยู่', cf.app.readRows('BillMeters').map(x => x.id), ['MTR-c1']);
     check('หลังจับคู่ใหม่ รูปเก่า 1a ยังอยู่', ((await capi('billFile.get', { _session: ses5, id: 'IMGold1a' })).data || {}).data, oldB64);
+  }
+
+  /* ================================================================ */
+  section('14d. สำรองข้อมูลบิลลง Drive (alarm รายวัน · ส่งรูปเฉพาะที่ยังไม่เคยส่ง · Apps Script รุ่นเก่า)');
+  {
+    const { nextBackupAt } = await import(require('url').pathToFileURL(path.join(ROOT, 'cloudflare', 'server.mjs')).href);
+    const gst = gas.module.exports.store;
+    const filesIn = n => (gst.folders.get(n) || []);
+    const prop = k => cf.store.getProp(k);
+    const b64 = n => 'QUFB'.repeat(Math.ceil(n / 4));   // base64 ที่ถอดได้จริง ยาว ~n ตัวอักษร
+    let owner = ses2;
+    const bkRun = async () => (await capi('backup.billRun', { _session: owner }));
+    const bkStatus = async () => ((await capi('backup.billStatus', { _session: owner })).data || {});
+    const dueNow = () => cf.store.setProp('__bbk_next', String(Date.now() - 1000));
+    gst.folders.set('บิล', []); gst.folders.set('รูป', []);
+
+    // เวลา: ตี 2 เวลาไทย = 19:00 UTC ของวันก่อนหน้า (คิดด้วยเลขล้วน ไม่บวกเขตเวลาซ้ำ)
+    check('เวลาสำรอง: 01:59 ไทย → ตี 2 วันเดียวกัน', nextBackupAt(Date.UTC(2026, 11, 1, 18, 59), 2), Date.UTC(2026, 11, 1, 19, 0));
+    check('เวลาสำรอง: ตี 2 พอดี → พรุ่งนี้ (ไม่ซ้ำรอบ)', nextBackupAt(Date.UTC(2026, 11, 1, 19, 0), 2), Date.UTC(2026, 11, 2, 19, 0));
+    check('เวลาสำรอง: 03:00 ไทย → ตี 2 พรุ่งนี้', nextBackupAt(Date.UTC(2026, 11, 1, 20, 0), 2), Date.UTC(2026, 11, 2, 19, 0));
+    check('เวลาสำรอง: ตั้งเที่ยงคืน 23:59 ไทย → อีก 1 นาที', nextBackupAt(Date.UTC(2026, 11, 1, 16, 59), 0), Date.UTC(2026, 11, 1, 17, 0));
+
+    // ตั้งเวลาไว้แล้วตั้งแต่เปิดระบบ
+    const next0 = Number(prop('__bbk_next'));
+    check('ตั้งเวลาสำรองครั้งถัดไปไว้แล้ว: ตี 2 เวลาไทย ภายใน 24 ชม.', [next0 > Date.now(), next0 - Date.now() <= 86400000, (next0 + 7 * 3600000) % 86400000], [true, true, 2 * 3600000]);
+    check('มี alarm ตั้งไว้', !!ctx.st.alarm, true);
+    check('ยังไม่เคยสำรอง → สถานะว่าง', [(await bkStatus()).lastOk, (await bkStatus()).pendingImages], ['', 3]);
+
+    // สิทธิ์: เฉพาะผู้ดูแล
+    const noRun = [];
+    for (const [who, s] of [['ผู้ดู', vses], ['ผู้แก้', eses]]) {
+      for (const a of ['backup.billStatus', 'backup.billRun']) noRun.push((await capi(a, { _session: s })).ok);
+    }
+    check('ผู้ดู/ผู้แก้ ดูสถานะหรือสั่งสำรองบิลไม่ได้', noRun, [false, false, false, false]);
+    check('ไม่ล็อกอิน → ให้ล็อกอินก่อน', (await capi('backup.billRun', {})).needLogin, true);
+    check('ยังไม่มีการสำรองเกิดขึ้นจากการสั่งที่ถูกปฏิเสธ', (net.bbk || []).length, 0);
+
+    // สั่งสำรองตอนนี้ (ผู้ดูแล)
+    const errBefore = prop('SYNC_LAST_ERROR');
+    const t0 = new Date();
+    net.bbk = [];
+    let br = await bkRun();
+    const t1 = new Date();
+    check('สั่งสำรองบิลตอนนี้ สำเร็จ', [br.ok, br.data.lastOk !== '', br.data.lastError, br.data.pendingImages, br.data.oldScript], [true, true, '', 0, false]);
+    check('ส่งไฟล์ข้อมูล 1 คำขอ + รูป 1 คำขอ (3 รูป)', net.bbk.map(x => [x.kind, x.n]), [['json', 0], ['images', 3]]);
+    const jf = filesIn('บิล');
+    check('ไฟล์ข้อมูลอยู่ใน "บิล" ชื่อ bill-YYYY-MM-DD-HHmm.json', [jf.length, /^bill-\d{4}-\d{2}-\d{2}-\d{4}\.json$/.test(jf[0] && jf[0].getName())], [1, true]);
+    const stampOf = d => { const p = n => String(n).padStart(2, '0'); return 'bill-' + d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + '-' + p(d.getHours()) + p(d.getMinutes()) + '.json'; };
+    check('ชื่อไฟล์เป็นเวลาไทยปัจจุบัน (ไม่เลื่อนเขตเวลาซ้ำ)', [stampOf(t0), stampOf(t1)].indexOf(jf[0].getName()) >= 0, true);
+    const dumpTxt = Buffer.from(jf[0]._blob.b).toString('utf8');
+    const dumped = JSON.parse(dumpTxt);
+    check('ไฟล์ข้อมูลมีครบทุกตาราง BILL_SHEETS และไม่มีตารางอื่น', Object.keys(dumped.sheets).sort(), cf.app.billSheets().slice().sort());
+    check('ไฟล์ข้อมูลไม่มีแถวลับ (กุญแจกู้ระบบ/รหัสประตู/กุญแจแชร์)', [dumpTxt.indexOf(adminKey) < 0, dumped.billSettings.every(r => ['door_code', 'admin_code', 'admin_token', 'view_token'].indexOf(r.key) < 0), dumped.billSettings.length > 0], [true, true, true]);
+    check('ไฟล์ข้อมูลมีตั้งค่าบิล (ที่อยู่ในชีต Settings)', dumped.billSettings.some(r => r.key === 'bill_name'), true);
+    const imgs = filesIn('รูป');
+    check('รูป 3 รูปอยู่ใน "รูป" เป็นไฟล์รูปจริง ชื่อ <รหัส>.png', [imgs.length, imgs.every(f => /^IMG[\w-]+\.png$/.test(f.getName())), Buffer.from(imgs[0]._blob.b).toString('utf8').indexOf('PNG-test-image-') === 0], [3, true, true]);
+    check('จดว่ารูปส่งแล้ว (blobBackedUp) ครบ 3', cf.store.rows('SELECT id FROM blobs').every(b => cf.store.blobBackedUp(b.id)), true);
+    check('สำรองไม่แตะ outbox / ข้อผิดพลาดซิงก์', [cf.store.outboxCount(), prop('SYNC_LAST_ERROR'), prop('__fail_count')], [0, errBefore, null]);
+    const next1 = Number(prop('__bbk_next'));
+    check('สำรองสำเร็จ → นัดรอบหน้าตี 2 วันถัดไป', [next1 > Date.now(), (next1 + 7 * 3600000) % 86400000], [true, 2 * 3600000]);
+
+    // ไฟล์ข้อมูลนำกลับเข้าระบบด้วยปุ่มกู้คืนเดิมได้
+    const imp = await capi('backup.import', { _session: owner, data: dumped, mode: 'merge' });
+    check('ไฟล์สำรองบิลกู้คืนผ่าน backup.import เดิมได้', [imp.ok, cf.app.billSheets().every(n => n in (imp.data || {}))], [true, true]);
+
+    // รอบถัดไป: ส่งเฉพาะรูปที่เพิ่มใหม่ ไม่ส่งซ้ำของเดิม
+    cf.store.blobPut('IMG-new-1', 'image/jpeg', b64(400), 300);
+    cf.store.blobPut('IMG-new-2', 'image/webp', b64(400), 300);
+    net.bbk = [];
+    await bkRun();
+    const imgReq = net.bbk.filter(x => x.kind === 'images');
+    check('รอบถัดไปส่งเฉพาะรูปใหม่ 2 รูป (ไม่ส่งซ้ำ 3 รูปเดิม)', [imgReq.length, imgReq[0].ids], [1, ['IMG-new-1', 'IMG-new-2']]);
+    check('ใน Drive รวม 5 รูป ชื่อเดิมไม่ซ้ำ', [filesIn('รูป').length, filesIn('รูป').map(f => f.getName()).filter(n => /^IMG-new/.test(n)).sort()], [5, ['IMG-new-1.jpg', 'IMG-new-2.webp']]);
+    net.bbk = [];
+    await bkRun();
+    check('ไม่มีรูปใหม่ → ไม่ส่งคำขอรูปเลย (มีแต่ไฟล์ข้อมูล)', net.bbk.map(x => x.kind), ['json']);
+    check('ลบรูป → ลบรายการ "ส่งแล้ว" ด้วย (ไม่สะสม)', [cf.store.blobDelete('IMG-new-1'), cf.store.blobBackedUp('IMG-new-1'), cf.store.blobBackedUp('IMG-new-2'), cf.store.blobBackedUp('ไม่มีรหัสนี้')], [true, false, true, false]);
+    cf.store.blobDelete('IMG-new-2');
+
+    // ขนาดต่อคำขอ ≤ ~5 MB (base64) · รูปเดี่ยวใหญ่กว่านั้นส่งเดี่ยว
+    const LIM = 5 * 1024 * 1024;
+    cf.store.blobPut('IMG-big-1', 'image/png', b64(2400000), 1);
+    cf.store.blobPut('IMG-big-2', 'image/png', b64(2400000), 1);
+    cf.store.blobPut('IMG-big-3', 'image/png', b64(2400000), 1);
+    cf.store.blobPut('IMG-big-4', 'image/png', b64(6000000), 1);
+    net.bbk = [];
+    await bkRun();
+    const bigReq = net.bbk.filter(x => x.kind === 'images');
+    check('รูป 2.4MB x3 + 6MB x1 แบ่งเป็น 3 คำขอ [2,1,1]', bigReq.map(x => x.n), [2, 1, 1]);
+    check('คำขอที่มีหลายรูปไม่เกิน 5 MB', bigReq.filter(x => x.n > 1).every(x => x.b64 <= LIM), true);
+    check('รูปใหญ่ 6MB ถูกส่งเดี่ยวและสำเร็จ', [bigReq[2].ids, cf.store.blobBackedUp('IMG-big-4'), (await bkStatus()).pendingImages], [['IMG-big-4'], true, 0]);
+    ['IMG-big-1', 'IMG-big-2', 'IMG-big-3', 'IMG-big-4'].forEach(id => cf.store.blobDelete(id));
+
+    // เวลาของรอบหมด → ที่เหลือทยอยส่งต่อ ไม่ใช่ล้มเหลว
+    cf.bbk.budget = 0;
+    cf.store.blobPut('IMG-slow-1', 'image/png', b64(400), 1);
+    net.bbk = [];
+    br = await bkRun();
+    check('หมดเวลาของรอบ: ไม่ถือว่าล้มเหลว รูปที่เหลือรอทำต่อใน ~2 นาที', [br.ok, br.data.lastError, br.data.pendingImages, br.data.continuing, Number(prop('__bbk_next')) - Date.now() <= 120000 && Number(prop('__bbk_next')) - Date.now() > 100000], [true, '', 1, true, true]);
+    cf.bbk.budget = 45000;
+    net.bbk = [];
+    const nJson = filesIn('บิล').length;
+    dueNow(); await cf.alarm(); await settle();
+    check('ถึงเวลาแล้ว alarm ทำต่อ: ส่งเฉพาะรูปที่เหลือ ไม่สร้างไฟล์ข้อมูลซ้ำ', [net.bbk.map(x => x.kind), (await bkStatus()).pendingImages, filesIn('บิล').length], [['images'], 0, nJson]);
+    cf.store.blobDelete('IMG-slow-1');
+
+    // alarm: ยังไม่ถึงเวลา = ไม่สำรอง · ถึงเวลา = สำรองเอง
+    net.bbk = [];
+    await cf.alarm(); await settle();
+    check('alarm ก่อนถึงเวลา ไม่เริ่มสำรอง', net.bbk.length, 0);
+    dueNow();
+    await cf.alarm(); await settle();
+    check('alarm ตอนถึงเวลา เริ่มสำรองเอง (ไฟล์ข้อมูล)', net.bbk.map(x => x.kind), ['json']);
+    check('สำรองตามเวลาเสร็จ → นัดรอบหน้าเป็นพรุ่งนี้ตี 2', [Number(prop('__bbk_next')) > Date.now(), (Number(prop('__bbk_next')) + 7 * 3600000) % 86400000], [true, 2 * 3600000]);
+
+    // ล้มเหลว → ลองใหม่ทุก 1 ชั่วโมง · outbox ไม่ถูกกระทบ
+    cf.store.blobPut('IMG-fail-1', 'image/png', b64(400), 1);
+    ctx.st.alarm = null;
+    net.gasDown = true;
+    const failBefore = Number(prop('__fail_count') || 0);
+    br = await bkRun();
+    const wait1 = Number(prop('__bbk_next')) - Date.now();
+    check('Apps Script ล่ม: บันทึกข้อผิดพลาด รูปยังไม่ถูกจดว่าส่ง', [br.ok, /ติดต่อ Apps Script ไม่ได้/.test(br.data.lastError), br.data.oldScript, cf.store.blobBackedUp('IMG-fail-1')], [true, true, false, false]);
+    check('ล้มเหลว → ลองใหม่ในอีก 1 ชั่วโมง (alarm ตามนั้น)', [wait1 > 3500000 && wait1 <= 3600000, ctx.st.alarm - Date.now() > 3500000 && ctx.st.alarm - Date.now() <= 3600000], [true, true]);
+    check('การสำรองล้มเหลวไม่นับเป็นซิงก์พัง', [Number(prop('__fail_count') || 0), cf.store.outboxCount()], [failBefore, 0]);
+    // ระหว่างล่ม มีการแก้ข้อมูล → outbox ค้าง แล้ว alarm ต้องส่ง outbox ไม่ติดคิวรอการสำรอง
+    await capi('purchase.save', { _session: owner, record: { buyDate: '2026-11-22', item: 'ระหว่างสำรองบิล', qty: 1, price: 70 } });
+    check('ระหว่างล่ม outbox ค้าง', cf.store.outboxCount() > 0, true);
+    dueNow(); ctx.st.alarm = null;
+    await cf.alarm(); await settle();
+    check('alarm ตอนล่ม: outbox ลองใหม่ภายใน 5 นาที (ไม่ถูกเลื่อนไปรอการสำรอง 1 ชม.)', ctx.st.alarm - Date.now() <= 5 * 60000 + 1000, true);
+    net.gasDown = false;
+    await cf.alarm(); await settle();
+    check('กลับมาแล้ว alarm ส่ง outbox ครบ', cf.store.outboxCount(), 0);
+    dueNow();
+    net.bbk = [];
+    await cf.alarm(); await settle();
+    check('ครบ 1 ชม. ลองใหม่สำเร็จ: ล้างข้อผิดพลาด ส่งรูปที่ค้าง', [(await bkStatus()).lastError, (await bkStatus()).pendingImages, net.bbk.map(x => x.kind).join()], ['', 0, 'json,images']);
+    cf.store.blobDelete('IMG-fail-1');
+
+    // Apps Script รุ่นเก่า (ยังไม่มีคำสั่ง billBackup) → สถานะ "รออัปเดต" ไม่ใช่ซิงก์พัง ไม่แตะ outbox
+    cf.store.blobPut('IMG-old-1', 'image/png', b64(400), 1);
+    net.oldGas = true;
+    const errB = prop('SYNC_LAST_ERROR');
+    await capi('purchase.save', { _session: owner, record: { buyDate: '2026-11-23', item: 'ก่อนสำรองกับ Apps Script เก่า', qty: 1, price: 80 } });
+    br = await bkRun();
+    check('Apps Script เก่า: สถานะ "รออัปเดต Apps Script"', [br.ok, br.data.oldScript, /รออัปเดต Apps Script/.test(br.data.lastError)], [true, true, true]);
+    check('Apps Script เก่า: ไม่แตะ SYNC_LAST_ERROR / __fail_count / outbox ยังส่งปกติ', [prop('SYNC_LAST_ERROR'), prop('__fail_count'), cf.store.outboxCount()], [errB, null, 0]);
+    check('Apps Script เก่า: ยังไม่จดว่ารูปส่งแล้ว', cf.store.blobBackedUp('IMG-old-1'), false);
+    const wait6 = Number(prop('__bbk_next')) - Date.now();
+    check('Apps Script เก่า: เช็กซ้ำทุก 6 ชั่วโมง ไม่ใช่ทุกชั่วโมง', wait6 > 5.9 * 3600000 && wait6 <= 6 * 3600000, true);
+    check('ซิงก์ข้อมูลอื่นยังทำงานกับ Apps Script เก่า', gasRows(S.PURCHASES).some(x => x.item === 'ก่อนสำรองกับ Apps Script เก่า'), true);
+    net.oldGas = false;
+    br = await bkRun();
+    check('อัปเดต Apps Script แล้ว กดสำรองใหม่ → สำเร็จ ล้างสถานะ "รออัปเดต"', [br.data.oldScript, br.data.lastError, br.data.pendingImages], [false, '', 0]);
+    cf.store.blobDelete('IMG-old-1');
+
+    // พังกลางทาง (โยน error ก่อนส่ง) → นัดลองใหม่ ~1 ชม. ไม่วนทุกวินาที
+    {
+      const orig = cf.app.billBackupDump;
+      cf.app.billBackupDump = () => { throw new Error('ทดสอบพัง'); };
+      ctx.st.alarm = null;
+      const rr = await bkRun();
+      cf.app.billBackupDump = orig;
+      const w = Number(prop('__bbk_next')) - Date.now();
+      check('เตรียมข้อมูลพัง: บันทึกข้อผิดพลาด และนัดลองใหม่ ~1 ชม. (ไม่ใช่ 1 วินาที)', [/ทดสอบพัง/.test(rr.data.lastError), w > 3500000 && w <= 3600000, ctx.st.alarm - Date.now() > 3500000], [true, true, true]);
+      dueNow(); await cf.alarm(); await settle();
+      check('alarm ตอนพัง: ไม่วนซ้ำทันที (นัดถัดไปยังห่าง ~1 ชม.)', Number(prop('__bbk_next')) - Date.now() > 3500000, true);
+      br = await bkRun();
+      check('หายพังแล้วสำรองสำเร็จ กลับเป็นรอบรายวัน', [br.data.lastError, (Number(prop('__bbk_next')) + 7 * 3600000) % 86400000], ['', 2 * 3600000]);
+    }
+
+    // เปลี่ยนชั่วโมงสำรองในตั้งค่า → นัดใหม่ทันที
+    {
+      await capi('settings.save', { _session: owner, values: { backup_hour: '5' } });
+      check('เปลี่ยน backup_hour เป็น 5 → นัดใหม่เป็นตี 5 ไทยทันที', (Number(prop('__bbk_next')) + 7 * 3600000) % 86400000, 5 * 3600000);
+      dueNow(); prop('__bbk_hour');
+      cf.store.setProp('__bbk_next', String(Date.now() + 3600000)); cf.store.delProp('__bbk_hour');   // อยู่ในสถานะรอลองใหม่
+      await capi('settings.save', { _session: owner, values: { backup_hour: '6' } });
+      check('ระหว่างรอลองใหม่ ไม่ปรับนัดตามชั่วโมงใหม่', Number(prop('__bbk_next')) - Date.now() > 3500000 && Number(prop('__bbk_next')) - Date.now() <= 3600000, true);
+      await capi('settings.save', { _session: owner, values: { backup_hour: '2' } });
+      br = await bkRun();
+      check('สำรองสำเร็จแล้วใช้ชั่วโมงตามตั้งค่า (ตี 2)', (Number(prop('__bbk_next')) + 7 * 3600000) % 86400000, 2 * 3600000);
+    }
+    // เปลี่ยน backup_hour จากฝั่ง Apps Script (ซิงก์มา) → นัดใหม่ทันทีเช่นกัน
+    {
+      gapi('settings.save', { _key: adminKey, values: { backup_hour: '4' } }); await settle();
+      check('backup_hour เปลี่ยนที่ Apps Script → นัดใหม่เป็นตี 4 ทันที', (Number(prop('__bbk_next')) + 7 * 3600000) % 86400000, 4 * 3600000);
+      gapi('settings.save', { _key: adminKey, values: { backup_hour: '2' } }); await settle();
+      check('ตั้งกลับเป็นตี 2', (Number(prop('__bbk_next')) + 7 * 3600000) % 86400000, 2 * 3600000);
+    }
+
+    // รูปเสียรูปเดียว: ไม่ขวางไฟล์ข้อมูลรายวัน · ครบ 5 ครั้งแล้วข้าม (ไม่นับว่าสำรองแล้ว)
+    {
+      cf.store.blobPut('IMG-bad-1', 'image/png', b64(400), 1);
+      cf.store.blobPut('IMG-good-1', 'image/png', b64(400), 1);
+      net.badImg = new Set(['IMG-bad-1']);
+      net.bbk = [];
+      br = await bkRun();
+      check('รูปเสีย: ส่งรูปดีได้ รูปเสียค้าง + บอกข้อผิดพลาด', [br.data.lastError !== '', cf.store.blobBackedUp('IMG-good-1'), cf.store.blobBackedUp('IMG-bad-1'), br.data.pendingImages], [true, true, false, 1]);
+      net.bbk = []; dueNow(); await cf.alarm(); await settle();
+      check('รอบที่สอง (ภายใน 20 ชม.): ไม่ส่งไฟล์ข้อมูลซ้ำ ลองเฉพาะรูปที่ค้าง', net.bbk.map(x => x.kind), ['images']);
+      cf.store.setProp('__bbk_cont', String(Date.now() - 21 * 3600000));
+      net.bbk = []; dueNow(); await cf.alarm(); await settle();
+      check('ไฟล์ข้อมูลเก่ากว่า 20 ชม. → ส่งใหม่ แม้รูปเสียยังค้าง', net.bbk.map(x => x.kind), ['json', 'images']);
+      for (let i = 0; i < 2; i++) { dueNow(); await cf.alarm(); await settle(); }   // ครั้งที่ 4 และ 5
+      net.bbk = []; dueNow(); await cf.alarm(); await settle();
+      const sb = await bkStatus();
+      check('ครบ 5 ครั้ง → ข้ามรูปเสีย: สำรองสำเร็จ ไม่มี error แสดง "ส่งไม่ได้ 1 รูป"', [sb.lastError, sb.pendingImages, sb.skippedImages, sb.lastOk !== ''], ['', 0, 1, true]);
+      check('รูปที่ถูกข้ามไม่ถูกนับว่าสำรองแล้ว (งานล้างรูปกำพร้าจะไม่ลบ)', [cf.store.blobBackedUp('IMG-bad-1'), net.bbk.length], [false, 0]);
+      br = await bkRun();
+      check('กดสำรองเองเป็นการลองใหม่: ล้างตัวนับ (รูปเสียลองอีก)', [br.data.lastError !== '', br.data.skippedImages], [true, 0]);
+      net.badImg = null;
+      br = await bkRun();
+      check('Drive หายเสียแล้ว → ส่งรูปที่ค้างสำเร็จ', [br.data.lastError, br.data.pendingImages, cf.store.blobBackedUp('IMG-bad-1')], ['', 0, true]);
+      cf.store.blobDelete('IMG-bad-1'); cf.store.blobDelete('IMG-good-1');
+    }
+
+    // ย้ายไป Apps Script (Drive) ชุดใหม่ → ส่งรูปทั้งหมดใหม่ · ชุดเดิม (ลิงก์เดิม) ไม่ล้าง
+    {
+      cf.store.blobPut('IMG-rp-1', 'image/png', b64(400), 1);
+      await bkRun();
+      check('ก่อนย้าย: รูปถูกจดว่าส่งแล้ว', cf.store.blobBackedUp('IMG-rp-1'), true);
+      let pr = await post('/setup/pair', { gasUrl: GAS_URL, adminKey });
+      check('เชื่อมใหม่ด้วยลิงก์เดิม: รายการ "ส่งแล้ว" ยังอยู่', [pr.ok, cf.store.blobBackedUp('IMG-rp-1')], [true, true]);
+      pr = await post('/setup/pair', { gasUrl: GAS_URL2, adminKey });
+      const stR = cf.store;
+      check('ย้ายไป Apps Script ชุดใหม่: ล้างรายการส่งแล้ว/สถานะเก่า ส่งรูปใหม่ทั้งหมด', [pr.ok, stR.blobBackedUp('IMG-rp-1'), stR.getProp('__bbk_cont'), stR.getProp('__bbk_file'), stR.getProp('__bbk_ok'), stR.blobPendingCount() === stR.blobCount()], [true, false, null, null, null, true]);
+      pr = await post('/setup/pair', { gasUrl: GAS_URL, adminKey });
+      check('ย้ายกลับ (ทดสอบ) สำเร็จ', pr.ok, true);
+      ses2 = (await capi('auth.login', { username: 'owner', password: 'Owner#2026pass' })).data.session;
+      owner = ses2;
+      await bkRun();
+      check('หลังย้าย สำรองใหม่ได้ครบ', [(await bkStatus()).pendingImages, cf.store.blobBackedUp('IMG-rp-1')], [0, true]);
+      cf.store.blobDelete('IMG-rp-1');
+    }
+
+    // หน้า "สำรองข้อมูล" แสดงการ์ดนี้เฉพาะเว็บ Cloudflare (ซ่อนบน Apps Script) และเรียกคำสั่งที่มีจริง
+    const views = fs.readFileSync(path.join(ROOT, 'src', 'ui', 'Views.html'), 'utf8');
+    check('หน้ารายงาน/สำรองข้อมูล: การ์ดสำรองบิลขึ้นเฉพาะ billSettings(Cloudflare) + ผู้ดูแล', /S\.boot\.billSettings && S\.boot\.isAdmin\) \? callApi\('backup\.billStatus'/.test(views), true);
+    check('Apps Script จริงไม่มีคำสั่ง backup.billStatus/billRun', ['backup.billStatus', 'backup.billRun'].map(a => gapi(a, { _key: adminKey }).ok), [false, false]);
+
+    // ===== B4 ล้างรูปกำพร้าบนตัวหลัก: ไม่มีที่อ้างถึง + เก่ากว่า 30 วัน + สำรองลง Drive แล้ว =====
+    {
+      const DAY = 86400000;
+      const has = id => !!cf.store.blobGet(id);
+      const mk = (id, ageDays, sent) => {
+        cf.store.blobPut(id, 'image/png', b64(400), 1);
+        cf.store.sql.exec('UPDATE blobs SET at = ? WHERE id = ?', Date.now() - ageDays * DAY, id);
+        if (sent) cf.store.blobMarkSent([id]);
+      };
+      const addRow2 = (sheet, cells) => { const grid = cf.store.loadSheet(sheet); grid.push(cells); cf.store.touchSheet(sheet); cf.store.flush(); };
+      const mrow = (id, photo, history) => [id, '111', 'ไฟ', '2026-10', 'ประจำเดือน', 50, '', cf.app.makeDate(0), '', photo, '', history, 'test', cf.app.makeDate(0)];
+      const pending0 = await bkStatus();
+      check('B4 เริ่มต้น: ไม่มีรูปค้างส่ง (ทุกรูปสำรองแล้ว)', pending0.pendingImages, 0);
+      mk('IMG-b4-orphan', 31, true);
+      mk('IMG-b4-meter', 31, true);
+      mk('IMG-b4-hist', 31, true);
+      mk('IMG-b4-util', 31, true);
+      mk('IMG-b4-qr', 31, true);
+      mk('IMG-b4-logo', 31, true);
+      mk('IMG-b4-sig', 31, true);
+      mk('IMG-b4-young', 10, true);
+      mk('IMG-b4-unsent', 31, false);
+      cf.app.ensureAll();
+      addRow2('BillMeters', mrow('MTR-b4a', 'IMG-b4-meter', ''));
+      addRow2('BillMeters', mrow('MTR-b4b', '', JSON.stringify([{ at: '2026-10-05', photo: 'IMG-b4-hist', value: 40 }])));
+      addRow2('BillUtilities', ['UTL-b4', '2026-10', 'ไฟ', '', 100000, 300, '', '', '', 'IMG-b4-util', '', cf.app.makeDate(0)]);
+      addRow2('BillAccounts', ['ACC-b4', 'ธนาคารทดสอบ', '', 'ชื่อทดสอบ', '', 'ไม่มี', '', 'IMG-b4-qr', '', false, false, 1, '', cf.app.makeDate(0)]);
+      addRow2('BillFiles', ['IMGold-b4-orphan', 'image/png', Buffer.from('x').toString('base64'), 1, cf.app.makeDate(0)]);
+      const sv = await capi('billBuilding.save', { _session: owner, values: { bill_logo: 'IMG-b4-logo', bill_signature: 'IMG-b4-sig' } });
+      check('B4 ตั้งโลโก้/ลายเซ็นเป็นรูปทดสอบได้', sv.ok, true);
+
+      const logN = () => JSON.stringify(cf.app.readRows('ActivityLog')).split('ล้างรูปที่ไม่ได้ใช้').length - 1;
+      const log0 = logN();
+      const n1 = cf.cleanupOrphanBlobs();
+      check('B4 ล้าง: ลบเฉพาะรูปกำพร้าที่เก่า+สำรองแล้ว 1 รูป', [n1, has('IMG-b4-orphan')], [1, false]);
+      check('B4 รูปที่มีที่อ้างถึงอยู่ครบ (ไฟ/ประวัติแก้/บิลสาธารณูปโภค/QR/โลโก้/ลายเซ็น)',
+        ['IMG-b4-meter', 'IMG-b4-hist', 'IMG-b4-util', 'IMG-b4-qr', 'IMG-b4-logo', 'IMG-b4-sig'].map(has), [true, true, true, true, true, true]);
+      check('B4 รูปอายุไม่ถึง 30 วันอยู่ · รูปที่ยังไม่สำรองอยู่', [has('IMG-b4-young'), has('IMG-b4-unsent')], [true, true]);
+      check('B4 รูปรุ่นเก่าในชีต BillFiles ไม่ถูกแตะ', !!cf.app.findRow('BillFiles', 'IMGold-b4-orphan'), true);
+      check('B4 บันทึกจำนวนที่ลบลงประวัติการแก้ไข', logN() - log0, 1);
+      check('B4 ล้างซ้ำ ไม่มีอะไรเหลือให้ลบ → 0 และไม่เพิ่มบรรทัดประวัติ', [cf.cleanupOrphanBlobs(), logN() - log0], [0, 1]);
+
+      // อ่านที่อ้างถึงไม่ได้ → ไม่ลบอะไรเลย
+      mk('IMG-b4-orphan2', 32, true);
+      const origRefs = cf.app.billImageRefsAmong;
+      cf.app.billImageRefsAmong = () => { throw new Error('ทดสอบอ่านตารางไม่ได้'); };
+      const nErr = cf.cleanupOrphanBlobs();
+      cf.app.billImageRefsAmong = origRefs;
+      check('B4 ตรวจที่อ้างถึงไม่ได้ (error) → ไม่ลบอะไรเลย', [nErr, has('IMG-b4-orphan2')], [0, true]);
+
+      // ได้ค่า null/ค่าแปลกกลับมา → ไม่ลบอะไรเลย
+      for (const bad of [null, undefined, 0, 'x']) {
+        cf.app.billImageRefsAmong = () => bad;
+        const nBad = cf.cleanupOrphanBlobs();
+        cf.app.billImageRefsAmong = origRefs;
+        check('B4 ตัวสแกนคืนค่า ' + String(bad) + ' → ไม่ลบอะไรเลย', [nBad, has('IMG-b4-orphan2')], [0, true]);
+      }
+
+      // สำรองล้มเหลว / Apps Script เก่า → ไม่ล้าง
+      net.gasDown = true;
+      let rb = await bkRun();
+      check('B4 สำรองล้มเหลว (Apps Script ล่ม) → ไม่ล้างรูป', [rb.data.lastError !== '', has('IMG-b4-orphan2')], [true, true]);
+      net.gasDown = false;
+      net.oldGas = true;
+      await bkRun();
+      check('B4 Apps Script รุ่นเก่า → ไม่ล้างรูป', has('IMG-b4-orphan2'), true);
+      net.oldGas = false;
+
+      // สำรองสำเร็จครบ → ล้างต่อท้ายอัตโนมัติ (รูป unsent จะถูกส่งก่อน แต่ยังอายุเกิน 30 วัน + ไม่มีที่อ้างถึง จึงถูกล้างด้วยหลังส่งแล้ว)
+      cf.store.blobDelete('IMG-b4-unsent');
+      const log1 = logN();
+      rb = await bkRun();
+      check('B4 สำรองสำเร็จ → ล้างรูปกำพร้าต่อท้าย (รูป IMG-b4-orphan2 หาย)', [rb.data.lastError, has('IMG-b4-orphan2')], ['', false]);
+      check('B4 หลังสำรองสำเร็จ รูปที่มีที่อ้างถึง/อายุไม่ถึงยังอยู่', ['IMG-b4-meter', 'IMG-b4-hist', 'IMG-b4-util', 'IMG-b4-qr', 'IMG-b4-logo', 'IMG-b4-sig', 'IMG-b4-young'].map(has), [true, true, true, true, true, true, true]);
+      check('B4 รอบสำรองบันทึกจำนวนที่ลบ', logN() - log1, 1);
+
+      // เอาที่อ้างถึงออก → ครั้งถัดไปลบได้ (ลบแถวมิเตอร์ที่อ้างรูป)
+      const mrowFound = cf.app.findRow('BillMeters', 'MTR-b4a');
+      cf.store.touchSheet('BillMeters');
+      const grid = cf.store.loadSheet('BillMeters');
+      const gi = grid.findIndex(r => r && r[0] === 'MTR-b4a');
+      grid.splice(gi, 1); cf.store.touchSheet('BillMeters'); cf.store.flush();
+      check('B4 (เตรียม) ลบแถวมิเตอร์ที่อ้างรูปแล้ว', [!!mrowFound, cf.cleanupOrphanBlobs(), has('IMG-b4-meter')], [true, 1, false]);
+
+      await capi('billBuilding.save', { _session: owner, values: { bill_logo: '', bill_signature: '' } });
+      ['IMG-b4-hist', 'IMG-b4-util', 'IMG-b4-qr', 'IMG-b4-logo', 'IMG-b4-sig', 'IMG-b4-young'].forEach(id => cf.store.blobDelete(id));
+    }
   }
 
   /* ================================================================ */

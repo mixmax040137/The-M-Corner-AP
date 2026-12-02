@@ -26,6 +26,17 @@ const BATCH_OPS = 100;                    // op ต่อการส่งห�
 const OUTBOX_ROW_MAX = 1500000;           // SQLite ของ Durable Object เก็บได้ 2 MB ต่อช่อง
 const MAX_BODY = 60 * 1024 * 1024;
 
+// สำรองข้อมูลบิลลง Drive (ส่งผ่าน Apps Script)
+const TH_OFFSET = 7 * 3600000;                 // เวลาไทย = UTC+7 (ไม่มีเวลาออมแสง) — คิดด้วยเลขล้วน ไม่พึ่ง Date ที่ถูกปรับเป็นเวลาไทยในโค้ดธุรกิจ
+const BACKUP_BATCH_B64 = 5 * 1024 * 1024;      // รูปต่อคำขอหนึ่งครั้ง (ตัวอักษร base64 รวมกัน) — รูปเดียวใหญ่กว่านี้ส่งเดี่ยว
+const BACKUP_BUDGET_MS = 45000;                // เวลาส่งรูปต่อรอบ — ที่เหลือไปรอบถัดไป (ไม่ให้ alarm ค้างนานจน outbox รอ)
+const BACKUP_RETRY_MS = 3600000;               // ล้มเหลว → ลองใหม่ทุก 1 ชั่วโมง
+const BACKUP_OLD_GAS_RETRY_MS = 6 * 3600000;   // Apps Script ยังเป็นรุ่นเก่า → เช็กซ้ำทุก 6 ชั่วโมง (ไม่ใช่ความผิดพลาด)
+const ORPHAN_MIN_AGE_MS = 30 * 86400000;       // ล้างรูปกำพร้า: ต้องเก่ากว่า 30 วัน (คิวจดมิเตอร์ออฟไลน์อาจถือรหัสรูปไว้นาน ก่อนบันทึกแถว)
+const BACKUP_JSON_REFRESH_MS = 20 * 3600000;   // ไฟล์ข้อมูลที่ส่งไปแล้วเก่ากว่านี้ ส่งใหม่ แม้รูปบางรูปยังค้าง (รูปเสียรูปเดียวห้ามขวางไฟล์ข้อมูลรายวัน)
+const BACKUP_IMG_MAX_FAILS = 5;                // รูปเดียวส่งไม่สำเร็จครบกี่ครั้งแล้วข้าม (ไม่นับว่าสำรองแล้ว — งานล้างรูปกำพร้าจึงไม่ลบ)
+const BACKUP_CONTINUE_MS = 120000;             // ส่งรูปยังไม่หมดในรอบเดียว → ทำต่อใน 2 นาที
+
 /* ------------------------------------------------------------------ */
 /*  Worker                                                             */
 /* ------------------------------------------------------------------ */
@@ -49,6 +60,7 @@ CREATE TABLE IF NOT EXISTS outbox (id INTEGER PRIMARY KEY AUTOINCREMENT, ops TEX
 CREATE TABLE IF NOT EXISTS rowmeta (sheet TEXT NOT NULL, k TEXT NOT NULL, t INTEGER NOT NULL, src TEXT NOT NULL, del INTEGER NOT NULL,
                                     PRIMARY KEY (sheet, k));
 CREATE TABLE IF NOT EXISTS blobs (id TEXT PRIMARY KEY, mime TEXT NOT NULL, data TEXT NOT NULL, size INTEGER NOT NULL, at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS blobsent (id TEXT PRIMARY KEY, at INTEGER NOT NULL);
 `;
 
 function isDate(v) { return Object.prototype.toString.call(v) === '[object Date]'; }
@@ -116,8 +128,27 @@ export class Store {
   blobDelete(id) {
     const had = this.rows('SELECT 1 FROM blobs WHERE id = ?', String(id)).length > 0;
     if (had) this.sql.exec('DELETE FROM blobs WHERE id = ?', String(id));
+    this.sql.exec('DELETE FROM blobsent WHERE id = ?', String(id));
     return had;
   }
+
+  /* ---------- รูปที่ส่งลง Drive สำเร็จแล้ว (สำรองบิลแบบส่งเฉพาะที่ยังไม่เคยส่ง · งานล้างรูปกำพร้าใช้ blobBackedUp) ---------- */
+  blobMarkSent(ids) {
+    const at = Date.now();
+    for (const id of ids) this.sql.exec('INSERT OR REPLACE INTO blobsent (id, at) VALUES (?, ?)', String(id), at);
+  }
+  blobExists(id) { return this.rows('SELECT 1 FROM blobs WHERE id = ?', String(id)).length > 0; }
+  blobBackedUp(id) { return this.rows('SELECT 1 FROM blobsent WHERE id = ?', String(id)).length > 0; }
+  /** รูปที่ยังไม่เคยส่ง (เก่าสุดก่อน) พร้อมขนาดข้อความ base64 — ยังไม่โหลดตัวรูป */
+  blobPending(limit) {
+    return this.rows('SELECT id, mime, LENGTH(data) AS n FROM blobs WHERE id NOT IN (SELECT id FROM blobsent) ORDER BY at, id LIMIT ?', limit);
+  }
+  blobPendingCount() { return (this.rows('SELECT COUNT(*) AS n FROM blobs WHERE id NOT IN (SELECT id FROM blobsent)')[0] || { n: 0 }).n; }
+  /** รูปที่ส่งลง Drive สำเร็จแล้ว และเก่ากว่าเวลาที่กำหนด — ผู้สมัครล้างรูปกำพร้า (ยังไม่ตรวจว่ามีที่อ้างถึงไหม) */
+  blobOrphanCandidates(before) {
+    return this.rows('SELECT id FROM blobs WHERE at < ? AND id IN (SELECT id FROM blobsent) ORDER BY at, id', Number(before)).map(r => r.id);
+  }
+  blobCount() { return (this.rows('SELECT COUNT(*) AS n FROM blobs')[0] || { n: 0 }).n; }
 
   /* ---------- Script Properties ---------- */
   loadProps() {
@@ -206,7 +237,7 @@ export class Store {
       del('sheets', 'name');
       del('rowmeta', 'sheet');
       this.sql.exec('DELETE FROM outbox');
-      this.sql.exec("DELETE FROM props WHERE k NOT IN ('SYNC_SECRET','GAS_URL','GAS_SHEET_URL','__data_version') AND k NOT LIKE '__setup%'");
+      this.sql.exec("DELETE FROM props WHERE k NOT IN ('SYNC_SECRET','GAS_URL','GAS_SHEET_URL','__data_version') AND k NOT LIKE '__setup%' AND k NOT LIKE '__bbk%'");
     });
     this.reset();
   }
@@ -248,6 +279,9 @@ export class MCornerAP {
     this.store = new Store(st.sql, st.transactionSync ? fn => st.transactionSync(fn) : null);
     this.origin = '';
     this.delivering = null;
+    this.backingUp = null;
+    this.bbkArmed = false;
+    this.bbk = { batch: BACKUP_BATCH_B64, budget: BACKUP_BUDGET_MS };
     this.boot();
   }
 
@@ -269,6 +303,7 @@ export class MCornerAP {
       blobPut: (id, mime, data, size) => store.blobPut(id, mime, data, size),
       blobGet: id => store.blobGet(id),
       blobDelete: id => store.blobDelete(id),
+      blobBackedUp: id => store.blobBackedUp(id),
       syncStatus: () => self.status(true)
     };
     this.app = createApp(host);
@@ -308,12 +343,218 @@ export class MCornerAP {
     } catch (e) { /* ตอนทดสอบไม่มี alarm */ }
   }
 
+  /**
+   * alarm ตัวเดียวใช้ทั้งส่ง outbox และสำรองบิล: ส่ง outbox ก่อนเสมอ แล้วตั้ง alarm ลองใหม่ของ outbox "ก่อน" เริ่มสำรอง
+   * (การสำรองจำกัดเวลาต่อรอบ และ commit() ส่ง outbox เองทันทีที่มีการแก้ไขอยู่แล้ว — outbox จึงไม่รอการสำรอง)
+   */
   async alarm() {
     await this.deliver();
     if (this.store.outboxCount() > 0) {
       const fails = Number(this.store.getProp('__fail_count') || 0);
       await this.ensureAlarm(Math.min(5 * 60000, 15000 * Math.pow(2, Math.min(fails, 5))));
     }
+    try {
+      if (this.paired()) {
+        const next = Number(this.store.getProp('__bbk_next') || 0);
+        if (next && Date.now() >= next) await this.billBackupRun({});
+      }
+    } catch (e) { console.error('billBackup:', e && e.stack || e); }
+    try { await this.armBackup(true); } catch (e) { /* ตอนทดสอบไม่มี alarm */ }
+  }
+
+  /* ---------- สำรองข้อมูลบิล (ตาราง Bill* + รูป) ลง Drive ผ่าน Apps Script ---------- */
+
+  /** จดเวลาสำรองครั้งถัดไป (ถ้ายังไม่มี) และตั้ง alarm ให้ — ทำเฉพาะเมื่อจับคู่แล้ว */
+  async armBackup(force) {
+    if (!this.paired()) return;
+    const s = this.store;
+    let next = Number(s.getProp('__bbk_next') || 0);
+    const hour = this.app.billBackupConfig().hour;
+    // เปลี่ยนชั่วโมงสำรองในตั้งค่า → คำนวณนัดใหม่ทันที (เฉพาะตอนที่นัดเป็นรอบรายวันปกติ ไม่ใช่รอลองใหม่/ทำต่อ)
+    const usedHour = s.getProp('__bbk_hour');
+    if (!next || (usedHour !== null && usedHour !== String(hour))) {
+      next = nextBackupAt(Date.now(), hour);
+      s.setProp('__bbk_next', String(next));
+      s.setProp('__bbk_hour', String(hour));
+      this.bbkArmed = false;
+    }
+    if (this.bbkArmed && !force) return;
+    this.bbkArmed = true;
+    await this.ensureAlarm(Math.max(1000, next - Date.now()));
+  }
+
+  /** เริ่มสำรอง (ถ้ากำลังสำรองอยู่แล้ว ใช้งานเดิมต่อ ไม่เริ่มซ้อน) */
+  billBackupRun(opts) {
+    if (this.backingUp) return this.backingUp;
+    const run = (async () => {
+      await null;
+      try { return await this.doBillBackup(!!(opts && opts.manual)); }
+      catch (e) {
+        // พังกลางทางก่อนจบ (เช่น เตรียมข้อมูลไม่ได้) — ต้องนัดลองใหม่ใน 1 ชม. ไม่งั้น alarm จะวนทุกวินาที
+        const msg = String(e && e.message || e).slice(0, 200);
+        console.error('billBackup:', e && e.stack || e);
+        const s = this.store;
+        s.delProp('__bbk_old'); s.delProp('__bbk_hour');
+        s.setProp('__bbk_err', stamp() + ' · ' + msg);
+        s.setProp('__bbk_next', String(Date.now() + BACKUP_RETRY_MS));
+        this.bbkArmed = false;
+        try { await this.armBackup(true); } catch (e2) { /* ตอนทดสอบไม่มี alarm */ }
+        return { ok: false, error: msg };
+      }
+    })();
+    this.backingUp = run;
+    const clear = () => { if (this.backingUp === run) this.backingUp = null; };
+    run.then(clear, clear);
+    return run;
+  }
+
+  /** เลือกรูปที่ยังไม่เคยส่ง รวมกันไม่เกินขนาดต่อคำขอ แล้วโหลดตัวรูปมา */
+  nextBlobBatch(skip) {
+    const out = [];
+    let size = 0;
+    for (const r of this.store.blobPending(200 + skip.size)) {
+      if (skip.has(r.id)) continue;
+      if (out.length && size + r.n > this.bbk.batch) break;
+      const b = this.store.blobGet(r.id);
+      if (!b) continue;
+      out.push({ id: r.id, mime: b.mime, data: b.data });
+      size += r.n;
+    }
+    return out;
+  }
+
+  async doBillBackup(manual) {
+    const s = this.store, t0 = Date.now();
+    if (!this.paired()) return { ok: false, error: 'ยังไม่ได้เชื่อมกับ Apps Script' };
+    if (manual) { s.delProp('__bbk_cont'); s.delProp('__bbk_imgfail'); }
+    let err = '';
+    const fail = e => { err = String(e || 'ไม่สำเร็จ'); };
+    // 1) ไฟล์ข้อมูล (ครั้งเดียวต่อรอบ — ถ้าส่งแล้วแต่รูปยังไม่หมด รอบต่อไปส่งเฉพาะรูป ไม่สร้างไฟล์ซ้ำ)
+    const contAt = Number(s.getProp('__bbk_cont') || 0);
+    if (!contAt || t0 - contAt > BACKUP_JSON_REFRESH_MS) {
+      let dump = null;
+      try { dump = this.app.billBackupDump(); } catch (e) { fail('เตรียมข้อมูลบิลไม่สำเร็จ: ' + String(e && e.message || e).slice(0, 160)); }
+      if (dump) {
+        const name = billFileName(Date.now());
+        const r = await this.callGas({ op: 'billBackup', kind: 'json', name, content: JSON.stringify(dump), counts: dump.counts });
+        if (r.ok) { s.setProp('__bbk_cont', String(Date.now())); s.setProp('__bbk_file', name); } else fail(r.error);
+      }
+    }
+    // 2) รูป: เฉพาะที่ยังไม่เคยส่งสำเร็จ ทีละชุด จนหมดหรือหมดเวลาของรอบนี้
+    const fails = this.imgFails();
+    const skip = new Set(Object.keys(fails).filter(id => fails[id] >= BACKUP_IMG_MAX_FAILS));
+    let imgErr = '';
+    while (!err && Date.now() - t0 < this.bbk.budget) {
+      const batch = this.nextBlobBatch(skip);
+      if (!batch.length) break;
+      const r = await this.callGas({ op: 'billBackup', kind: 'images', images: batch });
+      if (!r.ok) { fail(r.error); break; }
+      const asked = new Set(batch.map(b => b.id));
+      const done = new Set((Array.isArray(r.done) ? r.done : []).filter(id => asked.has(id)));
+      s.blobMarkSent([...done]);
+      for (const b of batch) if (!done.has(b.id)) skip.add(b.id);
+      for (const id of done) delete fails[id];
+      // นับครั้งที่ล้มทุกรูปที่ไม่สำเร็จ (ทั้งที่ Apps Script บอกว่าล้ม และที่ไม่ได้ตอบมาเลย) — ครบ 5 ครั้งจะข้าม ไม่วนส่งซ้ำไม่จบ
+      const notDone = batch.filter(b => !done.has(b.id));
+      if (notDone.length) {
+        for (const b of notDone) fails[b.id] = (fails[b.id] || 0) + 1;
+        s.setProp('__bbk_imgfail', JSON.stringify(fails));
+        const listed = Array.isArray(r.failed) ? r.failed.filter(f => f && asked.has(f.id)) : [];
+        imgErr = 'ส่งรูปไม่สำเร็จ ' + notDone.length + ' รูป' + (listed.length ? ': ' + listed.slice(0, 2).map(f => f.error).join(' | ') : '');
+      } else if (Object.keys(fails).length) {
+        s.setProp('__bbk_imgfail', JSON.stringify(fails));
+      }
+      if (!done.size) { imgErr = imgErr || 'Apps Script ไม่ได้บันทึกรูป'; break; }
+    }
+    if (!err && imgErr) err = imgErr;
+
+    const now = Date.now();
+    let next;
+    if (err) {
+      const old = /ไม่รู้จักคำสั่ง/.test(err);   // Apps Script รุ่นเก่ายังไม่มีคำสั่งสำรองบิล — ไม่ใช่ซิงก์พัง ไม่แตะ outbox / SYNC_LAST_ERROR
+      if (old) { s.setProp('__bbk_old', '1'); s.setProp('__bbk_err', stamp() + ' · รออัปเดต Apps Script'); }
+      else { s.delProp('__bbk_old'); s.setProp('__bbk_err', stamp() + ' · ' + err.slice(0, 300)); }
+      next = now + (old ? BACKUP_OLD_GAS_RETRY_MS : BACKUP_RETRY_MS);
+      s.delProp('__bbk_hour');
+    } else if (this.pendingSendable() > 0) {
+      next = now + BACKUP_CONTINUE_MS;   // หมดเวลาของรอบนี้ — ทยอยส่งรูปที่เหลือต่อ
+      s.delProp('__bbk_hour');
+    } else {
+      s.setProp('__bbk_ok', stamp());
+      s.setProp('__bbk_ok_at', String(now));
+      s.delProp('__bbk_err'); s.delProp('__bbk_old'); s.delProp('__bbk_cont');
+      this.cleanupOrphanBlobs();   // สำรองครบทั้งไฟล์ข้อมูลและรูปแล้วเท่านั้นจึงล้าง
+      const hour = this.app.billBackupConfig().hour;
+      next = nextBackupAt(now, hour);
+      s.setProp('__bbk_hour', String(hour));
+    }
+    s.setProp('__bbk_next', String(next));
+    this.bbkArmed = false;
+    try { await this.armBackup(true); } catch (e) { /* ตอนทดสอบไม่มี alarm */ }
+    return { ok: !err, error: err };
+  }
+
+  /**
+   * ล้างรูปกำพร้าบนตัวหลัก (เรียกท้ายการสำรองรายวันที่สำเร็จครบเท่านั้น)
+   * ลบเฉพาะรูปที่ (ก) ไม่มีแถว/ค่าตั้งใดอ้างถึง (ข) เก่ากว่า 30 วัน (ค) ส่งลง Drive สำเร็จแล้ว
+   * ตรวจที่อ้างถึงไม่ได้ (error) = ไม่ลบอะไรเลย · รูปรุ่นเก่าในชีต BillFiles ไม่แตะ
+   */
+  cleanupOrphanBlobs() {
+    const s = this.store;
+    try {
+      const cands = s.blobOrphanCandidates(Date.now() - ORPHAN_MIN_AGE_MS);
+      if (!cands.length) return 0;
+      const refs = this.app.billImageRefsAmong(cands);
+      if (!refs || typeof refs !== 'object') return 0;   // ได้ค่าแปลก = ตรวจไม่ได้ ไม่ลบอะไรเลย
+      let n = 0;
+      for (const id of cands) {
+        if (refs[id] === true || !s.blobBackedUp(id)) continue;
+        if (s.blobDelete(id)) n++;
+      }
+      if (n) {
+        try { this.app.log('ล้างรูปที่ไม่ได้ใช้บนตัวหลัก', 'รูปบิล/มิเตอร์', 'ลบ ' + n + ' รูป (ไม่มีที่อ้างถึง เก่ากว่า 30 วัน และสำรองลง Drive แล้ว)'); this.commit(); }
+        catch (e) { console.error('orphanLog:', e && e.message || e); }
+      }
+      return n;
+    } catch (e) {
+      console.error('cleanupOrphanBlobs:', e && e.stack || e);
+      return 0;
+    }
+  }
+
+  /** รูปที่เคยส่งไม่สำเร็จ { รหัส: จำนวนครั้ง } — ตัดรหัสที่ไม่มีรูปแล้วหรือส่งสำเร็จแล้วทิ้ง */
+  imgFails() {
+    let f = {};
+    try { f = JSON.parse(this.store.getProp('__bbk_imgfail') || '{}') || {}; } catch (e) { f = {}; }
+    const out = {};
+    for (const id of Object.keys(f)) if (this.store.blobExists(id) && !this.store.blobBackedUp(id)) out[id] = f[id];
+    return out;
+  }
+  /** รูปที่ถูกข้ามเพราะส่งไม่ได้ครบกำหนด (ไม่ถูกนับว่าสำรองแล้ว) */
+  skippedImages() {
+    const f = this.imgFails();
+    return Object.keys(f).filter(id => f[id] >= BACKUP_IMG_MAX_FAILS).length;
+  }
+  /** รูปที่ยังรอส่งและยังควรลอง (ไม่รวมที่ถูกข้าม) */
+  pendingSendable() { return Math.max(0, this.store.blobPendingCount() - this.skippedImages()); }
+
+  billBackupStatus() {
+    const s = this.store;
+    const next = Number(s.getProp('__bbk_next') || 0);
+    return {
+      paired: this.paired(),
+      running: !!this.backingUp,
+      lastOk: s.getProp('__bbk_ok') || '',
+      lastError: s.getProp('__bbk_err') || '',
+      oldScript: s.getProp('__bbk_old') === '1',
+      lastFile: s.getProp('__bbk_file') || '',
+      pendingImages: this.pendingSendable(),
+      skippedImages: this.skippedImages(),
+      totalImages: s.blobCount(),
+      continuing: !!s.getProp('__bbk_cont'),
+      next: next ? stamp(next) : '',
+      hour: this.paired() ? this.app.billBackupConfig().hour : 2
+    };
   }
 
   /* ---------- ส่ง outbox ไป Apps Script (ทีละชุด ตามลำดับ) ---------- */
@@ -423,6 +664,7 @@ export class MCornerAP {
         opts.failed.slice(0, 3).map(f => f.s + '/' + (f.k || '') + ' ' + f.error).join(' | ').slice(0, 300));
     }
     for (const op of accepted) store.metaQueue.push({ s: op.s, k: op.k, t: op.t, src: 'gas', del: !op.r });
+    const settingsTouched = ops.some(o => o && o.s === 'Settings');
     if (sendBack.size) {
       const back = [];
       for (const { s, k } of sendBack.values()) {
@@ -434,6 +676,7 @@ export class MCornerAP {
       store.pending.push(back);
     }
     this.commit();
+    if (settingsTouched) this.later(this.armBackup(true));   // ค่าตั้งเปลี่ยนจากฝั่ง Apps Script (เช่น backup_hour)
     return n;
   }
 
@@ -462,6 +705,7 @@ export class MCornerAP {
   async fetch(request) {
     const url = new URL(request.url);
     this.origin = url.origin;
+    if (!this.bbkArmed) this.later(this.armBackup());   // ตั้งเวลาสำรองบิลรายวัน (ทำครั้งเดียวหลังตื่น)
     const path = url.pathname.replace(/\/+$/, '') || '/';
     try {
       if (request.method === 'GET' || request.method === 'HEAD') {
@@ -531,9 +775,22 @@ export class MCornerAP {
     if (!this.paired()) return { ok: false, error: 'ระบบยังไม่ได้ตั้งค่า — เปิด /setup เพื่อเชื่อมกับ Apps Script ก่อน' };
     const action = String(body.action || '');
     const payload = body.payload && typeof body.payload === 'object' ? body.payload : {};
+    if (action === 'backup.billStatus' || action === 'backup.billRun') {
+      // สำรองบิลลง Drive — เฉพาะผู้ดูแล (ตรวจสิทธิ์ด้วยกฎ backup.* เดียวกับการสำรองอื่น)
+      try { this.app.roleFor(action, payload); }
+      catch (e) {
+        this.commit();
+        const msg = String(e && e.message || e);
+        return { ok: false, error: msg, needLogin: /เข้าสู่ระบบก่อน/.test(msg) };
+      }
+      this.commit();
+      if (action === 'backup.billRun' && !this.backingUp) await this.billBackupRun({ manual: true });
+      return { ok: true, data: this.billBackupStatus() };
+    }
     if (!this.app.isProxied(action)) {
       const res = this.app.api(action, payload);
       this.commit();
+      if (action === 'settings.save' && res && res.ok) this.later(this.armBackup(true));   // เปลี่ยน backup_hour → นัดสำรองใหม่ทันที
       return res;
     }
     // ใช้ Google Drive/อีเมล → ตรวจสิทธิ์ที่นี่ แล้วให้ Apps Script ทำแทน
@@ -634,6 +891,7 @@ export class MCornerAP {
     if (this.pairing) return { ok: false, error: 'กำลังย้ายข้อมูลอยู่ รอสักครู่' };
     this.guard();
     const wasPaired = this.paired();
+    const prevGasUrl = this.store.getProp('GAS_URL');
     if (wasPaired) {
       // จับคู่ใหม่ = ดึงข้อมูลจาก Apps Script มาทับ — ต้องส่งของที่ค้างให้ถึงก่อน ไม่งั้นการแก้ล่าสุดหาย
       this.checkAdmin(body);
@@ -675,6 +933,11 @@ export class MCornerAP {
         this.app.ensureAll();
         this.store.setProp('SYNC_SECRET', p.secret);
         this.store.setProp('GAS_URL', gasUrl);
+        if (prevGasUrl && prevGasUrl !== gasUrl) {
+          // Drive ปลายทางเปลี่ยน — รูปทุกรูปต้องส่งใหม่ และรายการ "ส่งแล้ว" ของ Drive เก่าห้ามใช้ตัดสินใจลบรูป
+          this.store.sql.exec('DELETE FROM blobsent');
+          for (const k of ['__bbk_cont', '__bbk_file', '__bbk_old', '__bbk_err', '__bbk_imgfail', '__bbk_ok', '__bbk_ok_at']) this.store.delProp(k);
+        }
         this.store.setProp('GAS_SHEET_URL', p.sheetUrl || '');
         this.store.setProp('__setup_paired_at', stamp());
         this.store.delProp('SYNC_LAST_ERROR');
@@ -789,8 +1052,19 @@ function safeEqual(a, b) {
   for (let i = 0; i < a.length; i++) x |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return x === 0;
 }
-function stamp() {
-  return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Bangkok', dateStyle: 'short', timeStyle: 'medium' }).format(new Date());
+function stamp(ms) {
+  return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Bangkok', dateStyle: 'short', timeStyle: 'medium' }).format(ms == null ? new Date() : new Date(ms));
+}
+/** เวลา (มิลลิวินาที) ที่ถึง hour:00 น. เวลาไทย ครั้งถัดไปหลัง now (เลยเวลาแล้ววันนี้ = พรุ่งนี้) */
+export function nextBackupAt(now, hour) {
+  let t = Math.floor((now + TH_OFFSET) / 86400000) * 86400000 + hour * 3600000 - TH_OFFSET;
+  if (t <= now) t += 86400000;
+  return t;
+}
+/** ชื่อไฟล์สำรองบิล bill-YYYY-MM-DD-HHmm.json (เวลาไทย) */
+function billFileName(ms) {
+  const d = new Date(ms + TH_OFFSET).toISOString();
+  return 'bill-' + d.slice(0, 10) + '-' + d.slice(11, 13) + d.slice(14, 16) + '.json';
 }
 function validGasUrl(u, env) {
   if (/^https:\/\/script\.google\.com\/(a\/[^/]+\/)?macros\/s\/[A-Za-z0-9_-]{20,}\/exec$/.test(u)) return true;
@@ -814,6 +1088,7 @@ export function memoryApp(sheets, schemaVersion) {
     sheetNames: () => store.sheetNames(), getProp: k => store.getProp(k), setProp: (k, v) => store.setProp(k, v),
     delProp: k => store.delProp(k), origin: () => '', enqueue: () => {}, kick: () => {}, dataVersion: () => 0,
     blobPut: (id, mime, data, size) => store.blobPut(id, mime, data, size), blobGet: id => store.blobGet(id), blobDelete: id => store.blobDelete(id),
+    blobBackedUp: () => false,
     syncStatus: () => ({})
   };
   app = createApp(host);
@@ -852,7 +1127,9 @@ class MemorySql {
     if (s.startsWith('INSERT OR REPLACE INTO blobs')) { t.blobs.set(b[0], { mime: b[1], data: b[2] }); return res([]); }
     if (s.startsWith('SELECT mime, data FROM blobs')) return res(t.blobs.has(b[0]) ? [t.blobs.get(b[0])] : []);
     if (s.startsWith('SELECT 1 FROM blobs')) return res(t.blobs.has(b[0]) ? [{ 1: 1 }] : []);
+    if (s.startsWith('DELETE FROM blobsent')) return res([]);
     if (s.startsWith('DELETE FROM blobs')) { t.blobs.delete(b[0]); return res([]); }
+    if (/blobsent/.test(s)) return res(/COUNT/.test(s) ? [{ n: 0 }] : []);
     if (/rowmeta|outbox/.test(s)) return res(/COUNT/.test(s) ? [{ n: 0 }] : []);
     throw new Error('MemorySql: ไม่รองรับ ' + s.slice(0, 60));
   }

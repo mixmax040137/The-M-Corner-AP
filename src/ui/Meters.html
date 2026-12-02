@@ -33,7 +33,7 @@ ROUTES.meters = {
     return mtFetch();
   },
   render: function(d){ return mtPage(d); },
-  after: function(){ mtQueueFlush(); },
+  after: function(){ mtQueueFlush(); mtPhotoClean(); },
   /** เปลี่ยนไปหน้าอื่นโดยมีเลขที่ยังไม่บันทึก → ถามก่อน (App.go เรียกให้) */
   leave: function(next){
     var n = mtDirtyCount();
@@ -685,7 +685,9 @@ function mtAskReason(rooms, next){
 }
 
 var MT_SEND_TIMEOUT_MS = 25000;       // รอเซิร์ฟเวอร์ไม่เกินเท่านี้ ครบแล้วถือว่าเน็ตสะดุด (เก็บในเครื่อง ส่งใหม่เอง)
-var MT_INFLIGHT = {};                 // รายการคิวที่กำลังส่งอยู่ในหน้านี้ (ตัวส่งอัตโนมัติข้ามไป)
+var MT_INFLIGHT = {};                 // รหัสรายการคิว → จำนวนการส่งที่กำลังค้างอยู่ (นับ ไม่ใช่ true/false เพราะส่งซ้อนกันได้)
+function mtInflightAdd(keys){ keys.forEach(function(k){ MT_INFLIGHT[k] = (MT_INFLIGHT[k] || 0) + 1; }); }
+function mtInflightFree(keys){ keys.forEach(function(k){ if (MT_INFLIGHT[k] > 1) MT_INFLIGHT[k]--; else delete MT_INFLIGHT[k]; }); }
 
 /**
  * ส่ง billMeter.save → ห้องที่ผ่านบันทึกเลย · ห้องที่ผิดค้างบนแถวพร้อมข้อความ
@@ -696,7 +698,7 @@ function mtSend(entries, opts){
   var btn = document.getElementById('mtSave') || document.getElementById('mtCardSave'), label = btn ? btn.innerHTML : '';
   if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spin"></span> กำลังส่ง…'; }
   var restore = function(){ if (btn && document.body.contains(btn)) { btn.disabled = false; btn.innerHTML = label; } };
-  var rooms = [], keys = [];
+  var rooms = [], keys = [], stamps = {};
   entries.forEach(function(en){
     if (rooms.indexOf(String(en.room)) < 0) rooms.push(String(en.room));
     var k = mtQKey(en.kind, en.month, en.room);
@@ -705,14 +707,14 @@ function mtSend(entries, opts){
   if (opts.queue) {
     mtQueueAdd(entries);
     mtQueueCarry(entries);
-    keys.forEach(function(k){ MT_INFLIGHT[k] = true; });
+    mtInflightAdd(keys);
+    mtQRead().forEach(function(it){ if (keys.indexOf(it.k) >= 0) stamps[it.k] = it.at || 0; });     // เวลาของรายการคิวที่การส่งนี้เขียนไว้
   }
-  var free = function(){ keys.forEach(function(k){ delete MT_INFLIGHT[k]; }); };
+  var freed = false;
+  var free = function(){ if (freed || !opts.queue) return; freed = true; mtInflightFree(keys); };
   var follow = [];
   // รูปที่ยังอยู่ในเครื่อง → อัปโหลดก่อน แล้วค่อยบันทึกเลข (อัปโหลดแล้วไม่ต้องอัปซ้ำถ้าส่งใหม่)
-  return mtUploadPhotos(entries).then(function(){
-    return callApi('billMeter.save', { entries: mtWire(entries) }, { timeoutMs: MT_SEND_TIMEOUT_MS });
-  }).then(function(res){
+  return mtSaveWithPhotoRetry(entries).then(function(res){
     free();
     var ok = 0, bad = 0;
     (res.results || []).forEach(function(x){
@@ -721,7 +723,14 @@ function mtSend(entries, opts){
       if (x.ok) {
         ok++; delete MT.edits[x.room]; delete MT.results[x.room];
         mine.forEach(function(en){ if (en.pk) mtPhotoDel(en.pk); });
-        var orphan = mtQueueClearRoom(kd, mo, x.room, mine);
+        var orphan = mtQueueClearRoom(kd, mo, x.room, mine, stamps[mtQKey(kd, mo, String(x.room))]);
+        var seenK = {}; seenK[mtQKey(kd, mo, String(x.room))] = true;
+        mine.forEach(function(en){      // บันทึกสดสำเร็จ → ของเก่าในคิวของห้อง/ชนิด/เดือนเดียวกันทุกชุดต้องออก (ไม่ให้ส่งทับทีหลัง)
+          var kk = mtQKey(en.kind, en.month, String(en.room));
+          if (seenK[kk]) return;
+          seenK[kk] = true;
+          mtQueueClearRoom(en.kind, en.month, x.room, mine, stamps[kk], true);      // รูปค้างของชุดอื่นที่ไม่ได้พาไปด้วย → คงรายการคิวไว้ ไม่ทิ้งรูป
+        });
         if (orphan) {      // รูปในคิวที่การบันทึกครั้งนี้ไม่ได้พามาด้วย → แนบกลับเป็นรูปรอส่ง แล้วส่งต่อ (ไม่ทิ้ง)
           var e2 = MT.edits[x.room] || (MT.edits[x.room] = {});
           if (orphan.pk) e2.pk = orphan.pk;
@@ -730,7 +739,7 @@ function mtSend(entries, opts){
         }
       } else {
         bad++; MT.results[x.room] = { error: x.error || 'บันทึกไม่ได้', conflict: x.conflict || null };
-        mtQueueRelease(kd, mo, x.room);
+        mtQueueRelease(kd, mo, x.room, stamps[mtQKey(kd, mo, String(x.room))]);
       }
     });
     MT.msg = (ok ? 'บันทึกแล้ว ' + ok + ' ห้อง' : 'ยังไม่ได้บันทึก') + (bad ? ' · ต้องแก้ ' + bad + ' ห้อง' : '');
@@ -749,7 +758,7 @@ function mtSend(entries, opts){
       mtRerender();
       return { ok: 0, bad: 0, queued: rooms.length };
     }
-    if (opts.queue) entries.forEach(function(en){ mtQueueRelease(en.kind, en.month, en.room); });
+    if (opts.queue) entries.forEach(function(en){ mtQueueRelease(en.kind, en.month, en.room, stamps[mtQKey(en.kind, en.month, en.room)]); });
     toast((e && e.message) || String(e), 'err');
     restore();
     return { error: true };
@@ -783,6 +792,38 @@ function mtUploadPhotos(entries){
     });
   });
   return chain;
+}
+
+var MT_PHOTO_GONE = /ไม่พบรูปที่อ้างถึง/;      // ข้อความจาก billCleanFileRef_ (ถูกตรึงด้วยเทสต์ในฝั่งเซิร์ฟเวอร์)
+/**
+ * อัปโหลดรูปที่ค้างในเครื่อง แล้วส่ง billMeter.save · ถ้าห้องไหนถูกปฏิเสธเพราะรูปที่อัปโหลดไว้ถูกเซิร์ฟเวอร์ลบไปแล้ว →
+ * ลองใหม่ครั้งเดียว: รูปในเครื่องยังอยู่ = อัปโหลดใหม่ · รูปในเครื่องหายแล้ว = บันทึกเฉพาะเลข แจ้งเจ้าของ (ไม่วนซ้ำ)
+ */
+function mtSaveWithPhotoRetry(entries){
+  var call = function(list){
+    return mtUploadPhotos(list).then(function(){
+      return callApi('billMeter.save', { entries: mtWire(list) }, { timeoutMs: MT_SEND_TIMEOUT_MS });
+    });
+  };
+  return call(entries).then(function(res){
+    var bad = {};
+    (res.results || []).forEach(function(x){ if (!x.ok && MT_PHOTO_GONE.test(x.error || '')) bad[String(x.room)] = true; });
+    if (!Object.keys(bad).length) return res;
+    var redo = entries.filter(function(en){ return bad[String(en.room)]; }), had = [];
+    redo.forEach(function(en){
+      if (!en.photo) return;
+      had.push(en);
+      delete en.photo;                       // ห้ามส่งค่าว่าง (จะลบรูปเดิมบนระบบ) — ลบช่องทิ้งทั้งช่อง
+      var e = MT.edits[en.room];
+      if (e && e.pk && e.pk === en.pk) delete e.photo;
+    });
+    return call(redo).then(function(res2){
+      if (had.some(function(en){ return !en.photo; })) toast('รูปมิเตอร์ที่ค้างไว้หายไปแล้ว — ระบบบันทึกเฉพาะเลขให้ ถ้าต้องการรูปให้ถ่ายใหม่', 'err');
+      var by = {};
+      (res2.results || []).forEach(function(x){ by[String(x.room)] = x; });
+      return { results: (res.results || []).map(function(x){ return by[String(x.room)] || x; }), round: res2.round || res.round };
+    });
+  });
 }
 
 /** รับข้อมูลรอบใหม่จากเซิร์ฟเวอร์ (ถ้าเป็นรอบที่เปิดอยู่) แล้ววาดใหม่ · ไม่ใช่ → โหลดใหม่เงียบ ๆ */
@@ -936,12 +977,54 @@ function mtPhotoGet(key){
 }
 function mtPhotoDel(key){
   delete MT_PH_MEM[key];
-  return mtIdbDo('readwrite', function(st){ return st['delete'](key); }).then(function(){ return true; }, function(){ return false; });
+  return mtIdbDo('readwrite', function(st){ return st['delete'](key); }).then(function(){ return true; }, function(){ mtSentMark(key); return false; });
+}
+
+/** รูปที่ส่งสำเร็จแล้วแต่ลบออกจากที่เก็บไม่ได้ในตอนนั้น → จดชื่อไว้ลบตอนเปิดหน้าครั้งหน้า */
+var MT_SENTKEY = 'mt-photo-sent-v1';
+function mtSentRead(){
+  try { var v = JSON.parse(window.localStorage.getItem(MT_SENTKEY) || '[]'); return Array.isArray(v) ? v : []; } catch (err) { return []; }
+}
+function mtSentWrite(list){
+  try { if (list.length) window.localStorage.setItem(MT_SENTKEY, JSON.stringify(list.slice(-200))); else window.localStorage.removeItem(MT_SENTKEY); } catch (err) { /* ไม่เป็นไร */ }
+}
+function mtSentMark(key){ var l = mtSentRead(); if (l.indexOf(key) < 0) { l.push(key); mtSentWrite(l); } }
+
+/** ชื่อรูปทั้งหมดที่ยังมีรายการอ้างถึง: ในคิวค้างส่ง (รวมรูปกำพร้า) และที่พิมพ์ค้างบนหน้าจอ */
+function mtPhotoRefs(){
+  var refs = {};
+  mtQRead().forEach(function(it){ (it.entries || []).forEach(function(en){ if (en && en.pk) refs[en.pk] = true; }); });
+  try { Object.keys(MT.edits || {}).forEach(function(r){ var e = MT.edits[r]; if (e && e.pk) refs[e.pk] = true; }); } catch (err) { /* ไม่เป็นไร */ }
+  return refs;
+}
+var MT_PH_KEEP_DAYS = 30;
+/**
+ * เปิดหน้าจดมิเตอร์ → ล้างรูปในเครื่องที่ไม่ใช้แล้ว: (ก) รูปที่ส่งสำเร็จแล้วแต่ยังค้างอยู่ (ข) รูปอายุเกิน 30 วันที่ไม่มีรายการใดอ้างถึง
+ * รูปที่คิวหรือช่องที่พิมพ์ค้างอ้างถึง ไม่ลบเด็ดขาดไม่ว่าอายุเท่าไร · ที่เก็บรูปใช้ไม่ได้ = ข้ามเงียบ ๆ ไม่ขวางการเปิดหน้า
+ */
+function mtPhotoClean(now){
+  try {
+    var t = typeof now === 'number' ? now : Date.now();
+    return mtIdbDo('readonly', function(st){ return st.getAllKeys(); }).then(function(keys){
+      var refs = mtPhotoRefs(), sent = mtSentRead(), gone = [];
+      (Array.isArray(keys) ? keys : []).forEach(function(k){
+        k = String(k);
+        if (refs[k]) return;
+        var m = /-([0-9]{10,})$/.exec(k), age = m ? (t - Number(m[1])) / 86400000 : 0;
+        if (sent.indexOf(k) >= 0 || age > MT_PH_KEEP_DAYS) gone.push(k);
+      });
+      return Promise.all(gone.map(function(k){ return mtPhotoDel(k); })).then(function(){
+        var left = mtSentRead().filter(function(k){ return gone.indexOf(k) < 0; });
+        mtSentWrite(left);
+        return gone.length;
+      });
+    }).then(null, function(){ return 0; });
+  } catch (err) { return Promise.resolve(0); }
 }
 
 /* ---------------- คิวค้างส่งในเครื่อง ('mt-queue-v1') ---------------- */
 
-var MT_QKEY = 'mt-queue-v1', MT_QMEM = null, MT_FLUSHING = false;
+var MT_QKEY = 'mt-queue-v1', MT_QMEM = null, MT_FLUSHING = false, MT_QLASTAT = 0;
 
 /** รายการค้าง: [{ k, room, kind, month, entries, err, conflict }] — ห้องละหนึ่งรายการต่อชนิด/เดือน */
 function mtQRead(){
@@ -962,10 +1045,11 @@ function mtQKey(kind, month, room){ return kind + '|' + month + '|' + room; }
 
 /** ใส่รายการที่ส่งไม่สำเร็จ (แยกตามห้อง · ห้องเดิมในรอบเดิม = ทับของเก่า) */
 function mtQueueAdd(entries){
-  var list = mtQRead(), by = {};
+  var list = mtQRead(), by = {}, now = Math.max(Date.now(), MT_QLASTAT + 1);
+  MT_QLASTAT = now;
   entries.forEach(function(en){
     var k = mtQKey(en.kind, en.month, en.room);
-    (by[k] = by[k] || { k: k, room: String(en.room), kind: en.kind, month: en.month, entries: [], err: '', conflict: null }).entries.push(JSON.parse(JSON.stringify(en)));
+    (by[k] = by[k] || { k: k, room: String(en.room), kind: en.kind, month: en.month, at: now, entries: [], err: '', conflict: null }).entries.push(JSON.parse(JSON.stringify(en)));
   });
   Object.keys(by).forEach(function(k){
     var at = -1;
@@ -1008,22 +1092,25 @@ function mtQueueCarry(entries){
  * ห้องนี้บันทึกขึ้นระบบได้แล้ว → เอารายการค้างของห้องนั้นออก · win = รายการที่เพิ่งบันทึกสำเร็จ
  * ถ้ารายการค้างมีรูปที่การบันทึกครั้งนี้ไม่ได้พาไปด้วย → ไม่ลบ คืน { pk, photo } ให้ผู้เรียกแนบต่อ
  */
-function mtQueueClearRoom(kind, month, room, win){
+function mtQueueClearRoom(kind, month, room, win, atMax, soft){
   var k = mtQKey(kind, month, String(room)), list = mtQRead(), hit = null;
   list.forEach(function(it){ if (it.k === k) hit = it; });
   if (!hit) return null;
+  if (atMax != null && (hit.at || 0) > atMax) return null;      // มีการจดใหม่กว่าเขียนทับรายการนี้ไว้แล้ว (ส่งซ้อนกัน) → ห้ามลบของใหม่
   var covered = (win || []).some(function(en){ return en.type === 'ประจำเดือน' && (en.pk || en.photo); });
   var keep = covered ? null : mtQueuePhoto(hit);
+  if (soft && keep) return null;
   (hit.entries || []).forEach(function(en){ if (en.pk && !(keep && keep.pk === en.pk)) mtPhotoDel(en.pk); });
   mtQWrite(list.filter(function(it){ return it.k !== k; }));
   mtQueueRefresh();
   return keep;
 }
 /** เอารายการค้างของห้องนี้ออกโดยไม่ลบรูป — ที่พิมพ์ยังอยู่ในตาราง รูปย้ายกลับไปเป็นรูปรอส่งของห้อง */
-function mtQueueRelease(kind, month, room){
+function mtQueueRelease(kind, month, room, atMax){
   var k = mtQKey(kind, month, String(room)), list = mtQRead(), hit = null;
   list.forEach(function(it){ if (it.k === k) hit = it; });
   if (!hit) return;
+  if (atMax != null && (hit.at || 0) > atMax) return;
   var ph = mtQueuePhoto(hit), e = MT.edits[String(room)];
   if (ph && ph.pk && !(e && (e.pk || e.photo))) { e = MT.edits[String(room)] = e || {}; e.pk = ph.pk; if (ph.photo) e.photo = ph.photo; }
   mtQWrite(list.filter(function(it){ return it.k !== k; }));
@@ -1074,13 +1161,11 @@ function mtQueueFlush(){
   todo.forEach(function(item){
     chain = chain.then(function(){
       if (stop) return;
-      return mtUploadPhotos(item.entries).then(function(){
-        return callApi('billMeter.save', { entries: mtWire(item.entries) }, { timeoutMs: MT_SEND_TIMEOUT_MS });
-      }).then(function(res){
+      return mtSaveWithPhotoRetry(item.entries).then(function(res){
         var x = (res.results || [])[0] || {};
         var list = mtQRead();
         list.forEach(function(it){
-          if (it.k !== item.k) return;
+          if (it.k !== item.k || it.at !== item.at) return;      // รายการนี้ถูกแทนด้วยเลขที่จดใหม่ระหว่างส่ง → ห้ามแตะ (ไม่ทำเลขใหม่หาย)
           if (x.ok) { it.done = true; sent++; mtQueueDropPhotos(it); }
           else if (x.conflict) it.conflict = x.conflict;
           else it.err = x.error || 'ส่งไม่สำเร็จ';
@@ -1161,18 +1246,20 @@ function mtQueueUseMine(k){
   });
   item.conflict = null; item.err = '';
   mtQWrite(list);
-  return mtUploadPhotos(item.entries).then(function(){
-    return callApi('billMeter.save', { entries: mtWire(item.entries) }, { timeoutMs: MT_SEND_TIMEOUT_MS });
-  }).then(function(res){
+  var fk = [k], same = function(it){ return it.k === k && it.at === item.at; };
+  mtInflightAdd(fk);       // ตัวส่งอัตโนมัติ 30 วินาทีต้องไม่หยิบรายการนี้ไปส่งซ้อน
+  return mtSaveWithPhotoRetry(item.entries).then(function(res){
+    mtInflightFree(fk);
     var x = (res.results || [])[0] || {};
     var cur = mtQRead();
-    if (x.ok) { mtQueueDropPhotos(item); cur = cur.filter(function(it){ return it.k !== k; }); toast('บันทึกเลขห้อง ' + item.room + ' แล้ว', 'ok'); }
-    else cur.forEach(function(it){ if (it.k === k) { if (x.conflict) it.conflict = x.conflict; else it.err = x.error || 'ส่งไม่สำเร็จ'; it.entries = item.entries; } });
+    if (x.ok) { mtQueueDropPhotos(item); cur = cur.filter(function(it){ return !same(it); }); toast('บันทึกเลขห้อง ' + item.room + ' แล้ว', 'ok'); }
+    else cur.forEach(function(it){ if (same(it)) { if (x.conflict) it.conflict = x.conflict; else it.err = x.error || 'ส่งไม่สำเร็จ'; it.entries = item.entries; } });
     mtQWrite(cur);
     mtQueueRefresh();
     if (S.page === 'meters') load({ quiet: true });
     mtQueueAsk();
   }, function(e){
+    mtInflightFree(fk);
     toast((e && e.message) || String(e), 'err');
   });
 }
@@ -1413,9 +1500,10 @@ function mtFormDelete(room){
   callApi('billMeter.effect', { id: r.id }).then(function(res){
     openModal('🗑 ลบเลขรอบนี้ · ห้อง ' + room,
       '<p>จะลบเลขมิเตอร์ของห้อง <b>' + esc(room) + '</b> รอบ ' + esc(mtMonthLabel(MT.month)) + (r.cur !== null && r.cur !== undefined ? ' (เลข ' + mtNum(r.cur) + ')' : '') + ' — ลบแล้วกู้คืนไม่ได้ (ยังดูได้ในประวัติกิจกรรมของระบบ)</p>' +
-      '<div class="bs-note warn mb12">ผลกับรอบถัดไป: ' + esc((res && res.text) || '') + '</div>' +
+      (res && res.blocked ? '<div class="bs-note warn mb12"><b>' + esc(res.text) + '</b></div>' : '<div class="bs-note warn mb12">ผลกับรอบถัดไป: ' + esc((res && res.text) || '') + '</div>') +
       mtField('mt_reason', 'เหตุผลที่ลบ (ต้องใส่)', '<input type="text" class="inp" id="mt_reason" maxlength="300">'),
       mtFoot('ลบเลขนี้', 'dgr'));
+    if (res && res.blocked) { document.getElementById('mtDlgOk').disabled = true; return; }
     document.getElementById('mtDlgOk').onclick = function(){
       var reason = mtVal('mt_reason').trim();
       if (!reason) { toast('กรุณาใส่เหตุผลที่ลบ', 'err'); return; }

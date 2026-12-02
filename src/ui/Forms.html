@@ -1534,6 +1534,42 @@ function doRotateShare(){
   });
 }
 
+/** การ์ดสถานะสำรองข้อมูลบิลลง Drive (เว็บบน Cloudflare · ผู้ดูแล) */
+function renderBillBackupCard(b){
+  var status;
+  if (b.running) status = '<span class="muted">⏳ กำลังสำรองอยู่…</span>';
+  else if (b.oldScript) status = '<b>⏳ รออัปเดต Apps Script</b> — ต้องวางโค้ดรุ่นใหม่ใน Apps Script ก่อน ระบบจึงจะสำรองบิลลง Drive ได้ (ข้อมูลอื่นซิงก์ตามปกติ)';
+  else if (b.lastError) status = '<b style="color:var(--danger)">⚠️ ครั้งล่าสุดไม่สำเร็จ</b> — ' + esc(b.lastError) + '<br><span class="muted">ระบบจะลองใหม่ให้ทุก 1 ชั่วโมง</span>';
+  else if (b.lastOk) status = '✅ สำรองสำเร็จล่าสุด ' + esc(b.lastOk);
+  else status = '<span class="muted">ยังไม่เคยสำรอง</span>';
+  return card('🧾 สำรองข้อมูลบิลลง Google Drive',
+    '<p class="fs13 muted">ระบบสำรอง <b>ข้อมูลบิล</b> (ห้อง ราคา มิเตอร์ บัญชีรับเงิน บิลไฟ-น้ำ) และ <b>รูป</b> (มิเตอร์ บิล QR โลโก้) ลง Google Drive ให้เองวันละครั้ง ' +
+    'เวลา ' + esc(String(b.hour).padStart(2, '0')) + ':00 น. · ไฟล์ข้อมูลเก็บในโฟลเดอร์ "สำรองข้อมูล / บิล" ส่วนรูปอยู่ใน "สำรองข้อมูล / บิล / รูป" ' +
+    '(รูปส่งเฉพาะที่ยังไม่เคยส่ง และไม่ถูกลบออกจาก Drive)</p>' +
+    '<div class="mt12 fs13">' + status + '</div>' +
+    '<div class="fs12 muted mt8">รูปที่ยังไม่ได้ส่ง ' + esc(b.pendingImages) + ' จาก ' + esc(b.totalImages) + ' รูป' +
+      (b.skippedImages ? ' · <b>รูปที่ส่งไม่ได้ ' + esc(b.skippedImages) + ' รูป</b> (ข้ามไปก่อน — กดสำรองตอนนี้เพื่อลองใหม่)' : '') +
+      (b.next ? ' · รอบถัดไป ' + esc(b.next) : '') +
+      (b.continuing && b.pendingImages ? ' · กำลังทยอยส่งรูปที่เหลือ' : '') + '</div>' +
+    '<div class="row mt12"><button class="btn" id="billBkBtn" onclick="doBillBackupNow()">💾 สำรองบิลลง Drive ตอนนี้</button></div>');
+}
+
+function doBillBackupNow(){
+  var btn = document.getElementById('billBkBtn');
+  if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spin"></span> กำลังสำรอง…'; }
+  callApi('backup.billRun', {}).then(function(r){
+    if (r.running) toast('กำลังสำรองอยู่ รอสักครู่แล้วกดดูสถานะอีกครั้ง', 'ok');
+    else if (r.oldScript) toast('ต้องอัปเดตโค้ดใน Apps Script ก่อน จึงจะสำรองบิลลง Drive ได้', 'err');
+    else if (r.lastError) toast('สำรองไม่สำเร็จ: ' + r.lastError, 'err');
+    else if (r.pendingImages) toast('สำรองข้อมูลแล้ว · รูปที่เหลือ ' + r.pendingImages + ' รูปกำลังทยอยส่งต่อ', 'ok');
+    else toast('สำรองข้อมูลบิลลง Drive แล้ว', 'ok');
+    load({ quiet: true });
+  }).catch(function(e){
+    if (btn) { btn.disabled = false; btn.textContent = '💾 สำรองบิลลง Drive ตอนนี้'; }
+    toast(e.message||e, 'err');
+  });
+}
+
 function doBackupNow(){
   toast('กำลังสำรองข้อมูลลง Drive…');
   callApi('backup.backupNow', {}).then(function(r){

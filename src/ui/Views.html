@@ -1106,9 +1106,11 @@ ROUTES.reports = {
       callApi('report.upcoming', { days: 90 }),
       callApi('backup.sheets', {}),
       callApi('share.links', {}).catch(function(){ return {}; }),
-      callApi('backup.history', {}).catch(function(){ return []; })
+      callApi('backup.history', {}).catch(function(){ return []; }),
+      // สำรองบิลลง Drive: มีเฉพาะเว็บบน Cloudflare และเฉพาะผู้ดูแล (ผู้อื่นเรียกแล้วโดนปฏิเสธ → ไม่แสดงการ์ด)
+      (S.boot && S.boot.billSettings && S.boot.isAdmin) ? callApi('backup.billStatus', {}).catch(function(){ return null; }) : Promise.resolve(null)
     ]).then(function(r){
-      return { cost: r[0], upcoming: r[1], sheets: r[2], links: r[3] || {}, backups: r[4] || [], years: [] };
+      return { cost: r[0], upcoming: r[1], sheets: r[2], links: r[3] || {}, backups: r[4] || [], bill: r[5] || null, years: [] };
     });
   },
   render: function(d){
@@ -1187,10 +1189,13 @@ ROUTES.reports = {
             '<td class="num fs12">' + Math.round(b.size/1024) + ' KB</td></tr>';
         }).join('') + '</tbody></table></div>' : '')) : '';
 
+    var billDrive = d.bill ? renderBillBackupCard(d.bill) : '';
+
     return upcoming + '<div class="mt12">' + costCard + '</div>' +
            (share ? '<div class="mt12">' + share + '</div>' : '') +
            '<div class="mt12">' + backup + '</div>' +
-           (drive ? '<div class="mt12">' + drive + '</div>' : '');
+           (drive ? '<div class="mt12">' + drive + '</div>' : '') +
+           (billDrive ? '<div class="mt12">' + billDrive + '</div>' : '');
   }
 };
 

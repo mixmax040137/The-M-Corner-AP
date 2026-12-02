@@ -73,6 +73,16 @@ var CF_EXPORTS = {
   applyOps: function (ops, opts) { return applySyncOps_(ops, opts); },
   exportAll: function () { return syncExport_(); },
   billSheets: function () { return BILL_SHEETS.slice(); },
+  /** ข้อมูลสำรองฝั่งบิล (ตาราง BILL_SHEETS + ค่าตั้งบิล ไม่มีแถวลับ) สำหรับส่งลง Drive */
+  billBackupDump: function () { return billBackupDump_(); },
+  /** รหัสรูป (ในรายการ) ที่ยังมีที่อ้างถึง — ใช้ตอนล้างรูปกำพร้า (ถ้าอ่านไม่ได้จะ throw) */
+  billImageRefsAmong: function (ids) { return billImageRefsAmong_(ids); },
+  /** ตั้งเวลาสำรอง: ชั่วโมง (เวลาไทย) ตามค่าตั้ง backup_hour — ว่าง/ผิดรูป = ตี 2 */
+  billBackupConfig: function () {
+    var raw = String(getSetting_('backup_hour', '2')).trim();
+    var h = raw === '' ? 2 : Number(raw);
+    return { hour: (h >= 0 && h <= 23) ? Math.floor(h) : 2 };
+  },
   rowOut: function (name, row) { return syncRowOut_(name, row); },
   readRows: function (name) { return readRows_(name); },
   findRow: function (name, k) { return findRow_(name, k, syncKey_(name)); },

@@ -250,26 +250,67 @@ function billMeterSaveRoom_(room, list, mine, roomRow, by) {
  * (ไม่งั้นระบบจะบวกเพิ่มเป็นหมื่นหน่วยเงียบ ๆ) · ตรวจจุดที่เพิ่งเขียน และจุดถัดไปที่ใช้จุดนี้เป็นเลขก่อน
  */
 function billMeterCheckRollovers_(work, writes) {
+  var bad = billMeterRolloverProblem_(work, writes);
+  if (bad) {
+    throw new Error('เลขที่วนกลับเป็น 0 ใช้ได้เมื่อมิเตอร์หมุนครบรอบจริงเท่านั้น (เลขเดือนนี้ต้องน้อยกว่าเลขก่อน' +
+      (bad.before ? ' ' + bad.before.value : '') + ' และเลขที่วนกลับต้องมากกว่าเลขก่อน) — ถ้าเลขไม่ได้วน ให้เอาเลขที่วนกลับออก');
+  }
+}
+
+/** จุดของมิเตอร์ชนิดเดียว เรียงตามเดือน/ลำดับจุด (เฉพาะจุดที่มีเลข) */
+function billMeterSortedPts_(work, kind) {
+  var list = [];
+  work.forEach(function (p) {
+    var ti = BILL_METER_TYPES.indexOf(p.type);
+    if (p.kind !== kind || ti < 0 || !billMeterHasValue_(p.value)) return;
+    list.push({ p: p, key: String(p.month) + '|' + ti });
+  });
+  list.sort(function (a, b) { return a.key < b.key ? -1 : a.key > b.key ? 1 : 0; });
+  return list;
+}
+
+/** คืนจุดแรกที่เลขวนกลับไม่สมเหตุสมผล { p, before } หรือ null ถ้าไม่มีปัญหา */
+function billMeterRolloverProblem_(work, writes) {
+  var found = null;
   BILL_METER_KINDS.forEach(function (kind) {
-    var list = [];
-    work.forEach(function (p) {
-      var ti = BILL_METER_TYPES.indexOf(p.type);
-      if (p.kind !== kind || ti < 0 || !billMeterHasValue_(p.value)) return;
-      list.push({ p: p, key: String(p.month) + '|' + ti });
-    });
-    list.sort(function (a, b) { return a.key < b.key ? -1 : a.key > b.key ? 1 : 0; });
+    var list = billMeterSortedPts_(work, kind);
     list.forEach(function (it, i) {
+      if (found) return;
       var p = it.p, before = i > 0 ? list[i - 1].p : null;
       if (!billMeterHasValue_(p.rolloverAt)) return;
       if (!writes[p.id] && !(before && writes[before.id])) return;
       var legOk = before && !(p.type === 'มิเตอร์ใหม่') && !(before.type === 'ถอดมิเตอร์เก่า' && p.type === 'มิเตอร์ใหม่') &&
         Number(p.value) < Number(before.value) && Number(p.rolloverAt) > Number(before.value);
-      if (!legOk) {
-        throw new Error('เลขที่วนกลับเป็น 0 ใช้ได้เมื่อมิเตอร์หมุนครบรอบจริงเท่านั้น (เลขเดือนนี้ต้องน้อยกว่าเลขก่อน' +
-          (before ? ' ' + before.value : '') + ' และเลขที่วนกลับต้องมากกว่าเลขก่อน) — ถ้าเลขไม่ได้วน ให้เอาเลขที่วนกลับออก');
-      }
+      if (!legOk) found = { p: p, before: before };
     });
   });
+  return found;
+}
+
+/**
+ * ถ้าลบจุดเหล่านี้ (victims) จุดถัดไปที่ใส่ "เลขที่วนกลับเป็น 0" จะยังเป็นรอบวนจริงอยู่ไหม
+ * คืนข้อความภาษาไทยบอกห้อง/เดือนที่ต้องแก้ก่อน หรือ '' ถ้าลบได้
+ */
+function billMeterDeleteBlock_(found, rows, victims) {
+  var gone = {};
+  victims.forEach(function (v) { gone[v.id] = true; });
+  var mine = rows.filter(function (r) { return String(r.room) === String(found.room); });
+  var after = mine.filter(function (r) { return !gone[r.id]; });
+  var writes = {};
+  BILL_METER_KINDS.forEach(function (kind) {
+    var oldList = billMeterSortedPts_(mine, kind), prevOf = {};
+    oldList.forEach(function (it, i) { prevOf[it.p.id] = i > 0 ? oldList[i - 1].p.id : null; });
+    var newList = billMeterSortedPts_(after, kind);
+    newList.forEach(function (it, i) {
+      var pid = i > 0 ? newList[i - 1].p.id : null;
+      if (prevOf[it.p.id] !== pid) writes[it.p.id] = true;   // จุดที่เลขก่อนหน้าเปลี่ยนไป
+    });
+  });
+  var bad = billMeterRolloverProblem_(after, writes);
+  if (!bad) return '';
+  return 'ลบเลขนี้ไม่ได้ เพราะห้อง ' + found.room + ' รอบ ' + billMonthThai_(String(bad.p.month)) +
+    ' ใส่ "เลขที่วนกลับเป็น 0" ไว้ และจะไม่ตรงกับเลขก่อนหน้าหลังลบ (หน่วยจะผิด) — ไปแก้รอบ ' + billMonthThai_(String(bad.p.month)) +
+    ' ของห้อง ' + found.room + ' ก่อน (เอาเลขที่วนกลับออก หรือแก้เลขให้ถูก) แล้วค่อยลบ';
 }
 
 function billMeterDropPhoto_(id) {
@@ -328,7 +369,10 @@ function deleteBillMeter_(p) {
   if (!reason) throw new Error('ต้องใส่เหตุผลที่ลบเลขมิเตอร์');
   var found = findRow_(SHEETS.BILL_METERS, p.id);
   if (!found) throw new Error('ไม่พบเลขมิเตอร์: ' + p.id);
-  var victims = billMeterVictims_(found, readRows_(SHEETS.BILL_METERS));
+  var allRows = readRows_(SHEETS.BILL_METERS);
+  var victims = billMeterVictims_(found, allRows);
+  var block = billMeterDeleteBlock_(found, allRows, victims);
+  if (block) throw new Error(block);
   victims.slice().sort(function (a, b) { return b._row - a._row; }).forEach(function (v) { deleteRow_(SHEETS.BILL_METERS, v._row, v); });
   victims.forEach(function (v) {
     if (v.photo) billMeterDropPhoto_(v.photo);
@@ -354,10 +398,42 @@ function billMeterEffect_(id) {
     if (found.type === 'ประจำเดือน' ? m <= String(found.month) : m < String(found.month)) return;
     if (next === null || m < next) next = m;
   });
+  var block = billMeterDeleteBlock_(found, rows, billMeterVictims_(found, rows));
+  if (block) return { text: block, blocked: true };
   if (next === null) return { text: 'ไม่มีรอบถัดไปที่ได้รับผล' };
   var info = billMeterUnits_(pts, next), label = 'รอบ ' + billMonthThai_(next);
   if (info.units === null) return { text: label + ' จะต้องใส่เลขตั้งต้นก่อน' };
   if (info.negative) return { text: label + ' จะติดลบ (เลขน้อยกว่าเลขก่อน)' };
   var src = info.prevFrom === 'ตั้งต้น' ? 'เลขตั้งต้น' : 'เลขรอบ ' + billMonthThai_(info.prevFrom);
   return { text: label + ' จะไปใช้' + src + (info.months > 1 ? ' (รวม ' + info.months + ' เดือน)' : '') };
+}
+
+/**
+ * งานล้างรูปกำพร้า (B4): บอกว่ารหัสรูปไหนในรายการ "ยังมีที่อ้างถึง" — คืน { รหัส: true }
+ * ที่อ้างถึงได้: BillMeters.photo (+ประวัติการแก้ history), BillUtilities.photo, BillAccounts.qrImage,
+ * ค่าตั้ง bill_logo / bill_signature — สแกนทุกเซลล์ของทุกตารางบิล (ยกเว้น BillFiles) + ทั้งชีต Settings แบบหาข้อความ
+ * (ฝั่งปลอดภัย: จับคู่แบบข้อความย่อย รหัสที่โผล่ตรงไหนก็ถือว่ายังใช้อยู่ — ตั้งใจให้พลาดไปทางเก็บไว้มากกว่าลบ) · ถ้าอ่านตารางไม่ได้ให้ throw — ผู้เรียกต้องไม่ลบอะไรเลย
+ */
+function billImageRefsAmong_(ids) {
+  var parts = [];
+  var add = function (rows) {
+    rows.forEach(function (r) {
+      Object.keys(r).forEach(function (k) {
+        var v = r[k];
+        if (v !== null && v !== undefined && v !== '') parts.push(String(v));
+      });
+    });
+  };
+  BILL_SHEETS.forEach(function (name) {
+    if (name === SHEETS.BILL_FILES) return;
+    add(readRows_(name));
+  });
+  add(readRows_(SHEETS.SETTINGS));
+  var hay = parts.join('\n');
+  var out = {};
+  (ids || []).forEach(function (id) {
+    id = String(id || '');
+    if (id && hay.indexOf(id) >= 0) out[id] = true;
+  });
+  return out;
 }

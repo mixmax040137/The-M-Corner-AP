@@ -127,6 +127,23 @@ async function until(fn, ms) { const end = Date.now() + ms; while (Date.now() < 
   const list = await api('finance.list', { _session: ses, year: 'all' });
   check('Cloudflare เห็นทันที', list.data.some(x => x.id === g.data.id && x.amount === 777), true);
 
+  section('2b. รูป ~390 KB และจดมิเตอร์บน runtime จริง (เฟส 1b)');
+  {
+    const big = require('crypto').randomBytes(390 * 1024 - 7);   // ใกล้เพดาน 400 KB
+    const up = await api('billFile.save', { _session: ses, dataUrl: 'data:image/png;base64,' + big.toString('base64') });
+    check('อัปโหลดรูป ~390 KB ผ่าน billFile.save', [up.ok, up.data && up.data.size], [true, big.length]);
+    const back = up.ok ? await api('billFile.get', { _session: ses, id: up.data.id }) : {};
+    check('billFile.get ได้รูปกลับมา ขนาดเท่าเดิม', back.ok && back.data && Buffer.from(back.data.data, 'base64').equals(big), true);
+    const tooBig = await api('billFile.save', { _session: ses, dataUrl: 'data:image/png;base64,' + require('crypto').randomBytes(401 * 1024).toString('base64') });
+    check('รูปเกิน 400 KB ถูกปฏิเสธ', tooBig.ok, false);
+    const ms = await api('billMeter.save', { _session: ses, entries: [{ room: '111', kind: 'ไฟ', month: '2026-11', type: 'ประจำเดือน', base: '', value: 1234 }] });
+    check('จดมิเตอร์ห้อง 111 ได้บน runtime จริง', ms.ok, true);
+    const mg = await api('billMeter.get', { _session: ses, kind: 'ไฟ', month: '2026-11' });
+    const r111 = mg.ok ? mg.data.rooms.find(x => x.room === '111') : null;
+    check('billMeter.get เห็นเลขที่จด และได้เกณฑ์เตือนเริ่มต้น 50/30/5',
+      [r111 && r111.cur, mg.data && mg.data.settings.spikePct, mg.data && mg.data.settings.spikeMin, mg.data && mg.data.settings.vacantMax], [1234, 50, 30, 5]);
+  }
+
   section('3. Apps Script ล่ม → alarm ส่งให้เองเมื่อกลับมา');
   gasUp = false;
   const off = await api('purchase.save', { _session: ses, record: { buyDate: '2026-11-23', item: 'E2E: ระหว่างล่ม', qty: 1, price: 99, category: 'อุปกรณ์ช่าง' } });

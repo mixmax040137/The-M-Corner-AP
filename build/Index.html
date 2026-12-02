@@ -1044,6 +1044,125 @@ button.sync-pill:active{transform:translateY(1px)}
   .bs-kv dd{margin-bottom:8px}
 }
 
+
+/* ============ จดมิเตอร์ (Meters.html) ============ -----------------------
+   ตารางรายชั้นแบบ Horga สร้างจาก div + grid (ไม่ใช้ <table> จะได้ไม่ถูกแปลงเป็นการ์ดของ .t)
+   จอ > 1100px: แถวเดียวต่อห้อง · จอแคบ: ซ้อนเป็นหลายบรรทัดในแถวเดียวกัน
+   ใบจดมิเตอร์ (.mt-print) ซ่อนบนจอ โชว์เฉพาะตอนพิมพ์
+-------------------------------------------------------------------- */
+.mt-head{margin-bottom:12px}
+.mt-month{display:flex;align-items:center;gap:8px 10px;flex-wrap:wrap}
+.mt-month .sp{margin-left:auto}
+.mt-mlabel{font-family:var(--font-display);font-size:18px;min-width:116px;text-align:center}
+.mt-bill{font-size:13px;color:var(--ink-2)}
+.mt-tabs{margin:0 0 12px}
+.mt-prog{font-size:14px;margin-bottom:10px;font-variant-numeric:tabular-nums}
+.mt-miss{color:var(--warn);font-weight:600}
+.mt-sum{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:12px 14px;margin-bottom:12px;
+  font-size:13.5px;line-height:1.7;font-variant-numeric:tabular-nums}
+.mt-table{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--sh);overflow-x:auto}
+.mt-hd,.mt-row{
+  display:grid;gap:4px 10px;align-items:center;padding:7px 14px;
+  grid-template-columns:62px 74px minmax(110px,1.1fr) minmax(120px,1.1fr) 70px 112px 34px minmax(0,1.5fr) 44px;
+}
+.mt-hd{background:var(--surface-2);font-size:12px;font-weight:600;color:var(--muted);border-bottom:1px solid var(--line)}
+.mt-floor-h{padding:7px 14px;font-family:var(--font-display);font-weight:600;font-size:13.5px;background:var(--surface-2);
+  border-top:1px solid var(--line);border-bottom:1px solid var(--line-2)}
+.mt-hd + .mt-floor .mt-floor-h{border-top:0}
+.mt-row{border-bottom:1px solid var(--line-2)}
+.mt-row:last-child{border-bottom:0}
+.mt-row.vac .mt-no b{color:var(--muted)}
+.mt-row.dirty{background:var(--brand-soft)}
+.mt-row.err{background:var(--danger-soft)}
+.mt-c{min-width:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.mt-no{font-size:15px}
+.mt-in{text-align:right;font-variant-numeric:tabular-nums;padding:6px 9px;font-size:14px}
+.mt-pv{font-size:14px}
+.mt-tag{font-size:11px;color:var(--muted);border:1px solid var(--line);border-radius:99px;padding:0 6px;white-space:nowrap}
+.mt-tag.warn{color:var(--warn);border-color:var(--warn)}
+.mt-pre{color:var(--muted);font-style:italic}
+.mt-w{display:block;font-size:12px;color:var(--warn);line-height:1.5}
+.mt-ph{font-size:16px;background:none;border:0;padding:4px;cursor:pointer;line-height:1;font-family:inherit}
+.mt-modebar{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;margin-bottom:10px}
+.mt-qb{cursor:pointer;font:inherit;font-size:12.5px;font-weight:600;border:1px solid var(--warn);background:var(--warn-soft);color:var(--warn);border-radius:99px;padding:4px 12px}
+.mt-qrow{display:flex;align-items:center;gap:8px;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--line-2);font-size:13.5px}
+.mt-qrow > div{min-width:0;overflow-wrap:anywhere}
+.mt-qn{margin:8px 0}
+/* โหมดทีละห้อง (มือถือ) */
+.mt-strip{display:grid;grid-template-columns:repeat(auto-fill,minmax(52px,1fr));gap:6px;margin-bottom:8px}
+.mt-rb{font:inherit;font-size:14px;font-weight:600;font-variant-numeric:tabular-nums;min-height:40px;border-radius:var(--r-sm);cursor:pointer;
+  border:1.5px solid var(--line);background:var(--surface);color:var(--ink);padding:0 4px}
+.mt-rb.done{background:var(--ok-soft);border-color:var(--ok);color:var(--ok)}
+.mt-rb.photo{background:var(--warn-soft);border-color:var(--warn);color:var(--warn)}
+.mt-rb.miss{background:var(--surface);border-color:var(--line);color:var(--ink-2)}
+.mt-rb.q::after{content:' ⏳';font-size:10px}
+.mt-rb.dirty{box-shadow:inset 0 -3px 0 var(--brand)}
+.mt-rb.on{outline:3px solid var(--brand);outline-offset:1px}
+.mt-legend{display:flex;gap:6px 14px;flex-wrap:wrap;font-size:12px;color:var(--muted);margin-bottom:10px}
+.mt-legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;border:1.5px solid var(--line)}
+.mt-legend i.done{background:var(--ok-soft);border-color:var(--ok)}
+.mt-legend i.photo{background:var(--warn-soft);border-color:var(--warn)}
+.mt-card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--sh);padding:12px 14px;margin-bottom:12px}
+.mt-card.dirty{background:var(--brand-soft)}
+.mt-card.err{background:var(--danger-soft)}
+.mt-card-h{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
+.mt-card-t{flex:1;text-align:center;min-width:0}
+.mt-card-no{font-family:var(--font-display);font-size:22px;margin-right:6px}
+.mt-card-b{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:10px;align-items:end;margin-bottom:8px}
+.mt-card .mt-c[data-l]::before{content:attr(data-l);display:block;font-size:11px;font-weight:500;color:var(--muted);margin-bottom:2px}
+.mt-card .mt-un::before,.mt-card .mt-ch::before{display:none}
+.mt-big{font-size:22px;padding:10px 12px;min-height:50px}
+.mt-card-u{font-size:14px;margin:6px 0;font-variant-numeric:tabular-nums}
+.mt-card-u .mt-c{display:inline}
+.mt-card .mt-wn{margin:4px 0}
+.mt-card .mt-err{margin:8px 0}
+.mt-card-p{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0}
+.mt-card-a{display:flex;gap:8px;margin-top:8px}
+.mt-card-save{flex:1;justify-content:center;min-height:48px;font-size:16px;overflow-wrap:anywhere}
+.mt-ph.hot{filter:drop-shadow(0 0 4px var(--warn-2))}
+.mt-err{grid-column:1/-1;display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap;font-size:12.5px;color:var(--danger);font-weight:600}
+.mt-err-t{flex:1 1 220px;min-width:0;overflow-wrap:anywhere}
+.mt-err-b{display:flex;gap:6px;flex-wrap:wrap}
+.mt-msg{font-size:13.5px}
+.mt-bar{margin-top:12px}
+.mt-ul{margin:8px 0 12px;padding-left:20px;font-size:13.5px}
+.mt-menu{display:grid;gap:6px}
+.mt-mi{display:flex;gap:12px;align-items:center;text-align:left;width:100%;background:var(--surface);border:1px solid var(--line);
+  border-radius:var(--r-sm);padding:10px 12px;font:inherit;color:inherit;cursor:pointer}
+.mt-mi:hover{border-color:var(--brand);background:var(--brand-soft)}
+.mt-mi-i{font-size:18px;flex:none}
+.mt-mi-d{display:block;font-size:12px;color:var(--muted);margin-top:1px}
+.mt-hist-i{border-bottom:1px solid var(--line-2);padding:8px 0;font-size:13.5px}
+.mt-hist-i:last-child{border-bottom:0}
+.mt-print{display:none}
+.mt-pr{display:grid;grid-template-columns:60px 90px 120px 1fr 1.4fr;gap:0}
+.mt-pr > div{border:1px solid #777;padding:6px 8px;margin:0 -1px -1px 0;font-size:13px}
+.mt-pr-h > div{font-weight:700;background:#eee}
+.mt-blank{display:block;min-height:20px}
+@media (max-width:1100px){
+  .mt-hd{display:none}
+  .mt-row{
+    grid-template-columns:minmax(0,1fr) minmax(0,1fr) 44px;padding:10px 12px;
+    grid-template-areas:"no st mn" "pc cc cc" "un ch pt" "wn wn wn" "er er er";
+  }
+  .mt-no{grid-area:no}.mt-st{grid-area:st}.mt-mn{grid-area:mn;justify-self:end}
+  .mt-pc{grid-area:pc}.mt-cc{grid-area:cc}.mt-un{grid-area:un}.mt-ch{grid-area:ch}.mt-pt{grid-area:pt}.mt-wn{grid-area:wn}
+  .mt-err{grid-area:er}
+  .mt-c[data-l]::before{content:attr(data-l);display:block;font-size:11px;font-weight:500;color:var(--muted);margin-bottom:2px}
+  .mt-c.mt-un:empty::before,.mt-c.mt-ch:empty::before{content:attr(data-l)}
+  .mt-in{font-size:16px;padding:9px 10px}   /* 16px = ไม่ให้ iOS ซูมหน้าตอนแตะช่อง */
+  .mt-wn:empty{display:none}
+}
+@media print{
+  .mt-screen,.top,.tabbar,.sync,#toastRoot,#modalRoot{display:none!important}
+  .mt-print{display:block}
+  .mt-print h2{margin:0 0 4px;font-size:18px}
+  .mt-pp-sub{font-size:13px;margin-bottom:10px}
+  .mt-pf{break-inside:avoid;margin-bottom:12px}
+  .mt-pf-h{font-weight:700;margin:6px 0 3px}
+  .mt-blank.wide{min-height:20px}
+  body,.content{background:#fff!important;color:#000!important}
+}
 </style>
 </head>
 <body>
@@ -1134,6 +1253,7 @@ var PAGES = [
   { id:'repairs',   ic:'🔧', label:'ซ่อมแซมตามห้อง',      sub:'งานแจ้งซ่อมแยกตามห้อง', tab:'ซ่อมห้อง' },
   { id:'building',  ic:'🏢', label:'ซ่อมแซมตึกโดยรวม',    sub:'งานส่วนกลางของอาคาร' },
   { id:'rooms',     ic:'🚪', label:'ห้องพัก',             sub:'ทะเบียนห้องและประวัติรายห้อง',       sec:'ข้อมูล' },
+  { id:'meters', ic:'⚡', label:'จดมิเตอร์', sub:'จดเลขมิเตอร์ไฟรายห้อง แนบรูป พิมพ์ใบจด', cfOnly:true },
   { id:'reports',   ic:'📈', label:'รายงาน & สำรองข้อมูล', sub:'ค่าใช้จ่ายรายห้อง · ปฏิทินงาน · ส่งออกข้อมูล' },
   // cfOnly = มีเฉพาะตอนรันบน Cloudflare (ข้อมูลอยู่บน Cloudflare อย่างเดียว) — เว็บ Apps Script ซ่อนเมนูนี้
   { id:'billSettings', ic:'🧾', label:'ตั้งค่าบิล', sub:'ราคา ค่าน้ำ-ไฟ ค่าบริการ ค่าปรับ บัญชีรับเงิน', sec:'ระบบ', cfOnly:true },
@@ -1323,6 +1443,8 @@ function renderTabs(){
 }
 
 function go(page){
+  // หน้าที่มีงานค้าง (เช่น จดมิเตอร์ที่ยังไม่บันทึก) ถามก่อนออก — leave() คืน false = ยังไม่ไป
+  if (page !== S.page && ROUTES[S.page] && ROUTES[S.page].leave && ROUTES[S.page].leave(page) === false) return;
   // หน้าที่ระบบนี้ไม่มี (เช่น #billSettings บนเว็บ Apps Script) → ไปหน้าแรกแทน
   var want = PAGES.filter(function(p){ return p.id === page; })[0];
   if (want && !pageShown(want)) page = navPages()[0].id;
@@ -1444,7 +1566,7 @@ function syncYearOptions(years){
 /* ---------------- โหมดดูอย่างเดียว ----------------
    ฝั่งเซิร์ฟเวอร์กันไว้แล้วในฟังก์ชัน api() ตรงนี้แค่ซ่อนปุ่มที่กดไปก็ทำไม่ได้
    เพื่อไม่ให้ผู้ที่เปิดด้วยลิงก์แชร์สับสน */
-var EDIT_ENTRYPOINTS = /\b(scanChooser|formDebt|formDebtPayment|formPurchase|formAc|formBulkAc|formRepair|formBuilding|formRoom|formFinance|formUser|delDebt|delDebtPayment|delPurchase|delAc|delRepair|delBuilding|delFinance|delUser|doImportJson|doRotateShare|doBackupNow|saveSettingsForm|bsForm\w*)\s*\(/;
+var EDIT_ENTRYPOINTS = /\b(scanChooser|formDebt|formDebtPayment|formPurchase|formAc|formBulkAc|formRepair|formBuilding|formRoom|formFinance|formUser|delDebt|delDebtPayment|delPurchase|delAc|delRepair|delBuilding|delFinance|delUser|doImportJson|doRotateShare|doBackupNow|saveSettingsForm|bsForm\w*|mtForm\w*|mtSaveAll|mtUseMine|mtClearEdits)\s*\(/;
 
 /** ปุ่มสแกนสลิปบนหน้าต่าง ๆ — โชว์เมื่อเปิดใช้การอ่านรูปไว้ (ผู้ดูอย่างเดียวถูกซ่อนด้วย applyReadOnly) */
 function scanBtn(call, cls){
@@ -6411,9 +6533,42 @@ function bsUtilDeco(r){
          '<span class="bs-l">' + BS_SIDES.elec.ic + ' ' + esc(bsUtilSummary(r, 'elec')) + '</span>' };
 }
 
+/** กล่อง "การเตือนตอนจดมิเตอร์" — เกณฑ์เตือนเลขผิดปกติในหน้าจดมิเตอร์ (ค่าอยู่ในค่าตั้งของระบบ แก้ได้ที่นี่) */
+var BS_METER_FIELDS = [
+  { key: 'bill_meter_spike_pct', id: 'bsm_spike_pct', label: 'เตือนเมื่อใช้สูงกว่าเฉลี่ย (%)', step: '1', unit: '%',
+    hint: 'เทียบกับค่าเฉลี่ย 3 เดือนก่อน เช่น 50 = ใช้มากกว่าเฉลี่ยเกินครึ่งหนึ่งจึงเตือน' },
+  { key: 'bill_meter_spike_min', id: 'bsm_spike_min', label: 'และต้องใช้เพิ่มอย่างน้อย (หน่วย)', step: '1', unit: 'หน่วย',
+    hint: 'ใช้เพิ่มเล็กน้อยไม่ต้องเตือน เช่น 30 = เพิ่มไม่ถึง 30 หน่วยจะไม่เตือน' },
+  { key: 'bill_meter_vacant_max', id: 'bsm_vacant_max', label: 'ห้องว่างใช้ได้ไม่เกิน (หน่วย)', step: '1', unit: 'หน่วย',
+    hint: 'ห้องว่างที่ใช้เกินจำนวนนี้จะเตือน เช่น 5' }
+];
+
+function bsMeterBox(d){
+  var b = d.building || {};
+  var edit = !!d.canEdit;
+  var body = '<div class="fgrid">' + BS_METER_FIELDS.map(function(f){
+    return edit ? bsNumField(f.id, f.label, b[f.key], { step: f.step, hint: f.hint })
+      : '<div class="f"><label>' + esc(f.label) + '</label><div><b>' + esc(b[f.key] == null || b[f.key] === '' ? '–' : b[f.key]) + '</b> ' + esc(f.unit) + '</div></div>';
+  }).join('') + '</div>';
+  return '<div id="bsMeterBox">' + card('📟 การเตือนตอนจดมิเตอร์', body,
+    edit ? '<button type="button" class="btn sm pri" id="bsMeterSave" onclick="bsMeterSave(this)">บันทึก</button>'
+         : '<span class="fs12 muted">ดูอย่างเดียว</span>') + '</div>';
+}
+
+function bsMeterSave(btn){
+  if (!bsCanEdit()) return;
+  var values = {};
+  try {
+    BS_METER_FIELDS.forEach(function(f){ values[f.key] = String(bsNeedNum(bsVal(f.id), f.label)); });
+  } catch (e) { toast(e.message, 'err'); return; }
+  var undo = bsBusy(btn);
+  bsSave('billBuilding.save', { values: values }).then(null, undo);
+}
+
 BS_VIEWS.utility = function(d){
   return card('💧⚡ ค่าน้ำ-ค่าไฟรายห้อง', bsRoomGrid(bsUtilDeco),
       '<span class="fs12 muted">การ์ดบน = ค่าน้ำ · ล่าง = ค่าไฟ</span>') +
+    bsMeterBox(d) +
     bsActionBar([
       { label: 'กำหนดค่าน้ำ', onclick: 'bsFormUtil(' + jsq('water') + ')' },
       { label: 'กำหนดค่าไฟ',  onclick: 'bsFormUtil(' + jsq('elec') + ')' }
@@ -6915,14 +7070,14 @@ function bsEncode(img, w, h, mime, q){
  * วาดลง canvas แล้วลดขนาด/คุณภาพทีละขั้นจนพอดี (PNG เล็ก ๆ เช่นโลโก้ คงเป็น PNG เพื่อรักษาพื้นโปร่งใส)
  * ไม่ใช่รูป หรือเบราว์เซอร์เปิดไม่ได้ (เช่น HEIC) → reject ข้อความไทย
  */
-function bsShrinkImage(file, maxBytes){
+function bsShrinkImage(file, maxBytes, side){
   if (!file || !/^image\//.test(file.type || '')) {
     return Promise.reject(new Error('ไฟล์นี้ไม่ใช่รูปภาพ — เลือกไฟล์รูป PNG, JPEG หรือ WebP'));
   }
   return loadImage(file).then(function(img){
     var w0 = img.naturalWidth, h0 = img.naturalHeight;
     if (!w0 || !h0) throw new Error('เปิดรูปนี้ไม่ได้ — ลองเลือกรูปอื่น');
-    var base = Math.min(1, BS_IMG_SIDE / Math.max(w0, h0));
+    var base = Math.min(1, (side || BS_IMG_SIDE) / Math.max(w0, h0));
     var tryPng = /png/i.test(file.type) && file.size <= maxBytes * 6;
     var scales = [1, 0.75, 0.55, 0.4, 0.3, 0.2, 0.12], quals = [0.85, 0.7, 0.55, 0.4];
     for (var i = 0; i < scales.length; i++) {
@@ -7490,6 +7645,1300 @@ function bsDelUtility(id){
   confirmAction('ลบบิล' + u.kind + ' เดือน ' + u.month + ' ยอด ' + money(bsNum(u.total), 2) + ' บาท?', function(){
     bsSave('billUtility.delete', { id: id }).then(null, function(){});
   });
+}
+</script>
+<script>
+/* =========================================================
+   Meters.html — หน้า "จดมิเตอร์" (เฟส 1b · มีเฉพาะตอนรันบน Cloudflare)
+
+   ข้อมูลทั้งหน้ามาจากคำสั่งเดียว billMeter.get (หน่วย ค่าไฟ คำเตือนคิดที่เซิร์ฟเวอร์
+   หน้านี้ไม่คิดเงินเอง — มีแต่ตัวเลขหน่วยแบบบวกลบให้ดูตัวอย่างก่อนยืนยัน)
+   ตารางรายชั้นแบบ Horga · Enter = ไปช่องห้องถัดไป · บันทึกทั้งหน้าทีเดียว แยกผลรายห้อง
+
+     MT = { kind, month, data, mode:'table'|'card', edits:{ [room]:{ value, start, reason, rollover } },
+            results:{ [room]:{ error, conflict } }, msg }
+     mtDefaultMonth(date)      รอบที่เปิดให้เอง = เดือนของ (วันนั้น − 15 วัน)
+     mtMonthLabel('2026-11')   'พ.ย. 2569'
+     mtEntriesFromEdits()      รายการที่จะส่ง billMeter.save จากที่พิมพ์ค้างไว้
+     mtSaveAll()               บันทึกทั้งหน้า
+     mtPrint()                 พิมพ์ใบจดมิเตอร์
+     mtOpenMenu(room)          เมนู ⋯ ของห้อง
+     mtSaveOne(room)           บันทึกห้องเดียว (โหมดทีละห้อง) · mtCardSave() = บันทึกแล้วไปห้องถัดไป
+     mtAttachPhoto(room, file) ย่อรูป (ด้านยาว 1600px ≤ 400 KB) แล้วแนบ · mtOpenPhoto(room) รูปใหญ่ + ช่องกรอก
+     คิวค้างส่ง: เลขอยู่ localStorage 'mt-queue-v1' · รูปอยู่ IndexedDB 'mt-photos' (ครอบ try/catch ทุกจุด
+     ใช้ไม่ได้ก็ยังทำงาน แต่ค้างไว้ได้แค่ในหน้านี้) · mtQueueFlush() ส่งใหม่ตอนเปิดหน้า / online / ทุก 30 วินาที
+
+   ปุ่มที่เปิดฟอร์มแก้ไขตั้งชื่อขึ้นต้น mtForm… — ผู้ดูอย่างเดียวจะไม่เห็น (applyReadOnly)
+   ไม่ฝังตัวเลข/ข้อความธุรกิจ: เกณฑ์เตือนทุกข้อมาจากเซิร์ฟเวอร์
+   ========================================================= */
+
+var MT = { kind: 'ไฟ', month: '', data: null, mode: '', cardRoom: '', photoRoom: '', edits: {}, results: {}, msg: '' };
+
+ROUTES.meters = {
+  load: function(){
+    if (!MT.month) MT.month = mtDefaultMonth(new Date());
+    // จอแคบ (มือถือ) เริ่มที่ทีละห้อง · จอกว้างเริ่มที่ตาราง · เลือกเองแล้วจำไว้จนปิดหน้า
+    if (!MT.mode) MT.mode = (window.innerWidth || 1024) < 768 ? 'card' : 'table';
+    return mtFetch();
+  },
+  render: function(d){ return mtPage(d); },
+  after: function(){ mtQueueFlush(); },
+  /** เปลี่ยนไปหน้าอื่นโดยมีเลขที่ยังไม่บันทึก → ถามก่อน (App.go เรียกให้) */
+  leave: function(next){
+    var n = mtDirtyCount();
+    if (!n) return true;
+    confirmAction('มี ' + n + ' ห้องที่ยังไม่ได้บันทึก ถ้าออกจากหน้านี้ เลขที่พิมพ์ไว้จะหายไป · ออกเลยไหม?', function(){
+      MT.edits = {}; MT.results = {}; MT.msg = '';
+      go(next);
+    });
+    return false;
+  }
+};
+
+window.addEventListener('beforeunload', function(e){
+  if (S.page === 'meters' && mtDirtyCount() > 0) { e.preventDefault(); e.returnValue = ''; }
+});
+
+/* ---------------- เดือน ---------------- */
+
+/** รอบที่เปิดให้เอง = เดือนของ (วันนั้น − 15 วัน) — จดวันที่ 30 พ.ย. หรือ 1 ธ.ค. ได้รอบ พ.ย. ทั้งคู่ */
+function mtDefaultMonth(date){
+  var d = new Date(date.getTime());
+  d.setDate(d.getDate() - 15);
+  return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2);
+}
+
+/** 'YYYY-MM' บวก n เดือน (ข้ามปีได้) */
+function mtMonthAdd(month, n){
+  var p = String(month).split('-');
+  var i = Number(p[0]) * 12 + (Number(p[1]) - 1) + n;
+  return Math.floor(i / 12) + '-' + ('0' + (i % 12 + 1)).slice(-2);
+}
+
+/** '2026-11' → 'พ.ย. 2569' */
+function mtMonthLabel(month){
+  var p = String(month).split('-');
+  return TH_MON[Number(p[1]) - 1] + ' ' + (Number(p[0]) + 543);
+}
+
+function mtFetch(){
+  return callApi('billMeter.get', { kind: MT.kind, month: MT.month }).then(function(d){
+    d.years = [];                 // load() อ่าน data.years ไปเติมตัวเลือกปี — หน้านี้ไม่ผูกกับปี
+    MT.data = d;
+    return d;
+  });
+}
+
+/** ทำต่อได้เลยถ้าไม่มีเลขค้าง · ไม่งั้นถามก่อนทิ้ง */
+function mtGuard(fn){
+  var n = mtDirtyCount();
+  if (!n) { fn(); return; }
+  confirmAction('มี ' + n + ' ห้องที่ยังไม่ได้บันทึก ถ้าไปต่อ เลขที่พิมพ์ไว้จะหายไป · ไปต่อไหม?', function(){
+    MT.edits = {}; MT.results = {};
+    fn();
+  });
+}
+
+function mtSetMonth(month){ mtGuard(function(){ MT.month = month; MT.msg = ''; load(); }); }
+function mtStep(n){ mtSetMonth(mtMonthAdd(MT.month, n)); }
+function mtSetKind(kind){ if (kind === MT.kind) return; mtGuard(function(){ MT.kind = kind; MT.msg = ''; load(); }); }
+
+/* ---------------- ตัวช่วย ---------------- */
+
+function mtRoom(room){
+  var rows = (MT.data && MT.data.rooms) || [];
+  return rows.filter(function(r){ return String(r.room) === String(room); })[0] || null;
+}
+
+/** ข้อความ → จำนวนเต็ม ≥ 0 (รับเลขไทย/จุลภาค/ช่องว่าง) · ไม่ใช่ตัวเลข/ว่าง = null */
+function mtInt(v){
+  var s = String(v == null ? '' : v).replace(/[๐-๙]/g, function(c){ return String(c.charCodeAt(0) - 0x0E50); }).replace(/[\s,]/g, '');
+  return /^\d+$/.test(s) ? Number(s) : null;
+}
+
+/** ข้อความเลขสำหรับเทียบ/ส่ง (ตัดจุลภาค ช่องว่าง แปลงเลขไทย) · ไม่ใช่เลขล้วนคืนข้อความเดิมให้เซิร์ฟเวอร์ตรวจ */
+function mtNorm(v){
+  var n = mtInt(v);
+  return n === null ? String(v == null ? '' : v).trim() : String(n);
+}
+
+function mtNum(n){ return n == null ? '' : money(n); }
+
+function mtKindWord(){ return MT.kind === 'น้ำ' ? 'ค่าน้ำ' : 'ค่าไฟ'; }
+
+function mtCanEdit(){ return !!(MT.data && MT.data.canEdit); }
+
+function mtToday(){
+  var d = new Date();
+  return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
+}
+
+/* ---------------- สิ่งที่พิมพ์ค้างไว้ → รายการที่จะบันทึก ---------------- */
+
+/** ต้องมีเหตุผลไหม: แก้เลขเดือนนี้ที่บันทึกไว้แล้วให้เป็นเลขอื่น */
+function mtNeedsReason(r, e){
+  if (!r || !e || r.cur === null || r.cur === undefined) return false;
+  var t = e.value == null ? '' : mtNorm(e.value);
+  return t !== '' && t !== String(r.cur);
+}
+
+/** รายการของห้องหนึ่งจากที่พิมพ์ค้างไว้ (ไม่มีอะไรเปลี่ยน = []) */
+function mtRoomEntries(r, e){
+  var out = [];
+  if (!r || !e) return out;
+  var base = function(type){ return { room: r.room, kind: MT.kind, month: MT.month, type: type }; };
+  var startTxt = e.start == null ? '' : mtNorm(e.start);
+  if (startTxt !== '' && !r.start && r.prev === null) {
+    var s = base('ตั้งต้น'); s.value = startTxt; s.base = '';
+    out.push(s);
+  }
+  var saved = r.cur === null || r.cur === undefined ? '' : String(r.cur);
+  var curTxt = e.value == null ? '' : mtNorm(e.value);
+  var changed = curTxt !== '' && curTxt !== saved;
+  var val = curTxt !== '' ? curTxt : saved;
+  var pending = !!(e.photo || e.pk);      // มีรูปแนบใหม่ที่ยังไม่ได้บันทึก
+  if ((val !== '' || pending) && (changed || e.rollover != null || pending)) {
+    var c = base('ประจำเดือน');
+    c.value = val;
+    c.base = r.id ? (r.updatedAt || '') : '';
+    // ส่ง rolloverAt เสมอ — ไม่ส่ง = เซิร์ฟเวอร์ถือว่าไม่วน และลบค่าเดิมทิ้ง
+    c.rolloverAt = e.rollover != null ? e.rollover : (r.rolloverAt != null ? r.rolloverAt : '');
+    if (mtNeedsReason(r, e) && (e.reason || '').trim()) c.reason = e.reason.trim();
+    if (e.photo) c.photo = e.photo;       // รหัสรูปที่อัปโหลดแล้ว
+    if (e.pk) c.pk = e.pk;                // รูปที่ยังอยู่ในเครื่อง (รออัปโหลดตอนส่ง)
+    out.push(c);
+  }
+  return out;
+}
+
+function mtDirtyRooms(){
+  if (!MT.data) return [];
+  return Object.keys(MT.edits).filter(function(room){
+    return mtRoomEntries(mtRoom(room), MT.edits[room]).length > 0;
+  });
+}
+function mtDirtyCount(){ return mtDirtyRooms().length; }
+
+function mtEntriesFromEdits(){
+  var out = [];
+  mtDirtyRooms().forEach(function(room){ out = out.concat(mtRoomEntries(mtRoom(room), MT.edits[room])); });
+  return out;
+}
+
+/* ---------------- วาดหน้า ---------------- */
+
+function mtPage(d){
+  var tabs = (d.waterNeeded || MT.kind === 'น้ำ')
+    ? '<div class="bs-tabs mt-tabs" role="tablist" aria-label="ชนิดมิเตอร์">' + ['ไฟ', 'น้ำ'].map(function(k){
+        return '<button type="button" class="bs-tab mt-tab' + (k === MT.kind ? ' on' : '') + '" role="tab" aria-selected="' + (k === MT.kind) + '" ' +
+          'data-mt-kind="' + esc(k) + '" onclick="mtSetKind(' + jsq(k) + ')">' + (k === 'ไฟ' ? '⚡ ไฟ' : '💧 น้ำ') + '</button>';
+      }).join('') + '</div>'
+    : '';
+  var card = MT.mode === 'card' && d.rooms.length > 0;
+  if (card && !mtRoom(MT.cardRoom)) MT.cardRoom = mtFirstOpenRoom(d);
+  return '<div class="mt-wrap">' +
+    '<div class="mt-screen">' +
+      mtHead(d) + tabs + mtProgress(d) + mtModeBar(card) +
+      (card ? mtCards(d) : mtSummary(d) + mtTable(d) + mtBar(d)) +
+    '</div>' +
+    mtPrintHtml(d) +
+    mtFileInputs() +
+  '</div>';
+}
+
+/** ห้องแรกที่ยังไม่จด (ถ้าจดครบ → ห้องแรก) */
+function mtFirstOpenRoom(d){
+  var rows = d.rooms, i;
+  for (i = 0; i < rows.length; i++) if (rows[i].cur === null || rows[i].cur === undefined) return String(rows[i].room);
+  return rows.length ? String(rows[0].room) : '';
+}
+
+/** ช่องเลือกไฟล์ซ่อนไว้ (กล้องหลัง / เลือกจากเครื่อง) — ปุ่มถ่ายรูปกดผ่าน mtPickPhoto */
+function mtFileInputs(){
+  if (!mtCanEdit()) return '';
+  return '<input type="file" id="mtFile" accept="image/*" capture="environment" hidden onchange="mtOnFile(this)">' +
+    '<input type="file" id="mtFile2" accept="image/*" hidden onchange="mtOnFile(this)">';
+}
+
+/** แถบสลับโหมด + ป้าย "รอส่ง N ห้อง" */
+function mtModeBar(card){
+  return '<div class="mt-modebar">' +
+    '<button type="button" class="btn sm" id="mtMode" onclick="mtSetMode(' + jsq(card ? 'table' : 'card') + ')">' + (card ? '▦ ดูเป็นตาราง' : '☰ ดูทีละห้อง') + '</button>' +
+    '<span id="mtQSlot">' + mtQueueBadge() + '</span>' +
+  '</div>';
+}
+function mtSetMode(mode){
+  MT.mode = mode;
+  mtRerender();
+}
+
+/* ---------------- โหมดทีละห้อง ---------------- */
+
+/** สถานะปุ่มห้อง: done = จดแล้ว · photo = มีรูปรอกรอกเลข · miss = ยังไม่จด */
+function mtRoomState(r){
+  if (r.cur !== null && r.cur !== undefined) return 'done';
+  return r.photo ? 'photo' : 'miss';
+}
+
+function mtNextRoom(room){
+  var rows = (MT.data && MT.data.rooms) || [], i;
+  for (i = 0; i < rows.length; i++) if (String(rows[i].room) === String(room)) return rows[i + 1] ? String(rows[i + 1].room) : '';
+  return '';
+}
+function mtPrevRoom(room){
+  var rows = (MT.data && MT.data.rooms) || [], i;
+  for (i = 0; i < rows.length; i++) if (String(rows[i].room) === String(room)) return i > 0 ? String(rows[i - 1].room) : '';
+  return '';
+}
+
+function mtCards(d){
+  var strip = '<div class="mt-strip" role="group" aria-label="เลือกห้อง">' + d.rooms.map(function(r){
+    var room = String(r.room), st = mtRoomState(r), q = mtQueued(room);
+    return '<button type="button" class="mt-rb ' + st + (room === MT.cardRoom ? ' on' : '') + (q ? ' q' : '') + (mtRoomEntries(r, MT.edits[room]).length ? ' dirty' : '') + '" ' +
+      'data-mt-rb="' + esc(room) + '" data-st="' + st + '" onclick="mtCardGo(' + jsq(room) + ')" aria-label="ห้อง ' + esc(room) + '">' + esc(room) + '</button>';
+  }).join('') + '</div>' +
+    '<div class="mt-legend"><span><i class="done"></i>จดแล้ว</span><span><i class="photo"></i>มีรูปรอกรอก</span><span><i class="miss"></i>ยังไม่จด</span></div>';
+  var r = mtRoom(MT.cardRoom);
+  return strip + (r ? mtCard(r, d.canEdit) : '');
+}
+
+function mtUnitCell(r, e, dirty){
+  var pre = mtPreviewUnits(r, e);
+  return dirty && pre !== null
+    ? '<span class="mt-pre" title="ตัวอย่างก่อนบันทึก">' + money(pre) + '</span>'
+    : (r.units !== null && r.units !== undefined && !r.negative && !dirty ? '<b>' + money(r.units) + '</b>' : '');
+}
+function mtChargeCell(r, dirty){
+  if (!r.charge || dirty) return '';
+  return r.chargeLabel ? '<span class="b mute">' + esc(r.chargeLabel) + '</span>' + (r.charge.satang ? ' ' + money(r.charge.satang / 100, 2) : '')
+    : (r.charge.incomplete ? '<span class="b warn" title="' + esc(r.charge.text || '') + '">ไม่สมบูรณ์</span>' : money(r.charge.satang / 100, 2));
+}
+
+function mtCard(r, canEdit){
+  var room = String(r.room), e = MT.edits[room], x = MT.results[room];
+  var dirty = mtRoomEntries(r, e).length > 0;
+  var attr = ' data-mt-room="' + esc(room) + '"';
+  var prev = mtPrevRoom(room), next = mtNextRoom(room);
+  var prevCell;
+  if (r.prev !== null && r.prev !== undefined) {
+    prevCell = '<b>' + mtNum(r.prev) + '</b>' + (r.prevFrom === 'ตั้งต้น' ? ' <span class="mt-tag">ตั้งต้น</span>' : (r.months > 1 ? ' <span class="mt-tag warn">จาก ' + esc(mtMonthLabel(r.prevFrom)) + '</span>' : ''));
+  } else if (canEdit) {
+    prevCell = '<input type="text" inputmode="numeric" autocomplete="off" class="inp mt-in" data-mt-room="' + esc(room) + '" data-mt-f="start" value="' + esc(e && e.start != null ? e.start : '') + '" ' +
+      'placeholder="เลขตั้งต้น" aria-label="เลขตั้งต้น ห้อง ' + esc(room) + '" oninput="mtOnInput(this)" onkeydown="mtKey(event,this)">';
+  } else prevCell = '<span class="muted">ยังไม่มีเลขก่อน</span>';
+  var curVal = e && e.value != null ? e.value : (r.cur !== null && r.cur !== undefined ? String(r.cur) : '');
+  var curCell = canEdit
+    ? '<input type="text" inputmode="numeric" autocomplete="off" class="inp mt-in mt-big" data-mt-room="' + esc(room) + '" data-mt-f="cur" value="' + esc(curVal) + '" ' +
+      'aria-label="เลขเดือนนี้ ห้อง ' + esc(room) + '" oninput="mtOnInput(this)" onkeydown="mtKey(event,this)">'
+    : (r.cur !== null && r.cur !== undefined ? '<b>' + mtNum(r.cur) + '</b>' : '<span class="muted">ยังไม่ได้จด</span>');
+  var warn = (r.warnings || []).map(function(w){ return '<span class="mt-w">⚠ ' + esc(w.text) + '</span>'; }).join('');
+  var q = mtQueued(room), qHtml = '';
+  if (q) {
+    var qv = mtQueueValue(q);
+    qHtml = '<div class="bs-note warn mt-qn">⏳ รอส่งขึ้นระบบ: ' + (qv ? 'เลข <b>' + esc(mtNum(mtInt(qv))) + '</b>' : 'รูป') + ' — ส่งเองเมื่อต่อเน็ตได้</div>';
+  }
+  var photo = '';
+  if (r.photo) photo += '<button type="button" class="btn sm" id="mtSeePhoto" onclick="mtOpenPhoto(' + jsq(room) + ')">🖼 ดูรูปมิเตอร์</button>';
+  if (canEdit) photo += '<button type="button" class="btn sm" id="mtShoot" onclick="mtPickPhoto(' + jsq(room) + ', true)">📷 ' + (r.photo ? 'ถ่ายรูปใหม่' : 'ถ่ายรูป') + '</button>' +
+    (e && (e.pk || e.photo) ? '<span class="muted fs12">แนบรูปแล้ว — กดบันทึก</span>' : '');
+  var nextLabel = next ? 'บันทึก แล้วไปห้อง ' + esc(next) : 'บันทึก';
+  return '<div class="mt-card' + (dirty ? ' dirty' : '') + (x ? ' err' : '') + (r.occupied ? '' : ' vac') + '" data-room="' + esc(room) + '">' +
+    '<div class="mt-card-h">' +
+      '<button type="button" class="btn icon" onclick="mtCardGo(' + jsq(prev) + ')" aria-label="ห้องก่อนหน้า"' + (prev ? '' : ' disabled') + '>‹</button>' +
+      '<div class="mt-card-t"><b class="mt-card-no">ห้อง ' + esc(room) + '</b> ' + mtStatusBadge(r.status) + '</div>' +
+      '<button type="button" class="btn icon" onclick="mtCardGo(' + jsq(next) + ')" aria-label="ห้องถัดไป"' + (next ? '' : ' disabled') + '>›</button>' +
+    '</div>' +
+    '<div class="mt-card-b">' +
+      '<div class="mt-c mt-pc" data-l="เลขเดือนก่อน">' + prevCell + '</div>' +
+      '<div class="mt-c mt-cc" data-l="เลขเดือนนี้">' + curCell + '</div>' +
+    '</div>' +
+    '<div class="mt-card-u"><span class="mt-c mt-un" data-l="หน่วย">' + mtUnitCell(r, e, dirty) + '</span> <span class="muted">หน่วย</span>' +
+      ' · <span class="mt-c mt-ch" data-l="' + mtKindWord() + '">' + mtChargeCell(r, dirty) + '</span></div>' +
+    (warn ? '<div class="mt-wn">' + warn + '</div>' : '') +
+    qHtml +
+    (x ? mtErrHtml(r, x) : '') +
+    (photo ? '<div class="mt-card-p">' + photo + '</div>' : '') +
+    (canEdit ? '<div class="mt-card-a"><button type="button" class="btn pri mt-card-save" id="mtCardSave" onclick="mtCardSave()">' + nextLabel + '</button>' +
+      '<button type="button" class="btn icon mt-more" data-room="' + esc(room) + '" onclick="mtOpenMenu(' + jsq(room) + ')" aria-label="เมนูห้อง ' + esc(room) + '">⋯</button></div>'
+      : '<div class="mt-card-a"><button type="button" class="btn icon mt-more" onclick="mtOpenMenu(' + jsq(room) + ')" aria-label="เมนูห้อง ' + esc(room) + '">⋯</button></div>') +
+  '</div>';
+}
+
+/** ไปห้องอื่น (เลขที่พิมพ์ค้างของแต่ละห้องยังอยู่) */
+function mtCardGo(room){
+  if (!room || !mtRoom(room)) return;
+  MT.cardRoom = String(room);
+  mtRerender();
+  window.scrollTo(0, 0);
+  var el = document.querySelector('#view .mt-card input[data-mt-f="cur"]');
+  if (el) { try { el.focus(); if (el.select) el.select(); } catch (err) { /* โฟกัสไม่ได้ก็ไม่เป็นไร */ } }
+}
+
+/** บันทึกห้องเดียว → true = ผ่านหรือค้างส่งไว้แล้ว · false = ยังต้องแก้ */
+function mtSaveOne(room){
+  return mtSendRooms([room]).then(function(res){
+    return !(res && res.error) && !MT.results[room];
+  });
+}
+
+/** "บันทึก แล้วไปห้อง …" — ไม่มีอะไรเปลี่ยนก็ข้ามไปห้องถัดไปเลย */
+function mtCardSave(){
+  if (MT.busy) return Promise.resolve();       // กำลังบันทึกอยู่ — กด Enter ซ้ำไม่ส่งซ้ำ
+  var room = MT.cardRoom, next = mtNextRoom(room);
+  MT.busy = true;
+  var p = mtDirtyRooms().indexOf(room) >= 0 ? mtSaveOne(room) : Promise.resolve(true);
+  return p.then(function(ok){
+    MT.busy = false;
+    if (!ok) return;
+    if (next) mtCardGo(next); else toast('จดถึงห้องสุดท้ายแล้ว', 'ok');
+  }, function(){ MT.busy = false; });
+}
+
+function mtHead(d){
+  return '<div class="mt-head">' +
+    '<div class="mt-month">' +
+      '<button type="button" class="btn icon" id="mtPrev" onclick="mtStep(-1)" aria-label="เดือนก่อนหน้า">‹</button>' +
+      '<b class="mt-mlabel">' + esc(mtMonthLabel(d.month)) + '</b>' +
+      '<button type="button" class="btn icon" id="mtNext" onclick="mtStep(1)" aria-label="เดือนถัดไป">›</button>' +
+      '<span class="mt-bill">' + mtKindWord() + 'รอบนี้ขึ้นบิลเดือน ' + esc(mtMonthLabel(d.billMonth)) + '</span>' +
+      '<span class="sp"><button type="button" class="btn sm" id="mtPrint" onclick="mtPrint()">🖨 พิมพ์ใบจดมิเตอร์</button></span>' +
+    '</div>' +
+    (d.canEdit ? '' : '<div class="bs-note mt12">🔒 บัญชีนี้ดูได้อย่างเดียว — จดหรือแก้เลขมิเตอร์ได้เฉพาะผู้แก้ไขขึ้นไป</div>') +
+  '</div>';
+}
+
+function mtProgress(d){
+  var s = d.summary, miss = s.missing.length;
+  return '<div class="mt-prog">จดแล้ว <b>' + s.done + '/' + s.total + '</b>' +
+    (s.photoOnly ? ' · มีรูปรอกรอกเลข <b>' + s.photoOnly + '</b>' : '') +
+    (miss ? ' · <span class="mt-miss">ยังไม่ได้จด ' + miss + ' ห้อง</span>' : ' · จดครบทุกห้องแล้ว') +
+  '</div>';
+}
+
+function mtSummary(d){
+  var s = d.summary, word = mtKindWord();
+  var line = '<div>หน่วยรวมทุกห้อง <b>' + money(s.unitsTotal) + '</b> หน่วย' +
+    (s.billUnits !== null ? ' · บิลการไฟฟ้าหรือประปารอบนี้ <b>' + money(s.billUnits) + '</b> หน่วย' : '') + '</div>';
+  var note;
+  if (s.billUnits === null) {
+    note = '<div class="mt-sum-n muted">ยังไม่ได้ใส่บิล' + (MT.kind === 'น้ำ' ? 'ประปา' : 'การไฟฟ้า') + 'ของเดือนนี้ (ใส่ได้ที่ ตั้งค่าบิล › บิลไฟ-ประปา) จึงยังเทียบหน่วยไม่ได้</div>';
+  } else if (s.overBill) {
+    note = '<div class="bs-note warn mt8">⚠️ หน่วยรวมทุกห้องเกินหน่วยในบิล ' + money(s.unitsTotal - s.billUnits) +
+      ' หน่วย — รอบอ่านของ' + (MT.kind === 'น้ำ' ? 'การประปา' : 'การไฟฟ้า') + 'อาจไม่ตรงกับวันที่จด ใช้เป็นตัวช่วยดูเท่านั้น</div>';
+  } else {
+    note = '<div class="mt-sum-n muted">หน่วยรวมไม่เกินบิล ✓</div>';
+  }
+  return '<div class="mt-sum">' + line +
+    '<div>' + word + 'รวมที่จะเก็บ <b>' + money(s.chargeTotalSatang / 100, 2) + '</b> บาท <span class="muted fs12">(เฉพาะห้องที่มีผู้เช่า)</span></div>' +
+    note + '</div>';
+}
+
+function mtStatusBadge(st){
+  if (st === 'มีผู้เช่า') return '<span class="b ok">มีคน</span>';
+  if (st === 'ว่าง') return '<span class="b mute">ว่าง</span>';
+  return '<span class="b warn">' + esc(st || '–') + '</span>';
+}
+
+function mtTable(d){
+  var floors = [], by = {};
+  d.rooms.forEach(function(r){
+    if (!by[r.floor]) { by[r.floor] = []; floors.push(r.floor); }
+    by[r.floor].push(r);
+  });
+  return '<div class="mt-table">' +
+    '<div class="mt-hd" aria-hidden="true"><div>ห้อง</div><div>สถานะ</div><div>เลขเดือนก่อน</div><div>เลขเดือนนี้</div>' +
+      '<div>หน่วย</div><div>' + mtKindWord() + '</div><div>รูป</div><div>ข้อสังเกต</div><div></div></div>' +
+    floors.map(function(f){
+      return '<div class="mt-floor"><div class="mt-floor-h">ชั้น ' + esc(f) + '</div>' +
+        by[f].map(function(r){ return mtRow(r, d.canEdit); }).join('') + '</div>';
+    }).join('') +
+  '</div>';
+}
+
+/** หน่วยตัวอย่างระหว่างพิมพ์ (ยังไม่บันทึก) — บวกลบอย่างเดียว ไม่คิดเงิน */
+function mtPreviewUnits(r, e){
+  if (!e || r.change) return null;
+  var cur = e.value == null || String(e.value).trim() === '' ? null : mtInt(e.value);
+  var prev = r.prev !== null && r.prev !== undefined ? r.prev : mtInt(e.start);
+  if (cur === null || prev === null) return null;
+  if (e.rollover != null) return e.rollover - prev + cur;
+  return cur >= prev ? cur - prev : null;
+}
+
+function mtRow(r, canEdit){
+  var room = String(r.room), e = MT.edits[room];
+  var dirty = mtRoomEntries(r, e).length > 0;
+  var x = MT.results[room];
+  var attr = ' data-mt-room="' + esc(room) + '"';
+  var inCls = 'inp mt-in';
+  var prevCell;
+  if (r.prev !== null && r.prev !== undefined) {
+    prevCell = '<b class="mt-pv">' + mtNum(r.prev) + '</b>' +
+      (r.prevFrom === 'ตั้งต้น' ? ' <span class="mt-tag">ตั้งต้น</span>' : (r.months > 1 ? ' <span class="mt-tag warn">จาก ' + esc(mtMonthLabel(r.prevFrom)) + '</span>' : ''));
+  } else if (canEdit) {
+    var sv = e && e.start != null ? e.start : '';
+    prevCell = '<input type="text" inputmode="numeric" autocomplete="off" class="' + inCls + '"' + attr + ' data-mt-f="start" value="' + esc(sv) + '" ' +
+      'placeholder="เลขตั้งต้น" aria-label="เลขตั้งต้น ห้อง ' + esc(room) + '" oninput="mtOnInput(this)" onkeydown="mtKey(event,this)">';
+  } else {
+    prevCell = '<span class="muted">ยังไม่มีเลขก่อน</span>';
+  }
+  var curVal = e && e.value != null ? e.value : (r.cur !== null && r.cur !== undefined ? String(r.cur) : '');
+  var curCell = canEdit
+    ? '<input type="text" inputmode="numeric" autocomplete="off" class="' + inCls + '"' + attr + ' data-mt-f="cur" value="' + esc(curVal) + '" ' +
+      'aria-label="เลขเดือนนี้ ห้อง ' + esc(room) + '" oninput="mtOnInput(this)" onkeydown="mtKey(event,this)">'
+    : (r.cur !== null && r.cur !== undefined ? '<b>' + mtNum(r.cur) + '</b>' : '<span class="muted">–</span>');
+
+  var unitCell = mtUnitCell(r, e, dirty);
+  var chargeCell = mtChargeCell(r, dirty);
+  var warn = (r.warnings || []).map(function(w){ return '<span class="mt-w">⚠ ' + esc(w.text) + '</span>'; }).join('');
+  var photo = r.photo ? '<button type="button" class="mt-ph' + (r.cur === null ? ' hot' : '') + '" data-mt-photo="' + esc(room) + '" onclick="mtOpenPhoto(' + jsq(room) + ')" ' +
+    'title="' + (r.cur === null ? 'มีรูปรอกรอกเลข — กดเพื่อดูรูปและกรอก' : 'ดูรูปมิเตอร์') + '" aria-label="ดูรูปมิเตอร์ ห้อง ' + esc(room) + '">🖼</button>' : '';
+
+  return '<div class="mt-row' + (dirty ? ' dirty' : '') + (x ? ' err' : '') + (r.occupied ? '' : ' vac') + '" data-room="' + esc(room) + '">' +
+    '<div class="mt-c mt-no"><b>' + esc(room) + '</b></div>' +
+    '<div class="mt-c mt-st">' + mtStatusBadge(r.status) + '</div>' +
+    '<div class="mt-c mt-pc" data-l="เลขเดือนก่อน">' + prevCell + '</div>' +
+    '<div class="mt-c mt-cc" data-l="เลขเดือนนี้">' + curCell + '</div>' +
+    '<div class="mt-c mt-un" data-l="หน่วย">' + unitCell + '</div>' +
+    '<div class="mt-c mt-ch" data-l="' + mtKindWord() + '">' + chargeCell + '</div>' +
+    '<div class="mt-c mt-pt">' + photo + '</div>' +
+    '<div class="mt-c mt-wn">' + warn + '</div>' +
+    '<div class="mt-c mt-mn"><button type="button" class="btn icon mt-more" data-room="' + esc(room) + '" onclick="mtOpenMenu(' + jsq(room) + ')" aria-label="เมนูห้อง ' + esc(room) + '">⋯</button></div>' +
+    (x ? mtErrHtml(r, x) : '') +
+  '</div>';
+}
+
+/** ข้อความผิดสีแดงบนแถว + ปุ่มทางออก */
+function mtErrHtml(r, x){
+  var room = String(r.room), neg = /เลขน้อยกว่าเลขก่อน/.test(x.error || '');
+  var btns = '';
+  if (x.conflict) {
+    btns = '<button type="button" class="btn sm" onclick="mtUseServer(' + jsq(room) + ')">ใช้เลขที่บันทึกไว้ (' + mtNum(x.conflict.value) + ')</button>' +
+      '<button type="button" class="btn sm" onclick="mtUseMine(' + jsq(room) + ')">ใช้เลขของฉัน</button>';
+  } else {
+    btns = (neg ? '<button type="button" class="btn sm" onclick="mtFormRoll(' + jsq(room) + ')">มิเตอร์วน</button>' +
+                  '<button type="button" class="btn sm" onclick="mtFormChange(' + jsq(room) + ')">เปลี่ยนมิเตอร์</button>' : '') +
+      '<button type="button" class="btn sm" onclick="mtFixNumber(' + jsq(room) + ')">แก้เลข</button>';
+  }
+  return '<div class="mt-err" role="alert"><span class="mt-err-t">' + esc(x.error || 'บันทึกไม่ได้') + '</span><span class="mt-err-b">' + btns + '</span></div>';
+}
+
+function mtBar(d){
+  if (!d.canEdit) return '';
+  var n = mtDirtyCount();
+  return '<div class="bs-bar mt-bar" role="region" aria-label="บันทึกเลขมิเตอร์">' +
+    '<div class="bs-bar-n"><span id="mtMsg" class="mt-msg">' + esc(MT.msg || (n ? 'มีเลขที่ยังไม่ได้บันทึก' : 'พิมพ์เลขในช่อง แล้วกด Enter เพื่อไปห้องถัดไป')) + '</span>' +
+      '<button type="button" class="btn sm" id="mtClear" onclick="mtClearEdits()"' + (n ? '' : ' hidden') + '>ล้างที่พิมพ์</button>' +
+    '</div>' +
+    '<div class="bs-bar-b"><button type="button" class="btn pri" id="mtSave" onclick="mtSaveAll()"' + (n ? '' : ' disabled') + '>บันทึก (' + n + ' ห้อง)</button></div>' +
+  '</div>';
+}
+
+/** ใบจดมิเตอร์สำหรับพิมพ์ — ซ่อนบนจอ โชว์เฉพาะตอนพิมพ์ */
+function mtPrintHtml(d){
+  var floors = [], by = {};
+  d.rooms.forEach(function(r){
+    if (!by[r.floor]) { by[r.floor] = []; floors.push(r.floor); }
+    by[r.floor].push(r);
+  });
+  return '<div class="mt-print" id="mtPrintSheet">' +
+    '<h2>ใบจดมิเตอร์' + esc(MT.kind) + ' · รอบ ' + esc(mtMonthLabel(d.month)) + '</h2>' +
+    '<div class="mt-pp-sub">ขึ้นบิลเดือน ' + esc(mtMonthLabel(d.billMonth)) + ' · วันที่จด ____________ · ผู้จด ____________</div>' +
+    floors.map(function(f){
+      return '<div class="mt-pf"><div class="mt-pf-h">ชั้น ' + esc(f) + '</div>' +
+        '<div class="mt-pr mt-pr-h"><div>ห้อง</div><div>สถานะ</div><div>เลขเดือนก่อน</div><div>เลขเดือนนี้</div><div>หมายเหตุ</div></div>' +
+        by[f].map(function(r){
+          return '<div class="mt-pr"><div><b>' + esc(r.room) + '</b></div><div>' + esc(r.status || '') + '</div>' +
+            '<div>' + (r.prev !== null && r.prev !== undefined ? mtNum(r.prev) : '') + '</div>' +
+            '<div><span class="mt-blank"></span></div><div><span class="mt-blank wide"></span></div></div>';
+        }).join('') + '</div>';
+    }).join('') +
+  '</div>';
+}
+
+function mtPrint(){
+  try { window.print(); } catch (e) { toast('เครื่องนี้สั่งพิมพ์ไม่ได้', 'err'); }
+}
+
+/* ---------------- วาดใหม่ / พิมพ์ในช่อง ---------------- */
+
+/** วาดหน้าใหม่จากข้อมูลที่มี (ไม่เรียกเซิร์ฟเวอร์) — ค่าที่พิมพ์ค้างยังอยู่ */
+function mtRerender(){
+  if (S.page !== 'meters' || !MT.data) return;
+  var view = document.getElementById('view');
+  var y = window.scrollY || 0;
+  view.innerHTML = ROUTES.meters.render(MT.data);
+  labelCells(view);
+  applyReadOnly(view);
+  window.scrollTo(0, y);
+}
+
+function mtOnInput(el){
+  var room = el.getAttribute('data-mt-room'), f = el.getAttribute('data-mt-f');
+  var e = MT.edits[room] || (MT.edits[room] = {});
+  if (f === 'start') e.start = el.value;
+  else {
+    e.value = el.value;
+    e.reason = '';        // เลขเปลี่ยนอีก = เหตุผลเดิมที่เคยกรอกใช้ไม่ได้แล้ว (ถามใหม่ตอนบันทึก)
+  }
+  if (MT.results[room]) {  // แก้เลขแล้ว ข้อความผิดเดิมไม่ตรงอีกต่อไป
+    delete MT.results[room];
+    var bad = document.querySelector('#view [data-room="' + room + '"] .mt-err');
+    if (bad) bad.remove();
+  }
+  mtRefreshRow(room);
+}
+
+/** อัปเดตแถวกับแถบล่างโดยไม่วาดทั้งหน้าใหม่ (ไม่ให้เคอร์เซอร์หลุดจากช่อง) */
+function mtRefreshRow(room){
+  var r = mtRoom(room), e = MT.edits[room];
+  var row = document.querySelector('#view .mt-row[data-room="' + room + '"], #view .mt-card[data-room="' + room + '"]');
+  if (row && r) {
+    var dirty = mtRoomEntries(r, e).length > 0;
+    row.classList.toggle('dirty', dirty);
+    if (!dirty || !MT.results[room]) row.classList.remove('err');
+    var cell = row.querySelector('.mt-un');
+    if (cell) cell.innerHTML = mtUnitCell(r, e, dirty);
+    var chg = row.querySelector('.mt-card-u .mt-ch');
+    if (chg) chg.innerHTML = mtChargeCell(r, dirty);
+    var sb = document.querySelector('.mt-rb[data-mt-rb="' + room + '"]');
+    if (sb) sb.classList.toggle('dirty', dirty);
+  }
+  var n = mtDirtyCount(), btn = document.getElementById('mtSave');
+  if (btn) { btn.disabled = !n; btn.textContent = 'บันทึก (' + n + ' ห้อง)'; }
+  var msg = document.getElementById('mtMsg');
+  if (msg && n && MT.msg) { MT.msg = ''; msg.textContent = 'มีเลขที่ยังไม่ได้บันทึก'; }
+  var clr = document.getElementById('mtClear');
+  if (clr) clr.hidden = !n;
+}
+
+/** Enter = ไปช่องถัดไปในตาราง (ลำดับตามหน้าจอ: เลขตั้งต้น → เลขเดือนนี้ → ห้องถัดไป) */
+function mtKey(ev, el){
+  if (ev.key !== 'Enter') return;
+  ev.preventDefault();
+  if (MT.mode === 'card') {          // ทีละห้อง: Enter ที่ช่องเลขเดือนนี้ = บันทึกแล้วไปห้องถัดไป
+    if (el.getAttribute('data-mt-f') === 'cur') mtCardSave();
+    else { var c = document.querySelector('#view .mt-card input[data-mt-f="cur"]'); if (c) c.focus(); }
+    return;
+  }
+  var all = Array.prototype.slice.call(document.querySelectorAll('#view .mt-in'));
+  var next = all[all.indexOf(el) + 1];
+  if (next) { next.focus(); if (next.select) next.select(); }
+  else el.blur();
+}
+
+function mtClearEdits(){
+  MT.edits = {}; MT.results = {}; MT.msg = '';
+  mtRerender();
+}
+
+/** "แก้เลข" — ล้างข้อความผิด แล้วพาไปช่องนั้น */
+function mtFixNumber(room){
+  delete MT.results[room];
+  mtRerender();
+  var el = document.querySelector('#view input[data-mt-room="' + room + '"][data-mt-f="cur"]');
+  if (el) { el.focus(); el.select(); }
+}
+
+/** ชนกับที่คนอื่นบันทึกไปก่อน: ใช้เลขบนเซิร์ฟเวอร์ (ทิ้งที่พิมพ์) */
+function mtUseServer(room){
+  delete MT.edits[room]; delete MT.results[room];
+  mtRerender();
+}
+/** ชนกัน: ใช้เลขของฉัน (หน้านี้ได้รุ่นล่าสุดมาแล้วตอนบันทึกครั้งก่อน) */
+function mtUseMine(room){
+  delete MT.results[room];
+  mtSendRooms([room]);
+}
+
+/* ---------------- บันทึก ---------------- */
+
+function mtSaveAll(){ return mtSendRooms(mtDirtyRooms()); }
+
+/** บันทึกห้องที่ระบุ · ถ้ามีห้องที่แก้เลขเดิมโดยยังไม่มีเหตุผล → ถามครั้งเดียวในหน้าต่างเดียวก่อน */
+function mtSendRooms(rooms){
+  if (!rooms.length) return Promise.resolve();
+  var need = rooms.filter(function(room){
+    var e = MT.edits[room];
+    return mtNeedsReason(mtRoom(room), e) && !(e.reason || '').trim();
+  });
+  if (need.length) {
+    return new Promise(function(resolve){ mtAskReason(need, function(){ resolve(mtSendRooms(rooms)); }); });
+  }
+  var entries = [];
+  rooms.forEach(function(room){ entries = entries.concat(mtRoomEntries(mtRoom(room), MT.edits[room])); });
+  return entries.length ? mtSend(entries, { queue: true }) : Promise.resolve();
+}
+
+/** หน้าต่างถามเหตุผลที่แก้เลข (ห้องเดียวหรือหลายห้องใช้เหตุผลเดียวกัน) */
+function mtAskReason(rooms, next){
+  var list = rooms.map(function(room){
+    var r = mtRoom(room), e = MT.edits[room];
+    return '<li>ห้อง <b>' + esc(room) + '</b> · ' + mtNum(r.cur) + ' → <b>' + mtNum(mtInt(e.value)) + '</b></li>';
+  }).join('');
+  openModal('ต้องใส่เหตุผลที่แก้เลข',
+    '<p>เลขเหล่านี้บันทึกไว้แล้ว การแก้ต้องมีเหตุผล (ระบบเก็บไว้ในประวัติ)</p><ul class="mt-ul">' + list + '</ul>' +
+    '<div class="f"><label for="mt_reason">เหตุผล</label><input type="text" class="inp" id="mt_reason" maxlength="300" placeholder="เช่น พิมพ์ผิด / อ่านเลขใหม่"></div>',
+    '<button type="button" class="btn" onclick="closeModal()">ยกเลิก</button><button type="button" class="btn pri" id="mtDlgOk">ตกลง</button>');
+  var ok = document.getElementById('mtDlgOk'), inp = document.getElementById('mt_reason');
+  var go1 = function(){
+    var t = inp.value.trim();
+    if (!t) { toast('กรุณาใส่เหตุผลที่แก้เลข', 'err'); inp.focus(); return; }
+    rooms.forEach(function(room){ MT.edits[room].reason = t; });
+    closeModal();
+    next();
+  };
+  ok.onclick = go1;
+  inp.onkeydown = function(ev){ if (ev.key === 'Enter') { ev.preventDefault(); go1(); } };
+  inp.focus();
+}
+
+/** ส่ง billMeter.save → ห้องที่ผ่านบันทึกเลย · ห้องที่ผิดค้างบนแถวพร้อมข้อความ */
+function mtSend(entries, opts){
+  opts = opts || {};
+  var btn = document.getElementById('mtSave') || document.getElementById('mtCardSave'), label = btn ? btn.innerHTML : '';
+  if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spin"></span> กำลังบันทึก…'; }
+  var restore = function(){ if (btn && document.body.contains(btn)) { btn.disabled = false; btn.innerHTML = label; } };
+  var rooms = [];
+  entries.forEach(function(en){ if (rooms.indexOf(String(en.room)) < 0) rooms.push(String(en.room)); });
+  // รูปที่ยังอยู่ในเครื่อง → อัปโหลดก่อน แล้วค่อยบันทึกเลข (อัปโหลดแล้วไม่ต้องอัปซ้ำถ้าส่งใหม่)
+  return mtUploadPhotos(entries).then(function(){
+    return callApi('billMeter.save', { entries: mtWire(entries) });
+  }).then(function(res){
+    var ok = 0, bad = 0;
+    (res.results || []).forEach(function(x){
+      if (x.ok) {
+        ok++; delete MT.edits[x.room]; delete MT.results[x.room];
+        entries.forEach(function(en){ if (String(en.room) === String(x.room) && en.pk) mtPhotoDel(en.pk); });
+        mtQueueClearRoom(MT.kind, MT.month, x.room);
+      } else { bad++; MT.results[x.room] = { error: x.error || 'บันทึกไม่ได้', conflict: x.conflict || null }; }
+    });
+    MT.msg = (ok ? 'บันทึกแล้ว ' + ok + ' ห้อง' : 'ยังไม่ได้บันทึก') + (bad ? ' · ต้องแก้ ' + bad + ' ห้อง' : '');
+    toast(MT.msg, bad ? 'err' : 'ok');
+    mtTake(res.round);
+    return { ok: ok, bad: bad };
+  }, function(e){
+    if (opts.queue && isOfflineError(e)) {          // เน็ตหลุด → เก็บไว้ในเครื่อง ส่งเองทีหลัง
+      mtQueueAdd(entries);
+      rooms.forEach(function(room){ delete MT.edits[room]; delete MT.results[room]; });
+      MT.msg = 'เก็บไว้ในเครื่องแล้ว ' + rooms.length + ' ห้อง — จะส่งเองเมื่อต่อเน็ตได้';
+      toast(MT.msg, 'ok');
+      mtRerender();
+      return { ok: 0, bad: 0, queued: rooms.length };
+    }
+    toast((e && e.message) || String(e), 'err');
+    restore();
+    return { error: true };
+  });
+}
+
+/** รายการที่ส่งขึ้นเซิร์ฟเวอร์จริง — ตัดช่องที่เป็นของหน้านี้ (pk) ออก */
+function mtWire(entries){
+  return entries.map(function(en){
+    var o = {};
+    Object.keys(en).forEach(function(k){ if (k !== 'pk') o[k] = en[k]; });
+    return o;
+  });
+}
+
+/** อัปโหลดรูปที่ยังอยู่ในเครื่อง (entry.pk) → ใส่รหัสรูปลง entry (และลงที่พิมพ์ค้างไว้ ถ้ามี) */
+function mtUploadPhotos(entries){
+  var chain = Promise.resolve();
+  entries.forEach(function(en){
+    if (!en.pk || en.photo) return;
+    chain = chain.then(function(){
+      return mtPhotoGet(en.pk).then(function(url){
+        if (!url) { delete en.pk; return; }          // รูปในเครื่องหาย (เบราว์เซอร์ล้างที่เก็บ) → บันทึกเฉพาะเลข
+        return callApi('billFile.save', { dataUrl: url }).then(function(r){
+          en.photo = r.id;
+          var e = MT.edits[en.room];
+          if (e && e.pk === en.pk) e.photo = r.id;
+          mtQueueTouch(en);
+        });
+      });
+    });
+  });
+  return chain;
+}
+
+/** รับข้อมูลรอบใหม่จากเซิร์ฟเวอร์ (ถ้าเป็นรอบที่เปิดอยู่) แล้ววาดใหม่ · ไม่ใช่ → โหลดใหม่เงียบ ๆ */
+function mtTake(round){
+  if (round && round.month === MT.month && round.kind === MT.kind) {
+    round.years = [];
+    MT.data = round;
+    mtRerender();
+  } else {
+    load({ quiet: true });
+  }
+}
+
+/* ---------------- รูปมิเตอร์ ---------------- */
+
+var MT_PH_SIDE = 1600;               // ด้านยาวสุดของรูปมิเตอร์ (พิกเซล)
+var MT_PH_MAX = 400 * 1024;          // เพดานขนาดรูปที่เซิร์ฟเวอร์รับ
+
+/** เปิดกล้อง (cam) หรือเลือกไฟล์จากเครื่อง สำหรับห้องนี้ */
+function mtPickPhoto(room, cam){
+  if (!mtCanEdit()) return;
+  MT.photoRoom = String(room);
+  closeModal();
+  var el = document.getElementById(cam ? 'mtFile' : 'mtFile2');
+  if (el) el.click();
+}
+function mtPickPhotoFile(room){ mtPickPhoto(room, false); }
+function mtOnFile(el){
+  var file = el.files && el.files[0], room = MT.photoRoom;
+  try { el.value = ''; } catch (err) { /* ไม่เป็นไร */ }
+  if (file && room) mtAttachPhoto(room, file);
+}
+
+/**
+ * ย่อรูป (ด้านยาว 1600px ไม่เกิน 400 KB) แล้วแนบกับห้อง · เก็บในเครื่องก่อน อัปโหลดตอนบันทึก
+ * (เน็ตหลุดก็แนบได้) · ไม่ได้พิมพ์เลข → บันทึกรูปอย่างเดียวทันที · พิมพ์เลขไว้ → รอกดบันทึกพร้อมเลข
+ * ไม่ใช่รูป/เปิดไม่ได้ → ข้อความไทย ไม่ค้าง
+ */
+function mtAttachPhoto(room, file){
+  room = String(room);
+  var btn = document.getElementById('mtShoot'), label = btn ? btn.innerHTML : '';
+  if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spin"></span> กำลังย่อรูป…'; }
+  var done = function(){ if (btn && document.body.contains(btn)) { btn.disabled = false; btn.innerHTML = label; } };
+  return bsShrinkImage(file, MT_PH_MAX, MT_PH_SIDE).then(function(url){
+    var key = 'ph-' + MT.kind + '-' + MT.month + '-' + room + '-' + Date.now();
+    return mtPhotoPut(key, url).then(function(){
+      var e = MT.edits[room] || (MT.edits[room] = {});
+      if (e.pk) mtPhotoDel(e.pk);
+      e.pk = key; delete e.photo;
+      var typed = e.value != null && String(e.value).trim() !== '';
+      if (typed) { mtRerender(); toast('แนบรูปแล้ว — กดบันทึกพร้อมเลข', 'ok'); return true; }
+      return mtSaveOne(room);
+    });
+  }, function(err){
+    toast((err && err.message) || 'แนบรูปนี้ไม่ได้ — ลองเลือกรูปอื่น', 'err');
+    done();
+    return false;
+  }).then(function(r){ done(); return r; });
+}
+
+/** รูปใหญ่ + ช่องกรอกเลขข้างรูป (ห้องที่มีรูปรอกรอก) · Enter = บันทึกแล้วไปห้องถัดไปที่มีรูปรอกรอก */
+function mtOpenPhoto(room){
+  var r = mtRoom(room);
+  if (!r || !r.photo) return;
+  var wait = mtCanEdit() && (r.cur === null || r.cur === undefined);
+  var e = MT.edits[String(room)];
+  var body = '<div class="bs-pic-w"><img class="bs-pic big" id="mtPhImg" alt="รูปมิเตอร์ ห้อง ' + esc(room) + '"></div>' +
+    (wait ? mtNumField('mt_phv', 'เลขที่อ่านได้จากรูป', e && e.value != null ? e.value : '', '', 'พิมพ์เลขแล้วกด Enter — ระบบบันทึกและเปิดรูปห้องถัดไปที่รอกรอก (เว้นว่างแล้วกด Enter = ข้ามห้องนี้)')
+      : (r.cur !== null && r.cur !== undefined ? '<p>เลขที่บันทึกไว้ <b>' + mtNum(r.cur) + '</b></p>' : ''));
+  openModal('🖼 รูปมิเตอร์ · ห้อง ' + room, body,
+    wait ? '<button type="button" class="btn" onclick="closeModal()">ปิด</button><button type="button" class="btn pri" id="mtDlgOk">บันทึก</button>'
+         : '<button type="button" class="btn" onclick="closeModal()">ปิด</button>');
+  bsImgSrc(r.photo).then(function(src){
+    var img = document.getElementById('mtPhImg');
+    if (img) img.src = src;
+  }, function(err){
+    var img = document.getElementById('mtPhImg');
+    if (img && img.parentNode) img.parentNode.innerHTML = '<p class="muted">เปิดรูปไม่ได้: ' + esc((err && err.message) || '') + '</p>';
+  });
+  if (wait) {
+    var inp = document.getElementById('mt_phv'), ok = document.getElementById('mtDlgOk');
+    ok.onclick = function(){ mtPhotoSubmit(room); };
+    inp.onkeydown = function(ev){ if (ev.key === 'Enter') { ev.preventDefault(); mtPhotoSubmit(room); } };
+    inp.focus();
+  }
+}
+
+/** ห้องถัดไปที่มีรูปรอกรอกเลข (ต่อจากห้องนี้ · วนกลับไปต้นรายการถ้าไม่เหลือ) */
+function mtNextPhotoRoom(room){
+  var rows = (MT.data && MT.data.rooms) || [], at = -1, i;
+  for (i = 0; i < rows.length; i++) if (String(rows[i].room) === String(room)) at = i;
+  var order = rows.slice(at + 1).concat(rows.slice(0, at + 1));
+  for (i = 0; i < order.length; i++) {
+    if (String(order[i].room) !== String(room) && order[i].photo && (order[i].cur === null || order[i].cur === undefined)) return String(order[i].room);
+  }
+  return '';
+}
+
+function mtPhotoSubmit(room){
+  var raw = mtVal('mt_phv').trim(), v = mtInt(raw);
+  if (raw !== '' && v === null) { toast('ใส่เลขมิเตอร์เป็นตัวเลข', 'err'); return; }
+  var go2 = function(){
+    var next = mtNextPhotoRoom(room);
+    if (next) mtOpenPhoto(next); else { closeModal(); toast('กรอกเลขจากรูปครบแล้ว', 'ok'); }
+  };
+  if (raw === '') { go2(); return; }
+  var e = MT.edits[String(room)] || (MT.edits[String(room)] = {});
+  e.value = String(v);
+  mtSendRooms([String(room)]).then(function(res){
+    if (res && res.error) return;
+    if (MT.results[String(room)]) { toast(MT.results[String(room)].error, 'err'); return; }
+    go2();
+  });
+}
+
+/* ---------------- ที่เก็บรูปในเครื่อง (IndexedDB 'mt-photos') ---------------- */
+
+var MT_PH_MEM = {};       // สำรองในหน่วยความจำ — ถ้า IndexedDB ใช้ไม่ได้ ก็ยังส่งรูปได้ตราบที่ไม่ปิดหน้า
+
+function mtIdb(){
+  return new Promise(function(resolve, reject){
+    try {
+      var q = window.indexedDB.open('mt-photos', 1);
+      q.onupgradeneeded = function(){ try { q.result.createObjectStore('p'); } catch (err) { /* มีอยู่แล้ว */ } };
+      q.onsuccess = function(){ resolve(q.result); };
+      q.onerror = function(){ reject(q.error || new Error('เปิดที่เก็บรูปไม่ได้')); };
+      q.onblocked = function(){ reject(new Error('เปิดที่เก็บรูปไม่ได้')); };
+    } catch (err) { reject(err); }
+  });
+}
+function mtIdbDo(mode, fn){
+  return mtIdb().then(function(db){
+    return new Promise(function(resolve, reject){
+      try {
+        var tx = db.transaction('p', mode), out;
+        out = fn(tx.objectStore('p'));
+        tx.oncomplete = function(){ try { db.close(); } catch (err) { /* ไม่เป็นไร */ } resolve(out && out.result !== undefined ? out.result : true); };
+        tx.onerror = tx.onabort = function(){ try { db.close(); } catch (err) { /* ไม่เป็นไร */ } reject(tx.error || new Error('ที่เก็บรูปมีปัญหา')); };
+      } catch (err) { reject(err); }
+    });
+  });
+}
+/** เก็บรูป (data URL) · ทำได้หรือไม่ก็ไม่ reject — อย่างน้อยยังมีสำรองในหน่วยความจำ */
+function mtPhotoPut(key, url){
+  MT_PH_MEM[key] = url;
+  return mtIdbDo('readwrite', function(st){ return st.put(url, key); }).then(function(){ return true; }, function(){ return false; });
+}
+function mtPhotoGet(key){
+  if (MT_PH_MEM[key]) return Promise.resolve(MT_PH_MEM[key]);
+  return mtIdbDo('readonly', function(st){ return st.get(key); }).then(function(v){ return typeof v === 'string' ? v : null; }, function(){ return null; });
+}
+function mtPhotoDel(key){
+  delete MT_PH_MEM[key];
+  return mtIdbDo('readwrite', function(st){ return st['delete'](key); }).then(function(){ return true; }, function(){ return false; });
+}
+
+/* ---------------- คิวค้างส่งในเครื่อง ('mt-queue-v1') ---------------- */
+
+var MT_QKEY = 'mt-queue-v1', MT_QMEM = null, MT_FLUSHING = false;
+
+/** รายการค้าง: [{ k, room, kind, month, entries, err, conflict }] — ห้องละหนึ่งรายการต่อชนิด/เดือน */
+function mtQRead(){
+  try {
+    var raw = window.localStorage.getItem(MT_QKEY);
+    if (raw) { var v = JSON.parse(raw); if (Array.isArray(v)) return v; }
+  } catch (err) { /* เปิดที่เก็บไม่ได้ → ใช้สำรองในหน่วยความจำ */ }
+  return MT_QMEM ? MT_QMEM.slice() : [];
+}
+function mtQWrite(list){
+  MT_QMEM = list.slice();
+  try {
+    if (list.length) window.localStorage.setItem(MT_QKEY, JSON.stringify(list));
+    else window.localStorage.removeItem(MT_QKEY);
+  } catch (err) { /* เต็ม/ถูกปิด — ยังค้างได้ในหน้านี้ */ }
+}
+function mtQKey(kind, month, room){ return kind + '|' + month + '|' + room; }
+
+/** ใส่รายการที่ส่งไม่สำเร็จ (แยกตามห้อง · ห้องเดิมในรอบเดิม = ทับของเก่า) */
+function mtQueueAdd(entries){
+  var list = mtQRead(), by = {};
+  entries.forEach(function(en){
+    var k = mtQKey(en.kind, en.month, en.room);
+    (by[k] = by[k] || { k: k, room: String(en.room), kind: en.kind, month: en.month, entries: [], err: '', conflict: null }).entries.push(JSON.parse(JSON.stringify(en)));
+  });
+  Object.keys(by).forEach(function(k){
+    var at = -1;
+    list.forEach(function(it, i){ if (it.k === k) at = i; });
+    if (at < 0) { list.push(by[k]); return; }
+    // ห้องเดิมในรอบเดิม: รายการใหม่ทับของเก่า แต่รูปที่ค้างไว้ต้องไม่หาย — ยกไปใส่รายการใหม่ถ้ารายการใหม่ไม่มีรูป
+    var oldPh = null;
+    list[at].entries.forEach(function(en){ if (en.type === 'ประจำเดือน' && (en.pk || en.photo)) oldPh = en; });
+    var keep = '';
+    by[k].entries.forEach(function(en){
+      if (en.type !== 'ประจำเดือน') return;
+      if (!en.pk && !en.photo && oldPh) { if (oldPh.pk) { en.pk = oldPh.pk; keep = oldPh.pk; } if (oldPh.photo) en.photo = oldPh.photo; }
+    });
+    list[at].entries.forEach(function(en){ if (en.pk && en.pk !== keep && !by[k].entries.some(function(n){ return n.pk === en.pk; })) mtPhotoDel(en.pk); });
+    list[at] = by[k];
+  });
+  mtQWrite(list);
+  mtQueueRefresh();
+}
+/** ห้องนี้บันทึกขึ้นระบบได้แล้ว → รายการค้างเก่าของห้องเดียวกันไม่ต้องส่งอีก */
+function mtQueueClearRoom(kind, month, room){
+  var k = mtQKey(kind, month, String(room)), list = mtQRead();
+  if (!list.some(function(it){ return it.k === k; })) return;
+  list.forEach(function(it){ if (it.k === k) mtQueueDropPhotos(it); });
+  mtQWrite(list.filter(function(it){ return it.k !== k; }));
+  mtQueueRefresh();
+}
+function mtQueueDropPhotos(item){
+  (item.entries || []).forEach(function(en){ if (en.pk) mtPhotoDel(en.pk); });
+}
+/** เก็บรหัสรูปที่อัปโหลดแล้วลงรายการค้าง (ไม่ต้องอัปโหลดซ้ำถ้าส่งใหม่) */
+function mtQueueTouch(en){
+  var list = mtQRead(), k = mtQKey(en.kind, en.month, en.room), hit = false;
+  list.forEach(function(it){
+    if (it.k !== k) return;
+    it.entries.forEach(function(x){ if (x.pk && x.pk === en.pk) { x.photo = en.photo; hit = true; } });
+  });
+  if (hit) mtQWrite(list);
+}
+function mtQueued(room){
+  var k = mtQKey(MT.kind, MT.month, String(room)), hit = null;
+  mtQRead().forEach(function(it){ if (it.k === k) hit = it; });
+  return hit;
+}
+function mtQueueValue(item){
+  var v = '';
+  (item.entries || []).forEach(function(en){ if (en.type === 'ประจำเดือน' && en.value != null && String(en.value) !== '') v = String(en.value); });
+  return v;
+}
+function mtQueueBadge(){
+  var n = mtQRead().length;
+  if (!n) return '';
+  var bad = mtQRead().filter(function(it){ return it.err || it.conflict; }).length;
+  return '<button type="button" class="b warn mt-qb" id="mtQBadge" onclick="mtQueueOpen()">⏳ รอส่ง ' + n + ' ห้อง' + (bad ? ' · ต้องดู ' + bad : '') + '</button>';
+}
+function mtQueueRefresh(){
+  var slot = document.getElementById('mtQSlot');
+  if (slot) slot.innerHTML = mtQueueBadge();
+}
+
+/** ส่งรายการค้างทีละห้อง · เน็ตยังไม่มา = หยุดรอรอบหน้า · ชนกัน = ถามเจ้าของ · ผิด = ค้างไว้ให้ดู */
+function mtQueueFlush(){
+  if (MT_FLUSHING) return Promise.resolve();
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return Promise.resolve();
+  var todo = mtQRead().filter(function(it){ return !it.err && !it.conflict; });
+  if (!todo.length) { mtQueueAsk(); return Promise.resolve(); }
+  MT_FLUSHING = true;
+  var sent = 0, stop = false, chain = Promise.resolve();
+  todo.forEach(function(item){
+    chain = chain.then(function(){
+      if (stop) return;
+      return mtUploadPhotos(item.entries).then(function(){
+        return callApi('billMeter.save', { entries: mtWire(item.entries) });
+      }).then(function(res){
+        var x = (res.results || [])[0] || {};
+        var list = mtQRead();
+        list.forEach(function(it){
+          if (it.k !== item.k) return;
+          if (x.ok) { it.done = true; sent++; mtQueueDropPhotos(it); }
+          else if (x.conflict) it.conflict = x.conflict;
+          else it.err = x.error || 'ส่งไม่สำเร็จ';
+          it.entries = item.entries;
+        });
+        mtQWrite(list.filter(function(it){ return !it.done; }));
+      }, function(){
+        stop = true;      // ต่อเน็ตไม่ได้ / หมดเวลาล็อกอิน / เซิร์ฟเวอร์สะดุด = ลองใหม่รอบหน้า (ทำเครื่องหมายผิดเฉพาะที่เซิร์ฟเวอร์ตอบว่าเลขผิดรายห้อง)
+      });
+    });
+  });
+  return chain.then(function(){
+    MT_FLUSHING = false;
+    mtQueueRefresh();
+    if (sent) { toast('ส่งที่ค้างไว้แล้ว ' + sent + ' ห้อง', 'ok'); if (S.page === 'meters') load({ quiet: true }); }
+    mtQueueAsk();
+  }, function(){ MT_FLUSHING = false; });
+}
+
+/** มีรายการที่ชนกับของบนเซิร์ฟเวอร์ → ถามทีละห้อง (เฉพาะตอนเปิดหน้าจดมิเตอร์อยู่) */
+function mtQueueAsk(){
+  var mr = document.getElementById('modalRoot');
+  if (S.page !== 'meters' || (mr && mr.innerHTML.trim())) return;       // หน้าต่างอื่นเปิดอยู่ — ถามรอบหน้า
+  var hit = null;
+  mtQRead().forEach(function(it){ if (!hit && it.conflict) hit = it; });
+  if (!hit) return;
+  var mine = mtQueueValue(hit), sv = hit.conflict.value;
+  openModal('ห้อง ' + hit.room + ' มีคนบันทึกไปก่อนแล้ว',
+    '<p>ห้อง <b>' + esc(hit.room) + '</b> รอบ ' + esc(mtMonthLabel(hit.month)) + ' ' +
+      (sv !== null && sv !== undefined && sv !== '' ? 'มีเลข <b>' + esc(mtNum(sv)) + '</b>' : 'มีรายการ (รูป)') + ' บันทึกไว้แล้ว' +
+      (hit.conflict.updatedBy ? ' โดย ' + esc(hit.conflict.updatedBy) : '') + ' — ใช้เลขไหน</p>' +
+    '<p class="fs13 muted">เลขที่ส่งค้างอยู่ในเครื่องนี้: <b>' + (mine ? esc(mtNum(mtInt(mine))) : 'รูปอย่างเดียว') + '</b> (ถ้าเลือกใช้เลขนี้ ระบบจดเหตุผลไว้ในประวัติ)</p>',
+    '<button type="button" class="btn" id="mtQServer">ใช้เลขที่บันทึกไว้แล้ว</button><button type="button" class="btn pri" id="mtQLocal">ใช้เลขในเครื่อง' + (mine ? ' (' + esc(mtNum(mtInt(mine))) + ')' : '') + '</button>');
+  document.getElementById('mtQServer').onclick = function(){ closeModal(); mtQueueDrop(hit.k); mtQueueAsk(); };
+  document.getElementById('mtQLocal').onclick = function(){ closeModal(); mtQueueUseMine(hit.k); };
+}
+
+function mtQueueDrop(k){
+  var list = mtQRead();
+  list.forEach(function(it){ if (it.k === k) mtQueueDropPhotos(it); });
+  mtQWrite(list.filter(function(it){ return it.k !== k; }));
+  mtQueueRefresh();
+  if (S.page === 'meters') load({ quiet: true });
+}
+
+/** เลือกเลขในเครื่อง → ส่งใหม่ด้วยรุ่นล่าสุดของเซิร์ฟเวอร์ พร้อมเหตุผลที่ระบบจดในประวัติ */
+function mtQueueUseMine(k){
+  var list = mtQRead(), item = null;
+  list.forEach(function(it){ if (it.k === k) item = it; });
+  if (!item) return Promise.resolve();
+  var at = item.conflict ? item.conflict.updatedAt || '' : '';
+  item.entries.forEach(function(en){
+    if (en.type !== 'ประจำเดือน') return;
+    en.base = at;
+    en.reason = 'เลือกใช้เลขจากเครื่องที่ส่งค้าง';
+  });
+  item.conflict = null; item.err = '';
+  mtQWrite(list);
+  return mtUploadPhotos(item.entries).then(function(){
+    return callApi('billMeter.save', { entries: mtWire(item.entries) });
+  }).then(function(res){
+    var x = (res.results || [])[0] || {};
+    var cur = mtQRead();
+    if (x.ok) { mtQueueDropPhotos(item); cur = cur.filter(function(it){ return it.k !== k; }); toast('บันทึกเลขห้อง ' + item.room + ' แล้ว', 'ok'); }
+    else cur.forEach(function(it){ if (it.k === k) { if (x.conflict) it.conflict = x.conflict; else it.err = x.error || 'ส่งไม่สำเร็จ'; it.entries = item.entries; } });
+    mtQWrite(cur);
+    mtQueueRefresh();
+    if (S.page === 'meters') load({ quiet: true });
+    mtQueueAsk();
+  }, function(e){
+    toast((e && e.message) || String(e), 'err');
+  });
+}
+
+/** กดป้าย "รอส่ง" → ดูรายการ ส่งเดี๋ยวนี้ หรือเอาออก */
+function mtQueueOpen(){
+  var list = mtQRead();
+  var rows = list.map(function(it){
+    var v = mtQueueValue(it);
+    return '<div class="mt-qrow"><div><b>ห้อง ' + esc(it.room) + '</b> · ' + esc(it.kind) + ' ' + esc(mtMonthLabel(it.month)) + ' · ' + (v ? 'เลข ' + esc(mtNum(mtInt(v))) : 'รูป') +
+      (it.conflict ? '<div class="mt-w">มีคนบันทึกไปก่อนแล้ว</div>' : '') + (it.err ? '<div class="mt-w">' + esc(it.err) + '</div>' : '') + '</div>' +
+      '<button type="button" class="btn sm" onclick="mtQueueRemove(' + jsq(it.k) + ')">เอาออก</button></div>';
+  }).join('');
+  openModal('รอส่งขึ้นระบบ ' + list.length + ' ห้อง',
+    '<p class="fs13">เลขและรูปที่ยังส่งไม่ได้ ถูกเก็บไว้ในเครื่องนี้ ปิดหน้าแล้วเปิดใหม่ก็ยังอยู่ — ระบบส่งเองเมื่อต่อเน็ตได้</p>' + (rows || '<p class="muted">ไม่มีรายการค้าง</p>'),
+    '<button type="button" class="btn" onclick="closeModal()">ปิด</button><button type="button" class="btn pri" onclick="mtQueueRetry()">ส่งเดี๋ยวนี้</button>');
+}
+function mtQueueRemove(k){
+  closeModal();
+  confirmAction('เอารายการนี้ออก ถ้าไม่ส่ง เลข/รูปที่ค้างอยู่ในเครื่องจะหายไป · เอาออกไหม?', function(){ mtQueueDrop(k); });
+}
+function mtQueueRetry(){
+  closeModal();
+  var list = mtQRead();
+  list.forEach(function(it){ it.err = ''; });
+  mtQWrite(list);
+  mtQueueFlush();
+}
+
+// ต่อเน็ตได้อีกครั้ง / ทุก 30 วินาทีเมื่อมีของค้าง → ส่งใหม่
+try {
+  window.addEventListener('online', function(){ mtQueueFlush(); });
+  setInterval(function(){ if (mtQRead().length) mtQueueFlush(); }, 30000);
+} catch (err) { /* ไม่เป็นไร */ }
+
+/* ---------------- เมนู ⋯ ---------------- */
+
+function mtOpenMenu(room){
+  var r = mtRoom(room);
+  if (!r) return;
+  var can = mtCanEdit();
+  var items = [];
+  if (can) {
+    items.push(['mtFormRoll', '🔄', 'มิเตอร์หมุนครบรอบ', 'เลขวนกลับไปเริ่มที่ 0 เช่น 9,950 → 30']);
+    items.push(['mtFormChange', '🔧', 'เปลี่ยนมิเตอร์', 'ถอดเครื่องเก่า ใส่เครื่องใหม่กลางเดือน']);
+    if (r.prev !== null && r.prev !== undefined) items.push(['mtFormStart', '🏁', 'ตั้งเลขตั้งต้นใหม่', 'ใช้เลขนี้เป็นเลขเดือนก่อนของรอบนี้ (ต้องใส่เหตุผล)']);
+    items.push(['mtFormNote', '📝', 'หมายเหตุ / วันที่จด', 'เขียนบันทึกช่วยจำ หรือแก้วันที่อ่านเลข']);
+    items.push(['mtPickPhotoFile', '📎', 'แนบ/เปลี่ยนรูป', 'เลือกรูปมิเตอร์จากเครื่อง (รูปเก่าจะถูกแทนที่)']);
+  }
+  if (r.photo) items.push(['mtOpenPhoto', '🖼', 'ดูรูปมิเตอร์', 'เปิดรูปใหญ่']);
+  items.push(['mtShowHistory', '🕘', 'ประวัติการแก้', 'ดูว่าใครแก้เลขเมื่อไร เพราะอะไร']);
+  if (can) items.push(['mtFormDelete', '🗑', 'ลบเลขรอบนี้', 'เอาเลขของห้องนี้ในรอบนี้ออก (ต้องใส่เหตุผล)']);
+  openModal('ห้อง ' + room + ' · ' + mtMonthLabel(MT.month),
+    '<div class="mt-menu">' + items.map(function(it){
+      return '<button type="button" class="mt-mi" onclick="' + it[0] + '(' + jsq(room) + ')"><span class="mt-mi-i">' + it[1] + '</span>' +
+        '<span><b>' + esc(it[2]) + '</b><span class="mt-mi-d">' + esc(it[3]) + '</span></span></button>';
+    }).join('') + '</div>');
+}
+
+function mtField(id, label, inner, hint){
+  return '<div class="f"><label for="' + id + '">' + esc(label) + '</label>' + inner + (hint ? '<div class="hint">' + esc(hint) + '</div>' : '') + '</div>';
+}
+function mtNumField(id, label, value, oninput, hint){
+  return mtField(id, label, '<input type="text" inputmode="numeric" autocomplete="off" class="inp" id="' + id + '" value="' + esc(value == null ? '' : value) + '"' +
+    (oninput ? ' oninput="' + oninput + '"' : '') + '>', hint);
+}
+function mtFoot(label, cls){
+  return '<button type="button" class="btn" onclick="closeModal()">ยกเลิก</button><button type="button" class="btn ' + (cls || 'pri') + '" id="mtDlgOk">' + esc(label || 'บันทึก') + '</button>';
+}
+function mtVal(id){ var el = document.getElementById(id); return el ? el.value : ''; }
+
+/* --- มิเตอร์หมุนครบรอบ --- */
+
+function mtFormRoll(room){
+  var r = mtRoom(room), e = MT.edits[room] || {};
+  var cur = e.value != null && String(e.value).trim() !== '' ? mtInt(e.value) : r.cur;
+  var prev = r.prev !== null && r.prev !== undefined ? r.prev : mtInt(e.start);
+  if (cur === null || cur === undefined || prev === null) {
+    toast('ใส่เลขก่อนหน้าและเลขเดือนนี้ก่อน แล้วค่อยเลือกมิเตอร์หมุนครบรอบ', 'err');
+    return;
+  }
+  MT.dlg = { room: room, prev: prev, cur: cur };
+  var def = r.rolloverAt != null ? r.rolloverAt : Math.pow(10, String(prev).length);
+  openModal('🔄 มิเตอร์หมุนครบรอบ · ห้อง ' + room,
+    '<p>เลขก่อน <b>' + mtNum(prev) + '</b> · เลขเดือนนี้ <b>' + mtNum(cur) + '</b> — มิเตอร์วนกลับเป็น 0 ที่เลขเท่าไร?</p>' +
+    mtNumField('mt_roll', 'เลขที่วนกลับเป็น 0', def, 'mtRollPreview()', 'ปกติคือ 10 ยกกำลังจำนวนหลักของเลขก่อน เช่น 9,950 → 10,000') +
+    '<div class="bs-total" id="mtRollU"></div>', mtFoot('บันทึก'));
+  mtRollPreview();
+  document.getElementById('mtDlgOk').onclick = function(){ mtSubmitRoll(room, prev, cur); };
+}
+function mtRollPreview(){
+  var box = document.getElementById('mtRollU'), roll = mtInt(mtVal('mt_roll')), c = MT.dlg;
+  if (!box || !c) return;
+  if (roll === null) { box.textContent = 'ใส่เลขที่วนกลับเป็น 0'; return; }
+  if (roll <= c.prev || roll <= c.cur) { box.textContent = 'เลขที่วนกลับต้องมากกว่าทั้งเลขก่อนและเลขเดือนนี้'; return; }
+  box.innerHTML = 'หน่วยที่ได้ <b>' + money(roll - c.prev + c.cur) + '</b> หน่วย <span class="muted fs12">(' + money(roll) + ' − ' + money(c.prev) + ' + ' + money(c.cur) + ')</span>';
+}
+function mtSubmitRoll(room, prev, cur){
+  var roll = mtInt(mtVal('mt_roll'));
+  if (roll === null || roll <= prev || roll <= cur) { toast('เลขที่วนกลับต้องมากกว่าทั้งเลขก่อนและเลขเดือนนี้', 'err'); return; }
+  var e = MT.edits[room] || (MT.edits[room] = {});
+  e.value = String(cur); e.rollover = roll;
+  closeModal();
+  delete MT.results[room];
+  mtSendRooms([room]);
+}
+
+/* --- เปลี่ยนมิเตอร์ --- */
+
+function mtFormChange(room){
+  var r = mtRoom(room), e = MT.edits[room] || {}, ch = r.change;
+  var curTxt = e.value != null && String(e.value).trim() !== '' ? String(e.value) : (r.cur !== null && r.cur !== undefined ? String(r.cur) : '');
+  openModal('🔧 เปลี่ยนมิเตอร์ · ห้อง ' + room,
+    '<p class="fs13">ถอดเครื่องเก่า ใส่เครื่องใหม่ — ระบบนับหน่วยของเครื่องเก่า (ถึงเลขสุดท้าย) รวมกับเครื่องใหม่ (จากเลขเริ่มถึงเลขเดือนนี้)</p>' +
+    '<div class="fgrid">' +
+      mtNumField('mt_oldEnd', 'เลขสุดท้ายของมิเตอร์เก่า', ch ? ch.oldEnd : '', 'mtChangePreview(' + jsq(room) + ')') +
+      mtNumField('mt_newStart', 'เลขเริ่มของมิเตอร์ใหม่', ch ? ch.newStart : '', 'mtChangePreview(' + jsq(room) + ')') +
+      mtField('mt_chgDate', 'วันที่เปลี่ยน', '<input type="date" class="inp" id="mt_chgDate" value="' + esc(ch && ch.readAt ? String(ch.readAt).slice(0, 10) : mtToday()) + '">') +
+      mtNumField('mt_cur', 'เลขเดือนนี้ (จากมิเตอร์ใหม่)', curTxt, 'mtChangePreview(' + jsq(room) + ')') +
+    '</div>' +
+    '<div class="bs-total" id="mtChgU"></div>' +
+    mtField('mt_reason', 'เหตุผล (ต้องใส่ถ้าแก้เลขที่บันทึกไว้แล้ว)', '<input type="text" class="inp" id="mt_reason" maxlength="300">'),
+    mtFoot('บันทึก'));
+  mtChangePreview(room);
+  document.getElementById('mtDlgOk').onclick = function(){ mtSubmitChange(room); };
+}
+function mtChangePreview(room){
+  var box = document.getElementById('mtChgU');
+  if (!box) return;
+  var r = mtRoom(room), e = MT.edits[room] || {};
+  var prev = r.prev !== null && r.prev !== undefined ? r.prev : mtInt(e.start);
+  var oldEnd = mtInt(mtVal('mt_oldEnd')), newStart = mtInt(mtVal('mt_newStart')), cur = mtInt(mtVal('mt_cur'));
+  if (prev === null) { box.textContent = 'ยังคิดไม่ได้ — ใส่เลขตั้งต้นของห้องนี้ก่อน (ในช่อง "เลขตั้งต้น" ของแถว)'; return; }
+  if (oldEnd === null || newStart === null || cur === null) { box.textContent = 'ใส่เลขให้ครบเพื่อดูหน่วยรวม'; return; }
+  if (oldEnd < prev) { box.textContent = 'เลขสุดท้ายของมิเตอร์เก่าน้อยกว่าเลขก่อน (' + money(prev) + ')'; return; }
+  if (cur < newStart) { box.textContent = 'เลขเดือนนี้น้อยกว่าเลขเริ่มของมิเตอร์ใหม่'; return; }
+  box.innerHTML = 'หน่วยรวม <b>' + money(oldEnd - prev + cur - newStart) + '</b> หน่วย <span class="muted fs12">(' +
+    money(oldEnd) + ' − ' + money(prev) + ') + (' + money(cur) + ' − ' + money(newStart) + ')</span>';
+}
+function mtSubmitChange(room){
+  var r = mtRoom(room), e = MT.edits[room] || {}, ch = r.change;
+  var oldEnd = mtInt(mtVal('mt_oldEnd')), newStart = mtInt(mtVal('mt_newStart')), cur = mtInt(mtVal('mt_cur')), date = mtVal('mt_chgDate');
+  if (oldEnd === null || newStart === null || cur === null || !date) { toast('ใส่เลขและวันที่ให้ครบก่อน', 'err'); return; }
+  var reason = mtVal('mt_reason').trim();
+  var mk = function(type, value, baseAt){
+    var o = { room: r.room, kind: MT.kind, month: MT.month, type: type, value: String(value), base: baseAt || '' };
+    if (reason) o.reason = reason;
+    return o;
+  };
+  var entries = [];
+  var startTxt = e.start == null ? '' : mtNorm(e.start);
+  if (startTxt !== '' && !r.start && r.prev === null) entries.push(mk('ตั้งต้น', startTxt, ''));
+  var o1 = mk('ถอดมิเตอร์เก่า', oldEnd, ch ? ch.oldAt : ''); o1.readAt = date;
+  var o2 = mk('มิเตอร์ใหม่', newStart, ch ? ch.newAt : ''); o2.readAt = date;
+  var o3 = mk('ประจำเดือน', cur, r.id ? r.updatedAt : ''); o3.rolloverAt = '';
+  entries.push(o1, o2, o3);
+  closeModal();
+  delete MT.results[room];
+  mtSend(entries);
+}
+
+/* --- ตั้งเลขตั้งต้นใหม่ --- */
+
+function mtFormStart(room){
+  var r = mtRoom(room);
+  openModal('🏁 ตั้งเลขตั้งต้นใหม่ · ห้อง ' + room,
+    '<p class="fs13">เลขก่อนของรอบ ' + esc(mtMonthLabel(MT.month)) + ' ตอนนี้คือ <b>' + mtNum(r.prev) + '</b>' +
+      (r.prevFrom === 'ตั้งต้น' ? ' (เลขตั้งต้น)' : ' (จากเลขเดือน ' + esc(mtMonthLabel(r.prevFrom)) + ')') + '</p>' +
+    mtNumField('mt_start', 'เลขตั้งต้นใหม่', r.prev, 'mtStartPreview(' + jsq(room) + ')') +
+    '<div class="bs-note warn mb12" id="mtStartW" hidden></div>' +
+    mtField('mt_reason', 'เหตุผล (ต้องใส่)', '<input type="text" class="inp" id="mt_reason" maxlength="300" placeholder="เช่น เปลี่ยนเลขให้ตรงกับที่อ่านจริง">'),
+    mtFoot('บันทึก'));
+  mtStartPreview(room);
+  document.getElementById('mtDlgOk').onclick = function(){ mtSubmitStart(room); };
+}
+function mtStartPreview(room){
+  var r = mtRoom(room), box = document.getElementById('mtStartW'), v = mtInt(mtVal('mt_start'));
+  if (!box) return;
+  var monthly = r.prevFrom && r.prevFrom !== 'ตั้งต้น';
+  if (v !== null && monthly && v !== r.prev) {
+    box.hidden = false;
+    box.textContent = 'ต่างจากเลขเดือน ' + mtMonthLabel(r.prevFrom) + ' ' + money(Math.abs(v - r.prev)) + ' หน่วย';
+  } else box.hidden = true;
+}
+function mtSubmitStart(room){
+  var r = mtRoom(room), v = mtInt(mtVal('mt_start')), reason = mtVal('mt_reason').trim();
+  if (v === null) { toast('ใส่เลขตั้งต้นเป็นตัวเลข', 'err'); return; }
+  if (!reason) { toast('กรุณาใส่เหตุผลที่ตั้งเลขตั้งต้นใหม่', 'err'); return; }
+  closeModal();
+  mtSend([{ room: r.room, kind: MT.kind, month: MT.month, type: 'ตั้งต้น', value: String(v), base: r.start ? (r.start.updatedAt || '') : '', reason: reason }]);
+}
+
+/* --- หมายเหตุ / วันที่จด --- */
+
+function mtFormNote(room){
+  var r = mtRoom(room);
+  if (!r.id) { toast('ห้องนี้ยังไม่มีเลขที่บันทึกในรอบนี้ — จดเลขก่อน แล้วค่อยใส่หมายเหตุ', 'err'); return; }
+  openModal('📝 หมายเหตุ · ห้อง ' + room,
+    mtField('mt_readAt', 'วันที่จด', '<input type="date" class="inp" id="mt_readAt" value="' + esc(String(r.readAt || '').slice(0, 10)) + '">') +
+    mtField('mt_note', 'หมายเหตุ', '<textarea class="ta" id="mt_note" maxlength="500">' + esc(r.note || '') + '</textarea>'),
+    mtFoot('บันทึก'));
+  document.getElementById('mtDlgOk').onclick = function(){
+    var en = { room: r.room, kind: MT.kind, month: MT.month, type: 'ประจำเดือน', value: r.cur === null || r.cur === undefined ? '' : String(r.cur),
+               base: r.updatedAt || '', rolloverAt: r.rolloverAt != null ? r.rolloverAt : '', note: mtVal('mt_note').trim() };
+    if (mtVal('mt_readAt')) en.readAt = mtVal('mt_readAt');
+    closeModal();
+    mtSend([en]);
+  };
+}
+
+/* --- ประวัติ --- */
+
+function mtShowHistory(room){
+  var r = mtRoom(room), h = (r.history || []).slice().reverse();
+  var body = h.length
+    ? '<div class="mt-hist">' + h.map(function(x){
+        return '<div class="mt-hist-i"><div class="muted fs12">' + esc(x.at || '') + (x.by ? ' · ' + esc(x.by) : '') + '</div>' +
+          '<div><b>' + (x.from === null || x.from === undefined ? 'ตั้งใหม่' : mtNum(x.from)) + '</b> → <b>' + mtNum(x.to) + '</b></div>' +
+          '<div>เหตุผล: ' + esc(x.reason || '–') + '</div></div>';
+      }).join('') + '</div>'
+    : '<p class="muted">ยังไม่เคยแก้เลขของห้องนี้ในรอบนี้</p>';
+  openModal('🕘 ประวัติการแก้ · ห้อง ' + room,
+    (r.updatedAt ? '<p class="fs12 muted">บันทึกล่าสุด ' + esc(String(r.updatedAt).replace('T', ' ').slice(0, 16)) + (r.updatedBy ? ' โดย ' + esc(r.updatedBy) : '') + '</p>' : '') + body,
+    '<button type="button" class="btn" onclick="closeModal()">ปิด</button>');
+}
+
+/* --- ลบเลข --- */
+
+function mtFormDelete(room){
+  var r = mtRoom(room);
+  if (!r.id) { toast('ห้องนี้ยังไม่มีเลขที่บันทึกในรอบนี้', 'err'); return; }
+  callApi('billMeter.effect', { id: r.id }).then(function(res){
+    openModal('🗑 ลบเลขรอบนี้ · ห้อง ' + room,
+      '<p>จะลบเลขมิเตอร์ของห้อง <b>' + esc(room) + '</b> รอบ ' + esc(mtMonthLabel(MT.month)) + (r.cur !== null && r.cur !== undefined ? ' (เลข ' + mtNum(r.cur) + ')' : '') + ' — ลบแล้วกู้คืนไม่ได้ (ยังดูได้ในประวัติกิจกรรมของระบบ)</p>' +
+      '<div class="bs-note warn mb12">ผลกับรอบถัดไป: ' + esc((res && res.text) || '') + '</div>' +
+      mtField('mt_reason', 'เหตุผลที่ลบ (ต้องใส่)', '<input type="text" class="inp" id="mt_reason" maxlength="300">'),
+      mtFoot('ลบเลขนี้', 'dgr'));
+    document.getElementById('mtDlgOk').onclick = function(){
+      var reason = mtVal('mt_reason').trim();
+      if (!reason) { toast('กรุณาใส่เหตุผลที่ลบ', 'err'); return; }
+      closeModal();
+      callApi('billMeter.delete', { id: r.id, reason: reason }).then(function(del){
+        delete MT.edits[room]; delete MT.results[room];
+        MT.msg = 'ลบเลขห้อง ' + room + ' แล้ว';
+        toast(MT.msg, 'ok');
+        mtTake(del && del.round);
+      }, function(e){ toast((e && e.message) || String(e), 'err'); });
+    };
+  }, function(e){ toast((e && e.message) || String(e), 'err'); });
 }
 </script>
 <script>boot();</script>

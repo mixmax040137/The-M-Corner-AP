@@ -973,6 +973,39 @@ function makeCtx(db) {
       await pg.click('.bs-tab[data-bs-tab="utility"]', { timeout: 5000 });
       check(name + ': สลับแท็บแล้วล้างห้องที่เลือก', /เลือก 0 ห้อง/.test(await pg.innerText('.bs-bar')), true);
       if (process.env.SHOTS) await pg.screenshot({ path: path.join(process.env.SHOTS, 'billset-utility-' + (isPhone ? 'phone' : 'desk') + '.png'), fullPage: isPhone });
+      {   // กล่อง "การเตือนตอนจดมิเตอร์" (3 ช่อง ค่าเริ่ม 50/30/5) · แก้แล้วคำเตือนพุ่งในหน้าจดมิเตอร์เปลี่ยนตาม
+        await pg.waitForSelector('#bsMeterBox', { timeout: 10000 }).catch(() => {});
+        const bxv = async () => pg.evaluate(() => ['bsm_spike_pct', 'bsm_spike_min', 'bsm_vacant_max'].map(i => (document.getElementById(i) || {}).value));
+        check(name + ': แท็บค่าน้ำ-ค่าไฟมีกล่อง "การเตือนตอนจดมิเตอร์" 3 ช่อง ค่าเริ่ม 50 / 30 / 5',
+          [/การเตือนตอนจดมิเตอร์/.test(await pg.innerText('#view')), await bxv()], [true, ['50', '30', '5']]);
+        check(name + ': กล่องเตือนมิเตอร์ — จอไม่ล้นด้านข้าง', await noOverflow(pg), 0);
+        const wm = async () => ((await capi('billMeter.get', { _session: ses2, kind: 'ไฟ', month: '2026-09' })).data || {});
+        const w114 = async () => ((await wm()).rooms.find(r => r.room === '114') || {});
+        const wsave = async (month, value) => { const r = await capi('billMeter.save', { _session: ses2, entries: [{ room: '114', kind: 'ไฟ', month, type: 'ประจำเดือน', base: '', value }] }); return r; };
+        await capi('billRoom.save', { _session: ses2, rooms: ['114'], patch: { elecMethod: 'คิดตามจริง', elecRate: 6.5 } });
+        for (const [m, v] of [['2026-05', 1000], ['2026-06', 1100], ['2026-07', 1200], ['2026-08', 1300], ['2026-09', 1460]]) await wsave(m, v);
+        const hasSpike = async () => ((await w114()).warnings || []).some(x => x.code === 'spike');
+        const spikeDefault = await hasSpike();
+        await pg.fill('#bsm_spike_pct', '80');
+        await pg.click('#bsMeterSave', { timeout: 5000 });
+        await pg.waitForFunction(() => /บันทึกแล้ว/.test(document.getElementById('toastRoot').innerText), null, { timeout: 10000 }).catch(() => {});
+        const s80 = (await wm()).settings || {};
+        const spike80 = await hasSpike();
+        check(name + ': แก้ "สูงกว่าเฉลี่ยกี่ %" เป็น 80 แล้วบันทึก → billMeter.get คืน 80 (อีก 2 ค่าเดิม) และคำเตือนพุ่ง (ใช้ 60% เหนือเฉลี่ย) หายไป',
+          [spikeDefault, s80.spikePct, s80.spikeMin, s80.vacantMax, spike80, (await bxv())[0]], [true, 80, 30, 5, false, '80']);
+        await pg.fill('#bsm_spike_pct', '-3');
+        await pg.click('#bsMeterSave', { timeout: 5000 });
+        await pg.waitForTimeout(600);
+        check(name + ': ใส่ค่าติดลบ → ไม่บันทึก (ยังเป็น 80)', ((await wm()).settings || {}).spikePct, 80);
+        await capi('billBuilding.save', { _session: ses2, values: { bill_meter_spike_pct: '50' } });
+        for (const m of ['2026-09', '2026-08', '2026-07', '2026-06', '2026-05']) {
+          const r = ((await capi('billMeter.get', { _session: ses2, kind: 'ไฟ', month: m })).data.rooms.find(x => x.room === '114') || {});
+          if (r.id) await capi('billMeter.delete', { _session: ses2, id: r.id, reason: 'ล้างข้อมูลทดสอบ' });
+        }
+        await pg.evaluate(() => load({ quiet: true }));
+        await pg.waitForSelector('#bsMeterBox', { timeout: 10000 }).catch(() => {});
+        check(name + ': คืนค่า 50 แล้วกล่องโชว์ 50 อีกครั้ง', (await bxv())[0], '50');
+      }
       await pg.click('.bs-tab[data-bs-tab="rent"]', { timeout: 5000 });
 
       /* ---- รูปภาพ (โลโก้/ลายเซ็น) · บัญชีรับเงิน · บิลไฟ-ประปา — เลขทุกตัวที่ใช้ทดสอบเป็นเลขสมมติ ---- */
@@ -1704,6 +1737,10 @@ function makeCtx(db) {
           check('ผู้ดูอย่างเดียว: แท็บ ' + t + ' ดูได้ ไม่มีแถบล่าง/ปุ่มเพิ่ม-แก้-ลบ และแตะเลือกไม่ได้',
             [(await vp.locator('.bs-bar').count()), (await vp.locator('#view [data-bs-edit], #bsSvcAdd, #view .bs-svc .btn').count()), (await vp.locator('#view .room.bs-on').count())], [0, 0, 0]);
         }
+        await vp.click('.bs-tab[data-bs-tab="utility"]', { timeout: 5000 });
+        await vp.waitForSelector('#bsMeterBox', { timeout: 10000 }).catch(() => {});
+        check('ผู้ดูอย่างเดียว: กล่องเตือนมิเตอร์เห็นค่า (50 / 30 / 5) แต่ไม่มีช่องกรอกและไม่มีปุ่มบันทึก',
+          [/50/.test(await vp.innerText('#bsMeterBox')), await vp.locator('#bsMeterBox input, #bsMeterBox button').count()], [true, 0]);
         // บัญชีรับเงิน/บิลไฟ-ประปา/รูป: ผู้ดูอย่างเดียวเห็นเลขแค่ 4 ตัวท้าย ไม่เห็นรูป QR ไม่มีปุ่มแก้
         await vp.click('.bs-tab[data-bs-tab="account"]', { timeout: 5000 });
         await vp.waitForSelector('.bs-acc', { timeout: 10000 });

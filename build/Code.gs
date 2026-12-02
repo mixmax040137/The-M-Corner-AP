@@ -1,10 +1,10 @@
 /**
  * The M Corner AP — ระบบบริหารหอพัก
- * ไฟล์นี้สร้างอัตโนมัติจากโฟลเดอร์ src/ เมื่อ 2026-12-02 00:10 UTC
+ * ไฟล์นี้สร้างอัตโนมัติจากโฟลเดอร์ src/ เมื่อ 2026-12-02 05:50 UTC
  *
  * ⚠️ อย่าแก้ไฟล์นี้โดยตรง — แก้ที่ src/ แล้วรัน  node build/bundle.js
  *
- * ประกอบด้วย: Config.gs, Util.gs, Setup.gs, Users.gs, Auth.gs, Settings.gs, Drive.gs, Ocr.gs, Seed.gs, Finance.gs, Migrate.gs, Backup.gs, Debt.gs, Purchase.gs, Maintenance.gs, Building.gs, Dashboard.gs, BillCalc.gs, BillSettings.gs, Api.gs, Sync.gs, Notify.gs, Web.gs
+ * ประกอบด้วย: Config.gs, Util.gs, Setup.gs, Users.gs, Auth.gs, Settings.gs, Drive.gs, Ocr.gs, Seed.gs, Finance.gs, Migrate.gs, Backup.gs, Debt.gs, Purchase.gs, Maintenance.gs, Building.gs, Dashboard.gs, BillCalc.gs, BillSettings.gs, BillMeterCalc.gs, BillMeters.gs, Api.gs, Sync.gs, Notify.gs, Web.gs
  */
 
 
@@ -22,7 +22,7 @@
 var APP = {
   NAME: 'The M Corner AP',
   SUBTITLE: 'ระบบบริหารหอพัก',
-  VERSION: '1.10.0',
+  VERSION: '1.11.0',
   TIMEZONE: 'Asia/Bangkok',
   CURRENCY: 'THB'
 };
@@ -69,14 +69,19 @@ var SHEETS = {
   BILL_ROOM_SERVICES: 'BillRoomServices', // ห้อง x ค่าบริการ
   BILL_ACCOUNTS: 'BillAccounts',      // บัญชีรับเงิน
   BILL_UTILITIES: 'BillUtilities',    // บิลการไฟฟ้า/การประปา
-  BILL_FILES: 'BillFiles'             // รูปภาพ (โลโก้ QR รูปบิล) แยกเก็บ
+  BILL_FILES: 'BillFiles',            // รูปภาพ (โลโก้ QR รูปบิล) แยกเก็บ
+  BILL_METERS: 'BillMeters'           // เลขมิเตอร์ไฟ/น้ำ แต่ละจุดที่อ่าน (เฟส 1b)
 };
 
 /** ตารางที่อยู่บน Cloudflare อย่างเดียว — ห้ามซิงก์ ห้ามสร้างใน Google Sheet (ประกาศที่เดียว ใช้ทุกจุด) */
 var BILL_SHEETS = [
   SHEETS.BILL_ROOMS, SHEETS.BILL_SERVICES, SHEETS.BILL_ROOM_SERVICES,
-  SHEETS.BILL_ACCOUNTS, SHEETS.BILL_UTILITIES, SHEETS.BILL_FILES
+  SHEETS.BILL_ACCOUNTS, SHEETS.BILL_UTILITIES, SHEETS.BILL_FILES, SHEETS.BILL_METERS
 ];
+
+/** มิเตอร์ที่จด · ชนิดจุดอ่าน (ลำดับ = ลำดับจุดในเดือนเดียวกัน) */
+var BILL_METER_KINDS = ['ไฟ', 'น้ำ'];
+var BILL_METER_TYPES = ['ตั้งต้น', 'ถอดมิเตอร์เก่า', 'มิเตอร์ใหม่', 'ประจำเดือน'];
 
 /**
  * โครงสร้างคอลัมน์ของแต่ละชีต
@@ -367,6 +372,22 @@ SCHEMA[SHEETS.BILL_UTILITIES] = [
   { key: 'updatedAt',  label: 'แก้ไขล่าสุด',       type: 'date' }
 ];
 
+SCHEMA[SHEETS.BILL_METERS] = [
+  { key: 'id',         label: 'รหัส',               type: 'text' },
+  { key: 'room',       label: 'ห้อง',               type: 'text' },
+  { key: 'kind',       label: 'ชนิดมิเตอร์',         type: 'select', options: BILL_METER_KINDS },
+  { key: 'month',      label: 'รอบเดือนที่ใช้',       type: 'text' },
+  { key: 'type',       label: 'ชนิดจุดที่อ่าน',       type: 'select', options: BILL_METER_TYPES },
+  { key: 'value',      label: 'เลขบนมิเตอร์',        type: 'number' },
+  { key: 'rolloverAt', label: 'เลขที่วนกลับเป็น 0',   type: 'number' },
+  { key: 'readAt',     label: 'วันที่อ่านเลข',        type: 'date' },
+  { key: 'status',     label: 'สถานะห้องตอนจด',      type: 'text' },
+  { key: 'photo',      label: 'รูปมิเตอร์',          type: 'text' },
+  { key: 'note',       label: 'หมายเหตุ',           type: 'multiline' },
+  { key: 'history',    label: 'ประวัติการแก้',        type: 'text' },
+  { key: 'updatedBy',  label: 'บันทึกโดย',          type: 'text' },
+  { key: 'updatedAt',  label: 'แก้ไขล่าสุด',          type: 'text' }     // ข้อความ ISO มีเวลา — ใช้เทียบหาคนแก้ชนกัน
+];
 SCHEMA[SHEETS.BILL_FILES] = [
   { key: 'id',        label: 'รหัส',        type: 'text' },
   { key: 'mime',      label: 'ชนิดไฟล์',     type: 'text' },
@@ -429,6 +450,9 @@ var DEFAULT_SETTINGS = [
   // ตั้งค่าบิลค่าเช่า (ระบบบิล) — ขึ้นต้น bill_ ไม่ชนกับ late_fee / default_due_day ของระบบหนี้
   { key: 'bill_issue_day',     label: 'วันออกบิลของเดือน',        value: '31', note: 'ถ้าเดือนนั้นมีวันน้อยกว่า ใช้วันสุดท้ายของเดือน' },
   { key: 'bill_due_day',       label: 'วันครบกำหนดชำระของเดือนถัดไป', value: '10', note: '' },
+  { key: 'bill_meter_spike_pct', label: 'เตือนใช้ไฟพุ่ง: เกินค่าเฉลี่ย 3 รอบล่าสุด (%)', value: '50', note: '' },
+  { key: 'bill_meter_spike_min', label: 'เตือนใช้ไฟพุ่ง: เกินค่าเฉลี่ยอย่างน้อย (หน่วย)', value: '30', note: '' },
+  { key: 'bill_meter_vacant_max', label: 'ห้องว่างใช้เกินกี่หน่วยจึงเตือน', value: '5', note: '' },
   { key: 'bill_round_total',   label: 'การปัดเศษยอดบิล',          value: 'ปัดยอดรวมขึ้นเป็นบาทเต็ม', note: 'ปัดยอดรวมขึ้นเป็นบาทเต็ม · ไม่ปัด · ปัดทุกรายการขึ้น' },
   { key: 'bill_late_mode',     label: 'วิธีคิดค่าปรับชำระล่าช้า',    value: 'ดอกเบี้ยผิดนัด', note: 'ดอกเบี้ยผิดนัด · รายวัน · ขั้นบันได · ปิด' },
   { key: 'bill_late_interest', label: 'ดอกเบี้ยผิดนัด (% ต่อปี)',   value: '5', note: '' },
@@ -6756,7 +6780,7 @@ function billCleanOption_(v, options, label, emptyOk) {
 }
 
 function billFileExists_(id) {
-  return !!findRow_(SHEETS.BILL_FILES, id);
+  return !!billBlobGet_(id);
 }
 
 function billCleanFileRef_(v, label) {
@@ -7333,20 +7357,37 @@ function saveBillFile_(p) {
   var pad = b64.match(/=+$/);
   var size = Math.floor(b64.length * 3 / 4) - (pad ? pad[0].length : 0);
   if (size > BILL_FILE_MAX_BYTES) throw new Error('รูปภาพ: ใหญ่เกินไป (ไม่เกิน ' + Math.floor(BILL_FILE_MAX_BYTES / 1024) + ' KB)');
-  var row = insertRow_(SHEETS.BILL_FILES, { id: uid_('IMG'), mime: m[1], data: b64, size: size, updatedAt: new Date() });
-  logActivity_('อัปโหลดรูปตั้งค่าบิล', row.id, Math.round(size / 1024) + ' KB');
-  return { id: row.id, size: size };
+  var id = billBlobPut_(m[1], b64, size);
+  logActivity_('อัปโหลดรูปตั้งค่าบิล', id, Math.round(size / 1024) + ' KB');
+  return { id: id, size: size };
+}
+
+/* ที่เก็บรูป: ตัวเริ่มต้นใช้ชีต BillFiles · Cloudflare ทับให้เก็บเป็นตาราง blobs เปิดทีละรูป (overrides.js) */
+function billBlobPut_(mime, b64, size) {
+  return insertRow_(SHEETS.BILL_FILES, { id: uid_('IMG'), mime: mime, data: b64, size: size, updatedAt: new Date() }).id;
+}
+
+function billBlobGet_(id) {
+  var f = findRow_(SHEETS.BILL_FILES, id);
+  return f ? { mime: f.mime, data: f.data } : null;
+}
+
+function billBlobDelete_(id) {
+  var found = findRow_(SHEETS.BILL_FILES, id);
+  if (!found) return false;
+  deleteRow_(SHEETS.BILL_FILES, found._row, found);
+  return true;
 }
 
 function billFile_(id, role) {
   requireBillHost_();
-  var f = findRow_(SHEETS.BILL_FILES, id);
+  var f = billBlobGet_(id);
   if (!f) throw new Error('ไม่พบรูปภาพ: ' + id);
   if (roleRank_(role) < roleRank_(ROLE.EDITOR)) {
     var isQr = readRows_(SHEETS.BILL_ACCOUNTS).some(function (a) { return String(a.qrImage) === String(id); });
     if (isQr) throw new Error('บัญชีนี้เปิดดูได้อย่างเดียว จึงดูรูป QR บัญชีรับเงินไม่ได้');
   }
-  return { mime: f.mime, data: f.data };
+  return f;
 }
 
 /* ------------------------------------------------------------------ */
@@ -7369,7 +7410,7 @@ function billWaterCheck_(month) {
   });
   var byRoom = {};
   readRows_(SHEETS.BILL_ROOMS).forEach(function (r) { byRoom[String(r.room)] = r; });
-  var expected = 0, missingRooms = [];
+  var expected = 0, missingRooms = [], waterRound = null;
 
   // ห้องที่มีผู้เช่าทุกห้องต้องถูกนับ หรือขึ้นรายชื่อ "ยังไม่รวม" (ไม่ปล่อยเงียบ)
   occList.forEach(function (room) {
@@ -7384,7 +7425,11 @@ function billWaterCheck_(month) {
       if (!(persons > 0)) { missingRooms.push(room); return; }  // เหมาจ่ายรายหัวแต่ยังไม่ใส่จำนวนคน
       expected += billUtilityCharge_(method, billRoomCfg_(r, 'water'), 0, persons).satang;
     } else {
-      missingRooms.push(room);   // คิดตามหน่วย — ยังไม่มีเลขมิเตอร์ใน 1a
+      // คิดตามหน่วย — ใช้ค่าน้ำที่คิดจากเลขมิเตอร์น้ำของเดือนนี้ · ยังไม่มีเลข/คิดไม่ครบ → ขึ้น "ยังไม่รวม"
+      if (!waterRound) waterRound = billMeterRound_('น้ำ', month, ROLE.VIEWER);
+      var wr = waterRound.rooms.filter(function (x) { return x.room === room; })[0];
+      if (wr && wr.charge && !wr.charge.incomplete) expected += wr.charge.satang;
+      else missingRooms.push(room);
     }
   });
 
@@ -7485,6 +7530,463 @@ function billCalcPreview_(p) {
     return { satang: fee, text: 'ค่าปรับ ' + billMoneyText_(fee) + ' บาท (เลยกำหนด ' + billUnitsText_(days) + ' วัน)' };
   }
   throw new Error('ประเภทตัวอย่าง: ต้องเป็น utility หรือ late');
+}
+
+
+/* ══════════════════════════════════════════════════════════════
+   BillMeterCalc.gs
+   ══════════════════════════════════════════════════════════════ */
+
+/**
+ * BillMeterCalc.gs — สูตรกลางของการจดมิเตอร์ (ฟังก์ชันล้วน ไม่อ่าน/เขียนข้อมูล)
+ * คิดหน่วยที่ใช้ของรอบเดือน · คำเตือนตอนจดเลข · เดือนบวก/ลบ
+ * ตัวเลขเกณฑ์เตือนรับจากค่าตั้งของเจ้าของ (Settings) ผ่าน ctx ไม่ฝังในโค้ด
+ */
+
+/** 'YYYY-MM' บวก n เดือน (n ติดลบได้ · ข้ามปีได้) */
+function billMonthAdd_(month, n) {
+  var p = String(month).split('-');
+  var idx = Number(p[0]) * 12 + (Number(p[1]) - 1) + Number(n);
+  var y = Math.floor(idx / 12), m = idx - y * 12 + 1;
+  return y + '-' + (m < 10 ? '0' : '') + m;
+}
+
+/** จำนวนเดือนจาก from ถึง to (to − from) */
+function billMonthDiff_(from, to) {
+  var a = String(from).split('-'), b = String(to).split('-');
+  return (Number(b[0]) * 12 + Number(b[1])) - (Number(a[0]) * 12 + Number(a[1]));
+}
+
+/** 'YYYY-MM' → 'พ.ย. 2569' (ปี พ.ศ.) */
+function billMonthThai_(month) {
+  var p = String(month).split('-');
+  return TH_MONTH_NAMES[Number(p[1]) - 1] + ' ' + (Number(p[0]) + 543);
+}
+
+/** วิธีคิดค่าน้ำ-ไฟที่ต้องใช้หน่วยจากมิเตอร์ (ไม่เก็บ/เหมารายเดือน/เหมารายหัว = ไม่ใช้) */
+function billMethodUsesUnits_(method) {
+  return method !== BILL_NO_METHOD && method !== BILL_FLAT_METHOD && method !== BILL_HEAD_METHOD;
+}
+
+function billMeterHasValue_(v) { return v !== '' && v !== null && v !== undefined; }
+
+/**
+ * หน่วยที่ใช้ของรอบ month จากจุดอ่านเลขของห้องเดียว ชนิดเดียว (ลำดับในอาร์เรย์ไม่สำคัญ)
+ * คืน {cur, prev, prevFrom, units, months, negative, text}
+ */
+function billMeterUnits_(points, month) {
+  var res = { cur: null, prev: null, prevFrom: null, units: null, months: 0, negative: false, text: '' };
+  var curType = BILL_METER_TYPES.indexOf('ประจำเดือน');
+  var list = [];
+  (points || []).forEach(function (p) {
+    var ti = BILL_METER_TYPES.indexOf(p.type);
+    if (ti < 0 || !billMeterHasValue_(p.value)) return;     // จุดที่ยังไม่มีเลข ไม่นับ
+    list.push({ p: p, ord: ti, key: String(p.month) + '|' + ti });
+  });
+  list.sort(function (a, b) { return a.key < b.key ? -1 : a.key > b.key ? 1 : 0; });
+  var curKey = String(month) + '|' + curType;
+  var cur = null, priorIdx = -1, i;
+  for (i = 0; i < list.length; i++) if (list[i].key === curKey) cur = list[i];
+  if (cur) res.cur = billNum_(cur.p.value);
+  for (i = 0; i < list.length; i++) {
+    if (list[i].key >= curKey) break;
+    if (list[i].ord === 0 || list[i].ord === curType) priorIdx = i;   // ตั้งต้น หรือ ประจำเดือน
+  }
+  if (priorIdx < 0) { if (cur) res.text = 'ใส่เลขตั้งต้นก่อน'; return res; }
+  var prior = list[priorIdx];
+  res.prev = billNum_(prior.p.value);
+  res.prevFrom = prior.ord === 0 ? 'ตั้งต้น' : String(prior.p.month);
+  res.months = billMonthDiff_(prior.p.month, month) + (prior.ord === 0 ? 1 : 0);
+  if (!cur) return res;   // ยังไม่มีเลขรอบนี้ — บอกได้แค่เลขก่อน
+  // ไล่จุดตั้งแต่จุดก่อน → (ถอด/ใหม่ ที่คั่นอยู่) → cur
+  var chain = [prior];
+  for (i = priorIdx + 1; i < list.length && list[i].key < curKey; i++) chain.push(list[i]);
+  chain.push(cur);
+  var total = 0;
+  for (i = 1; i < chain.length; i++) {
+    var a = chain[i - 1], b = chain[i];
+    if (a.p.type === 'ถอดมิเตอร์เก่า' && b.p.type === 'มิเตอร์ใหม่') continue;   // ช่วงเปลี่ยนเครื่อง ไม่นับ
+    var av = billNum_(a.p.value), bv = billNum_(b.p.value), roll = billNum_(b.p.rolloverAt);
+    var d = roll > 0 ? roll - av + bv : bv - av;
+    if (d < 0) res.negative = true;
+    total += d;
+  }
+  res.units = total;
+  res.text = res.negative ? 'เลขน้อยกว่าเลขก่อน'
+    : res.prev + ' → ' + res.cur + ' = ' + total + ' หน่วย' + (res.months > 1 ? ' (รวม ' + res.months + ' เดือน)' : '');
+  return res;
+}
+
+/**
+ * คำเตือนของห้องหนึ่งในรอบนี้ · info = ผลของ billMeterUnits_
+ * ctx = {occupied, history[] (หน่วยรอบก่อน ๆ ล่าสุดก่อน), spikePct, spikeMin, vacantMax, startDiff}
+ * คืน [{code, text}] · code: negative spike zero vacant gap start-diff
+ */
+function billMeterRoomWarnings_(info, ctx) {
+  var out = [];
+  if (!info) return out;
+  if (info.negative) { out.push({ code: 'negative', text: 'เลขน้อยกว่าเลขก่อน — เลือกมิเตอร์วน/เปลี่ยนมิเตอร์/แก้เลข' }); return out; }
+  var units = info.units;
+  if (units === null || units === undefined) {
+    if (ctx.startDiff !== null && ctx.startDiff !== undefined && ctx.startDiff !== 0) {
+      out.push({ code: 'start-diff', text: 'เลขตั้งต้นต่างจากเลขเดือนก่อน ' + Math.abs(ctx.startDiff) + ' หน่วย' });
+    }
+    return out;
+  }
+  var months = info.months || 1;
+  if (months <= 1) {
+    var vals = [];
+    (ctx.history || []).forEach(function (h) {
+      if (vals.length < 3 && h !== null && h !== undefined && h !== '') vals.push(billNum_(h));
+    });
+    if (vals.length) {
+      var avg = vals.reduce(function (s, v) { return s + v; }, 0) / vals.length;
+      if (units > avg * (1 + billNum_(ctx.spikePct) / 100) && units - avg >= billNum_(ctx.spikeMin)) {
+        out.push({ code: 'spike', text: 'สูงกว่าปกติ (เฉลี่ย ' + Math.round(avg) + ' หน่วย)' });
+      }
+    }
+  }
+  if (ctx.occupied && units === 0) out.push({ code: 'zero', text: 'ห้องมีผู้เช่าแต่ใช้ 0 หน่วย' });
+  if (!ctx.occupied && units > billNum_(ctx.vacantMax)) out.push({ code: 'vacant', text: 'ห้องว่างแต่ใช้ ' + units + ' หน่วย' });
+  if (months > 1) out.push({ code: 'gap', text: 'เลขก่อนห่างกัน ' + months + ' เดือน — หน่วยนี้รวมหลายเดือน' });
+  if (ctx.startDiff !== null && ctx.startDiff !== undefined && ctx.startDiff !== 0) {
+    out.push({ code: 'start-diff', text: 'เลขตั้งต้นต่างจากเลขเดือนก่อน ' + Math.abs(ctx.startDiff) + ' หน่วย' });
+  }
+  return out;
+}
+
+
+/* ══════════════════════════════════════════════════════════════
+   BillMeters.gs
+   ══════════════════════════════════════════════════════════════ */
+
+/**
+ * BillMeters.gs — API จดมิเตอร์ (เฟส 1b) · ตาราง BillMeters อยู่บน Cloudflare อย่างเดียว
+ * สูตรคิดหน่วยและคำเตือนอยู่ที่ BillMeterCalc.gs
+ *
+ * billMeterRound_ = ฟังก์ชันระดับรอบตัวเดียว (เฟส 1c ใช้ตัวนี้ ห้ามคิดหน่วย/ค่าไฟที่อื่น)
+ * saveBillMeters_ = บันทึกทีละห้องแบบทั้งหมดหรือไม่มีเลย · ข้อมูลผิดคืนเป็น error ของห้องนั้น ห้องอื่นไม่กระทบ
+ */
+
+var BILL_METER_PAIR = ['ถอดมิเตอร์เก่า', 'มิเตอร์ใหม่'];
+var BILL_METER_NEG_TEXT = 'เลขน้อยกว่าเลขก่อน — เลือก มิเตอร์วน / เปลี่ยนมิเตอร์ / แก้เลข';
+
+/* ------------------------------------------------------------------ */
+/*  ตัวช่วย                                                              */
+/* ------------------------------------------------------------------ */
+
+function billMeterSide_(kind) { return kind === 'ไฟ' ? 'elec' : 'water'; }
+
+/** เลขมิเตอร์จากที่พิมพ์: ตัดช่องว่าง/จุลภาค เลขไทย → อารบิก · ว่าง → null · ต้องเป็นจำนวนเต็ม ≥ 0 */
+function billMeterCleanInt_(v, label) {
+  if (v === null || v === undefined) return null;
+  var s = String(v).replace(/[๐-๙]/g, function (c) { return String(c.charCodeAt(0) - 0x0E50); }).replace(/[\s,]/g, '');
+  if (s === '') return null;
+  if (!/^\d+$/.test(s)) throw new Error(label + ': ต้องเป็นจำนวนเต็มตั้งแต่ 0 ขึ้นไป (ไม่ใส่ทศนิยมหรือเครื่องหมาย)');
+  var n = Number(s);
+  if (!isFinite(n) || n > 999999999) throw new Error(label + ': เลขมากเกินไป');
+  return n;
+}
+
+function billMeterParseHistory_(s) {
+  if (!s) return [];
+  try { var a = JSON.parse(String(s)); return Array.isArray(a) ? a : []; } catch (e) { return []; }
+}
+
+function billMeterSameNum_(a, b) {
+  var ea = a === null || a === undefined || a === '', eb = b === null || b === undefined || b === '';
+  return ea || eb ? ea === eb : Number(a) === Number(b);
+}
+
+function billMeterCopy_(r) {
+  var o = {};
+  Object.keys(r).forEach(function (k) { o[k] = r[k]; });
+  return o;
+}
+
+function billMeterFind_(rows, kind, month, type) {
+  for (var i = 0; i < rows.length; i++) {
+    if (rows[i].kind === kind && String(rows[i].month) === month && rows[i].type === type) return rows[i];
+  }
+  return null;
+}
+
+function billMeterCanEdit_(role) { return roleRank_(role) >= roleRank_(ROLE.EDITOR); }
+
+function billMeterCheckMonth_(month) {
+  month = String(month || '').trim();
+  if (!BILL_MONTH_RE.test(month)) throw new Error('รอบเดือน: ต้องเป็นรูปแบบ YYYY-MM เช่น 2026-11');
+  return month;
+}
+
+/* ------------------------------------------------------------------ */
+/*  สรุปรอบ (ตัวเดียวที่ 1c ใช้)                                          */
+/* ------------------------------------------------------------------ */
+
+function billMeterRound_(kind, month, role) {
+  requireBillHost_();
+  kind = String(kind || 'ไฟ').trim();
+  if (BILL_METER_KINDS.indexOf(kind) < 0) throw new Error('ชนิดมิเตอร์: ต้องเป็น ไฟ หรือ น้ำ');
+  month = billMeterCheckMonth_(month);
+  var side = billMeterSide_(kind);
+  var vals = billBuildingValues_();
+  var settings = { spikePct: billNum_(vals.bill_meter_spike_pct), spikeMin: billNum_(vals.bill_meter_spike_min), vacantMax: billNum_(vals.bill_meter_vacant_max) };
+
+  var byRoom = {};
+  readRows_(SHEETS.BILL_METERS).forEach(function (r) {
+    if (r.kind !== kind) return;
+    (byRoom[String(r.room)] = byRoom[String(r.room)] || []).push(r);
+  });
+  var billRooms = {}, waterNeeded = false;
+  readRows_(SHEETS.BILL_ROOMS).forEach(function (r) { billRooms[String(r.room)] = r; });
+  var bills = readRows_(SHEETS.BILL_UTILITIES).filter(function (u) { return String(u.month) === month && u.kind === kind; });
+  var billRate = billRateFromBills_(bills);
+  var billUnits = null;
+  bills.forEach(function (u) { billUnits = (billUnits === null ? 0 : billUnits) + billNum_(u.units); });
+
+  var roomRows = readRows_(SHEETS.ROOMS).slice().sort(function (a, b) {
+    var fa = billNum_(a.floor), fb = billNum_(b.floor);
+    if (fa !== fb) return fa - fb;
+    return String(a.room) < String(b.room) ? -1 : String(a.room) > String(b.room) ? 1 : 0;
+  });
+  var sum = { total: 0, done: 0, photoOnly: 0, missing: [], unitsTotal: 0, chargeTotalSatang: 0, billUnits: billUnits, overBill: false };
+  var rooms = roomRows.map(function (rr) {
+    var room = String(rr.room), pts = byRoom[room] || [];
+    var info = billMeterUnits_(pts, month);
+    var cur = billMeterFind_(pts, kind, month, 'ประจำเดือน');
+    var start = billMeterFind_(pts, kind, month, 'ตั้งต้น');
+    var oldP = billMeterFind_(pts, kind, month, 'ถอดมิเตอร์เก่า'), newP = billMeterFind_(pts, kind, month, 'มิเตอร์ใหม่');
+    var status = cur && cur.status ? cur.status : rr.status;
+    var occupied = status === BILL_OCCUPIED;
+    var br = billRooms[room];
+    if (br && br.waterMethod && billMethodUsesUnits_(br.waterMethod)) waterNeeded = true;
+
+    var history = [];
+    for (var i = 1; i <= 3; i++) history.push(billMeterUnits_(pts, billMonthAdd_(month, -i)).units);
+    var lastMonthly = null;
+    pts.forEach(function (p) {
+      if (p.type === 'ประจำเดือน' && billMeterHasValue_(p.value) && String(p.month) < month && (!lastMonthly || String(p.month) > String(lastMonthly.month))) lastMonthly = p;
+    });
+    var startDiff = null;
+    if (start && billMeterHasValue_(start.value) && lastMonthly && Number(start.value) !== Number(lastMonthly.value)) startDiff = Number(start.value) - Number(lastMonthly.value);
+    var warnings = billMeterRoomWarnings_(info, { occupied: occupied, history: history, spikePct: settings.spikePct, spikeMin: settings.spikeMin, vacantMax: settings.vacantMax, startDiff: startDiff });
+
+    var charge = null, chargeLabel = '';
+    var method = br ? br[side + 'Method'] : '';
+    if (occupied && br && method) {
+      var cfg = billRoomCfg_(br, side);
+      if (billRate !== null) cfg.billRate = billRate;
+      if (!billMethodUsesUnits_(method)) {
+        charge = billUtilityCharge_(method, cfg, 0, br.persons);
+        chargeLabel = method === BILL_NO_METHOD ? 'ไม่เก็บ' : 'เหมา';
+      } else if (info.units !== null && !info.negative) {
+        charge = billUtilityCharge_(method, cfg, info.units, br.persons);
+      }
+    }
+    var hasNumber = !!(cur && billMeterHasValue_(cur.value));
+    var isPhotoOnly = !!(cur && !hasNumber && cur.photo);
+    sum.total++;
+    if (hasNumber) sum.done++; else sum.missing.push(room);
+    if (isPhotoOnly) sum.photoOnly++;
+    if (info.units !== null && !info.negative) sum.unitsTotal += info.units;
+    if (charge) sum.chargeTotalSatang += charge.satang;
+    return {
+      room: room, floor: rr.floor, status: status, occupied: occupied,
+      prev: info.prev, prevFrom: info.prevFrom, cur: info.cur, units: info.units, months: info.months, negative: info.negative,
+      charge: charge ? { satang: charge.satang, incomplete: !!charge.incomplete, text: charge.text } : null, chargeLabel: chargeLabel,
+      warnings: warnings,
+      id: cur ? cur.id : '', photo: cur ? String(cur.photo || '') : '', readAt: cur ? cur.readAt : '', note: cur ? cur.note : '',
+      updatedAt: cur ? cur.updatedAt : '', updatedBy: cur ? cur.updatedBy : '',
+      history: cur ? billMeterParseHistory_(cur.history) : [],
+      start: start ? { id: start.id, value: start.value, updatedAt: start.updatedAt } : null,
+      change: oldP && newP ? { oldId: oldP.id, oldEnd: oldP.value, oldAt: oldP.updatedAt, newId: newP.id, newStart: newP.value, newAt: newP.updatedAt, readAt: oldP.readAt } : null,
+      rolloverAt: cur && billMeterHasValue_(cur.rolloverAt) ? cur.rolloverAt : null
+    };
+  });
+  sum.overBill = billUnits !== null && sum.unitsTotal > billUnits;
+  return { month: month, billMonth: billMonthAdd_(month, 1), kind: kind, canEdit: billMeterCanEdit_(role), waterNeeded: waterNeeded, settings: settings, rooms: rooms, summary: sum };
+}
+
+/* ------------------------------------------------------------------ */
+/*  บันทึก                                                              */
+/* ------------------------------------------------------------------ */
+
+/** ห้องหนึ่ง: ตรวจทุกรายการก่อน แล้วจึงเขียนทั้งหมด · ผิด → throw (ไม่เขียนอะไรเลย) */
+function billMeterSaveRoom_(room, list, mine, roomRow, by) {
+  if (!roomRow) throw new Error('ไม่พบห้องนี้ในทะเบียนห้อง');
+  var work = mine.map(billMeterCopy_);
+  var writes = {}, order = [], touched = {}, conflict = null, nowIso = new Date().toISOString();
+  list.forEach(function (e) {
+    e = e || {};
+    var kind = String(e.kind || '').trim(), month = billMeterCheckMonth_(e.month), type = String(e.type || '').trim();
+    if (BILL_METER_KINDS.indexOf(kind) < 0) throw new Error('ชนิดมิเตอร์: ต้องเป็น ไฟ หรือ น้ำ');
+    if (BILL_METER_TYPES.indexOf(type) < 0) throw new Error('ชนิดจุดที่อ่าน ไม่ถูกต้อง: ' + type);
+    var value = billMeterCleanInt_(e.value, 'เลขบนมิเตอร์');
+    var rollover = billMeterCleanInt_(e.rolloverAt, 'เลขที่วนกลับเป็น 0');
+    var found = billMeterFind_(work, kind, month, type);
+    var photoNew = e.photo === undefined || e.photo === null ? (found ? String(found.photo || '') : '') : billCleanFileRef_(e.photo, 'รูปมิเตอร์');
+    if (found && String(e.base || '') !== String(found.updatedAt || '')) {
+      if (billMeterSameNum_(found.value, value) && billMeterSameNum_(found.rolloverAt, rollover) && String(found.photo || '') === photoNew) return;   // ส่งซ้ำ
+      if (!conflict) conflict = { value: found.value, updatedAt: found.updatedAt, updatedBy: found.updatedBy };
+      return;
+    }
+    var reason = billCleanText_(e.reason, 'เหตุผล', 300, false);
+    var hist = found ? billMeterParseHistory_(found.history) : [];
+    var changedFrom = null;
+    if (found && billMeterHasValue_(found.value)) {
+      if (value === null) throw new Error('ต้องใส่เลขมิเตอร์ (ถ้าไม่ใช้จุดนี้แล้ว ให้ลบจุดแทน)');
+      if (value !== Number(found.value)) {
+        if (!reason) throw new Error('ต้องใส่เหตุผลที่แก้เลข');
+        hist.push({ at: nowStamp_(), by: by, from: Number(found.value), to: value, reason: reason });
+        changedFrom = Number(found.value);
+      }
+    } else if (value === null) {
+      if (type !== 'ประจำเดือน' || !photoNew) throw new Error('ต้องใส่เลขมิเตอร์ (ใส่ว่างได้เฉพาะเลขประจำเดือนที่ถ่ายรูปไว้แล้ว)');
+    } else if (!found && type === 'ตั้งต้น') {
+      var hasPrior = work.some(function (p) { return p.kind === kind && p.type === 'ประจำเดือน' && billMeterHasValue_(p.value) && String(p.month) < month; });
+      if (hasPrior) {
+        if (!reason) throw new Error('มีเลขประจำเดือนก่อนหน้าแล้ว ต้องใส่เหตุผลที่ตั้งเลขตั้งต้นใหม่');
+        hist.push({ at: nowStamp_(), by: by, from: null, to: value, reason: reason });
+      }
+    }
+    var obj = {
+      id: found ? found.id : uid_('MTR'), room: room, kind: kind, month: month, type: type,
+      value: value, rolloverAt: rollover,
+      readAt: e.readAt ? cleanDate_(e.readAt, 'วันที่อ่านเลข', false) : (found && found.readAt ? found.readAt : todayIso_()),
+      status: found && found.status ? found.status : roomRow.status,
+      photo: photoNew,
+      note: e.note === undefined ? (found ? found.note : '') : billCleanText_(e.note, 'หมายเหตุ', 500, false),
+      history: hist.length ? JSON.stringify(hist) : '',
+      updatedBy: by, updatedAt: nowIso
+    };
+    if (found) { obj._row = found._row; Object.keys(found).forEach(function (k) { if (!(k in obj)) obj[k] = found[k]; }); }
+    var at = work.indexOf(found);
+    if (found) work[at] = obj; else work.push(obj);
+    if (!writes[obj.id]) order.push(obj.id);
+    writes[obj.id] = { obj: obj, old: found, changedFrom: changedFrom, reason: reason };
+    touched[kind + '|' + month] = true;
+  });
+  if (conflict) return { room: room, ok: false, error: 'ห้อง ' + room + ': มีคนบันทึกเลขนี้ไปก่อนแล้ว — โหลดหน้าใหม่แล้วดูอีกครั้ง', conflict: conflict };
+  if (!order.length) return { room: room, ok: true };
+
+  // คู่เปลี่ยนมิเตอร์ต้องมาครบ
+  Object.keys(touched).forEach(function (k) {
+    var kind = k.split('|')[0], month = k.split('|')[1];
+    var a = !!billMeterFind_(work, kind, month, BILL_METER_PAIR[0]), b = !!billMeterFind_(work, kind, month, BILL_METER_PAIR[1]);
+    if (a !== b) throw new Error('เปลี่ยนมิเตอร์ต้องใส่ทั้งเลขที่ถอดมิเตอร์เก่าและเลขเริ่มของมิเตอร์ใหม่');
+  });
+  // คิดหน่วยของรอบที่แก้ และรอบที่บันทึกแล้วถัดไป ต้องไม่ติดลบ
+  BILL_METER_KINDS.forEach(function (kind) {
+    var months = Object.keys(touched).filter(function (k) { return k.split('|')[0] === kind; }).map(function (k) { return k.split('|')[1]; }).sort();
+    if (!months.length) return;
+    var pts = work.filter(function (p) { return p.kind === kind; });
+    var check = {};
+    pts.forEach(function (p) { if (p.type === 'ประจำเดือน' && billMeterHasValue_(p.value) && String(p.month) >= months[0]) check[String(p.month)] = true; });
+    Object.keys(check).sort().forEach(function (m) {
+      if (!billMeterUnits_(pts, m).negative) return;
+      if (months.indexOf(m) >= 0) throw new Error(BILL_METER_NEG_TEXT);
+      throw new Error('ทำให้รอบ ' + billMonthThai_(m) + ' ติดลบ');
+    });
+  });
+
+  order.forEach(function (id) {
+    var w = writes[id], o = w.obj, saved;
+    var row = billMeterCopy_(o); delete row._row;
+    saved = w.old ? updateRow_(SHEETS.BILL_METERS, w.old._row, row) : insertRow_(SHEETS.BILL_METERS, row);
+    if (w.old && w.old.photo && String(w.old.photo) !== String(o.photo || '')) billMeterDropPhoto_(w.old.photo);
+    logActivity_(w.changedFrom !== null ? 'แก้เลขมิเตอร์' : 'จดมิเตอร์', room, o.kind + ' ' + o.month + ' ' + (o.value === null ? '(รูป)' : o.value) + (w.reason ? ' (' + w.reason + ')' : ''));
+  });
+  return { room: room, ok: true };
+}
+
+function billMeterDropPhoto_(id) {
+  try { billBlobDelete_(id); } catch (e) { console.log('billMeterDropPhoto_: ลบรูปไม่ได้ ' + id + ' — ' + e.message); }
+}
+
+function saveBillMeters_(p) {
+  requireBillHost_();
+  p = p || {};
+  if (!Array.isArray(p.entries)) throw new Error('ไม่มีรายการเลขมิเตอร์ที่จะบันทึก');
+  var by = String(p.by || '');
+  var roomsMap = {};
+  readRows_(SHEETS.ROOMS).forEach(function (r) { roomsMap[String(r.room)] = r; });
+  var order = [], groups = {};
+  p.entries.forEach(function (e) {
+    var room = String((e && e.room) || '').trim();
+    if (!groups[room]) { groups[room] = []; order.push(room); }
+    groups[room].push(e);
+  });
+  var all = readRows_(SHEETS.BILL_METERS);
+  var results = order.map(function (room) {
+    try {
+      var mine = all.filter(function (r) { return String(r.room) === room; });
+      return billMeterSaveRoom_(room, groups[room], mine, roomsMap[room], by);
+    } catch (err) {
+      return { room: room, ok: false, error: 'ห้อง ' + room + ': ' + err.message };
+    }
+  });
+  var first = p.entries[0] || null;
+  var round = null;
+  if (first) {
+    try { round = billMeterRound_(first.kind || 'ไฟ', first.month, p.role); } catch (e2) { round = null; }
+  }
+  return { results: results, round: round };
+}
+
+/* ------------------------------------------------------------------ */
+/*  ลบ / ผลกับรอบถัดไป                                                    */
+/* ------------------------------------------------------------------ */
+
+/** แถวที่จะหายไปพร้อมกัน: แถวนั้น + คู่ของมันถ้าเป็นจุดเปลี่ยนมิเตอร์ */
+function billMeterVictims_(found, rows) {
+  var out = [found];
+  if (BILL_METER_PAIR.indexOf(found.type) >= 0) {
+    rows.forEach(function (r) {
+      if (r.id !== found.id && r.room === found.room && r.kind === found.kind && String(r.month) === String(found.month) && BILL_METER_PAIR.indexOf(r.type) >= 0) out.push(r);
+    });
+  }
+  return out;
+}
+
+function deleteBillMeter_(p) {
+  requireBillHost_();
+  p = p || {};
+  var reason = billCleanText_(p.reason, 'เหตุผล', 300, false);
+  if (!reason) throw new Error('ต้องใส่เหตุผลที่ลบเลขมิเตอร์');
+  var found = findRow_(SHEETS.BILL_METERS, p.id);
+  if (!found) throw new Error('ไม่พบเลขมิเตอร์: ' + p.id);
+  var victims = billMeterVictims_(found, readRows_(SHEETS.BILL_METERS));
+  victims.slice().sort(function (a, b) { return b._row - a._row; }).forEach(function (v) { deleteRow_(SHEETS.BILL_METERS, v._row, v); });
+  victims.forEach(function (v) {
+    if (v.photo) billMeterDropPhoto_(v.photo);
+    logActivity_('ลบเลขมิเตอร์', v.room, v.kind + ' ' + v.month + ' ' + v.type + ' ' + (billMeterHasValue_(v.value) ? v.value : '(รูป)') + ' (' + reason + ')' + (p.by ? ' โดย ' + p.by : ''));
+  });
+  return { round: billMeterRound_(found.kind, found.month, p.role) };
+}
+
+/** ถ้าลบจุดนี้ รอบถัดไปที่ได้รับผลจะเป็นอย่างไร (ข้อความให้หน้ายืนยันการลบ) */
+function billMeterEffect_(id) {
+  requireBillHost_();
+  var rows = readRows_(SHEETS.BILL_METERS);
+  var found = null;
+  rows.forEach(function (r) { if (String(r.id) === String(id)) found = r; });
+  if (!found) throw new Error('ไม่พบเลขมิเตอร์: ' + id);
+  var gone = {};
+  billMeterVictims_(found, rows).forEach(function (v) { gone[v.id] = true; });
+  var pts = rows.filter(function (r) { return r.room === found.room && r.kind === found.kind && !gone[r.id]; });
+  var next = null;
+  pts.forEach(function (r) {
+    if (r.type !== 'ประจำเดือน' || !billMeterHasValue_(r.value)) return;
+    var m = String(r.month);
+    if (found.type === 'ประจำเดือน' ? m <= String(found.month) : m < String(found.month)) return;
+    if (next === null || m < next) next = m;
+  });
+  if (next === null) return { text: 'ไม่มีรอบถัดไปที่ได้รับผล' };
+  var info = billMeterUnits_(pts, next), label = 'รอบ ' + billMonthThai_(next);
+  if (info.units === null) return { text: label + ' จะต้องใส่เลขตั้งต้นก่อน' };
+  if (info.negative) return { text: label + ' จะติดลบ (เลขน้อยกว่าเลขก่อน)' };
+  var src = info.prevFrom === 'ตั้งต้น' ? 'เลขตั้งต้น' : 'เลขรอบ ' + billMonthThai_(info.prevFrom);
+  return { text: label + ' จะไปใช้' + src + (info.months > 1 ? ' (รวม ' + info.months + ' เดือน)' : '') };
 }
 
 
@@ -7751,6 +8253,12 @@ var API_ROUTES = {
   'billWater.check': function (p) { return billWaterCheck_(p.month); },
   'billQr.kind': function (p) { return billQrKind_(p.payload); },
   'billCalc.preview': function (p) { return billCalcPreview_(p); },
+
+  /* ---------- จดมิเตอร์ (Cloudflare อย่างเดียว) ---------- */
+  'billMeter.get': function (p, role) { return billMeterRound_(p.kind || 'ไฟ', p.month, role); },
+  'billMeter.save': function (p, role) { return saveBillMeters_({ entries: p.entries, by: actorUsername_(p), role: role }); },
+  'billMeter.delete': function (p, role) { return deleteBillMeter_({ id: p.id, reason: p.reason, by: actorUsername_(p), role: role }); },
+  'billMeter.effect': function (p) { return billMeterEffect_(p.id); },
 
   /* ---------- อ่านข้อความจากรูป ---------- */
   'ocr.read': function (p) { return ocrRead_(p); }

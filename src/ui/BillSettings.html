@@ -623,9 +623,42 @@ function bsUtilDeco(r){
          '<span class="bs-l">' + BS_SIDES.elec.ic + ' ' + esc(bsUtilSummary(r, 'elec')) + '</span>' };
 }
 
+/** กล่อง "การเตือนตอนจดมิเตอร์" — เกณฑ์เตือนเลขผิดปกติในหน้าจดมิเตอร์ (ค่าอยู่ในค่าตั้งของระบบ แก้ได้ที่นี่) */
+var BS_METER_FIELDS = [
+  { key: 'bill_meter_spike_pct', id: 'bsm_spike_pct', label: 'เตือนเมื่อใช้สูงกว่าเฉลี่ย (%)', step: '1', unit: '%',
+    hint: 'เทียบกับค่าเฉลี่ย 3 เดือนก่อน เช่น 50 = ใช้มากกว่าเฉลี่ยเกินครึ่งหนึ่งจึงเตือน' },
+  { key: 'bill_meter_spike_min', id: 'bsm_spike_min', label: 'และต้องใช้เพิ่มอย่างน้อย (หน่วย)', step: '1', unit: 'หน่วย',
+    hint: 'ใช้เพิ่มเล็กน้อยไม่ต้องเตือน เช่น 30 = เพิ่มไม่ถึง 30 หน่วยจะไม่เตือน' },
+  { key: 'bill_meter_vacant_max', id: 'bsm_vacant_max', label: 'ห้องว่างใช้ได้ไม่เกิน (หน่วย)', step: '1', unit: 'หน่วย',
+    hint: 'ห้องว่างที่ใช้เกินจำนวนนี้จะเตือน เช่น 5' }
+];
+
+function bsMeterBox(d){
+  var b = d.building || {};
+  var edit = !!d.canEdit;
+  var body = '<div class="fgrid">' + BS_METER_FIELDS.map(function(f){
+    return edit ? bsNumField(f.id, f.label, b[f.key], { step: f.step, hint: f.hint })
+      : '<div class="f"><label>' + esc(f.label) + '</label><div><b>' + esc(b[f.key] == null || b[f.key] === '' ? '–' : b[f.key]) + '</b> ' + esc(f.unit) + '</div></div>';
+  }).join('') + '</div>';
+  return '<div id="bsMeterBox">' + card('📟 การเตือนตอนจดมิเตอร์', body,
+    edit ? '<button type="button" class="btn sm pri" id="bsMeterSave" onclick="bsMeterSave(this)">บันทึก</button>'
+         : '<span class="fs12 muted">ดูอย่างเดียว</span>') + '</div>';
+}
+
+function bsMeterSave(btn){
+  if (!bsCanEdit()) return;
+  var values = {};
+  try {
+    BS_METER_FIELDS.forEach(function(f){ values[f.key] = String(bsNeedNum(bsVal(f.id), f.label)); });
+  } catch (e) { toast(e.message, 'err'); return; }
+  var undo = bsBusy(btn);
+  bsSave('billBuilding.save', { values: values }).then(null, undo);
+}
+
 BS_VIEWS.utility = function(d){
   return card('💧⚡ ค่าน้ำ-ค่าไฟรายห้อง', bsRoomGrid(bsUtilDeco),
       '<span class="fs12 muted">การ์ดบน = ค่าน้ำ · ล่าง = ค่าไฟ</span>') +
+    bsMeterBox(d) +
     bsActionBar([
       { label: 'กำหนดค่าน้ำ', onclick: 'bsFormUtil(' + jsq('water') + ')' },
       { label: 'กำหนดค่าไฟ',  onclick: 'bsFormUtil(' + jsq('elec') + ')' }

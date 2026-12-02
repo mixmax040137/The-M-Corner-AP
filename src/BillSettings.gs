@@ -294,6 +294,13 @@ function billCleanBuildingValue_(key, raw) {
       if (n === null || n < 0) throw new Error(label + ': ต้องเป็นตัวเลขตั้งแต่ 0 ขึ้นไป');
       if (billOverTwoDec_(n)) throw new Error(label + ': ใส่ทศนิยมได้ไม่เกิน 2 ตำแหน่ง');
       return String(n);
+    case 'bill_meter_spike_pct':
+    case 'bill_meter_spike_min':
+    case 'bill_meter_vacant_max':
+      n = billFiniteNum_(v);
+      if (n === null || n < 0) throw new Error(label + ': ต้องเป็นตัวเลขตั้งแต่ 0 ขึ้นไป');
+      if (billOverTwoDec_(n)) throw new Error(label + ': ใส่ทศนิยมได้ไม่เกิน 2 ตำแหน่ง');
+      return String(n);
     case 'bill_round_total':
       return billCleanOption_(v, BILL_ROUND_MODES, label, false);
     case 'bill_late_mode':

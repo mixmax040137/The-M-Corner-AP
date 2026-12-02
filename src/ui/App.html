@@ -58,7 +58,7 @@ function canEdit(){
   return !!(S.boot && S.boot.canEdit);
 }
 
-function callApi(action, payload){
+function callApi(action, payload, opts){
   var body = {};
   Object.keys(payload || {}).forEach(function(k){ body[k] = payload[k]; });
   body._key = accessKey();
@@ -85,7 +85,7 @@ function callApi(action, payload){
       if (mutating) syncSet(isOfflineError(err) ? 'offline' : 'error', (err && err.message) || String(err));
       reject(err);
     };
-    serverCall(action, payload || {}, ok, fail);
+    serverCall(action, payload || {}, ok, fail, opts);
   });
 }
 
@@ -94,17 +94,33 @@ function callApi(action, payload){
  *   เปิดจาก Apps Script → google.script.run
  *   เปิดจาก Cloudflare  → POST /api (ได้ผลลัพธ์รูปแบบเดียวกันเป๊ะ)
  */
-function serverCall(action, payload, ok, fail){
+function serverCall(action, payload, ok, fail, opts){
+  // opts.timeoutMs (ไม่ใส่ = ไม่จำกัดเวลา เหมือนเดิม): ครบเวลาแล้วถือว่าเน็ตสะดุด (ข้อความมีคำว่า network timeout → isOfflineError)
+  var ms = opts && opts.timeoutMs > 0 ? opts.timeoutMs : 0, timer = null, ctl = null, settled = false;
+  if (ms) {
+    try { ctl = typeof AbortController !== 'undefined' ? new AbortController() : null; } catch (err) { ctl = null; }
+    var okRaw = ok, failRaw = fail;
+    ok = function(r){ if (settled) return; settled = true; clearTimeout(timer); okRaw(r); };
+    fail = function(e){ if (settled) return; settled = true; clearTimeout(timer); failRaw(e); };
+    timer = setTimeout(function(){
+      if (settled) return;
+      var f = fail;
+      f(new Error('network timeout: เซิร์ฟเวอร์ไม่ตอบภายในเวลาที่กำหนด'));
+      try { if (ctl) ctl.abort(); } catch (err) { /* ไม่เป็นไร */ }
+    }, ms);
+  }
   if (window.google && google.script && google.script.run) {
     google.script.run.withSuccessHandler(ok).withFailureHandler(fail).api(action, payload);
     return;
   }
-  fetch('/api', {
+  var init = {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ action: action, payload: payload }),
     credentials: 'same-origin'
-  }).then(function(r){
+  };
+  if (ctl) init.signal = ctl.signal;
+  fetch('/api', init).then(function(r){
     // ตอบกลับเป็นข้อผิดพลาด (4xx/5xx) แต่มีข้อความบอกสาเหตุ — ส่งต่อให้แสดงข้อความจริง ไม่ใช่ขึ้นว่าออฟไลน์
     return r.json().then(function(body){
       if (body && typeof body === 'object' && 'ok' in body) return body;

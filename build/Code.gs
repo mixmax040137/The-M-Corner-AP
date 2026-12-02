@@ -1,6 +1,6 @@
 /**
  * The M Corner AP — ระบบบริหารหอพัก
- * ไฟล์นี้สร้างอัตโนมัติจากโฟลเดอร์ src/ เมื่อ 2026-12-02 05:50 UTC
+ * ไฟล์นี้สร้างอัตโนมัติจากโฟลเดอร์ src/ เมื่อ 2026-12-02 09:14 UTC
  *
  * ⚠️ อย่าแก้ไฟล์นี้โดยตรง — แก้ที่ src/ แล้วรัน  node build/bundle.js
  *
@@ -6992,6 +6992,13 @@ function billCleanBuildingValue_(key, raw) {
       if (n === null || n < 0) throw new Error(label + ': ต้องเป็นตัวเลขตั้งแต่ 0 ขึ้นไป');
       if (billOverTwoDec_(n)) throw new Error(label + ': ใส่ทศนิยมได้ไม่เกิน 2 ตำแหน่ง');
       return String(n);
+    case 'bill_meter_spike_pct':
+    case 'bill_meter_spike_min':
+    case 'bill_meter_vacant_max':
+      n = billFiniteNum_(v);
+      if (n === null || n < 0) throw new Error(label + ': ต้องเป็นตัวเลขตั้งแต่ 0 ขึ้นไป');
+      if (billOverTwoDec_(n)) throw new Error(label + ': ใส่ทศนิยมได้ไม่เกิน 2 ตำแหน่ง');
+      return String(n);
     case 'bill_round_total':
       return billCleanOption_(v, BILL_ROUND_MODES, label, false);
     case 'bill_late_mode':
@@ -7823,11 +7830,12 @@ function billMeterSaveRoom_(room, list, mine, roomRow, by) {
     if (BILL_METER_TYPES.indexOf(type) < 0) throw new Error('ชนิดจุดที่อ่าน ไม่ถูกต้อง: ' + type);
     var value = billMeterCleanInt_(e.value, 'เลขบนมิเตอร์');
     var rollover = billMeterCleanInt_(e.rolloverAt, 'เลขที่วนกลับเป็น 0');
+    if (rollover !== null && value === null) throw new Error('เลขที่วนกลับเป็น 0 ใช้ได้เมื่อมีเลขเดือนนี้เท่านั้น');
     var found = billMeterFind_(work, kind, month, type);
     var photoNew = e.photo === undefined || e.photo === null ? (found ? String(found.photo || '') : '') : billCleanFileRef_(e.photo, 'รูปมิเตอร์');
     if (found && String(e.base || '') !== String(found.updatedAt || '')) {
       if (billMeterSameNum_(found.value, value) && billMeterSameNum_(found.rolloverAt, rollover) && String(found.photo || '') === photoNew) return;   // ส่งซ้ำ
-      if (!conflict) conflict = { value: found.value, updatedAt: found.updatedAt, updatedBy: found.updatedBy };
+      if (!conflict) conflict = { value: found.value, updatedAt: found.updatedAt, updatedBy: found.updatedBy, rolloverAt: billMeterHasValue_(found.rolloverAt) ? found.rolloverAt : null, photo: !!found.photo };
       return;
     }
     var reason = billCleanText_(e.reason, 'เหตุผล', 300, false);
@@ -7838,6 +7846,11 @@ function billMeterSaveRoom_(room, list, mine, roomRow, by) {
       if (value !== Number(found.value)) {
         if (!reason) throw new Error('ต้องใส่เหตุผลที่แก้เลข');
         hist.push({ at: nowStamp_(), by: by, from: Number(found.value), to: value, reason: reason });
+        changedFrom = Number(found.value);
+      } else if (!billMeterSameNum_(found.rolloverAt, rollover)) {
+        // เปลี่ยนเฉพาะเลขที่วนกลับ = แก้หน่วยที่คิดได้ → ต้องมีเหตุผลและเข้าประวัติเหมือนแก้เลข
+        if (!reason) throw new Error('ต้องใส่เหตุผลที่แก้เลขที่วนกลับเป็น 0');
+        hist.push({ at: nowStamp_(), by: by, from: Number(found.value), to: value, reason: reason + ' (เลขที่วนกลับเป็น 0: ' + (billMeterHasValue_(found.rolloverAt) ? found.rolloverAt : 'ไม่วน') + ' → ' + (rollover === null ? 'ไม่วน' : rollover) + ')' });
         changedFrom = Number(found.value);
       }
     } else if (value === null) {
@@ -7875,6 +7888,8 @@ function billMeterSaveRoom_(room, list, mine, roomRow, by) {
     var a = !!billMeterFind_(work, kind, month, BILL_METER_PAIR[0]), b = !!billMeterFind_(work, kind, month, BILL_METER_PAIR[1]);
     if (a !== b) throw new Error('เปลี่ยนมิเตอร์ต้องใส่ทั้งเลขที่ถอดมิเตอร์เก่าและเลขเริ่มของมิเตอร์ใหม่');
   });
+  // เลขที่วนกลับเป็น 0 ใช้ได้เฉพาะรอบที่มิเตอร์หมุนครบรอบจริง
+  billMeterCheckRollovers_(work, writes);
   // คิดหน่วยของรอบที่แก้ และรอบที่บันทึกแล้วถัดไป ต้องไม่ติดลบ
   BILL_METER_KINDS.forEach(function (kind) {
     var months = Object.keys(touched).filter(function (k) { return k.split('|')[0] === kind; }).map(function (k) { return k.split('|')[1]; }).sort();
@@ -7897,6 +7912,33 @@ function billMeterSaveRoom_(room, list, mine, roomRow, by) {
     logActivity_(w.changedFrom !== null ? 'แก้เลขมิเตอร์' : 'จดมิเตอร์', room, o.kind + ' ' + o.month + ' ' + (o.value === null ? '(รูป)' : o.value) + (w.reason ? ' (' + w.reason + ')' : ''));
   });
   return { room: room, ok: true };
+}
+
+/**
+ * จุดที่ใส่ "เลขที่วนกลับเป็น 0" ต้องเป็นรอบวนจริง: เลขจุดนี้ < เลขจุดก่อน และเลขที่วนกลับ > เลขจุดก่อน
+ * (ไม่งั้นระบบจะบวกเพิ่มเป็นหมื่นหน่วยเงียบ ๆ) · ตรวจจุดที่เพิ่งเขียน และจุดถัดไปที่ใช้จุดนี้เป็นเลขก่อน
+ */
+function billMeterCheckRollovers_(work, writes) {
+  BILL_METER_KINDS.forEach(function (kind) {
+    var list = [];
+    work.forEach(function (p) {
+      var ti = BILL_METER_TYPES.indexOf(p.type);
+      if (p.kind !== kind || ti < 0 || !billMeterHasValue_(p.value)) return;
+      list.push({ p: p, key: String(p.month) + '|' + ti });
+    });
+    list.sort(function (a, b) { return a.key < b.key ? -1 : a.key > b.key ? 1 : 0; });
+    list.forEach(function (it, i) {
+      var p = it.p, before = i > 0 ? list[i - 1].p : null;
+      if (!billMeterHasValue_(p.rolloverAt)) return;
+      if (!writes[p.id] && !(before && writes[before.id])) return;
+      var legOk = before && !(p.type === 'มิเตอร์ใหม่') && !(before.type === 'ถอดมิเตอร์เก่า' && p.type === 'มิเตอร์ใหม่') &&
+        Number(p.value) < Number(before.value) && Number(p.rolloverAt) > Number(before.value);
+      if (!legOk) {
+        throw new Error('เลขที่วนกลับเป็น 0 ใช้ได้เมื่อมิเตอร์หมุนครบรอบจริงเท่านั้น (เลขเดือนนี้ต้องน้อยกว่าเลขก่อน' +
+          (before ? ' ' + before.value : '') + ' และเลขที่วนกลับต้องมากกว่าเลขก่อน) — ถ้าเลขไม่ได้วน ให้เอาเลขที่วนกลับออก');
+      }
+    });
+  });
 }
 
 function billMeterDropPhoto_(id) {

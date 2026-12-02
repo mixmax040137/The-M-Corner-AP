@@ -2245,6 +2245,13 @@ onCloudflare_ = () => true;
   const row = (room, m, kind) => bs('billMeter.get', { kind: kind || 'ไฟ', month: m || '2026-11' }).data.rooms.filter(r => r.room === room)[0];
   const png = (n) => 'data:image/png;base64,' + Buffer.from('meter-photo-' + n).toString('base64');
 
+  ['bill_meter_spike_pct', 'bill_meter_spike_min', 'bill_meter_vacant_max'].forEach(k => {
+    check('เกณฑ์เตือน ' + k + ': ติดลบ/ตัวอักษร/ว่าง → ปฏิเสธ · 0 และเลขปกติรับได้',
+      ['-3', 'abc', ''].map(v => bs('billBuilding.save', { values: { [k]: v } }).ok).concat(['0', '60'].map(v => bs('billBuilding.save', { values: { [k]: v } }).ok)), [false, false, false, true, true]);
+  });
+  bs('billBuilding.save', { values: { bill_meter_spike_pct: '50', bill_meter_spike_min: '30', bill_meter_vacant_max: '5' } });
+  check('คืนเกณฑ์เตือน 50/30/5', ['bill_meter_spike_pct', 'bill_meter_spike_min', 'bill_meter_vacant_max'].map(k => String(getSetting_(k, ''))), ['50', '30', '5']);
+
   check('ไม่มีเลขก่อน → ใส่เลขตั้งต้น', row('111').units, null);
   check('ตั้งต้น + เลขเดือนนี้ บันทึกพร้อมกัน', ms([{ room: '111', type: 'ตั้งต้น', value: 4512 }, { room: '111', value: '4,630' }]).data.results[0].ok, true);
   check('หน่วย 118 ค่าไฟ 767.00', [row('111').units, row('111').charge.satang], [118, 76700]);
@@ -2255,6 +2262,21 @@ onCloudflare_ = () => true;
   check('เลขถอยหลัง → error บอกทางเลือก', /มิเตอร์วน/.test(ms([{ room: '112', type: 'ตั้งต้น', value: 9950 }, { room: '112', value: 30 }]).data.results[0].error), true);
   check('ล้มทั้งห้อง ตั้งต้นไม่ถูกเก็บ', readRows_(SHEETS.BILL_METERS).filter(r => r.room === '112').length, 0);
   check('มิเตอร์วนที่ 10000 → 80 หน่วย', (ms([{ room: '112', type: 'ตั้งต้น', value: 9950 }, { room: '112', value: 30, rolloverAt: 10000 }]), row('112').units), 80);
+  // มิเตอร์วนต้องเป็นรอบวนจริง: เลขเดือนนี้ < เลขก่อน และเลขที่วนกลับ > เลขก่อน
+  const rb = (room, m) => readRows_(SHEETS.BILL_METERS).filter(r => r.room === room && r.month === m).length;
+  const r1 = ms([{ room: '111', month: '2027-02', type: 'ตั้งต้น', value: 4512, reason: 'ตั้งใหม่' }, { room: '111', month: '2027-02', value: 4630, rolloverAt: 10000 }]).data.results[0];
+  check('วนกลับบนเลขปกติ (4512→4630 วนที่ 10000) → ปฏิเสธ มี "ห้อง 111:" และไม่เขียนอะไร', [r1.ok, /^ห้อง 111: /.test(r1.error), rb('111', '2027-02')], [false, true, 0]);
+  check('วนกลับน้อยกว่าเลขก่อน (9950→30 วนที่ 9000) → ปฏิเสธ', ms([{ room: '112', month: '2027-02', type: 'ตั้งต้น', value: 9950, reason: 'ตั้งใหม่' }, { room: '112', month: '2027-02', value: 30, rolloverAt: 9000 }]).data.results[0].ok, false);
+  check('วนกลับแต่ไม่มีเลขเดือนนี้ (รูปอย่างเดียว) → ปฏิเสธ', ms([{ room: '112', month: '2027-02', type: 'ตั้งต้น', value: 9950, reason: 'ตั้งใหม่' }, { room: '112', month: '2027-02', value: '', rolloverAt: 10000, photo: bs('billFile.save', { dataUrl: png('roll') }).data.id }]).data.results[0].ok, false);
+  check('ปฏิเสธแล้วไม่มีแถวค้าง (112 รอบ 2027-02)', rb('112', '2027-02'), 0);
+  check('เปลี่ยนเฉพาะเลขวนกลับ (10000 → 100000) ไม่ใส่เหตุผล → ปฏิเสธ · ข้อมูลเดิมไม่เปลี่ยน',
+    [ms([{ room: '112', value: 30, rolloverAt: 100000, base: row('112').updatedAt }]).data.results[0].ok, row('112').rolloverAt, row('112').history.length], [false, 10000, 0]);
+  check('เปลี่ยนเฉพาะเลขวนกลับ มีเหตุผล → บันทึก + ประวัติ',
+    [ms([{ room: '112', value: 30, rolloverAt: 100000, reason: 'มิเตอร์ 5 หลัก', base: row('112').updatedAt }]).data.results[0].ok, row('112').rolloverAt, row('112').history.length, row('112').history[0].reason.indexOf('มิเตอร์ 5 หลัก') === 0], [true, 100000, 1, true]);
+  check('แก้เลขวนเป็น 9990 แต่ยังส่งเลขวนกลับ 10000 มาด้วย (หน้าเก่า) → ปฏิเสธ ไม่บวก 10,000 หน่วย',
+    [ms([{ room: '112', value: 9990, rolloverAt: 10000, reason: 'อ่านใหม่', base: row('112').updatedAt }]).data.results[0].ok, row('112').cur], [false, 30]);
+  check('แก้เลขวนเป็น 9990 ไม่ส่งเลขวนกลับ → บันทึก หน่วย 40 (ปกติ)',
+    [ms([{ room: '112', value: 9990, rolloverAt: '', reason: 'อ่านใหม่', base: row('112').updatedAt }]).data.results[0].ok, row('112').units, row('112').rolloverAt], [true, 40, null]);
   check('ทศนิยม/ติดลบ/ตัวอักษร → ปฏิเสธพร้อมห้อง', ['4630.7', '-5', 'abc'].map(v => /^ห้อง 113: /.test(ms([{ room: '113', type: 'ตั้งต้น', value: v }]).data.results[0].error)), [true, true, true]);
   check('เลขไทย/ช่องว่างรับได้', (ms([{ room: '113', type: 'ตั้งต้น', value: ' ๔๕๑๒ ' }]), row('113').prev), 4512);
   // แก้รอบก่อนจนรอบถัดไปติดลบ → ปฏิเสธ

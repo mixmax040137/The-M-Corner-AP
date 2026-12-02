@@ -1398,6 +1398,26 @@ function makeCtx(db) {
         const r112 = await mrow('112');
         check(name + ': กด "มิเตอร์วน" ใส่ 10000 → บันทึกได้ หน่วย 80 (เลขตั้งต้น 9,950 ถูกเก็บด้วย)', [r112.units, r112.prev, r112.rolloverAt], [80, 9950, 10000]);
 
+        // แถวที่บันทึกเป็นมิเตอร์วนไว้ แล้วแก้เลขเป็นเลขปกติ (9,990 ≥ เลขก่อน 9,950) → หน้าต้องทิ้งเลขวนกลับเดิม ไม่บวกเพิ่ม 10,000 หน่วย
+        await mopen(MM);
+        await pg.fill(inp('112', 'cur'), '9990');
+        check(name + ': แก้แถวมิเตอร์วนเป็น 9,990 → ตัวอย่างหน่วยเป็น 40 (ไม่ใช่ 10,040)', (await pg.innerText('.mt-row[data-room="112"] .mt-un')).trim(), '40');
+        await pg.click('#mtSave');
+        await pg.waitForSelector('#mt_reason', { timeout: 5000 }).catch(() => {});
+        await pg.fill('#mt_reason', 'อ่านเลขผิด');
+        await pg.click('#mtDlgOk');
+        await modalGone();
+        await pg.waitForFunction(() => !document.getElementById('mtSave') || document.getElementById('mtSave').disabled, null, { timeout: 15000 }).catch(() => {});
+        const r112c = await mrow('112');
+        check(name + ': บันทึกแล้ว หน่วย 40 ไม่มีเลขที่วนกลับค้าง ไม่มีข้อความผิด', [r112c.cur, r112c.units, r112c.rolloverAt, await pg.locator('.mt-row[data-room="112"] .mt-err').count()], [9990, 40, null, 0]);
+        // มิเตอร์หมุนครบรอบใช้ได้เฉพาะเลขที่น้อยกว่าเลขก่อน: 111 (4,512 → 4,630) เปิดหน้าต่างไม่ได้
+        await pg.click('.mt-more[data-room="111"]');
+        await clearToasts();
+        await pg.click('#modalRoot >> text=มิเตอร์หมุนครบรอบ');
+        await pg.waitForSelector('.toast.err', { timeout: 5000 }).catch(() => {});
+        check(name + ': เลข 4,630 มากกว่าเลขก่อน → กด "มิเตอร์หมุนครบรอบ" ไม่เปิดหน้าต่าง มีข้อความไทยบอก', [await pg.locator('#mt_roll').count(), /น้อยกว่าเลขก่อน/.test(await toastText())], [0, true]);
+        await pg.evaluate(() => closeModal());
+
         if (process.env.SHOTS) await pg.screenshot({ path: path.join(process.env.SHOTS, 'meters-' + (isPhone ? 'phone' : 'desk') + '.png'), fullPage: isPhone });
         // เปลี่ยนมิเตอร์ (114: เดือนก่อน 4,500 → ถอด 4,600 → ใหม่ 0 → 25 = 100 + 25)
         await pg.click('.mt-more[data-room="114"]');
@@ -1481,13 +1501,19 @@ function makeCtx(db) {
 
         /* ---- โหมดทีละห้อง (มือถือ) · แนบรูป · คิวค้างส่งในเครื่อง · รูปใหญ่ + ช่องกรอก (คอม) ---- */
         {
-          let netBlocked = false, dropResp = false;
+          let netBlocked = false, dropResp = false, hang = false;
+          const hangWait = [];
           // เน็ตหลุดจำลอง: ปิดเฉพาะคำสั่งเขียนเลข/รูป (ถ้าตัดทั้งหมด หน้าโหลดใหม่ไม่ขึ้น)
           await bctx.route(/^https:\/\/rent\.example\.workers\.dev\/api/, async rt => {
             const body = rt.request().postData() || '';
             if (dropResp && /billMeter\.save/.test(body)) {   // คำสั่งถึงเซิร์ฟเวอร์และบันทึกแล้ว แต่คำตอบหายระหว่างทาง
               await rget('/api', { method: 'POST', headers: rt.request().headers(), body });
               return rt.abort('connectionreset');
+            }
+            if (hang && /billMeter\.save/.test(body)) {   // ค้างเงียบ: ไม่ตอบ ไม่ตัด จนกว่าการทดสอบจะปล่อย
+              await new Promise(res => hangWait.push(res));
+              try { await rt.abort('timedout'); } catch (e) { /* ไม่เป็นไร */ }
+              return;
             }
             return (netBlocked && /billMeter\.save|billFile\.save/.test(body)) ? rt.abort('internetdisconnected') : rt.fallback();
           });
@@ -1606,6 +1632,7 @@ function makeCtx(db) {
             netBlocked = false;
             await pg.evaluate(() => window.dispatchEvent(new Event('online')));
             await pg.waitForFunction(() => !document.getElementById('mtQBadge'), null, { timeout: 20000 }).catch(() => {});
+            await photoState(rQ);
             check(name + ': ต่อเน็ตแล้ว รูปที่ค้างถูกอัปโหลดและบันทึก (ปุ่มห้องเป็นสี "มีรูปรอกรอก")', [!!(await mrow(rQ)).photo, await stOf(rQ)], [true, 'photo']);
             // คำตอบหายระหว่างทาง (เซิร์ฟเวอร์บันทึกแล้ว) → ส่งซ้ำต้องไม่ชนกันและไม่เกิดแถวซ้ำ · ทั้งแบบเลขอย่างเดียวและเลข + รูปใหม่
             const rL1 = oth[7], rL2 = oth[8];
@@ -1650,6 +1677,86 @@ function makeCtx(db) {
             await pg.waitForFunction(() => !document.getElementById('mtQBadge'), null, { timeout: 20000 }).catch(() => {});
             const rpr = await mrow(rP);
             check(name + ': ต่อเน็ตแล้ว รูปจาก IndexedDB ถูกแนบ และเลข 700 ถูกบันทึก (แถวเดียว)', [rpr.cur, !!rpr.photo, mrows(rP)], [700, true, 1]);
+
+            // F2: รายการค้างที่มีรูปถูกเซิร์ฟเวอร์ตีกลับรายห้อง (เลขน้อยกว่าเลขก่อน) → เจ้าของแก้เลขในตาราง → รูปต้องไปอยู่บนเซิร์ฟเวอร์ ไม่หายเงียบ ๆ
+            const rF = oth[12];
+            await msave([{ room: rF, month: '2026-10', value: 1000 }]);
+            netBlocked = true;
+            await pg.evaluate(() => { MT.msg = ''; });
+            await pg.evaluate(r => mtCardGo(r), rF);
+            await pg.fill(inp(rF, 'cur'), '900');
+            await shoot({ name: 'f.png', mimeType: 'image/png', buffer: SMALL_PNG });
+            await pg.click('#mtCardSave');
+            await pg.waitForFunction(() => /เก็บไว้ในเครื่อง/.test(MT.msg || ''), null, { timeout: 15000 }).catch(() => {});
+            netBlocked = false;
+            await pg.evaluate(() => window.dispatchEvent(new Event('online')));
+            await pg.waitForFunction(() => /ต้องดู 1/.test((document.getElementById('mtQBadge') || {}).innerText || ''), null, { timeout: 20000 }).catch(() => {});
+            check(name + ': ค้างเลข 900 + รูป → ส่งแล้วเซิร์ฟเวอร์ตีกลับ (เลขน้อยกว่าเลขก่อน) → ป้าย "ต้องดู 1" · เซิร์ฟเวอร์ยังไม่มีเลข',
+              [/ต้องดู 1/.test(await pg.innerText('#view').catch(() => '')), (await mrow(rF)).cur], [true, null]);
+            await pg.evaluate(r => mtCardGo(r), rF);
+            await pg.fill(inp(rF, 'cur'), '1100');
+            await pg.click('#mtCardSave');
+            await pg.waitForFunction(() => !document.getElementById('mtQBadge'), null, { timeout: 20000 }).catch(() => {});
+            const rfr = await mrow(rF);
+            check(name + ': แก้เลขเป็น 1,100 ในโหมดทีละห้อง → เซิร์ฟเวอร์มีเลข 1,100 และรูปที่ค้างไว้ยังติดมาด้วย (แถวเดียว) ป้ายหาย', [rfr.cur, !!rfr.photo, mrows(rF), await pg.locator('#mtQBadge').count()], [1100, true, 1, 0]);
+
+            // F2: ชนกัน → เลือก "ใช้เลขที่บันทึกไว้แล้ว" โดยเครื่องมีรูปค้าง → เลขบนระบบคงเดิม แต่รูปต้องไปอยู่บนแถวนั้น
+            const rS = oth[13];
+            netBlocked = true;
+            await pg.evaluate(() => { MT.msg = ''; });
+            await pg.evaluate(r => mtCardGo(r), rS);
+            await pg.fill(inp(rS, 'cur'), '300');
+            await shoot({ name: 's.png', mimeType: 'image/png', buffer: SMALL_PNG });
+            await pg.click('#mtCardSave');
+            await pg.waitForFunction(() => /เก็บไว้ในเครื่อง/.test(MT.msg || ''), null, { timeout: 15000 }).catch(() => {});
+            await msave([{ room: rS, value: 280 }]);
+            netBlocked = false;
+            await pg.evaluate(() => window.dispatchEvent(new Event('online')));
+            await pg.waitForSelector('#mtQServer', { timeout: 20000 }).catch(() => {});
+            await pg.click('#mtQServer');
+            await pg.waitForFunction(() => !document.getElementById('mtQBadge'), null, { timeout: 20000 }).catch(() => {});
+            await pg.waitForTimeout(500);
+            const rsr = await mrow(rS);
+            check(name + ': ชนกัน เลือก "ใช้เลขที่บันทึกไว้แล้ว" → เลขบนระบบยัง 280 · รูปในเครื่องไม่หาย ถูกแนบเข้าแถวนั้น (แถวเดียว) ป้ายหาย', [rsr.cur, !!rsr.photo, mrows(rS), await pg.locator('#mtQBadge').count()], [280, true, 1, 0]);
+
+            // F3: คำขอค้างเงียบ (สัญญาณอ่อน) → เลขถูกเก็บในเครื่องก่อนส่ง · ปุ่มขึ้น "กำลังส่ง" · กด Enter ซ้ำมีข้อความ · หมดเวลาแล้วค้างคิว ส่งเองทีหลัง
+            await pg.evaluate(() => { MT_SEND_TIMEOUT_MS = 2500; });
+            const rH = oth[10], rR = oth[11];
+            const qHas = v => pg.evaluate(x => { try { return JSON.parse(localStorage.getItem('mt-queue-v1') || '[]').some(i => i.entries.some(e => e.value === x)); } catch (e) { return false; } }, v);
+            hang = true;
+            await pg.evaluate(r => mtCardGo(r), rH);
+            await pg.fill(inp(rH, 'cur'), '812');
+            await pg.click('#mtCardSave');
+            await pg.waitForFunction(() => { try { return JSON.parse(localStorage.getItem('mt-queue-v1') || '[]').some(i => i.entries.some(e => e.value === '812')); } catch (e) { return false; } }, null, { timeout: 5000 }).catch(() => {});
+            await clearToasts();
+            await pg.press(inp(rH, 'cur'), 'Enter');
+            check(name + ': ส่งค้างอยู่ → เลข 812 ถูกเก็บในเครื่องแล้ว (ก่อนส่งสำเร็จ) · เซิร์ฟเวอร์ยังไม่มี · ปุ่มขึ้น "กำลังส่ง" · Enter ซ้ำมีข้อความบอก',
+              [await qHas('812'), (await mrow(rH)).cur, /กำลังส่ง/.test(await pg.innerText('#mtCardSave').catch(() => '')), /กำลังส่ง/.test(await toastText())], [true, null, true, true]);
+            await pg.waitForFunction(() => !MT.busy, null, { timeout: 15000 }).catch(() => {});
+            check(name + ': ครบเวลา → ไม่ค้าง (MT.busy ปิด) · เลข 812 ยังอยู่ในคิว · ป้าย "รอส่ง"', [await pg.evaluate(() => !!MT.busy), await qHas('812'), /รอส่ง/.test(await pg.innerText('#view').catch(() => ''))], [false, true, true]);
+            hang = false; hangWait.splice(0).forEach(f => f());
+            await pg.waitForTimeout(1000);
+            await pg.evaluate(() => window.dispatchEvent(new Event('online')));
+            await pg.waitForFunction(() => !document.getElementById('mtQBadge'), null, { timeout: 20000 }).catch(() => {});
+            check(name + ': ต่อได้แล้วส่งเอง → เซิร์ฟเวอร์มีเลข 812 (แถวเดียว) คิวว่าง', [(await mrow(rH)).cur, mrows(rH), await qHas('812')], [812, 1, false]);
+
+            // F3: โหลดหน้าใหม่ระหว่างส่งค้าง → เลขยังอยู่ในคิว
+            hang = true;
+            await pg.evaluate(r => mtCardGo(r), rR);
+            await pg.fill(inp(rR, 'cur'), '913');
+            await pg.click('#mtCardSave');
+            await pg.waitForFunction(() => { try { return JSON.parse(localStorage.getItem('mt-queue-v1') || '[]').some(i => i.entries.some(e => e.value === '913')); } catch (e) { return false; } }, null, { timeout: 5000 }).catch(() => {});
+            await pg.reload();
+            await pg.getByText('ไว้ก่อน').click({ timeout: 4000 }).catch(() => {});
+            await pg.waitForFunction(() => typeof go === 'function' && document.getElementById('view'), null, { timeout: 30000 }).catch(() => {});
+            await pg.evaluate(m => { MT.month = m; go('meters'); }, MM);
+            await pg.waitForSelector('#view .mt-head', { timeout: 20000 }).catch(() => {});
+            check(name + ': โหลดหน้าใหม่ระหว่างส่งค้าง → ป้าย "รอส่ง 1 ห้อง" ยังอยู่ เลข 913 อยู่ในคิว เซิร์ฟเวอร์ยังไม่มี', [/รอส่ง 1 ห้อง/.test(await pg.innerText('#view').catch(() => '')), await qHas('913'), (await mrow(rR)).cur], [true, true, null]);
+            hang = false; hangWait.splice(0).forEach(f => f());
+            await pg.waitForTimeout(1000);
+            await pg.evaluate(() => window.dispatchEvent(new Event('online')));
+            await pg.waitForFunction(() => !document.getElementById('mtQBadge'), null, { timeout: 20000 }).catch(() => {});
+            check(name + ': ต่อเน็ตแล้วส่งเอง → เซิร์ฟเวอร์มีเลข 913 (แถวเดียว)', [(await mrow(rR)).cur, mrows(rR)], [913, 1]);
             check(name + ': ไม่มี JS error ในโหมดทีละห้อง', errs, []);
           } else {
             await mopen(MM);

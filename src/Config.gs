@@ -372,7 +372,7 @@ SCHEMA[SHEETS.BILL_METERS] = [
   { key: 'note',       label: 'หมายเหตุ',           type: 'multiline' },
   { key: 'history',    label: 'ประวัติการแก้',        type: 'text' },
   { key: 'updatedBy',  label: 'บันทึกโดย',          type: 'text' },
-  { key: 'updatedAt',  label: 'แก้ไขล่าสุด',          type: 'date' }
+  { key: 'updatedAt',  label: 'แก้ไขล่าสุด',          type: 'text' }     // ข้อความ ISO มีเวลา — ใช้เทียบหาคนแก้ชนกัน
 ];
 SCHEMA[SHEETS.BILL_FILES] = [
   { key: 'id',        label: 'รหัส',        type: 'text' },

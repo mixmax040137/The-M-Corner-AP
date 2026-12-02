@@ -423,7 +423,7 @@ check('api bootstrap สำเร็จ', boot.ok, true);
 check('bootstrap ส่ง 24 ห้อง', boot.data.rooms.length, 24);
 check('bootstrap ส่งตัวเลือกหมวดหมู่', boot.data.schema.purchaseCategories.length > 5, true);
 check('api คำสั่งผิดคืน error', api('ไม่มีจริง').ok, false);
-check("api ทุก route เรียกได้", Object.keys(API_ROUTES).length, 95);
+check("api ทุก route เรียกได้", Object.keys(API_ROUTES).length, 99);
 
 console.log('\n── 10. รายรับ-รายจ่ายรายเดือน ──');
 check('นำเข้า 32 รายการ', readRows_(SHEETS.FINANCE).length, 32);
@@ -1986,6 +1986,8 @@ const noBillSheets = () => !BILL_SHEETS.some(n => !!SpreadsheetApp.getActiveSpre
   check('Apps Script: นำเข้าไฟล์สำรองที่มีตาราง Bill ไม่สร้างตาราง', noBillSheets(), true);
   const csvBill = api('backup.csv', { _key: adminKey, sheet: 'BillAccounts' });
   check('Apps Script: backup.csv ตาราง Bill → ok:false และไม่สร้างตาราง', [csvBill.ok, noBillSheets()], [false, true]);
+  const mtr = api('billMeter.get', { _key: adminKey, kind: 'ไฟ', month: '2026-11' });
+  check('Apps Script: billMeter.get ถูกปฏิเสธและไม่สร้างตาราง', [mtr.ok, noBillSheets()], [false, true]);
   check('Apps Script: backup.sheets ไม่มีตาราง Bill', api('backup.sheets', { _key: adminKey }).data.some(n => BILL_SHEETS.indexOf(n) >= 0), false);
 }
 
@@ -2229,6 +2231,93 @@ check('ตั้งต้นต่างจากเลขเดือนก่�
 check('BillMeters เป็นตาราง Cloudflare อย่างเดียว', [BILL_SHEETS.indexOf('BillMeters') >= 0, syncable_('BillMeters')], [true, false]);
 check('ค่าเริ่มเกณฑ์เตือน 50/30/5', ['bill_meter_spike_pct','bill_meter_spike_min','bill_meter_vacant_max'].map(k => String(getSetting_(k, ''))), ['50','30','5']);
 check('วิธีคิดที่ใช้หน่วย', [billMethodUsesUnits_('คิดตามจริง'), billMethodUsesUnits_('เหมาจ่ายรายเดือน'), billMethodUsesUnits_('ไม่เก็บ')], [true, false, false]);
+
+console.log('\n── 22. จดมิเตอร์ — บันทึกและสิทธิ์ ──');
+onCloudflare_ = () => true;
+{
+  const bs = (action, p) => api(action, Object.assign({ _key: adminKey }, p || {}));
+  const vs = (action, p) => api(action, Object.assign({ _key: getSetting_('view_token', '') }, p || {}));
+  const setStatus = (room, status) => { const r = readRows_(SHEETS.ROOMS).filter(x => x.room === room)[0]; if (r) updateRow_(SHEETS.ROOMS, r._row, Object.assign({}, r, { status })); else api('room.save', { _key: adminKey, record: { room, floor: 1, status, rent: 3000 } }); };
+  ['111', '112', '113'].forEach(r => setStatus(r, 'มีผู้เช่า'));
+  setStatus('114', 'ว่าง');
+  bs('billRoom.save', { rooms: ['111', '112', '113', '114'], patch: { elecMethod: 'คิดตามจริง', elecRate: 6.5 } });
+  const ms = (entries) => bs('billMeter.save', { entries: entries.map(e => Object.assign({ kind: 'ไฟ', month: '2026-11', type: 'ประจำเดือน', base: '' }, e)) });
+  const row = (room, m, kind) => bs('billMeter.get', { kind: kind || 'ไฟ', month: m || '2026-11' }).data.rooms.filter(r => r.room === room)[0];
+  const png = (n) => 'data:image/png;base64,' + Buffer.from('meter-photo-' + n).toString('base64');
+
+  check('ไม่มีเลขก่อน → ใส่เลขตั้งต้น', row('111').units, null);
+  check('ตั้งต้น + เลขเดือนนี้ บันทึกพร้อมกัน', ms([{ room: '111', type: 'ตั้งต้น', value: 4512 }, { room: '111', value: '4,630' }]).data.results[0].ok, true);
+  check('หน่วย 118 ค่าไฟ 767.00', [row('111').units, row('111').charge.satang], [118, 76700]);
+  check('ส่งซ้ำด้วย base เก่า เลขเดิม → ok ไม่ซ้ำแถว', [ms([{ room: '111', value: 4630 }]).data.results[0].ok, readRows_(SHEETS.BILL_METERS).filter(r => r.room === '111' && r.type === 'ประจำเดือน').length], [true, 1]);
+  check('ส่งเลขอื่นด้วย base เก่า → conflict', !!ms([{ room: '111', value: 4700 }]).data.results[0].conflict, true);
+  check('แก้เลขไม่มีเหตุผล → ปฏิเสธ', ms([{ room: '111', value: 4640, base: row('111').updatedAt }]).data.results[0].ok, false);
+  check('แก้เลขมีเหตุผล → เก็บประวัติ', (ms([{ room: '111', value: 4640, base: row('111').updatedAt, reason: 'พิมพ์ผิด' }]), [row('111').cur, row('111').history.length, row('111').history[0].reason]), [4640, 1, 'พิมพ์ผิด']);
+  check('เลขถอยหลัง → error บอกทางเลือก', /มิเตอร์วน/.test(ms([{ room: '112', type: 'ตั้งต้น', value: 9950 }, { room: '112', value: 30 }]).data.results[0].error), true);
+  check('ล้มทั้งห้อง ตั้งต้นไม่ถูกเก็บ', readRows_(SHEETS.BILL_METERS).filter(r => r.room === '112').length, 0);
+  check('มิเตอร์วนที่ 10000 → 80 หน่วย', (ms([{ room: '112', type: 'ตั้งต้น', value: 9950 }, { room: '112', value: 30, rolloverAt: 10000 }]), row('112').units), 80);
+  check('ทศนิยม/ติดลบ/ตัวอักษร → ปฏิเสธพร้อมห้อง', ['4630.7', '-5', 'abc'].map(v => /^ห้อง 113: /.test(ms([{ room: '113', type: 'ตั้งต้น', value: v }]).data.results[0].error)), [true, true, true]);
+  check('เลขไทย/ช่องว่างรับได้', (ms([{ room: '113', type: 'ตั้งต้น', value: ' ๔๕๑๒ ' }]), row('113').prev), 4512);
+  // แก้รอบก่อนจนรอบถัดไปติดลบ → ปฏิเสธ
+  ms([{ room: '111', month: '2026-12', value: 4700 }]);
+  check('ธ.ค. 4700 ใช้เลข พ.ย. 4640 = 60 หน่วย', row('111', '2026-12').units, 60);
+  check('แก้ พ.ย. เป็น 4800 ทำให้ ธ.ค. ติดลบ → ปฏิเสธ', /ติดลบ/.test(ms([{ room: '111', value: 4800, base: row('111').updatedAt, reason: 'x' }]).data.results[0].error), true);
+  check('ปฏิเสธแล้วเลขเดิมยังอยู่', row('111').cur, 4640);
+  check('ผลการลบบอกรอบถัดไป', /ธ\.ค\. 2569/.test(bs('billMeter.effect', { id: row('111').id }).data.text), true);
+  check('ไม่มีรอบถัดไป → บอกว่าไม่มีผล', bs('billMeter.effect', { id: row('111', '2026-12').id }).data.text, 'ไม่มีรอบถัดไปที่ได้รับผล');
+  check('ลบต้องมีเหตุผล', bs('billMeter.delete', { id: row('111').id }).ok, false);
+  check('ผู้ดู: ดูได้ บันทึกไม่ได้', [vs('billMeter.get', { month: '2026-11' }).ok, vs('billMeter.save', { entries: [] }).ok, vs('billMeter.get', { month: '2026-11' }).data.canEdit], [true, false, false]);
+  check('ผู้ดู: ลบไม่ได้', vs('billMeter.delete', { id: row('111').id, reason: 'x' }).ok, false);
+  check('ผู้ดูแล: canEdit', bs('billMeter.get', { month: '2026-11' }).data.canEdit, true);
+  check('ห้องที่ไม่มีใน Rooms ไม่แสดง ไม่พัง', (insertRow_(SHEETS.BILL_METERS, { id: 'MTRx', room: '999', kind: 'ไฟ', month: '2026-11', type: 'ประจำเดือน', value: 1 }), bs('billMeter.get', { month: '2026-11' }).data.rooms.some(r => r.room === '999')), false);
+  readRows_(SHEETS.BILL_UTILITIES).filter(u => u.month === '2026-11' && u.kind === 'ไฟ').forEach(u => bs('billUtility.delete', { id: u.id }));   // ล้างบิลที่หัวข้อ 20 ทิ้งไว้
+  check('รวมเกินบิลการไฟฟ้า → overBill', (bs('billUtility.save', { record: { month: '2026-11', kind: 'ไฟ', total: 100, units: 50 } }), bs('billMeter.get', { month: '2026-11' }).data.summary.overBill), true);
+  check('ห้องว่าง: มีหน่วย ไม่มีค่าไฟ', (ms([{ room: '114', type: 'ตั้งต้น', value: 10 }, { room: '114', value: 20 }]), [row('114').units, row('114').charge, row('114').occupied]), [10, null, false]);
+  check('ตั้งต้นใหม่ทับเลขเดือนก่อนต้องมีเหตุผล', ms([{ room: '111', month: '2027-01', type: 'ตั้งต้น', value: 4712 }]).data.results[0].ok, false);
+  check('ตั้งต้นใหม่มีเหตุผล → เตือนส่วนต่าง', (ms([{ room: '111', month: '2027-01', type: 'ตั้งต้น', value: 4712, reason: 'ลอกจาก Horga' }]), row('111', '2027-01').warnings.some(w => w.code === 'start-diff')), true);
+
+  // ค่าไฟเหมา
+  setStatus('115', 'มีผู้เช่า');
+  bs('billRoom.save', { rooms: ['115'], patch: { elecMethod: 'เหมาจ่ายรายเดือน', elecRate: 900 } });
+  check('เหมาจ่าย ยังไม่มีเลข → ยอดเหมา + ป้าย', [row('115').charge.satang, row('115').chargeLabel, row('115').units], [90000, 'เหมา', null]);
+  bs('billRoom.save', { rooms: ['115'], patch: { elecMethod: 'ไม่เก็บ' } });
+  check('ไม่เก็บ → 0 + ป้าย', [row('115').charge.satang, row('115').chargeLabel], [0, 'ไม่เก็บ']);
+
+  // คู่เปลี่ยนมิเตอร์
+  check('ถอดเก่าโดยไม่มีมิเตอร์ใหม่ → ปฏิเสธ', ms([{ room: '113', type: 'ถอดมิเตอร์เก่า', value: 4600 }]).data.results[0].ok, false);
+  check('มิเตอร์ใหม่โดยไม่มีถอดเก่า → ปฏิเสธ', ms([{ room: '113', type: 'มิเตอร์ใหม่', value: 0 }]).data.results[0].ok, false);
+  check('ส่งคู่ครบ → ok · 113 หน่วย', (ms([{ room: '113', type: 'ถอดมิเตอร์เก่า', value: 4600 }, { room: '113', type: 'มิเตอร์ใหม่', value: 0 }, { room: '113', value: 25 }]).data.results[0].ok, row('113').units), 113);
+  check('แถวเปลี่ยนมิเตอร์โผล่ใน change', (c => [c.oldEnd, c.newStart])(row('113').change), [4600, 0]);
+  check('ลบจุดถอดเก่า → ลบทั้งคู่', (bs('billMeter.delete', { id: row('113').change.oldId, reason: 'ลงผิด' }), readRows_(SHEETS.BILL_METERS).filter(r => r.room === '113' && (r.type === 'ถอดมิเตอร์เก่า' || r.type === 'มิเตอร์ใหม่')).length), 0);
+
+  // รูป
+  const A = bs('billFile.save', { dataUrl: png('a') }).data.id, B = bs('billFile.save', { dataUrl: png('b') }).data.id;
+  check('แนบรูปแรก', (ms([{ room: '114', value: 20, photo: A, base: row('114').updatedAt }]), row('114').photo), A);
+  check('เปลี่ยนรูป → รูปเก่าถูกลบ', (ms([{ room: '114', value: 20, photo: B, base: row('114').updatedAt }]), [billBlobGet_(A), billBlobGet_(B) !== null, row('114').photo]), [null, true, B]);
+  const C = bs('billFile.save', { dataUrl: png('c') }).data.id;
+  check('ถ่ายรูปอย่างเดียว → ok', ms([{ room: '112', month: '2026-12', value: '', photo: C }]).data.results[0].ok, true);
+  check('photoOnly = 1 และยังไม่มีหน่วย', (r => [r.summary.photoOnly, r.rooms.filter(x => x.room === '112')[0].units])(bs('billMeter.get', { month: '2026-12' }).data), [1, null]);
+  check('ไม่มีรูป ไม่มีเลข → ปฏิเสธ', ms([{ room: '113', month: '2026-12', value: '' }]).data.results[0].ok, false);
+  check('ลบจุด → รูปถูกลบ', (bs('billMeter.delete', { id: row('112', '2026-12').id, reason: 'ถ่ายผิดห้อง' }), billBlobGet_(C)), null);
+
+  // สรุปรอบ
+  const sm = bs('billMeter.get', { month: '2026-11' }).data;
+  check('สรุป: ห้องที่ยังไม่จดอยู่ใน missing', [sm.summary.total === sm.rooms.length, sm.summary.missing.indexOf('115') >= 0, sm.summary.missing.indexOf('111') < 0], [true, true, true]);
+  check('ห้องเรียงตามชั้น แล้วห้อง', sm.rooms.map(r => r.room).slice(0, 3), ['111', '112', '113']);
+
+  // น้ำ
+  bs('billRoom.save', { rooms: ['111'], patch: { waterMethod: 'คิดตามจริง', waterRate: 20 } });
+  const w0 = bs('billWater.check', { month: '2026-11' }).data;
+  check('น้ำคิดตามหน่วยแต่ยังไม่มีเลข → missingRooms', w0.missingRooms.indexOf('111') >= 0, true);
+  check('waterNeeded', bs('billMeter.get', { kind: 'น้ำ', month: '2026-11' }).data.waterNeeded, true);
+  ms([{ room: '111', kind: 'น้ำ', type: 'ตั้งต้น', value: 100 }, { room: '111', kind: 'น้ำ', value: 110 }]);
+  const w1 = bs('billWater.check', { month: '2026-11' }).data;
+  check('น้ำมีเลขแล้ว → นับยอด 200 บาท ไม่อยู่ใน missing', [w1.expectedSatang - w0.expectedSatang, w1.missingRooms.indexOf('111') < 0], [20000, true]);
+
+  onCloudflare_ = () => false;
+  check('Apps Script จริง: billMeter.save ถูกปฏิเสธ', bs('billMeter.save', { entries: [] }).ok, false);
+  onCloudflare_ = () => true;
+}
+onCloudflare_ = _cfHost;
 
 console.log('\n════════════════════════════');
 console.log(`ผ่าน ${pass} · ไม่ผ่าน ${fail}`);

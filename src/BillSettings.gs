@@ -712,7 +712,7 @@ function billWaterCheck_(month) {
   });
   var byRoom = {};
   readRows_(SHEETS.BILL_ROOMS).forEach(function (r) { byRoom[String(r.room)] = r; });
-  var expected = 0, missingRooms = [];
+  var expected = 0, missingRooms = [], waterRound = null;
 
   // ห้องที่มีผู้เช่าทุกห้องต้องถูกนับ หรือขึ้นรายชื่อ "ยังไม่รวม" (ไม่ปล่อยเงียบ)
   occList.forEach(function (room) {
@@ -727,7 +727,11 @@ function billWaterCheck_(month) {
       if (!(persons > 0)) { missingRooms.push(room); return; }  // เหมาจ่ายรายหัวแต่ยังไม่ใส่จำนวนคน
       expected += billUtilityCharge_(method, billRoomCfg_(r, 'water'), 0, persons).satang;
     } else {
-      missingRooms.push(room);   // คิดตามหน่วย — ยังไม่มีเลขมิเตอร์ใน 1a
+      // คิดตามหน่วย — ใช้ค่าน้ำที่คิดจากเลขมิเตอร์น้ำของเดือนนี้ · ยังไม่มีเลข/คิดไม่ครบ → ขึ้น "ยังไม่รวม"
+      if (!waterRound) waterRound = billMeterRound_('น้ำ', month, ROLE.VIEWER);
+      var wr = waterRound.rooms.filter(function (x) { return x.room === room; })[0];
+      if (wr && wr.charge && !wr.charge.incomplete) expected += wr.charge.satang;
+      else missingRooms.push(room);
     }
   });
 

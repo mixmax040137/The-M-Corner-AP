@@ -258,6 +258,12 @@ var API_ROUTES = {
   'billQr.kind': function (p) { return billQrKind_(p.payload); },
   'billCalc.preview': function (p) { return billCalcPreview_(p); },
 
+  /* ---------- จดมิเตอร์ (Cloudflare อย่างเดียว) ---------- */
+  'billMeter.get': function (p, role) { return billMeterRound_(p.kind || 'ไฟ', p.month, role); },
+  'billMeter.save': function (p, role) { return saveBillMeters_({ entries: p.entries, by: actorUsername_(p), role: role }); },
+  'billMeter.delete': function (p, role) { return deleteBillMeter_({ id: p.id, reason: p.reason, by: actorUsername_(p), role: role }); },
+  'billMeter.effect': function (p) { return billMeterEffect_(p.id); },
+
   /* ---------- อ่านข้อความจากรูป ---------- */
   'ocr.read': function (p) { return ocrRead_(p); }
 };

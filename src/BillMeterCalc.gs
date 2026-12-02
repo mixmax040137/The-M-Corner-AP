@@ -18,6 +18,12 @@ function billMonthDiff_(from, to) {
   return (Number(b[0]) * 12 + Number(b[1])) - (Number(a[0]) * 12 + Number(a[1]));
 }
 
+/** 'YYYY-MM' → 'พ.ย. 2569' (ปี พ.ศ.) */
+function billMonthThai_(month) {
+  var p = String(month).split('-');
+  return TH_MONTH_NAMES[Number(p[1]) - 1] + ' ' + (Number(p[0]) + 543);
+}
+
 /** วิธีคิดค่าน้ำ-ไฟที่ต้องใช้หน่วยจากมิเตอร์ (ไม่เก็บ/เหมารายเดือน/เหมารายหัว = ไม่ใช้) */
 function billMethodUsesUnits_(method) {
   return method !== BILL_NO_METHOD && method !== BILL_FLAT_METHOD && method !== BILL_HEAD_METHOD;
@@ -42,17 +48,17 @@ function billMeterUnits_(points, month) {
   var curKey = String(month) + '|' + curType;
   var cur = null, priorIdx = -1, i;
   for (i = 0; i < list.length; i++) if (list[i].key === curKey) cur = list[i];
-  if (!cur) return res;
-  res.cur = billNum_(cur.p.value);
+  if (cur) res.cur = billNum_(cur.p.value);
   for (i = 0; i < list.length; i++) {
     if (list[i].key >= curKey) break;
     if (list[i].ord === 0 || list[i].ord === curType) priorIdx = i;   // ตั้งต้น หรือ ประจำเดือน
   }
-  if (priorIdx < 0) { res.text = 'ใส่เลขตั้งต้นก่อน'; return res; }
+  if (priorIdx < 0) { if (cur) res.text = 'ใส่เลขตั้งต้นก่อน'; return res; }
   var prior = list[priorIdx];
   res.prev = billNum_(prior.p.value);
   res.prevFrom = prior.ord === 0 ? 'ตั้งต้น' : String(prior.p.month);
   res.months = billMonthDiff_(prior.p.month, month) + (prior.ord === 0 ? 1 : 0);
+  if (!cur) return res;   // ยังไม่มีเลขรอบนี้ — บอกได้แค่เลขก่อน
   // ไล่จุดตั้งแต่จุดก่อน → (ถอด/ใหม่ ที่คั่นอยู่) → cur
   var chain = [prior];
   for (i = priorIdx + 1; i < list.length && list[i].key < curKey; i++) chain.push(list[i]);
@@ -82,7 +88,12 @@ function billMeterRoomWarnings_(info, ctx) {
   if (!info) return out;
   if (info.negative) { out.push({ code: 'negative', text: 'เลขน้อยกว่าเลขก่อน — เลือกมิเตอร์วน/เปลี่ยนมิเตอร์/แก้เลข' }); return out; }
   var units = info.units;
-  if (units === null || units === undefined) return out;
+  if (units === null || units === undefined) {
+    if (ctx.startDiff !== null && ctx.startDiff !== undefined && ctx.startDiff !== 0) {
+      out.push({ code: 'start-diff', text: 'เลขตั้งต้นต่างจากเลขเดือนก่อน ' + Math.abs(ctx.startDiff) + ' หน่วย' });
+    }
+    return out;
+  }
   var months = info.months || 1;
   if (months <= 1) {
     var vals = [];

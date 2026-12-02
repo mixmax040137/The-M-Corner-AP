@@ -697,7 +697,7 @@ function makeCtx(db) {
       // หลังล็อกอินครั้งแรกระบบถามว่าจะตั้ง PIN ไหม — ตอบ "ไว้ก่อน" แบบผู้ใช้จริง
       await pg.getByText('ไว้ก่อน').click({ timeout: 5000 }).catch(() => {});
       const nav = await pg.$$eval('.nav-item', els => els.map(e => e.innerText.trim()));
-      check(name + ': เมนูเฉพาะงานค่าเช่า 5 หน้า (มี "ตั้งค่าบิล")', [nav.length, nav.some(t => /ตั้งค่าบิล/.test(t))], [5, true]);
+      check(name + ': เมนูเฉพาะงานค่าเช่า 6 หน้า (มี "ตั้งค่าบิล" และ "จดมิเตอร์")', [nav.length, nav.some(t => /ตั้งค่าบิล/.test(t)), nav.some(t => /จดมิเตอร์/.test(t))], [6, true, true]);
       check(name + ': หัวข้อ "ระบบ" ในเมนูขึ้นครั้งเดียว', await pg.$$eval('.nav-sec', els => els.filter(e => e.textContent.trim() === 'ระบบ').length), 1);
       check(name + ': ชื่อเว็บที่หัวเมนู', /M Corner Rent/.test(await pg.innerText('.brand')), true);
       check(name + ': ผังห้องครบ 24 ห้อง', (await pg.$$('#view .room')).length, 24);
@@ -1274,6 +1274,181 @@ function makeCtx(db) {
       await pg.waitForSelector('.bs-tab.on[data-bs-tab="rent"]', { timeout: 10000 }).catch(() => {});
       check(name + ': ลิงก์ในฟอร์มห้องพาไปแท็บค่าเช่าห้อง',
         [await pg.$eval('.bs-tab.on', e => e.dataset.bsTab).catch(() => ''), await pg.evaluate(() => !document.getElementById('modalRoot').innerHTML)], ['rent', true]);
+      {   /* ---- จดมิเตอร์ (เฟส 1b): ตารางรายชั้น · เลขตั้งต้น · บันทึกทั้งหน้าแยกรายห้อง · มิเตอร์วน · เปลี่ยนมิเตอร์ · แก้เลขต้องมีเหตุผล · พิมพ์ใบจด ---- */
+        const MM = '2026-11';
+        const mget = async (m, kind) => (await capi('billMeter.get', { _session: ses2, kind: kind || 'ไฟ', month: m || MM })).data;
+        const mrow = async (room, m) => (await mget(m)).rooms.find(r => r.room === room);
+        const msave = e => capi('billMeter.save', { _session: ses2, entries: e.map(x => Object.assign({ kind: 'ไฟ', month: MM, type: 'ประจำเดือน', base: '' }, x)) });
+        const mwipe = async () => {
+          for (let n = 0; n < 4; n++) {
+            let any = false;
+            for (const m of ['2026-10', '2026-11', '2026-12']) {
+              const ids = [];
+              (await mget(m)).rooms.forEach(r => { if (r.id) ids.push(r.id); if (r.start) ids.push(r.start.id); if (r.change) ids.push(r.change.oldId); });
+              for (const id of ids) { any = true; await capi('billMeter.delete', { _session: ses2, id, reason: 'ล้างข้อมูลทดสอบ' }); }
+            }
+            if (!any) break;
+          }
+        };
+        const mopen = async (month, kind) => {
+          await pg.evaluate(([m, k]) => { MT.kind = k || 'ไฟ'; MT.month = m; MT.edits = {}; MT.results = {}; MT.msg = ''; go('meters'); }, [month, kind || 'ไฟ']);
+          await pg.waitForSelector('#view .mt-row[data-room="111"]', { timeout: 15000 });
+          await pg.waitForFunction(m => !!document.querySelector('#view .mt-head') && MT.month === m, month, { timeout: 5000 }).catch(() => {});
+        };
+        const inp = (room, f) => 'input[data-mt-room="' + room + '"][data-mt-f="' + f + '"]';
+        const modalOpen = () => pg.evaluate(() => !!document.getElementById('modalRoot').innerHTML);
+        const modalGone = () => pg.waitForFunction(() => !document.getElementById('modalRoot').innerHTML, null, { timeout: 15000 }).catch(() => {});
+        const origEl = ((await capi('billset.get', { _session: ses2 })).data.rooms || []).filter(r => ['111', '112', '114'].indexOf(String(r.room)) >= 0);
+        const allRooms = ((await capi('billset.get', { _session: ses2 })).data.rooms || []).map(r => String(r.room));
+        await mwipe();
+        await capi('billRoom.save', { _session: ses2, rooms: allRooms, patch: { waterMethod: 'ไม่เก็บ', waterRate: '', waterParams: '{}' } });
+        await capi('billRoom.save', { _session: ses2, rooms: ['111', '112', '114'], patch: { elecMethod: 'คิดตามจริง', elecRate: 6.5 } });
+        await msave([{ room: '111', month: '2026-10', value: 4512 }, { room: '114', month: '2026-10', value: 4500 }]);
+
+        check(name + ': จดมิเตอร์ — รอบที่เปิดให้เอง = เดือนของ (วันนี้ − 15 วัน) และป้ายเดือนเป็น พ.ศ.',
+          await pg.evaluate(() => [mtDefaultMonth(new Date('2026-12-01')), mtDefaultMonth(new Date('2027-01-01')), mtDefaultMonth(new Date('2026-11-30')), mtMonthLabel('2026-11')]),
+          ['2026-11', '2026-12', '2026-11', 'พ.ย. 2569']);
+        await pg.evaluate(() => { MT.month = ''; });
+        await clearToasts();
+        await pg.click(isPhone ? '#tab-meters' : '#nav-meters', { timeout: 5000 });
+        await pg.waitForSelector('#view .mt-head', { timeout: 15000 }).catch(() => {});
+        check(name + ': กดเมนู "จดมิเตอร์" แล้วเปิดหน้า (ชื่อหน้า + หัวหน้า)', [await pg.innerText('#pageTitle'), (await pg.$$('#view .mt-head')).length], ['จดมิเตอร์', 1]);
+
+        await mopen(MM);
+        const head = await pg.innerText('#view .mt-head');
+        check(name + ': หัวหน้าบอกรอบ พ.ย. 2569 และ "ขึ้นบิลเดือน ธ.ค. 2569"', [/พ\.ย\. 2569/.test(head), /ขึ้นบิลเดือน ธ\.ค\. 2569/.test(head)], [true, true]);
+        await mopen('2026-12');
+        await pg.click('#mtNext');
+        await pg.waitForFunction(() => /ม\.ค\. 2570/.test(document.querySelector('#view .mt-head').innerText), null, { timeout: 10000 }).catch(() => {});
+        const head2 = await pg.innerText('#view .mt-head');
+        check(name + ': ปุ่ม › ข้ามปี ธ.ค. 2569 → ม.ค. 2570 (ขึ้นบิลเดือน ก.พ. 2570)', [/ม\.ค\. 2570/.test(head2), /ขึ้นบิลเดือน ก\.พ\. 2570/.test(head2)], [true, true]);
+        await pg.click('#mtPrev');
+        await pg.waitForFunction(() => /ธ\.ค\. 2569/.test(document.querySelector('#view .mt-head').innerText), null, { timeout: 10000 }).catch(() => {});
+        check(name + ': ปุ่ม ‹ ย้อนกลับข้ามปี ม.ค. 2570 → ธ.ค. 2569', /ธ\.ค\. 2569/.test(await pg.innerText('#view .mt-head')), true);
+
+        await mopen(MM);
+        check(name + ': จดมิเตอร์ — ตารางครบ 24 ห้อง · จอไม่ล้นด้านข้าง', [(await pg.$$('#view .mt-row')).length, await noOverflow(pg)], [24, 0]);
+        if (!isPhone) {
+          await pg.setViewportSize({ width: 1920, height: 1000 });
+          await pg.waitForTimeout(200);
+          const wBox2 = await pg.evaluate(() => Math.round(document.querySelector('#view').getBoundingClientRect().width));
+          check(name + ': จดมิเตอร์ จอ 1920px — ไม่ล้นด้านข้าง และเนื้อหาไม่กว้างเกิน 1320px', [await noOverflow(pg), wBox2 <= 1320], [0, true]);
+          await pg.setViewportSize({ width: 1366, height: 900 });
+        }
+        check(name + ': ห้อง 111 มีเลขเดือนก่อนแล้ว (ไม่มีช่องเลขตั้งต้น) · ห้อง 112 ยังไม่มี → มีช่อง "เลขตั้งต้น"',
+          [await pg.locator(inp('111', 'start')).count(), await pg.locator(inp('112', 'start')).count(), /เลขตั้งต้น/.test(await pg.getAttribute(inp('112', 'start'), 'placeholder'))], [0, 1, true]);
+        await pg.fill(inp('111', 'cur'), '4630');
+        await pg.press(inp('111', 'cur'), 'Enter');
+        check(name + ': พิมพ์เลข 111 แล้วกด Enter → โฟกัสไปช่องของห้องถัดไป (112) · แถบล่าง "บันทึก (1 ห้อง)"',
+          [await pg.evaluate(() => [document.activeElement.dataset.mtRoom, document.activeElement.dataset.mtF]), /บันทึก \(1 ห้อง\)/.test(await pg.innerText('.mt-bar'))], [['112', 'start'], true]);
+        await pg.fill(inp('112', 'start'), '9950');
+        await pg.fill(inp('112', 'cur'), '30');
+        check(name + ': กรอกห้อง 112 (เลขถอยหลัง) ด้วย → แถบล่าง "บันทึก (2 ห้อง)"', /บันทึก \(2 ห้อง\)/.test(await pg.innerText('.mt-bar')), true);
+        await pg.click('#mtSave');
+        await pg.waitForFunction(() => /ต้องแก้ 1 ห้อง/.test((document.getElementById('mtMsg') || {}).innerText || ''), null, { timeout: 15000 }).catch(() => {});
+        check(name + ': บันทึกทั้งหน้า → "บันทึกแล้ว 1 ห้อง · ต้องแก้ 1 ห้อง"', /บันทึกแล้ว 1 ห้อง · ต้องแก้ 1 ห้อง/.test(await pg.innerText('#mtMsg')), true);
+        const r111 = await mrow('111');
+        check(name + ': ห้อง 111 บันทึกแล้ว หน่วย 118 ค่าไฟ 767.00 · ห้อง 112 ไม่ถูกเก็บ (ล้มทั้งห้อง)', [r111.cur, r111.units, r111.charge.satang, (await mrow('112')).cur], [4630, 118, 76700, null]);
+        const errBtns = await pg.$$eval('.mt-row[data-room="112"] .mt-err button', els => els.map(e => e.textContent.trim()));
+        check(name + ': แถว 112 ที่ผิดมีข้อความสีแดงและปุ่ม "มิเตอร์วน" "เปลี่ยนมิเตอร์" "แก้เลข"',
+          [['มิเตอร์วน', 'เปลี่ยนมิเตอร์', 'แก้เลข'].every(t => errBtns.indexOf(t) >= 0), /เลขน้อยกว่าเลขก่อน/.test(await pg.innerText('.mt-row[data-room="112"] .mt-err'))], [true, true]);
+        check(name + ': แถว 111 ที่บันทึกแล้วไม่ค้างข้อความผิด · แถบล่างเหลือ "บันทึก (1 ห้อง)" (112)', [(await pg.$$('.mt-row[data-room="111"] .mt-err')).length, /บันทึก \(1 ห้อง\)/.test(await pg.innerText('.mt-bar'))], [0, true]);
+
+        await pg.click('.mt-row[data-room="112"] .mt-err button:text-is("มิเตอร์วน")');
+        await pg.waitForSelector('#mt_roll', { timeout: 5000 });
+        check(name + ': หน้าต่างมิเตอร์วน เสนอเลขที่วนกลับเป็น 10,000 (9,950 → 10 ยกกำลัง 4)', await pg.inputValue('#mt_roll'), '10000');
+        await pg.fill('#mt_roll', '10000');
+        check(name + ': มิเตอร์วน โชว์หน่วยที่คิดใหม่ 80 ก่อนยืนยัน', /80/.test(await pg.innerText('#mtRollU')), true);
+        await pg.click('#mtDlgOk');
+        await modalGone();
+        await pg.waitForFunction(() => !document.querySelector('.mt-row[data-room="112"] .mt-err'), null, { timeout: 15000 }).catch(() => {});
+        const r112 = await mrow('112');
+        check(name + ': กด "มิเตอร์วน" ใส่ 10000 → บันทึกได้ หน่วย 80 (เลขตั้งต้น 9,950 ถูกเก็บด้วย)', [r112.units, r112.prev, r112.rolloverAt], [80, 9950, 10000]);
+
+        if (process.env.SHOTS) await pg.screenshot({ path: path.join(process.env.SHOTS, 'meters-' + (isPhone ? 'phone' : 'desk') + '.png'), fullPage: isPhone });
+        // เปลี่ยนมิเตอร์ (114: เดือนก่อน 4,500 → ถอด 4,600 → ใหม่ 0 → 25 = 100 + 25)
+        await pg.click('.mt-more[data-room="114"]');
+        await pg.click('#modalRoot >> text=เปลี่ยนมิเตอร์');
+        await pg.fill('#mt_oldEnd', '4600');
+        await pg.fill('#mt_newStart', '0');
+        await pg.fill('#mt_chgDate', '2026-11-15');
+        await pg.fill('#mt_cur', '25');
+        check(name + ': เปลี่ยนมิเตอร์ — หน้าต่างโชว์หน่วยรวม 125 ก่อนยืนยัน', /125/.test(await pg.innerText('#mtChgU')), true);
+        await pg.click('#mtDlgOk');
+        await modalGone();
+        await pg.waitForFunction(() => /125/.test((document.querySelector('.mt-row[data-room="114"] .mt-un') || {}).innerText || ''), null, { timeout: 15000 }).catch(() => {});
+        const r114 = await mrow('114');
+        check(name + ': เปลี่ยนมิเตอร์แล้ว หน่วยตรงกับ billMeter.get (125) และเก็บคู่ถอด/ใหม่',
+          [r114.units, r114.change && r114.change.oldEnd, r114.change && r114.change.newStart, await pg.innerText('.mt-row[data-room="114"] .mt-un')], [125, 4600, 0, '125']);
+
+        // หัวหน้า/กล่องสรุป ตรงกับ summary · บิลการไฟฟ้าน้อยกว่าหน่วยรวม → เตือน
+        const ub = (await capi('billUtility.save', { _session: ses2, record: { month: MM, kind: 'ไฟ', total: 500, units: 100 } })).data;
+        await pg.evaluate(() => load({ quiet: true }));
+        await pg.waitForFunction(() => /เกิน/.test((document.querySelector('#view .mt-sum') || {}).innerText || ''), null, { timeout: 15000 }).catch(() => {});
+        const sm = (await mget()).summary;
+        const prog = await pg.innerText('#view .mt-prog');
+        check(name + ': หัวหน้าแสดง "จดแล้ว x/y" และ "ยังไม่ได้จด n ห้อง" ตรงกับ summary',
+          [prog.match(/จดแล้ว (\d+)\/(\d+)/).slice(1).map(Number), Number((prog.match(/ยังไม่ได้จด (\d+) ห้อง/) || [0, -1])[1])], [[sm.done, sm.total], sm.missing.length]);
+        const sumTxt = await pg.innerText('#view .mt-sum');
+        check(name + ': กล่องสรุปมีหน่วยรวม (' + sm.unitsTotal + ') เทียบบิลการไฟฟ้า (100) และเตือนเมื่อเกิน',
+          [sumTxt.indexOf(String(sm.unitsTotal)) >= 0, /100/.test(sumTxt), /เกิน/.test(sumTxt), sm.overBill], [true, true, true, true]);
+        if (ub && ub.id) await capi('billUtility.delete', { _session: ses2, id: ub.id });
+
+        // แก้เลขที่บันทึกแล้ว → ต้องกรอกเหตุผล (ถามครั้งเดียวในหน้าต่างเดียว)
+        await mopen(MM);
+        await pg.fill(inp('111', 'cur'), '4640');
+        await pg.click('#mtSave');
+        await pg.waitForSelector('#mt_reason', { timeout: 5000 }).catch(() => {});
+        await pg.click('#mtDlgOk').catch(() => {});
+        await pg.waitForTimeout(300);
+        check(name + ': แก้เลขที่บันทึกแล้ว ไม่กรอกเหตุผล → หน้าต่างยังเปิด ยังไม่บันทึก', [await modalOpen(), (await mrow('111')).cur], [true, 4630]);
+        await pg.fill('#mt_reason', 'พิมพ์ผิด');
+        await pg.click('#mtDlgOk');
+        await modalGone();
+        await pg.waitForFunction(() => !document.getElementById('mtSave') || document.getElementById('mtSave').disabled, null, { timeout: 15000 }).catch(() => {});
+        const r111b = await mrow('111');
+        check(name + ': กรอกเหตุผลแล้วบันทึก → เลข 4,640 และประวัติเก็บเหตุผล', [r111b.cur, (r111b.history[0] || {}).reason], [4640, 'พิมพ์ผิด']);
+        await pg.click('.mt-more[data-room="111"]');
+        await pg.click('#modalRoot >> text=ประวัติ');
+        check(name + ': เมนู ⋯ › ประวัติ เห็นเหตุผล "พิมพ์ผิด" และเลขจาก → เป็น', [/พิมพ์ผิด/.test(await pg.innerText('#modalRoot')), /4,630/.test(await pg.innerText('#modalRoot')), /4,640/.test(await pg.innerText('#modalRoot'))], [true, true, true]);
+        await pg.evaluate(() => closeModal());
+        await pg.click('.mt-more[data-room="111"]');
+        await pg.click('#modalRoot >> text=ลบเลขรอบนี้');
+        await pg.waitForSelector('#mt_reason', { timeout: 8000 }).catch(() => {});
+        check(name + ': ลบเลข — หน้าต่างยืนยันบอกผลกับรอบถัดไปและมีช่องเหตุผล', [/รอบถัดไป/.test(await pg.innerText('#modalRoot')), (await pg.$$('#mt_reason')).length], [true, 1]);
+        await pg.evaluate(() => closeModal());
+
+        // ใบจดมิเตอร์ (พิมพ์)
+        await pg.evaluate(() => { window.__pr = 0; window.print = () => { window.__pr++; }; });
+        await pg.click('#mtPrint');
+        await pg.emulateMedia({ media: 'print' });
+        const sheet = await pg.innerText('#mtPrintSheet').catch(() => '');
+        check(name + ': ปุ่มพิมพ์ใบจด → หน้าพิมพ์มีเลขเดือนก่อนของ 111 (4,512) และช่องว่างให้เขียน · ตารางหน้าจอไม่ถูกพิมพ์',
+          [await pg.evaluate(() => window.__pr), await pg.isVisible('#mtPrintSheet'), /4,512/.test(sheet), (await pg.$$('#mtPrintSheet .mt-blank')).length >= 24, await pg.isVisible('#view .mt-screen')], [1, true, true, true, false]);
+        await pg.emulateMedia({ media: null });
+
+        // เตือนก่อนออกจากหน้าเมื่อมีที่ยังไม่บันทึก
+        await pg.fill(inp('111', 'cur'), '4650');
+        await pg.evaluate(() => go('rentHome'));
+        check(name + ': ออกจากหน้าโดยมีเลขที่ยังไม่บันทึก → ถามก่อน (ยังอยู่หน้าเดิม)', [await pg.evaluate(() => S.page), /ยังไม่ได้บันทึก/.test(await pg.innerText('#modalRoot'))], ['meters', true]);
+        await pg.evaluate(() => closeModal());
+        await pg.evaluate(() => { MT.edits = {}; });
+
+        // แท็บน้ำ: ขึ้นเมื่อมีห้องที่ค่าน้ำคิดตามหน่วยเท่านั้น
+        await mopen(MM);
+        check(name + ': ไม่มีห้องที่ค่าน้ำคิดตามหน่วย → ไม่มีแท็บ "น้ำ"', await pg.locator('#view .mt-tab[data-mt-kind="น้ำ"]').count(), 0);
+        await capi('billRoom.save', { _session: ses2, rooms: ['111'], patch: { waterMethod: 'คิดตามจริง', waterRate: 18 } });
+        await mopen(MM);
+        check(name + ': มีห้องที่ค่าน้ำคิดตามหน่วย → แท็บ "น้ำ" ขึ้น', await pg.locator('#view .mt-tab[data-mt-kind="น้ำ"]').count(), 1);
+        await pg.click('#view .mt-tab[data-mt-kind="น้ำ"]');
+        await pg.waitForFunction(() => MT.kind === 'น้ำ' && MT.data && MT.data.kind === 'น้ำ', null, { timeout: 10000 }).catch(() => {});
+        check(name + ': กดแท็บ "น้ำ" → โหลดรอบน้ำ (แท็บน้ำสว่าง · ตารางยังครบ 24 ห้อง)', [await pg.getAttribute('#view .mt-tab[data-mt-kind="น้ำ"]', 'aria-selected'), (await pg.$$('#view .mt-row')).length], ['true', 24]);
+        await capi('billRoom.save', { _session: ses2, rooms: ['111'], patch: { waterMethod: 'ไม่เก็บ', waterRate: '', waterParams: '{}' } });
+        await pg.evaluate(() => { MT.kind = 'ไฟ'; });
+
+        await mwipe();
+        for (const r of origEl) await capi('billRoom.save', { _session: ses2, rooms: [String(r.room)], patch: { elecMethod: r.elecMethod || 'ไม่เก็บ', elecRate: r.elecRate === undefined ? '' : r.elecRate, elecParams: r.elecParams || '{}' } });
+      }
       check(name + ': ไม่มี JS error', errs, []);
       await bctx.close();
 
@@ -1298,6 +1473,11 @@ function makeCtx(db) {
       await mp.waitForSelector('#view .bs-grid .room', { timeout: 10000 }).catch(() => {});
       check(name + ': ระบบหลัก — แท็บค่าเช่าห้องเห็นการ์ด 24 ห้อง (ข้อมูลชุดเดียวกัน: 111 = 3,800)',
         [(await mp.$$('#view .bs-grid .room')).length, /3,800/.test(await roomCard(mp, '111').innerText().catch(() => ''))], [24, true]);
+      check(name + ': ระบบหลัก — มีเมนู "จดมิเตอร์"', mnav.some(t => /จดมิเตอร์/.test(t)), true);
+      await mp.evaluate(() => go('meters'));
+      await mp.waitForSelector('#view .mt-head', { timeout: 15000 }).catch(() => {});
+      check(name + ': ระบบหลัก — หน้าจดมิเตอร์เปิดได้ มี "ขึ้นบิลเดือน" และตาราง 24 ห้อง · จอไม่ล้น',
+        [/ขึ้นบิลเดือน/.test(await mp.innerText('#view .mt-head').catch(() => '')), (await mp.$$('#view .mt-row')).length, await noOverflow(mp)], [true, 24, 0]);
       check(name + ': ระบบหลัก — จอไม่ล้นด้านข้าง', await noOverflow(mp), 0);
       check(name + ': ระบบหลัก — ไม่มี JS error', merrs, []);
       await mctx.close();
@@ -1366,6 +1546,14 @@ function makeCtx(db) {
           await capi('billRoom.save', { _session: ses2, rooms: ['111'], patch: { note: '' } });
           await capi('billBuilding.save', { _session: ses2, values: { bill_phone: '' } });
         }
+        await vp.evaluate(() => go('meters'));
+        await vp.waitForSelector('#view .mt-row', { timeout: 15000 }).catch(() => {});
+        check('ผู้ดูอย่างเดียว: หน้าจดมิเตอร์ดูได้ 24 ห้อง แต่ไม่มีช่องกรอก ไม่มีปุ่มบันทึก และไม่มีเมนูแก้ใน ⋯',
+          [(await vp.$$('#view .mt-row')).length, (await vp.$$('#view input')).length, (await vp.$$('#mtSave')).length, (await vp.$$('.mt-bar')).length], [24, 0, 0, 0]);
+        await vp.click('.mt-more').catch(() => {});
+        const vmenu = await vp.innerText('#modalRoot').catch(() => '');
+        check('ผู้ดูอย่างเดียว: เมนู ⋯ มีแต่ "ประวัติ" (ไม่มีลบ/เปลี่ยนมิเตอร์)', [/ประวัติ/.test(vmenu), /ลบเลข|เปลี่ยนมิเตอร์|มิเตอร์หมุน/.test(vmenu)], [true, false]);
+        await vp.evaluate(() => closeModal());
         check('ผู้ดูอย่างเดียว: ไม่มี JS error', verrs, []);
         await vctx.close();
         await capi('billBuilding.save', { _session: ses2, values: { bill_tax_id: '' } });

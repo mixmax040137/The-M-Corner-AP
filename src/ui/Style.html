@@ -1034,4 +1034,87 @@ button.sync-pill:active{transform:translateY(1px)}
   .bs-kv dd{margin-bottom:8px}
 }
 
+
+/* ============ จดมิเตอร์ (Meters.html) ============ -----------------------
+   ตารางรายชั้นแบบ Horga สร้างจาก div + grid (ไม่ใช้ <table> จะได้ไม่ถูกแปลงเป็นการ์ดของ .t)
+   จอ > 1100px: แถวเดียวต่อห้อง · จอแคบ: ซ้อนเป็นหลายบรรทัดในแถวเดียวกัน
+   ใบจดมิเตอร์ (.mt-print) ซ่อนบนจอ โชว์เฉพาะตอนพิมพ์
+-------------------------------------------------------------------- */
+.mt-head{margin-bottom:12px}
+.mt-month{display:flex;align-items:center;gap:8px 10px;flex-wrap:wrap}
+.mt-month .sp{margin-left:auto}
+.mt-mlabel{font-family:var(--font-display);font-size:18px;min-width:116px;text-align:center}
+.mt-bill{font-size:13px;color:var(--ink-2)}
+.mt-tabs{margin:0 0 12px}
+.mt-prog{font-size:14px;margin-bottom:10px;font-variant-numeric:tabular-nums}
+.mt-miss{color:var(--warn);font-weight:600}
+.mt-sum{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:12px 14px;margin-bottom:12px;
+  font-size:13.5px;line-height:1.7;font-variant-numeric:tabular-nums}
+.mt-table{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--sh);overflow-x:auto}
+.mt-hd,.mt-row{
+  display:grid;gap:4px 10px;align-items:center;padding:7px 14px;
+  grid-template-columns:62px 74px minmax(110px,1.1fr) minmax(120px,1.1fr) 70px 112px 34px minmax(0,1.5fr) 44px;
+}
+.mt-hd{background:var(--surface-2);font-size:12px;font-weight:600;color:var(--muted);border-bottom:1px solid var(--line)}
+.mt-floor-h{padding:7px 14px;font-family:var(--font-display);font-weight:600;font-size:13.5px;background:var(--surface-2);
+  border-top:1px solid var(--line);border-bottom:1px solid var(--line-2)}
+.mt-hd + .mt-floor .mt-floor-h{border-top:0}
+.mt-row{border-bottom:1px solid var(--line-2)}
+.mt-row:last-child{border-bottom:0}
+.mt-row.vac .mt-no b{color:var(--muted)}
+.mt-row.dirty{background:var(--brand-soft)}
+.mt-row.err{background:var(--danger-soft)}
+.mt-c{min-width:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.mt-no{font-size:15px}
+.mt-in{text-align:right;font-variant-numeric:tabular-nums;padding:6px 9px;font-size:14px}
+.mt-pv{font-size:14px}
+.mt-tag{font-size:11px;color:var(--muted);border:1px solid var(--line);border-radius:99px;padding:0 6px;white-space:nowrap}
+.mt-tag.warn{color:var(--warn);border-color:var(--warn)}
+.mt-pre{color:var(--muted);font-style:italic}
+.mt-w{display:block;font-size:12px;color:var(--warn);line-height:1.5}
+.mt-ph{font-size:16px}
+.mt-ph.hot{filter:drop-shadow(0 0 4px var(--warn-2))}
+.mt-err{grid-column:1/-1;display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap;font-size:12.5px;color:var(--danger);font-weight:600}
+.mt-err-t{flex:1 1 220px;min-width:0;overflow-wrap:anywhere}
+.mt-err-b{display:flex;gap:6px;flex-wrap:wrap}
+.mt-msg{font-size:13.5px}
+.mt-bar{margin-top:12px}
+.mt-ul{margin:8px 0 12px;padding-left:20px;font-size:13.5px}
+.mt-menu{display:grid;gap:6px}
+.mt-mi{display:flex;gap:12px;align-items:center;text-align:left;width:100%;background:var(--surface);border:1px solid var(--line);
+  border-radius:var(--r-sm);padding:10px 12px;font:inherit;color:inherit;cursor:pointer}
+.mt-mi:hover{border-color:var(--brand);background:var(--brand-soft)}
+.mt-mi-i{font-size:18px;flex:none}
+.mt-mi-d{display:block;font-size:12px;color:var(--muted);margin-top:1px}
+.mt-hist-i{border-bottom:1px solid var(--line-2);padding:8px 0;font-size:13.5px}
+.mt-hist-i:last-child{border-bottom:0}
+.mt-print{display:none}
+.mt-pr{display:grid;grid-template-columns:60px 90px 120px 1fr 1.4fr;gap:0}
+.mt-pr > div{border:1px solid #777;padding:6px 8px;margin:0 -1px -1px 0;font-size:13px}
+.mt-pr-h > div{font-weight:700;background:#eee}
+.mt-blank{display:block;min-height:20px}
+@media (max-width:1100px){
+  .mt-hd{display:none}
+  .mt-row{
+    grid-template-columns:minmax(0,1fr) minmax(0,1fr) 44px;padding:10px 12px;
+    grid-template-areas:"no st mn" "pc cc cc" "un ch pt" "wn wn wn" "er er er";
+  }
+  .mt-no{grid-area:no}.mt-st{grid-area:st}.mt-mn{grid-area:mn;justify-self:end}
+  .mt-pc{grid-area:pc}.mt-cc{grid-area:cc}.mt-un{grid-area:un}.mt-ch{grid-area:ch}.mt-pt{grid-area:pt}.mt-wn{grid-area:wn}
+  .mt-err{grid-area:er}
+  .mt-c[data-l]::before{content:attr(data-l);display:block;font-size:11px;font-weight:500;color:var(--muted);margin-bottom:2px}
+  .mt-c.mt-un:empty::before,.mt-c.mt-ch:empty::before{content:attr(data-l)}
+  .mt-in{font-size:16px;padding:9px 10px}   /* 16px = ไม่ให้ iOS ซูมหน้าตอนแตะช่อง */
+  .mt-wn:empty{display:none}
+}
+@media print{
+  .mt-screen,.top,.tabbar,.sync,#toastRoot,#modalRoot{display:none!important}
+  .mt-print{display:block}
+  .mt-print h2{margin:0 0 4px;font-size:18px}
+  .mt-pp-sub{font-size:13px;margin-bottom:10px}
+  .mt-pf{break-inside:avoid;margin-bottom:12px}
+  .mt-pf-h{font-weight:700;margin:6px 0 3px}
+  .mt-blank.wide{min-height:20px}
+  body,.content{background:#fff!important;color:#000!important}
+}
 </style>

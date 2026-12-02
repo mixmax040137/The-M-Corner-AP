@@ -28,6 +28,7 @@ var PAGES = [
   { id:'repairs',   ic:'🔧', label:'ซ่อมแซมตามห้อง',      sub:'งานแจ้งซ่อมแยกตามห้อง', tab:'ซ่อมห้อง' },
   { id:'building',  ic:'🏢', label:'ซ่อมแซมตึกโดยรวม',    sub:'งานส่วนกลางของอาคาร' },
   { id:'rooms',     ic:'🚪', label:'ห้องพัก',             sub:'ทะเบียนห้องและประวัติรายห้อง',       sec:'ข้อมูล' },
+  { id:'meters', ic:'⚡', label:'จดมิเตอร์', sub:'จดเลขมิเตอร์ไฟรายห้อง แนบรูป พิมพ์ใบจด', cfOnly:true },
   { id:'reports',   ic:'📈', label:'รายงาน & สำรองข้อมูล', sub:'ค่าใช้จ่ายรายห้อง · ปฏิทินงาน · ส่งออกข้อมูล' },
   // cfOnly = มีเฉพาะตอนรันบน Cloudflare (ข้อมูลอยู่บน Cloudflare อย่างเดียว) — เว็บ Apps Script ซ่อนเมนูนี้
   { id:'billSettings', ic:'🧾', label:'ตั้งค่าบิล', sub:'ราคา ค่าน้ำ-ไฟ ค่าบริการ ค่าปรับ บัญชีรับเงิน', sec:'ระบบ', cfOnly:true },
@@ -217,6 +218,8 @@ function renderTabs(){
 }
 
 function go(page){
+  // หน้าที่มีงานค้าง (เช่น จดมิเตอร์ที่ยังไม่บันทึก) ถามก่อนออก — leave() คืน false = ยังไม่ไป
+  if (page !== S.page && ROUTES[S.page] && ROUTES[S.page].leave && ROUTES[S.page].leave(page) === false) return;
   // หน้าที่ระบบนี้ไม่มี (เช่น #billSettings บนเว็บ Apps Script) → ไปหน้าแรกแทน
   var want = PAGES.filter(function(p){ return p.id === page; })[0];
   if (want && !pageShown(want)) page = navPages()[0].id;
@@ -338,7 +341,7 @@ function syncYearOptions(years){
 /* ---------------- โหมดดูอย่างเดียว ----------------
    ฝั่งเซิร์ฟเวอร์กันไว้แล้วในฟังก์ชัน api() ตรงนี้แค่ซ่อนปุ่มที่กดไปก็ทำไม่ได้
    เพื่อไม่ให้ผู้ที่เปิดด้วยลิงก์แชร์สับสน */
-var EDIT_ENTRYPOINTS = /\b(scanChooser|formDebt|formDebtPayment|formPurchase|formAc|formBulkAc|formRepair|formBuilding|formRoom|formFinance|formUser|delDebt|delDebtPayment|delPurchase|delAc|delRepair|delBuilding|delFinance|delUser|doImportJson|doRotateShare|doBackupNow|saveSettingsForm|bsForm\w*)\s*\(/;
+var EDIT_ENTRYPOINTS = /\b(scanChooser|formDebt|formDebtPayment|formPurchase|formAc|formBulkAc|formRepair|formBuilding|formRoom|formFinance|formUser|delDebt|delDebtPayment|delPurchase|delAc|delRepair|delBuilding|delFinance|delUser|doImportJson|doRotateShare|doBackupNow|saveSettingsForm|bsForm\w*|mtForm\w*|mtSaveAll|mtUseMine|mtClearEdits)\s*\(/;
 
 /** ปุ่มสแกนสลิปบนหน้าต่าง ๆ — โชว์เมื่อเปิดใช้การอ่านรูปไว้ (ผู้ดูอย่างเดียวถูกซ่อนด้วย applyReadOnly) */
 function scanBtn(call, cls){

@@ -97,7 +97,7 @@ function billMeterRound_(kind, month, role) {
     var status = cur && cur.status ? cur.status : rr.status;
     var occupied = status === BILL_OCCUPIED;
     var br = billRooms[room];
-    if (kind === 'น้ำ' && br && br.waterMethod && billMethodUsesUnits_(br.waterMethod)) waterNeeded = true;
+    if (br && br.waterMethod && billMethodUsesUnits_(br.waterMethod)) waterNeeded = true;
 
     var history = [];
     for (var i = 1; i <= 3; i++) history.push(billMeterUnits_(pts, billMonthAdd_(month, -i)).units);
@@ -136,8 +136,8 @@ function billMeterRound_(kind, month, role) {
       id: cur ? cur.id : '', photo: cur ? String(cur.photo || '') : '', readAt: cur ? cur.readAt : '', note: cur ? cur.note : '',
       updatedAt: cur ? cur.updatedAt : '', updatedBy: cur ? cur.updatedBy : '',
       history: cur ? billMeterParseHistory_(cur.history) : [],
-      start: start ? { id: start.id, value: start.value } : null,
-      change: oldP && newP ? { oldId: oldP.id, oldEnd: oldP.value, newId: newP.id, newStart: newP.value, readAt: oldP.readAt } : null,
+      start: start ? { id: start.id, value: start.value, updatedAt: start.updatedAt } : null,
+      change: oldP && newP ? { oldId: oldP.id, oldEnd: oldP.value, oldAt: oldP.updatedAt, newId: newP.id, newStart: newP.value, newAt: newP.updatedAt, readAt: oldP.readAt } : null,
       rolloverAt: cur && billMeterHasValue_(cur.rolloverAt) ? cur.rolloverAt : null
     };
   });

@@ -1291,7 +1291,7 @@ function makeCtx(db) {
           }
         };
         const mopen = async (month, kind) => {
-          await pg.evaluate(([m, k]) => { MT.kind = k || 'ไฟ'; MT.month = m; MT.edits = {}; MT.results = {}; MT.msg = ''; go('meters'); }, [month, kind || 'ไฟ']);
+          await pg.evaluate(([m, k]) => { MT.kind = k || 'ไฟ'; MT.month = m; MT.edits = {}; MT.results = {}; MT.msg = ''; MT.mode = 'table'; go('meters'); }, [month, kind || 'ไฟ']);
           await pg.waitForSelector('#view .mt-row[data-room="111"]', { timeout: 15000 });
           await pg.waitForFunction(m => !!document.querySelector('#view .mt-head') && MT.month === m, month, { timeout: 5000 }).catch(() => {});
         };
@@ -1446,6 +1446,144 @@ function makeCtx(db) {
         await capi('billRoom.save', { _session: ses2, rooms: ['111'], patch: { waterMethod: 'ไม่เก็บ', waterRate: '', waterParams: '{}' } });
         await pg.evaluate(() => { MT.kind = 'ไฟ'; });
 
+        /* ---- โหมดทีละห้อง (มือถือ) · แนบรูป · คิวค้างส่งในเครื่อง · รูปใหญ่ + ช่องกรอก (คอม) ---- */
+        {
+          let netBlocked = false;
+          // เน็ตหลุดจำลอง: ปิดเฉพาะคำสั่งเขียนเลข/รูป (ถ้าตัดทั้งหมด หน้าโหลดใหม่ไม่ขึ้น)
+          await bctx.route(/^https:\/\/rent\.example\.workers\.dev\/api/, rt => (netBlocked && /billMeter\.save|billFile\.save/.test(rt.request().postData() || '')) ? rt.abort('internetdisconnected') : rt.fallback());
+          await mwipe();
+          const oth = (await mget()).rooms.map(r => r.room).filter(r => ['111', '112', '114'].indexOf(r) < 0);
+          const [pA, pB, rX, rY, rZ, rD] = oth;
+          const seedPhoto = async () => (await capi('billFile.save', { _session: ses2, dataUrl: 'data:image/png;base64,' + SMALL_PNG.toString('base64') })).data.id;
+          await msave([{ room: '111', month: '2026-10', value: 4512 }, { room: '114', month: '2026-10', value: 4500 }, { room: '112', month: '2026-10', value: 3000 }, { room: rD, month: '2026-10', value: 1000 }]);
+          await msave([{ room: '112', value: 3100 }]);
+          for (const rm of [pA, pB]) await msave([{ room: rm, value: '', photo: await seedPhoto() }]);
+          const card = () => pg.evaluate(() => ({ mode: MT.mode, room: MT.cardRoom }));
+          const copen = async () => {
+            await pg.evaluate(m => { MT.kind = 'ไฟ'; MT.month = m; MT.edits = {}; MT.results = {}; MT.msg = ''; MT.mode = ''; MT.cardRoom = ''; go('meters'); }, MM);
+            await pg.waitForSelector('#view .mt-card', { timeout: 15000 });
+          };
+          const stOf = r => pg.getAttribute('.mt-rb[data-mt-rb="' + r + '"]', 'data-st');
+          if (isPhone) {
+            await copen();
+            check(name + ': จดมิเตอร์ — เปิดบนมือถือเป็นโหมดทีละห้อง มีปุ่มห้อง 24 ห้อง และปุ่ม "ดูเป็นตาราง" · จอไม่ล้น',
+              [(await card()).mode, (await pg.$$('#view .mt-rb')).length, await pg.locator('#view button', { hasText: 'ดูเป็นตาราง' }).count(), await noOverflow(pg)], ['card', 24, 1, 0]);
+            check(name + ': ปุ่มห้องมี 3 สี — จดแล้ว (112) · มีรูปรอกรอก (' + pA + ') · ยังไม่จด (111)', [await stOf('112'), await stOf(pA), await stOf('111')], ['done', 'photo', 'miss']);
+            check(name + ': โหมดทีละห้อง เปิดที่ห้องแรกที่ยังไม่จด (111)', (await card()).room, '111');
+            await pg.fill(inp('111', 'cur'), '4630');
+            check(name + ': ปุ่มบันทึกเขียนว่า "บันทึก แล้วไปห้อง 112"', /บันทึก แล้วไปห้อง 112/.test(await pg.innerText('#mtCardSave')), true);
+            await pg.click('#mtCardSave');
+            await pg.waitForFunction(() => MT.cardRoom === '112', null, { timeout: 15000 }).catch(() => {});
+            check(name + ': บันทึกแล้วเซิร์ฟเวอร์มีเลข 4,630 และหน้าย้ายไปห้อง 112', [(await mrow('111')).cur, (await card()).room, await pg.getAttribute('.mt-rb[data-mt-rb="111"]', 'data-st')], [4630, '112', 'done']);
+
+            const shoot = async files => { const [fc] = await Promise.all([pg.waitForEvent('filechooser'), pg.click('#mtShoot')]); await fc.setFiles(files); };
+            const photoState = r => pg.waitForFunction(x => { const b = document.querySelector('.mt-rb[data-mt-rb="' + x + '"]'); return !!b && b.dataset.st === 'photo'; }, r, { timeout: 20000 }).catch(() => {});
+            await pg.evaluate(r => mtCardGo(r), rX);
+            await shoot(path.join(ROOT, 'test', 'fixtures', 'slip-kplus.png'));
+            await photoState(rX);
+            const rxr = await mrow(rX);
+            const phBytes = async id => Buffer.from((await capi('billFile.get', { _session: ses2, id })).data.data, 'base64').length;
+            check(name + ': แนบรูปโดยไม่กรอกเลข → บันทึกได้ (มีรูป ไม่มีเลข) ปุ่มห้องเป็นสี "มีรูปรอกรอก" ขนาดไม่เกิน 400 KB',
+              [rxr.cur, !!rxr.photo, await stOf(rX), rxr.photo ? (await phBytes(rxr.photo)) <= 400 * 1024 : false], [null, true, 'photo', true]);
+
+            const bigB64 = await pg.evaluate(async () => {
+              const c = document.createElement('canvas'); c.width = 4000; c.height = 3000;
+              const x = c.getContext('2d'); let s = 12345;
+              const rnd = () => (s = (Math.imul(s, 1103515245) + 12345) & 0x7fffffff) / 0x7fffffff;
+              for (let i = 0; i < 30000; i++) { x.fillStyle = 'rgb(' + (rnd() * 255 | 0) + ',' + (rnd() * 255 | 0) + ',' + (rnd() * 255 | 0) + ')'; x.fillRect(rnd() * 4000, rnd() * 3000, 10 + rnd() * 50, 10 + rnd() * 50); }
+              const b = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.95));
+              return await new Promise(r => { const f = new FileReader(); f.onload = () => r(String(f.result).split(',')[1]); f.readAsDataURL(b); });
+            });
+            const bigBuf = Buffer.from(bigB64, 'base64');
+            await pg.evaluate(r => mtCardGo(r), rY);
+            await shoot({ name: 'big.jpg', mimeType: 'image/jpeg', buffer: bigBuf });
+            await photoState(rY);
+            const ryr = await mrow(rY);
+            const ryd = ryr.photo ? (await capi('billFile.get', { _session: ses2, id: ryr.photo })).data : null;
+            const rySide = ryd ? await pg.evaluate(d => new Promise(res => { const im = new Image(); im.onload = () => res(Math.max(im.naturalWidth, im.naturalHeight)); im.onerror = () => res(-1); im.src = 'data:' + d.mime + ';base64,' + d.data; }), ryd) : -1;
+            check(name + ': รูปใหญ่ (JPEG 4000px เกิน 400 KB) → ย่อก่อนส่ง ไม่เกิน 400 KB ด้านยาวไม่เกิน 1600px',
+              [bigBuf.length > 400 * 1024, ryd ? Buffer.from(ryd.data, 'base64').length <= 400 * 1024 : false, rySide > 0 && rySide <= 1600], [true, true, true]);
+
+            await pg.evaluate(r => mtCardGo(r), rZ);
+            await clearToasts();
+            await shoot({ name: 'a.pdf', mimeType: 'application/pdf', buffer: FAKE_PDF });
+            await pg.waitForSelector('.toast.err', { timeout: 8000 }).catch(() => {});
+            check(name + ': ไฟล์ที่ไม่ใช่รูป → ข้อความไทย ปุ่มถ่ายรูปไม่ค้าง และไม่มีรูปถูกเก็บ',
+              [/ไม่ใช่รูป/.test(await toastText()), await pg.locator('#mtShoot').isDisabled(), (await mrow(rZ)).photo], [true, false, '']);
+
+            // สลับดูเป็นตาราง / กลับทีละห้อง
+            await pg.click('#view button:text("ดูเป็นตาราง")');
+            await pg.waitForSelector('#view .mt-row', { timeout: 5000 }).catch(() => {});
+            check(name + ': กด "ดูเป็นตาราง" → ตาราง 24 ห้อง · กดกลับ → ทีละห้อง', [(await pg.$$('#view .mt-row')).length, await pg.evaluate(() => MT.mode)], [24, 'table']);
+            await pg.click('#view button:text("ดูทีละห้อง")');
+            await pg.waitForSelector('#view .mt-card', { timeout: 5000 }).catch(() => {});
+            check(name + ': กลับมาโหมดทีละห้อง', await pg.evaluate(() => MT.mode), 'card');
+
+            // เน็ตหลุด: ค้างในเครื่อง → โหลดหน้าใหม่ยังอยู่ → ต่อเน็ตแล้วส่งเอง
+            netBlocked = true;
+            await pg.evaluate(() => mtCardGo('114'));
+            await pg.fill(inp('114', 'cur'), '4580');
+            await pg.click('#mtCardSave');
+            await pg.waitForSelector('#mtQBadge', { timeout: 15000 }).catch(() => {});
+            check(name + ': เน็ตหลุดแล้วบันทึก → ป้าย "รอส่ง 1 ห้อง" · เซิร์ฟเวอร์ยังไม่มีเลข', [/รอส่ง 1 ห้อง/.test(await pg.innerText('#view').catch(() => '')), (await mrow('114')).cur], [true, null]);
+            await pg.reload();
+            await pg.getByText('ไว้ก่อน').click({ timeout: 4000 }).catch(() => {});
+            await pg.waitForFunction(() => typeof go === 'function' && document.getElementById('view'), null, { timeout: 30000 }).catch(() => {});
+            await pg.evaluate(m => { MT.month = m; go('meters'); }, MM);
+            await pg.waitForSelector('#view .mt-head', { timeout: 20000 }).catch(() => {});
+            await pg.waitForTimeout(500);
+            check(name + ': โหลดหน้าใหม่ → ป้าย "รอส่ง 1 ห้อง" ยังอยู่', /รอส่ง 1 ห้อง/.test(await pg.innerText('#view').catch(() => '')), true);
+            netBlocked = false;
+            await pg.evaluate(() => window.dispatchEvent(new Event('online')));
+            await pg.waitForFunction(() => !document.getElementById('mtQBadge'), null, { timeout: 20000 }).catch(() => {});
+            check(name + ': ต่อเน็ตแล้วส่งเอง → ป้ายหาย และเซิร์ฟเวอร์มีเลข 4,580 (แถวเดียว)', [await pg.locator('#mtQBadge').count(), (await mrow('114')).cur], [0, 4580]);
+
+            // ชนกัน: ค้างเลข A ระหว่างนั้นมีคนบันทึกเลข B ห้องเดียวกัน → ถามก่อน ไม่ทับเงียบ ๆ
+            await pg.waitForSelector('#view .mt-card', { timeout: 10000 }).catch(() => {});
+            netBlocked = true;
+            await pg.evaluate(r => mtCardGo(r), rD);
+            await pg.fill(inp(rD, 'cur'), '1050');
+            await pg.click('#mtCardSave');
+            await pg.waitForSelector('#mtQBadge', { timeout: 15000 }).catch(() => {});
+            await msave([{ room: rD, value: 1040 }]);
+            netBlocked = false;
+            await pg.evaluate(() => window.dispatchEvent(new Event('online')));
+            await pg.waitForSelector('#mtQLocal', { timeout: 20000 }).catch(() => {});
+            const dlg = await pg.innerText('#modalRoot').catch(() => '');
+            check(name + ': ชนกัน → หน้าต่างถาม "มีเลข 1,040 บันทึกไว้แล้ว — ใช้เลขไหน" · เซิร์ฟเวอร์ยังเป็น 1,040', [/1,040/.test(dlg), /1,050/.test(dlg), /ใช้เลขไหน/.test(dlg), (await mrow(rD)).cur], [true, true, true, 1040]);
+            await pg.click('#mtQLocal');
+            await pg.waitForFunction(() => !document.getElementById('mtQBadge'), null, { timeout: 20000 }).catch(() => {});
+            const rdr = await mrow(rD);
+            check(name + ': เลือกเลขในเครื่อง → เซิร์ฟเวอร์เป็น 1,050 · ประวัติเก็บเหตุผล · ป้ายหาย', [rdr.cur, (rdr.history[0] || {}).reason, await pg.locator('#mtQBadge').count()], [1050, 'เลือกใช้เลขจากเครื่องที่ส่งค้าง', 0]);
+            // รูปตอนเน็ตหลุด: เก็บรูปในเครื่อง (IndexedDB) → ต่อเน็ตแล้วอัปโหลด + บันทึกเอง
+            const rQ = oth[6];
+            netBlocked = true;
+            await pg.evaluate(r => mtCardGo(r), rQ);
+            await shoot({ name: 'q.png', mimeType: 'image/png', buffer: SMALL_PNG });
+            await pg.waitForSelector('#mtQBadge', { timeout: 15000 }).catch(() => {});
+            check(name + ': แนบรูปตอนเน็ตหลุด → ป้าย "รอส่ง 1 ห้อง" · เซิร์ฟเวอร์ยังไม่มีรูป', [/รอส่ง 1 ห้อง/.test(await pg.innerText('#view')), (await mrow(rQ)).photo], [true, '']);
+            netBlocked = false;
+            await pg.evaluate(() => window.dispatchEvent(new Event('online')));
+            await pg.waitForFunction(() => !document.getElementById('mtQBadge'), null, { timeout: 20000 }).catch(() => {});
+            check(name + ': ต่อเน็ตแล้ว รูปที่ค้างถูกอัปโหลดและบันทึก (ปุ่มห้องเป็นสี "มีรูปรอกรอก")', [!!(await mrow(rQ)).photo, await stOf(rQ)], [true, 'photo']);
+            check(name + ': ไม่มี JS error ในโหมดทีละห้อง', errs, []);
+          } else {
+            await mopen(MM);
+            await pg.click('.mt-ph.hot[data-mt-photo="' + pA + '"]');
+            await pg.waitForSelector('#mt_phv', { timeout: 8000 }).catch(() => {});
+            await pg.waitForFunction(() => { const i = document.getElementById('mtPhImg'); return !!i && i.complete && i.naturalWidth > 0; }, null, { timeout: 10000 }).catch(() => {});
+            check(name + ': กดรูปของห้องที่มีรูปรอกรอก → เห็นรูปใหญ่และช่องกรอก (ห้อง ' + pA + ')',
+              [await pg.evaluate(() => { const i = document.getElementById('mtPhImg'); return !!i && i.naturalWidth > 0; }), /ห้อง/.test(await pg.innerText('#modalRoot')), (await pg.innerText('#modalRoot')).indexOf(pA) >= 0], [true, true, true]);
+            await pg.fill('#mt_phv', '1500');
+            await pg.press('#mt_phv', 'Enter');
+            await pg.waitForFunction(r => (document.querySelector('#modalRoot') || {}).innerText.indexOf(r) >= 0 && !!document.getElementById('mt_phv') && document.getElementById('mt_phv').value === '', pB, { timeout: 15000 }).catch(() => {});
+            check(name + ': Enter → บันทึกเลข 1,500 แล้วไปห้องถัดไปที่มีรูปรอกรอก (' + pB + ')', [(await mrow(pA)).cur, (await pg.innerText('#modalRoot')).indexOf(pB) >= 0], [1500, true]);
+            await pg.evaluate(() => closeModal());
+            check(name + ': ไม่มี JS error ตอนเปิดรูปรอกรอก', errs, []);
+          }
+          netBlocked = false;
+        }
+
         await mwipe();
         for (const r of origEl) await capi('billRoom.save', { _session: ses2, rooms: [String(r.room)], patch: { elecMethod: r.elecMethod || 'ไม่เก็บ', elecRate: r.elecRate === undefined ? '' : r.elecRate, elecParams: r.elecParams || '{}' } });
       }
@@ -1474,7 +1612,7 @@ function makeCtx(db) {
       check(name + ': ระบบหลัก — แท็บค่าเช่าห้องเห็นการ์ด 24 ห้อง (ข้อมูลชุดเดียวกัน: 111 = 3,800)',
         [(await mp.$$('#view .bs-grid .room')).length, /3,800/.test(await roomCard(mp, '111').innerText().catch(() => ''))], [24, true]);
       check(name + ': ระบบหลัก — มีเมนู "จดมิเตอร์"', mnav.some(t => /จดมิเตอร์/.test(t)), true);
-      await mp.evaluate(() => go('meters'));
+      await mp.evaluate(() => { MT.mode = 'table'; go('meters'); });
       await mp.waitForSelector('#view .mt-head', { timeout: 15000 }).catch(() => {});
       check(name + ': ระบบหลัก — หน้าจดมิเตอร์เปิดได้ มี "ขึ้นบิลเดือน" และตาราง 24 ห้อง · จอไม่ล้น',
         [/ขึ้นบิลเดือน/.test(await mp.innerText('#view .mt-head').catch(() => '')), (await mp.$$('#view .mt-row')).length, await noOverflow(mp)], [true, 24, 0]);

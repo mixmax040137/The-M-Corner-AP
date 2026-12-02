@@ -1127,14 +1127,14 @@ function bsEncode(img, w, h, mime, q){
  * วาดลง canvas แล้วลดขนาด/คุณภาพทีละขั้นจนพอดี (PNG เล็ก ๆ เช่นโลโก้ คงเป็น PNG เพื่อรักษาพื้นโปร่งใส)
  * ไม่ใช่รูป หรือเบราว์เซอร์เปิดไม่ได้ (เช่น HEIC) → reject ข้อความไทย
  */
-function bsShrinkImage(file, maxBytes){
+function bsShrinkImage(file, maxBytes, side){
   if (!file || !/^image\//.test(file.type || '')) {
     return Promise.reject(new Error('ไฟล์นี้ไม่ใช่รูปภาพ — เลือกไฟล์รูป PNG, JPEG หรือ WebP'));
   }
   return loadImage(file).then(function(img){
     var w0 = img.naturalWidth, h0 = img.naturalHeight;
     if (!w0 || !h0) throw new Error('เปิดรูปนี้ไม่ได้ — ลองเลือกรูปอื่น');
-    var base = Math.min(1, BS_IMG_SIDE / Math.max(w0, h0));
+    var base = Math.min(1, (side || BS_IMG_SIDE) / Math.max(w0, h0));
     var tryPng = /png/i.test(file.type) && file.size <= maxBytes * 6;
     var scales = [1, 0.75, 0.55, 0.4, 0.3, 0.2, 0.12], quals = [0.85, 0.7, 0.55, 0.4];
     for (var i = 0; i < scales.length; i++) {

@@ -23,7 +23,7 @@ vm.runInThisContext(fs.readFileSync(path.join(ROOT, 'build', 'Code.gs'), 'utf8')
 setupSystem();
 seedHistoricalData();
 
-check('นิยามชีตครบ 19 (13 เดิม + 6 ตาราง Bill ของ Cloudflare)', Object.keys(SHEETS).length === 19);
+check('นิยามชีตครบ 20 (13 เดิม + 7 ตาราง Bill ของ Cloudflare)', Object.keys(SHEETS).length === 20);
 check('Apps Script เห็นเพียง 13 ชีต ไม่มีชื่อขึ้นต้น Bill', hostSheets_().length === 13 && !hostSheets_().some(n => /^bill/i.test(n)));
 check('รายการซื้อ 94 รายการ', readRows_(SHEETS.PURCHASES).length === 94);
 check('ยอดชำระหนี้ 5,049,654', Math.round(debtSummary_('หนี้หลัก', 'all').paid) === 5049654);

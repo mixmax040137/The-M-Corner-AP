@@ -6,7 +6,7 @@ const SRC = path.join(__dirname, '..', 'src');
 const order = ['Config.gs','Util.gs','Setup.gs','Users.gs','Auth.gs','Settings.gs','Drive.gs','Ocr.gs',
                'Seed.gs','Finance.gs','Backup.gs','Migrate.gs',
                'Debt.gs','Purchase.gs','Maintenance.gs','Building.gs','Dashboard.gs',
-               'BillCalc.gs','BillSettings.gs','Api.gs','Sync.gs','Web.gs','Notify.gs'];
+               'BillCalc.gs','BillSettings.gs','BillMeterCalc.gs','BillMeters.gs','Api.gs','Sync.gs','Web.gs','Notify.gs'];
 order.forEach(f => vm.runInThisContext(fs.readFileSync(path.join(SRC, f), 'utf8'), { filename: f }));
 
 let pass = 0, fail = 0;
@@ -40,7 +40,7 @@ check('ทะเบียนห้อง 24 แถว', readRows_(SHEETS.ROOMS).
 check('setupSystem ซ้ำไม่สร้างห้องเกิน', (setupSystem(), readRows_(SHEETS.ROOMS).length), 24);
 
 console.log('\n── 2b. ตาราง Bill เก็บบน Cloudflare อย่างเดียว ──');
-check('BILL_SHEETS มี 6 ตาราง', BILL_SHEETS.length, 6);
+check('BILL_SHEETS มี 7 ตาราง', BILL_SHEETS.length, 7);
 check('ตาราง Bill ไม่ซิงก์', BILL_SHEETS.every(n => !syncable_(n)), true);
 check('Apps Script ไม่สร้างตาราง Bill', BILL_SHEETS.some(n => !!SpreadsheetApp.getActiveSpreadsheet().getSheetByName(n)), false);
 check('ส่งออกให้อีกฝั่งไม่มีตาราง Bill', BILL_SHEETS.some(n => n in syncExport_().sheets), false);
@@ -2205,6 +2205,30 @@ setSetting_('share_link_enabled', 'เปิด');
 }
 onCloudflare_ = _cfHost;
 check('คืนค่า onCloudflare_ เดิมแล้ว', onCloudflare_(), false);
+
+console.log('\n── 21. จดมิเตอร์ — สูตร ──');
+const P = (type, month, value, rolloverAt) => ({ type, month, value, rolloverAt: rolloverAt || '' });
+const U = (pts, m) => billMeterUnits_(pts, m);
+check('ปกติ 4512→4630 = 118', U([P('ประจำเดือน','2026-10',4512), P('ประจำเดือน','2026-11',4630)], '2026-11').units, 118);
+check('ตั้งต้น 4512 → 4630 = 118', [U([P('ตั้งต้น','2026-11',4512), P('ประจำเดือน','2026-11',4630)], '2026-11').units, U([P('ตั้งต้น','2026-11',4512), P('ประจำเดือน','2026-11',4630)], '2026-11').prevFrom], [118, 'ตั้งต้น']);
+check('มิเตอร์วน 9950→30 ที่ 10000 = 80', U([P('ประจำเดือน','2026-10',9950), P('ประจำเดือน','2026-11',30,10000)], '2026-11').units, 80);
+check('เปลี่ยนมิเตอร์ 4512→ถอด 4600→ใหม่ 0→25 = 113', U([P('ประจำเดือน','2026-10',4512), P('ถอดมิเตอร์เก่า','2026-11',4600), P('มิเตอร์ใหม่','2026-11',0), P('ประจำเดือน','2026-11',25)], '2026-11').units, 113);
+const gap = U([P('ประจำเดือน','2026-09',4400), P('ประจำเดือน','2026-11',4630)], '2026-11');
+check('เลขก่อนจาก M−2 → รวม 2 เดือน', [gap.units, gap.months], [230, 2]);
+check('ไม่มีเลขก่อน → ยังคิดไม่ได้', [U([P('ประจำเดือน','2026-11',4630)], '2026-11').units, U([P('ประจำเดือน','2026-11',4630)], '2026-11').text], [null, 'ใส่เลขตั้งต้นก่อน']);
+check('ถอยหลัง → negative', U([P('ประจำเดือน','2026-10',4630), P('ประจำเดือน','2026-11',4512)], '2026-11').negative, true);
+check('ข้ามปี: 2026-12 + 1 = 2027-01 · diff 2026-11→2027-02 = 3', [billMonthAdd_('2026-12', 1), billMonthAdd_('2027-01', -1), billMonthDiff_('2026-11', '2027-02')], ['2027-01', '2026-12', 3]);
+const W = (info, ctx) => billMeterRoomWarnings_(info, Object.assign({ occupied: true, history: [], spikePct: 50, spikeMin: 30, vacantMax: 5, startDiff: null }, ctx)).map(w => w.code);
+check('พุ่ง: เฉลี่ย 100 ใช้ 151 → spike', W({ units: 151, months: 1 }, { history: [100, 100, 100] }), ['spike']);
+check('ไม่พุ่ง: เฉลี่ย 100 ใช้ 150 (ไม่เกิน 50%)', W({ units: 150, months: 1 }, { history: [100, 100, 100] }), []);
+check('ไม่พุ่ง: เฉลี่ย 10 ใช้ 39 (ต่างไม่ถึง 30 หน่วย)', W({ units: 39, months: 1 }, { history: [10, 10, 10] }), []);
+check('ห้องมีคน 0 หน่วย → zero', W({ units: 0, months: 1 }, {}), ['zero']);
+check('ห้องว่าง 6 หน่วย → vacant · 5 หน่วยไม่เตือน', [W({ units: 6, months: 1 }, { occupied: false }), W({ units: 5, months: 1 }, { occupied: false })], [['vacant'], []]);
+check('รวม 2 เดือน → gap', W({ units: 230, months: 2 }, {}), ['gap']);
+check('ตั้งต้นต่างจากเลขเดือนก่อน 12 → start-diff', W({ units: 118, months: 1 }, { startDiff: 12 }), ['start-diff']);
+check('BillMeters เป็นตาราง Cloudflare อย่างเดียว', [BILL_SHEETS.indexOf('BillMeters') >= 0, syncable_('BillMeters')], [true, false]);
+check('ค่าเริ่มเกณฑ์เตือน 50/30/5', ['bill_meter_spike_pct','bill_meter_spike_min','bill_meter_vacant_max'].map(k => String(getSetting_(k, ''))), ['50','30','5']);
+check('วิธีคิดที่ใช้หน่วย', [billMethodUsesUnits_('คิดตามจริง'), billMethodUsesUnits_('เหมาจ่ายรายเดือน'), billMethodUsesUnits_('ไม่เก็บ')], [true, false, false]);
 
 console.log('\n════════════════════════════');
 console.log(`ผ่าน ${pass} · ไม่ผ่าน ${fail}`);

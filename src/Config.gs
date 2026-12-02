@@ -55,14 +55,19 @@ var SHEETS = {
   BILL_ROOM_SERVICES: 'BillRoomServices', // ห้อง x ค่าบริการ
   BILL_ACCOUNTS: 'BillAccounts',      // บัญชีรับเงิน
   BILL_UTILITIES: 'BillUtilities',    // บิลการไฟฟ้า/การประปา
-  BILL_FILES: 'BillFiles'             // รูปภาพ (โลโก้ QR รูปบิล) แยกเก็บ
+  BILL_FILES: 'BillFiles',            // รูปภาพ (โลโก้ QR รูปบิล) แยกเก็บ
+  BILL_METERS: 'BillMeters'           // เลขมิเตอร์ไฟ/น้ำ แต่ละจุดที่อ่าน (เฟส 1b)
 };
 
 /** ตารางที่อยู่บน Cloudflare อย่างเดียว — ห้ามซิงก์ ห้ามสร้างใน Google Sheet (ประกาศที่เดียว ใช้ทุกจุด) */
 var BILL_SHEETS = [
   SHEETS.BILL_ROOMS, SHEETS.BILL_SERVICES, SHEETS.BILL_ROOM_SERVICES,
-  SHEETS.BILL_ACCOUNTS, SHEETS.BILL_UTILITIES, SHEETS.BILL_FILES
+  SHEETS.BILL_ACCOUNTS, SHEETS.BILL_UTILITIES, SHEETS.BILL_FILES, SHEETS.BILL_METERS
 ];
+
+/** มิเตอร์ที่จด · ชนิดจุดอ่าน (ลำดับ = ลำดับจุดในเดือนเดียวกัน) */
+var BILL_METER_KINDS = ['ไฟ', 'น้ำ'];
+var BILL_METER_TYPES = ['ตั้งต้น', 'ถอดมิเตอร์เก่า', 'มิเตอร์ใหม่', 'ประจำเดือน'];
 
 /**
  * โครงสร้างคอลัมน์ของแต่ละชีต
@@ -353,6 +358,22 @@ SCHEMA[SHEETS.BILL_UTILITIES] = [
   { key: 'updatedAt',  label: 'แก้ไขล่าสุด',       type: 'date' }
 ];
 
+SCHEMA[SHEETS.BILL_METERS] = [
+  { key: 'id',         label: 'รหัส',               type: 'text' },
+  { key: 'room',       label: 'ห้อง',               type: 'text' },
+  { key: 'kind',       label: 'ชนิดมิเตอร์',         type: 'select', options: BILL_METER_KINDS },
+  { key: 'month',      label: 'รอบเดือนที่ใช้',       type: 'text' },
+  { key: 'type',       label: 'ชนิดจุดที่อ่าน',       type: 'select', options: BILL_METER_TYPES },
+  { key: 'value',      label: 'เลขบนมิเตอร์',        type: 'number' },
+  { key: 'rolloverAt', label: 'เลขที่วนกลับเป็น 0',   type: 'number' },
+  { key: 'readAt',     label: 'วันที่อ่านเลข',        type: 'date' },
+  { key: 'status',     label: 'สถานะห้องตอนจด',      type: 'text' },
+  { key: 'photo',      label: 'รูปมิเตอร์',          type: 'text' },
+  { key: 'note',       label: 'หมายเหตุ',           type: 'multiline' },
+  { key: 'history',    label: 'ประวัติการแก้',        type: 'text' },
+  { key: 'updatedBy',  label: 'บันทึกโดย',          type: 'text' },
+  { key: 'updatedAt',  label: 'แก้ไขล่าสุด',          type: 'date' }
+];
 SCHEMA[SHEETS.BILL_FILES] = [
   { key: 'id',        label: 'รหัส',        type: 'text' },
   { key: 'mime',      label: 'ชนิดไฟล์',     type: 'text' },
@@ -415,6 +436,9 @@ var DEFAULT_SETTINGS = [
   // ตั้งค่าบิลค่าเช่า (ระบบบิล) — ขึ้นต้น bill_ ไม่ชนกับ late_fee / default_due_day ของระบบหนี้
   { key: 'bill_issue_day',     label: 'วันออกบิลของเดือน',        value: '31', note: 'ถ้าเดือนนั้นมีวันน้อยกว่า ใช้วันสุดท้ายของเดือน' },
   { key: 'bill_due_day',       label: 'วันครบกำหนดชำระของเดือนถัดไป', value: '10', note: '' },
+  { key: 'bill_meter_spike_pct', label: 'เตือนใช้ไฟพุ่ง: เกินค่าเฉลี่ย 3 รอบล่าสุด (%)', value: '50', note: '' },
+  { key: 'bill_meter_spike_min', label: 'เตือนใช้ไฟพุ่ง: เกินค่าเฉลี่ยอย่างน้อย (หน่วย)', value: '30', note: '' },
+  { key: 'bill_meter_vacant_max', label: 'ห้องว่างใช้เกินกี่หน่วยจึงเตือน', value: '5', note: '' },
   { key: 'bill_round_total',   label: 'การปัดเศษยอดบิล',          value: 'ปัดยอดรวมขึ้นเป็นบาทเต็ม', note: 'ปัดยอดรวมขึ้นเป็นบาทเต็ม · ไม่ปัด · ปัดทุกรายการขึ้น' },
   { key: 'bill_late_mode',     label: 'วิธีคิดค่าปรับชำระล่าช้า',    value: 'ดอกเบี้ยผิดนัด', note: 'ดอกเบี้ยผิดนัด · รายวัน · ขั้นบันได · ปิด' },
   { key: 'bill_late_interest', label: 'ดอกเบี้ยผิดนัด (% ต่อปี)',   value: '5', note: '' },

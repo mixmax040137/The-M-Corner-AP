@@ -334,12 +334,15 @@ function mtSaveOne(room){
 
 /** "บันทึก แล้วไปห้อง …" — ไม่มีอะไรเปลี่ยนก็ข้ามไปห้องถัดไปเลย */
 function mtCardSave(){
+  if (MT.busy) return Promise.resolve();       // กำลังบันทึกอยู่ — กด Enter ซ้ำไม่ส่งซ้ำ
   var room = MT.cardRoom, next = mtNextRoom(room);
+  MT.busy = true;
   var p = mtDirtyRooms().indexOf(room) >= 0 ? mtSaveOne(room) : Promise.resolve(true);
   return p.then(function(ok){
+    MT.busy = false;
     if (!ok) return;
     if (next) mtCardGo(next); else toast('จดถึงห้องสุดท้ายแล้ว', 'ok');
-  });
+  }, function(){ MT.busy = false; });
 }
 
 function mtHead(d){
@@ -658,6 +661,7 @@ function mtSend(entries, opts){
       if (x.ok) {
         ok++; delete MT.edits[x.room]; delete MT.results[x.room];
         entries.forEach(function(en){ if (String(en.room) === String(x.room) && en.pk) mtPhotoDel(en.pk); });
+        mtQueueClearRoom(MT.kind, MT.month, x.room);
       } else { bad++; MT.results[x.room] = { error: x.error || 'บันทึกไม่ได้', conflict: x.conflict || null }; }
     });
     MT.msg = (ok ? 'บันทึกแล้ว ' + ok + ' ห้อง' : 'ยังไม่ได้บันทึก') + (bad ? ' · ต้องแก้ ' + bad + ' ห้อง' : '');
@@ -893,9 +897,27 @@ function mtQueueAdd(entries){
   Object.keys(by).forEach(function(k){
     var at = -1;
     list.forEach(function(it, i){ if (it.k === k) at = i; });
-    if (at >= 0) { mtQueueDropPhotos(list[at]); list[at] = by[k]; } else list.push(by[k]);
+    if (at < 0) { list.push(by[k]); return; }
+    // ห้องเดิมในรอบเดิม: รายการใหม่ทับของเก่า แต่รูปที่ค้างไว้ต้องไม่หาย — ยกไปใส่รายการใหม่ถ้ารายการใหม่ไม่มีรูป
+    var oldPh = null;
+    list[at].entries.forEach(function(en){ if (en.type === 'ประจำเดือน' && (en.pk || en.photo)) oldPh = en; });
+    var keep = '';
+    by[k].entries.forEach(function(en){
+      if (en.type !== 'ประจำเดือน') return;
+      if (!en.pk && !en.photo && oldPh) { if (oldPh.pk) { en.pk = oldPh.pk; keep = oldPh.pk; } if (oldPh.photo) en.photo = oldPh.photo; }
+    });
+    list[at].entries.forEach(function(en){ if (en.pk && en.pk !== keep && !by[k].entries.some(function(n){ return n.pk === en.pk; })) mtPhotoDel(en.pk); });
+    list[at] = by[k];
   });
   mtQWrite(list);
+  mtQueueRefresh();
+}
+/** ห้องนี้บันทึกขึ้นระบบได้แล้ว → รายการค้างเก่าของห้องเดียวกันไม่ต้องส่งอีก */
+function mtQueueClearRoom(kind, month, room){
+  var k = mtQKey(kind, month, String(room)), list = mtQRead();
+  if (!list.some(function(it){ return it.k === k; })) return;
+  list.forEach(function(it){ if (it.k === k) mtQueueDropPhotos(it); });
+  mtQWrite(list.filter(function(it){ return it.k !== k; }));
   mtQueueRefresh();
 }
 function mtQueueDropPhotos(item){
@@ -955,11 +977,8 @@ function mtQueueFlush(){
           it.entries = item.entries;
         });
         mtQWrite(list.filter(function(it){ return !it.done; }));
-      }, function(e){
-        if (isOfflineError(e)) { stop = true; return; }
-        var list = mtQRead();
-        list.forEach(function(it){ if (it.k === item.k) it.err = (e && e.message) || 'ส่งไม่สำเร็จ'; });
-        mtQWrite(list);
+      }, function(){
+        stop = true;      // ต่อเน็ตไม่ได้ / หมดเวลาล็อกอิน / เซิร์ฟเวอร์สะดุด = ลองใหม่รอบหน้า (ทำเครื่องหมายผิดเฉพาะที่เซิร์ฟเวอร์ตอบว่าเลขผิดรายห้อง)
       });
     });
   });

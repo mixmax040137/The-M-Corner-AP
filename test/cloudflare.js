@@ -1448,9 +1448,17 @@ function makeCtx(db) {
 
         /* ---- โหมดทีละห้อง (มือถือ) · แนบรูป · คิวค้างส่งในเครื่อง · รูปใหญ่ + ช่องกรอก (คอม) ---- */
         {
-          let netBlocked = false;
+          let netBlocked = false, dropResp = false;
           // เน็ตหลุดจำลอง: ปิดเฉพาะคำสั่งเขียนเลข/รูป (ถ้าตัดทั้งหมด หน้าโหลดใหม่ไม่ขึ้น)
-          await bctx.route(/^https:\/\/rent\.example\.workers\.dev\/api/, rt => (netBlocked && /billMeter\.save|billFile\.save/.test(rt.request().postData() || '')) ? rt.abort('internetdisconnected') : rt.fallback());
+          await bctx.route(/^https:\/\/rent\.example\.workers\.dev\/api/, async rt => {
+            const body = rt.request().postData() || '';
+            if (dropResp && /billMeter\.save/.test(body)) {   // คำสั่งถึงเซิร์ฟเวอร์และบันทึกแล้ว แต่คำตอบหายระหว่างทาง
+              await rget('/api', { method: 'POST', headers: rt.request().headers(), body });
+              return rt.abort('connectionreset');
+            }
+            return (netBlocked && /billMeter\.save|billFile\.save/.test(body)) ? rt.abort('internetdisconnected') : rt.fallback();
+          });
+          const mrows = r => cf.app.readRows('BillMeters').filter(x => String(x.room) === String(r) && x.month === MM && x.kind === 'ไฟ' && x.type === 'ประจำเดือน').length;
           await mwipe();
           const oth = (await mget()).rooms.map(r => r.room).filter(r => ['111', '112', '114'].indexOf(r) < 0);
           const [pA, pB, rX, rY, rZ, rD] = oth;
@@ -1536,7 +1544,7 @@ function makeCtx(db) {
             netBlocked = false;
             await pg.evaluate(() => window.dispatchEvent(new Event('online')));
             await pg.waitForFunction(() => !document.getElementById('mtQBadge'), null, { timeout: 20000 }).catch(() => {});
-            check(name + ': ต่อเน็ตแล้วส่งเอง → ป้ายหาย และเซิร์ฟเวอร์มีเลข 4,580 (แถวเดียว)', [await pg.locator('#mtQBadge').count(), (await mrow('114')).cur], [0, 4580]);
+            check(name + ': ต่อเน็ตแล้วส่งเอง → ป้ายหาย และเซิร์ฟเวอร์มีเลข 4,580 (แถวเดียว)', [await pg.locator('#mtQBadge').count(), (await mrow('114')).cur, mrows('114')], [0, 4580, 1]);
 
             // ชนกัน: ค้างเลข A ระหว่างนั้นมีคนบันทึกเลข B ห้องเดียวกัน → ถามก่อน ไม่ทับเงียบ ๆ
             await pg.waitForSelector('#view .mt-card', { timeout: 10000 }).catch(() => {});
@@ -1566,6 +1574,49 @@ function makeCtx(db) {
             await pg.evaluate(() => window.dispatchEvent(new Event('online')));
             await pg.waitForFunction(() => !document.getElementById('mtQBadge'), null, { timeout: 20000 }).catch(() => {});
             check(name + ': ต่อเน็ตแล้ว รูปที่ค้างถูกอัปโหลดและบันทึก (ปุ่มห้องเป็นสี "มีรูปรอกรอก")', [!!(await mrow(rQ)).photo, await stOf(rQ)], [true, 'photo']);
+            // คำตอบหายระหว่างทาง (เซิร์ฟเวอร์บันทึกแล้ว) → ส่งซ้ำต้องไม่ชนกันและไม่เกิดแถวซ้ำ · ทั้งแบบเลขอย่างเดียวและเลข + รูปใหม่
+            const rL1 = oth[7], rL2 = oth[8];
+            dropResp = true;
+            await pg.evaluate(r => mtCardGo(r), rL1);
+            await pg.fill(inp(rL1, 'cur'), '500');
+            await pg.click('#mtCardSave');
+            await pg.waitForSelector('#mtQBadge', { timeout: 15000 }).catch(() => {});
+            await pg.evaluate(r => mtCardGo(r), rL2);
+            await pg.fill(inp(rL2, 'cur'), '600');
+            await shoot({ name: 'l.png', mimeType: 'image/png', buffer: SMALL_PNG });
+            await pg.click('#mtCardSave');
+            await pg.waitForFunction(() => /รอส่ง 2 ห้อง/.test((document.getElementById('mtQBadge') || {}).innerText || ''), null, { timeout: 15000 }).catch(() => {});
+            check(name + ': คำตอบหาย → ป้าย "รอส่ง 2 ห้อง" (เซิร์ฟเวอร์บันทึกไปแล้วทั้งสองห้อง)', [/รอส่ง 2 ห้อง/.test(await pg.innerText('#view')), (await mrow(rL1)).cur, (await mrow(rL2)).cur], [true, 500, 600]);
+            dropResp = false;
+            await pg.evaluate(() => window.dispatchEvent(new Event('online')));
+            await pg.waitForFunction(() => !document.getElementById('mtQBadge'), null, { timeout: 20000 }).catch(() => {});
+            check(name + ': ส่งซ้ำหลังคำตอบหาย → ไม่ถามชนกัน ป้ายหาย เลขเดิม มีแถวเดียวต่อห้อง และรูปยังอยู่',
+              [await pg.locator('#mtQLocal').count(), await pg.locator('#mtQBadge').count(), (await mrow(rL1)).cur, (await mrow(rL2)).cur, mrows(rL1), mrows(rL2), !!(await mrow(rL2)).photo], [0, 0, 500, 600, 1, 1, true]);
+
+            // รูปตอนเน็ตหลุด แล้วพิมพ์เลขห้องเดียวกัน (ยังหลุด) → รูปต้องไม่หาย · โหลดหน้าใหม่ → รูปมาจาก IndexedDB · ต่อเน็ตแล้วส่งครบ
+            const rP = oth[9];
+            netBlocked = true;
+            await pg.evaluate(r => mtCardGo(r), rP);
+            await shoot({ name: 'p.png', mimeType: 'image/png', buffer: SMALL_PNG });
+            await pg.waitForSelector('#mtQBadge', { timeout: 15000 }).catch(() => {});
+            await pg.evaluate(r => mtCardGo(r), rP);
+            await pg.fill(inp(rP, 'cur'), '700');
+            await pg.click('#mtCardSave');
+            await pg.waitForFunction(() => { try { const q = JSON.parse(localStorage.getItem('mt-queue-v1') || '[]'); return q.length === 1 && q[0].entries.some(e => e.value === '700'); } catch (e) { return false; } }, null, { timeout: 15000 }).catch(() => {});
+            const q1 = await pg.evaluate(() => JSON.parse(localStorage.getItem('mt-queue-v1') || '[]'));
+            check(name + ': แนบรูปแล้วพิมพ์เลขห้องเดียวกันตอนเน็ตหลุด → คิวยังมีรายการเดียว มีทั้งเลข 700 และรูป', [q1.length, q1[0] && q1[0].entries.some(e => e.value === '700' && !!e.pk)], [1, true]);
+            await pg.reload();
+            await pg.getByText('ไว้ก่อน').click({ timeout: 4000 }).catch(() => {});
+            await pg.waitForFunction(() => typeof go === 'function' && document.getElementById('view'), null, { timeout: 30000 }).catch(() => {});
+            await pg.evaluate(m => { MT.month = m; go('meters'); }, MM);
+            await pg.waitForSelector('#view .mt-head', { timeout: 20000 }).catch(() => {});
+            const idbHas = await pg.evaluate(() => new Promise(res => { const q = indexedDB.open('mt-photos', 1); q.onsuccess = () => { const g = q.result.transaction('p').objectStore('p').count(); g.onsuccess = () => res(g.result); g.onerror = () => res(-1); }; q.onerror = () => res(-1); }));
+            check(name + ': โหลดหน้าใหม่ → รูปที่ค้างอยู่ใน IndexedDB จริง และตัวแปรสำรองในหน้าว่าง', [idbHas >= 1, await pg.evaluate(() => Object.keys(MT_PH_MEM).length)], [true, 0]);
+            netBlocked = false;
+            await pg.evaluate(() => window.dispatchEvent(new Event('online')));
+            await pg.waitForFunction(() => !document.getElementById('mtQBadge'), null, { timeout: 20000 }).catch(() => {});
+            const rpr = await mrow(rP);
+            check(name + ': ต่อเน็ตแล้ว รูปจาก IndexedDB ถูกแนบ และเลข 700 ถูกบันทึก (แถวเดียว)', [rpr.cur, !!rpr.photo, mrows(rP)], [700, true, 1]);
             check(name + ': ไม่มี JS error ในโหมดทีละห้อง', errs, []);
           } else {
             await mopen(MM);

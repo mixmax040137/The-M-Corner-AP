@@ -48,6 +48,7 @@ CREATE TABLE IF NOT EXISTS props  (k TEXT PRIMARY KEY, v TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS outbox (id INTEGER PRIMARY KEY AUTOINCREMENT, ops TEXT NOT NULL, n INTEGER NOT NULL, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS rowmeta (sheet TEXT NOT NULL, k TEXT NOT NULL, t INTEGER NOT NULL, src TEXT NOT NULL, del INTEGER NOT NULL,
                                     PRIMARY KEY (sheet, k));
+CREATE TABLE IF NOT EXISTS blobs (id TEXT PRIMARY KEY, mime TEXT NOT NULL, data TEXT NOT NULL, size INTEGER NOT NULL, at INTEGER NOT NULL);
 `;
 
 function isDate(v) { return Object.prototype.toString.call(v) === '[object Date]'; }
@@ -103,6 +104,20 @@ export class Store {
   }
   touchSheet(name) { this.dirty.add(name); }
   sheetNames() { return this.rows('SELECT name FROM sheets ORDER BY ord').map(r => r.name); }
+
+  /* ---------- รูป: เก็บ/เปิด/ลบทีละแถวด้วยรหัส ไม่ผ่านหน่วยความจำของชีต (wipeData ไม่แตะ) ---------- */
+  blobPut(id, mime, data, size) {
+    this.sql.exec('INSERT OR REPLACE INTO blobs (id, mime, data, size, at) VALUES (?, ?, ?, ?, ?)', String(id), String(mime), String(data), Number(size) || 0, Date.now());
+  }
+  blobGet(id) {
+    const r = this.rows('SELECT mime, data FROM blobs WHERE id = ?', String(id));
+    return r.length ? { mime: r[0].mime, data: r[0].data } : null;
+  }
+  blobDelete(id) {
+    const had = this.rows('SELECT 1 FROM blobs WHERE id = ?', String(id)).length > 0;
+    if (had) this.sql.exec('DELETE FROM blobs WHERE id = ?', String(id));
+    return had;
+  }
 
   /* ---------- Script Properties ---------- */
   loadProps() {
@@ -251,6 +266,9 @@ export class MCornerAP {
       enqueue: ops => { if (ops && ops.length) store.pending.push(ops); },
       kick: () => { self.later(self.deliver()); },
       dataVersion: () => Number(store.getProp('__data_version') || 0),
+      blobPut: (id, mime, data, size) => store.blobPut(id, mime, data, size),
+      blobGet: id => store.blobGet(id),
+      blobDelete: id => store.blobDelete(id),
       syncStatus: () => self.status(true)
     };
     this.app = createApp(host);
@@ -795,6 +813,7 @@ export function memoryApp(sheets, schemaVersion) {
     loadSheet: n => store.loadSheet(n), createSheet: n => store.createSheet(n), touchSheet: n => store.touchSheet(n),
     sheetNames: () => store.sheetNames(), getProp: k => store.getProp(k), setProp: (k, v) => store.setProp(k, v),
     delProp: k => store.delProp(k), origin: () => '', enqueue: () => {}, kick: () => {}, dataVersion: () => 0,
+    blobPut: (id, mime, data, size) => store.blobPut(id, mime, data, size), blobGet: id => store.blobGet(id), blobDelete: id => store.blobDelete(id),
     syncStatus: () => ({})
   };
   app = createApp(host);
@@ -806,7 +825,7 @@ export function memoryApp(sheets, schemaVersion) {
 
 /** SQL ปลอมแบบเล็กที่สุดสำหรับ memoryApp (รองรับเฉพาะคำสั่งที่ Store ใช้) */
 class MemorySql {
-  constructor() { this.t = { sheets: [], cells: new Map(), props: new Map() }; }
+  constructor() { this.t = { sheets: [], cells: new Map(), props: new Map(), blobs: new Map() }; }
   exec(q, ...b) {
     const t = this.t, s = q.trim();
     const res = rows => ({ toArray: () => rows });
@@ -830,6 +849,10 @@ class MemorySql {
     if (s.startsWith('SELECT k, v FROM props')) return res([...t.props.entries()].map(([k, v]) => ({ k, v })));
     if (s.startsWith('INSERT OR REPLACE INTO props')) { t.props.set(b[0], b[1]); return res([]); }
     if (s.startsWith('DELETE FROM props')) { t.props.delete(b[0]); return res([]); }
+    if (s.startsWith('INSERT OR REPLACE INTO blobs')) { t.blobs.set(b[0], { mime: b[1], data: b[2] }); return res([]); }
+    if (s.startsWith('SELECT mime, data FROM blobs')) return res(t.blobs.has(b[0]) ? [t.blobs.get(b[0])] : []);
+    if (s.startsWith('SELECT 1 FROM blobs')) return res(t.blobs.has(b[0]) ? [{ 1: 1 }] : []);
+    if (s.startsWith('DELETE FROM blobs')) { t.blobs.delete(b[0]); return res([]); }
     if (/rowmeta|outbox/.test(s)) return res(/COUNT/.test(s) ? [{ n: 0 }] : []);
     throw new Error('MemorySql: ไม่รองรับ ' + s.slice(0, 60));
   }

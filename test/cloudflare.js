@@ -563,6 +563,54 @@ function makeCtx(db) {
   }
 
   /* ================================================================ */
+  section('14c. รูปเปิดทีละรูป (ตาราง blobs) — ไม่โหลดทุกรูป ไม่หายตอนเชื่อมต่อใหม่');
+  {
+    const sqlN = q => cf.store.sql.exec(q).toArray()[0].n;
+    const png = n => 'data:image/png;base64,' + Buffer.from('PNG-test-image-' + n).toString('base64');
+    const ids = [];
+    for (let i = 1; i <= 3; i++) {
+      const up = await capi('billFile.save', { _session: ses2, dataUrl: png(i) });
+      ids.push(up.data && up.data.id);
+    }
+    check('อัปโหลด 3 รูปได้รหัส IMG', ids.map(x => /^IMG/.test(x || '')), [true, true, true]);
+    check('รูปไม่ลงชีต BillFiles (ไม่มีแถวข้อมูลใน cells)', sqlN("SELECT COUNT(*) AS n FROM cells WHERE sheet = 'BillFiles' AND r > 0"), 0);
+    check('รูปลงตาราง blobs ครบ 3', sqlN('SELECT COUNT(*) AS n FROM blobs'), 3);
+    const g2 = (await capi('billFile.get', { _session: ses2, id: ids[1] })).data || {};
+    check('เปิดรูปที่ 2 ได้ตรงกับที่ส่ง', [g2.mime, g2.data], ['image/png', png(2).split(',')[1]]);
+
+    // รูปรุ่น 1a ที่ยังอยู่ในชีต BillFiles (ใส่แถวตรง) ต้องยังเปิดได้
+    cf.app.ensureAll();
+    const addRow = (sheet, cells) => { const grid = cf.store.loadSheet(sheet); grid.push(cells); cf.store.touchSheet(sheet); cf.store.flush(); };
+    const oldB64 = Buffer.from('OLD-1a-image').toString('base64');
+    addRow('BillFiles', ['IMGold1a', 'image/png', oldB64, 12, cf.app.makeDate(0)]);
+    const go = (await capi('billFile.get', { _session: ses2, id: 'IMGold1a' })).data || {};
+    check('รูปเก่าแบบ 1a ในชีต BillFiles ยังเปิดได้', [go.mime, go.data], ['image/png', oldB64]);
+
+    // แถว BillMeters ที่ใส่ไว้ก่อนจับคู่ ต้องอยู่รอด
+    addRow('BillMeters', ['MTR-c1', '111', 'ไฟ', '2026-11', 'อ่านปกติ', 100, '', cf.app.makeDate(0), '', '', '', '', 'test', cf.app.makeDate(0)]);
+    check('มีแถว BillMeters ก่อนจับคู่ใหม่', cf.app.readRows('BillMeters').map(x => x.id), ['MTR-c1']);
+
+    // ผู้ดูอย่างเดียวห้ามเห็นรูป QR ของบัญชีรับเงิน
+    const qa = await capi('billAccount.save', { _session: ses2, record: { bank: 'ธนาคารรูป', accountName: 'ทดสอบ', accountNo: '0000000000', promptpayType: 'ไม่มี', qrImage: ids[0] } });
+    check('บัญชีรับเงินผูกรูป QR ได้', qa.ok, true);
+    const vs = (await capi('auth.login', { username: 'viewer', password: 'Viewer#2026pass' })).data.session;
+    const vq = await capi('billFile.get', { _session: vs, id: ids[0] });
+    check('ผู้ดูอย่างเดียวขอรูป QR → ถูกปฏิเสธ', [vq.ok, /เปิดดูได้อย่างเดียว/.test(vq.error || '')], [false, true]);
+    check('ผู้ดูอย่างเดียวยังเปิดรูปทั่วไปได้', (await capi('billFile.get', { _session: vs, id: ids[1] })).ok, true);
+
+    r = await post('/setup/pair', { gasUrl: GAS_URL, adminKey });
+    check('เชื่อมต่อใหม่สำเร็จ (14c)', r.ok, true);
+    const ses5 = (await capi('auth.login', { username: 'owner', password: 'Owner#2026pass' })).data.session;
+    ses2 = ses5;
+    check('หลังจับคู่ใหม่ รูปใน blobs ยังครบ 3', sqlN('SELECT COUNT(*) AS n FROM blobs'), 3);
+    const after = [];
+    for (const id of ids) after.push(((await capi('billFile.get', { _session: ses5, id })).data || {}).data);
+    check('หลังจับคู่ใหม่ เปิดรูปทั้ง 3 ได้ครบ', after, [1, 2, 3].map(i => png(i).split(',')[1]));
+    check('หลังจับคู่ใหม่ แถว BillMeters ยังอยู่', cf.app.readRows('BillMeters').map(x => x.id), ['MTR-c1']);
+    check('หลังจับคู่ใหม่ รูปเก่า 1a ยังอยู่', ((await capi('billFile.get', { _session: ses5, id: 'IMGold1a' })).data || {}).data, oldB64);
+  }
+
+  /* ================================================================ */
   section('15. เว็บบิลค่าเช่า (M Corner Rent) — เว็บแยก ข้อมูลชุดเดียวกัน');
   {
     const rentWorker = (await import(require('url').pathToFileURL(path.join(ROOT, 'rent', 'server.mjs')).href)).default;

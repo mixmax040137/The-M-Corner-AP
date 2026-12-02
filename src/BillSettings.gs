@@ -82,7 +82,7 @@ function billCleanOption_(v, options, label, emptyOk) {
 }
 
 function billFileExists_(id) {
-  return !!findRow_(SHEETS.BILL_FILES, id);
+  return !!billBlobGet_(id);
 }
 
 function billCleanFileRef_(v, label) {
@@ -659,20 +659,37 @@ function saveBillFile_(p) {
   var pad = b64.match(/=+$/);
   var size = Math.floor(b64.length * 3 / 4) - (pad ? pad[0].length : 0);
   if (size > BILL_FILE_MAX_BYTES) throw new Error('รูปภาพ: ใหญ่เกินไป (ไม่เกิน ' + Math.floor(BILL_FILE_MAX_BYTES / 1024) + ' KB)');
-  var row = insertRow_(SHEETS.BILL_FILES, { id: uid_('IMG'), mime: m[1], data: b64, size: size, updatedAt: new Date() });
-  logActivity_('อัปโหลดรูปตั้งค่าบิล', row.id, Math.round(size / 1024) + ' KB');
-  return { id: row.id, size: size };
+  var id = billBlobPut_(m[1], b64, size);
+  logActivity_('อัปโหลดรูปตั้งค่าบิล', id, Math.round(size / 1024) + ' KB');
+  return { id: id, size: size };
+}
+
+/* ที่เก็บรูป: ตัวเริ่มต้นใช้ชีต BillFiles · Cloudflare ทับให้เก็บเป็นตาราง blobs เปิดทีละรูป (overrides.js) */
+function billBlobPut_(mime, b64, size) {
+  return insertRow_(SHEETS.BILL_FILES, { id: uid_('IMG'), mime: mime, data: b64, size: size, updatedAt: new Date() }).id;
+}
+
+function billBlobGet_(id) {
+  var f = findRow_(SHEETS.BILL_FILES, id);
+  return f ? { mime: f.mime, data: f.data } : null;
+}
+
+function billBlobDelete_(id) {
+  var found = findRow_(SHEETS.BILL_FILES, id);
+  if (!found) return false;
+  deleteRow_(SHEETS.BILL_FILES, found._row, found);
+  return true;
 }
 
 function billFile_(id, role) {
   requireBillHost_();
-  var f = findRow_(SHEETS.BILL_FILES, id);
+  var f = billBlobGet_(id);
   if (!f) throw new Error('ไม่พบรูปภาพ: ' + id);
   if (roleRank_(role) < roleRank_(ROLE.EDITOR)) {
     var isQr = readRows_(SHEETS.BILL_ACCOUNTS).some(function (a) { return String(a.qrImage) === String(id); });
     if (isQr) throw new Error('บัญชีนี้เปิดดูได้อย่างเดียว จึงดูรูป QR บัญชีรับเงินไม่ได้');
   }
-  return { mime: f.mime, data: f.data };
+  return f;
 }
 
 /* ------------------------------------------------------------------ */

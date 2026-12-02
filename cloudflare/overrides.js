@@ -15,6 +15,26 @@ function syncRetry() { HOST.kick(); return 'กำลังส่งข้อม
 function installSyncTrigger_() { /* Durable Object ใช้ alarm ลองใหม่เอง */ }
 function syncStatus_() { return HOST.syncStatus(); }
 
+/* ---------- รูปบิล/มิเตอร์: ตาราง blobs เปิดทีละรูปด้วยรหัส (ไม่โหลดทุกรูปเข้าหน่วยความจำ) ----------
+   รูปรุ่น 1a ที่ยังอยู่ในชีต BillFiles เปิดได้เหมือนเดิม */
+function billBlobPut_(mime, b64, size) {
+  var id = uid_('IMG');
+  HOST.blobPut(id, mime, b64, size);
+  return id;
+}
+function billBlobGet_(id) {
+  var b = HOST.blobGet(String(id));
+  if (b) return b;
+  var f = findRow_(SHEETS.BILL_FILES, id);
+  return f ? { mime: f.mime, data: f.data } : null;
+}
+function billBlobDelete_(id) {
+  var gone = HOST.blobDelete(String(id));
+  var found = findRow_(SHEETS.BILL_FILES, id);
+  if (found) { deleteRow_(SHEETS.BILL_FILES, found._row, found); gone = true; }
+  return gone;
+}
+
 /* ---------- ที่อยู่ของระบบ = โดเมนของ Cloudflare เสมอ ----------
    ชีต Settings มีแถว webapp_url ที่ Apps Script จดที่อยู่ของตัวเองไว้ (และซิงก์มาถึงที่นี่)
    ลิงก์แชร์ที่สร้างบน Cloudflare ต้องชี้มาที่ Cloudflare ไม่ใช่ Apps Script */

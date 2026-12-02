@@ -84,7 +84,7 @@ ROUTES.rentHome = {
 
     var grid = card('🚪 ผังห้อง', roomFloors(flat, function(r){
       var cls = r.status === 'มีผู้เช่า' ? 's-ok' : (r.status === 'ว่าง' ? 's-info' : 's-warn');
-      return { cls: cls, sub: esc(r.tenant || r.status || '') + (r.rent ? '<br>' + money(r.rent) + ' ฿' : ''),
+      return { cls: cls, sub: esc(r.tenant || r.status || '') + (r.rent ? '<br>' + money(r.rent) + ' ฿' : '') + (r.cooling === 'พัดลม' ? ' 🌀' : ''),
                onclick: 'openRoom(' + jsq(r.room) + ')' };
     }), '<span class="fs12 muted">เขียว = มีผู้เช่า · ฟ้า = ว่าง · ส้ม = ปิดปรับปรุง · คลิกห้องเพื่อดูรายละเอียด</span>');
 

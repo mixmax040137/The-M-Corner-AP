@@ -154,6 +154,7 @@ var API_ROUTES = {
   'room.list': function () { return listRooms_(); },
   'room.profile': function (p) { return roomProfile_(p.room); },
   'room.save': function (p) { return saveRoom_(p.record); },
+  'room.setCooling': function (p) { return setRoomCooling_(p.room, p.cooling); },
   'asset.list': function (p) { return listAssets_(p.room); },
   'asset.save': function (p) { return saveAsset_(p.record); },
   'asset.delete': function (p) { return deleteAsset_(p.id); },

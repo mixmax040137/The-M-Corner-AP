@@ -46,7 +46,7 @@ ROUTES.dashboard = {
 
       '<div class="grid g4 mb12">' +
         kpi('ห้องทั้งหมด', b.totalRooms + ' ห้อง', 'มีผู้เช่า ' + b.occupied + ' · ว่าง ' + b.vacant) +
-        kpi('ล้างแอร์ปี ' + d.year, d.ac.roomsDone + '/' + b.totalRooms + ' ห้อง', d.ac.doneInYear + ' รอบ · ค้าง ' + d.ac.roomsPending + ' ห้อง', d.ac.roomsPending ? 'warn' : 'good') +
+        kpi('ล้างแอร์ปี ' + d.year, d.ac.roomsDone + '/' + (d.ac.acRooms != null ? d.ac.acRooms : b.totalRooms) + ' ห้อง', d.ac.doneInYear + ' รอบ · ค้าง ' + d.ac.roomsPending + ' ห้อง', d.ac.roomsPending ? 'warn' : 'good') +
         kpi('ซื้อของปี ' + d.year, baht(d.purchases.yearTotal), d.purchases.yearCount + ' รายการ') +
         kpi('ประกันใกล้หมด', d.purchases.warranty.expiring + ' รายการ', 'หมดอายุแล้ว ' + d.purchases.warranty.expired, d.purchases.warranty.expiring ? 'warn' : '') +
       '</div>' +
@@ -374,11 +374,13 @@ ROUTES.ac = {
   load: function(){ return callApi('ac.matrix', { year: S.year }); },
   render: function(d){
     var yearLabel = S.year === 'all' ? 'ทุกปี' : 'ปี ' + S.year;
+    var acN = d.acRooms != null ? d.acRooms : d.rooms.length;
+    var fans = (d.fanRooms || []).length;
     var head = '<div class="grid g4 mb12">' +
-      kpi('ล้างแล้ว ' + yearLabel, d.roomsDoneInYear + '/' + d.rooms.length + ' ห้อง', d.doneInYear + ' รอบทั้งหมด', 'accent') +
+      kpi('ล้างแล้ว ' + yearLabel, d.roomsDoneInYear + '/' + acN + ' ห้อง', d.doneInYear + ' รอบทั้งหมด' + (fans ? ' · ห้องพัดลม ' + fans + ' ห้อง' : ''), 'accent') +
       kpi('ยังไม่ได้ล้าง', d.roomsPending.length + ' ห้อง', d.roomsPending.slice(0,8).join(', ') + (d.roomsPending.length>8?'…':''), d.roomsPending.length ? 'warn':'good') +
       kpi('ถึงกำหนดล้าง', d.overdue.length + ' ห้อง', 'รอบล้างทุก ' + d.cycleMonths + ' เดือน', d.overdue.length ? 'bad':'good') +
-      kpi('ความคืบหน้า', pct(d.rooms.length ? d.roomsDoneInYear/d.rooms.length*100 : 0), 'ของทั้งหมด ' + d.rooms.length + ' ห้อง') +
+      kpi('ความคืบหน้า', pct(acN ? d.roomsDoneInYear/acN*100 : 0), 'ของห้องแอร์ ' + acN + ' ห้อง') +
     '</div>';
 
     var actions = '<div class="row mb12">' +
@@ -389,12 +391,13 @@ ROUTES.ac = {
     '</div>';
 
     var grid = card('❄️ ตารางล้างแอร์รายห้อง · ' + yearLabel, roomFloors(d.rooms, function(r){
+      if (r.fan) return { cls: 's-fan', sub: '🌀 ห้องพัดลม', onclick: 'openAcRoom(' + jsq(r.room) + ')' };
       var cls = r.roundsInYear > 0 ? 's-ok' : (r.state === 'เกินกำหนด' ? 's-dgr' : (r.state === 'ยังไม่เคยล้าง' ? 's-warn' : 's-info'));
       var sub = r.roundsInYear > 0
         ? '<b>' + r.roundsInYear + ' รอบ</b><br>' + thDateShort(r.records.filter(function(x){return x.serviceDate;}).map(function(x){return x.serviceDate;}).sort().pop())
         : (r.bookedInYear ? 'นัดแล้ว ' + r.bookedInYear : (r.lastService ? 'ล่าสุด ' + thDateShort(r.lastService) : 'ไม่มีประวัติ'));
       return { cls: cls, sub: sub, onclick: 'openAcRoom(' + jsq(r.room) + ')' };
-    }), '', false);
+    }), fans ? '<span class="fs12 muted">🌀 ห้องพัดลม (ไม่มีแอร์) ไม่ต้องล้าง · คลิกห้องเพื่อเปลี่ยนเมื่อติดตั้งหรือถอดแอร์</span>' : '', false);
 
     var listRows = [];
     d.rooms.forEach(function(r){ r.records.forEach(function(x){ x._room = r.room; listRows.push(x); }); });
@@ -474,7 +477,13 @@ function changeStatus(action, id, sel){
 function openAcRoom(room){
   var d = S.cache.ac;
   var r = d.rooms.filter(function(x){ return x.room === room; })[0];
+  var swap = canEdit()
+    ? (r.fan
+        ? '<button class="btn" onclick="setCooling(' + jsq(room) + ',\'แอร์\')">❄️ ติดตั้งแอร์แล้ว</button>'
+        : '<button class="btn" onclick="setCooling(' + jsq(room) + ',\'พัดลม\')">🌀 ห้องนี้ไม่มีแอร์ (ห้องพัดลม)</button>')
+    : '';
   var body =
+    (r.fan ? '<div class="hint mb12">🌀 ห้องนี้เป็น<b>ห้องพัดลม</b> (ไม่มีแอร์) — ระบบไม่เตือนล้างแอร์ ประวัติการล้างเดิมยังเก็บไว้ครบ</div>' : '') +
     '<div class="grid g3 mb12">' +
       kpi('รอบที่ล้างในปีนี้', (r.roundsInYear||0) + ' รอบ', '') +
       kpi('ล้างล่าสุด', r.lastService ? thDate(r.lastService) : '–', r.lastService ? (daysAgo(r.lastService) + ' วันที่แล้ว') : '') +
@@ -490,9 +499,19 @@ function openAcRoom(room){
         }).join('') + '</tbody></table></div>'
       : '<div class="empty">ยังไม่มีบันทึกในปีที่เลือก</div>');
 
-  openModal('❄️ ล้างแอร์ · ห้อง ' + room, body,
-    '<button class="btn" onclick="closeModal()">ปิด</button>' +
-    '<button class="btn pri" onclick="closeModal();formAc({room:' + jsq(room) + '})">+ เพิ่มรอบการล้าง</button>');
+  openModal((r.fan ? '🌀' : '❄️') + ' ล้างแอร์ · ห้อง ' + room, body,
+    '<button class="btn" onclick="closeModal()">ปิด</button>' + swap +
+    (r.fan ? '' : '<button class="btn pri" onclick="closeModal();formAc({room:' + jsq(room) + '})">+ เพิ่มรอบการล้าง</button>'));
+}
+
+/** สลับห้องแอร์ ↔ ห้องพัดลม (ติดตั้งหรือถอดแอร์) */
+function setCooling(room, cooling){
+  callApi('room.setCooling', { room: room, cooling: cooling }).then(function(){
+    closeModal();
+    toast('ห้อง ' + room + ' เป็น' + (cooling === 'พัดลม' ? 'ห้องพัดลม — ไม่เตือนล้างแอร์แล้ว' : 'ห้องแอร์ — นับรอบล้างแอร์ตามปกติ'), 'ok');
+    load({ quiet: true });
+    refreshAlerts();
+  }).catch(function(e){ toast(e.message || e, 'err'); });
 }
 
 /* ============================================================
@@ -703,9 +722,9 @@ ROUTES.rooms = {
 
     var grid = card('🚪 ผังห้องพัก', roomFloors(flat, function(r){
       var cls = r.status === 'มีผู้เช่า' ? 's-ok' : (r.status === 'ว่าง' ? 's-info' : 's-warn');
-      return { cls: cls, sub: esc(r.tenant || r.status || '') + (r.rent ? '<br>' + money(r.rent) + ' ฿' : ''),
+      return { cls: cls, sub: esc(r.tenant || r.status || '') + (r.rent ? '<br>' + money(r.rent) + ' ฿' : '') + (r.cooling === 'พัดลม' ? ' 🌀' : ''),
                onclick: 'openRoom(' + jsq(r.room) + ')' };
-    }), '<span class="fs12 muted">คลิกที่ห้องเพื่อดูประวัติทั้งหมดของห้องนั้น</span>');
+    }), '<span class="fs12 muted">คลิกที่ห้องเพื่อดูประวัติทั้งหมดของห้องนั้น · 🌀 = ห้องพัดลม</span>');
 
     return head + grid;
   }
@@ -718,7 +737,7 @@ function openRoom(room){
     var body =
       '<div class="grid g4 mb12">' +
         kpi('สถานะ', i.status || '–', esc(i.tenant || '')) +
-        kpi('ล้างแอร์', p.acCount + ' ครั้ง', p.lastAc ? 'ล่าสุด ' + thDate(p.lastAc) : 'ไม่มีประวัติ') +
+        kpi('ล้างแอร์', p.acCount + ' ครั้ง', i.cooling === 'พัดลม' ? '🌀 ห้องพัดลม (ไม่มีแอร์)' : (p.lastAc ? 'ล่าสุด ' + thDate(p.lastAc) : 'ไม่มีประวัติ')) +
         kpi('งานซ่อม', p.repairCount + ' งาน', 'ค้าง ' + p.openRepairs, p.openRepairs ? 'warn' : '') +
         kpi('ค่าใช้จ่ายสะสม', baht(p.totalCost), 'ซ่อม + ล้างแอร์') +
       '</div>' +

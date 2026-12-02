@@ -1203,6 +1203,7 @@ function delAc(id){
 /** นัดล้างแอร์หลายห้องพร้อมกัน */
 function formBulkAc(){
   var rooms = roomOptions();
+  var fans = (S.cache.ac && S.cache.ac.fanRooms) || [];
   var body =
     '<div class="fgrid">' +
       '<div class="f"><label>วันที่นัด <span style="color:var(--danger)">*</span></label>' +
@@ -1218,8 +1219,11 @@ function formBulkAc(){
       [1,2,3,4,5].map(function(f){ return '<button class="btn sm" onclick="bulkPick(' + f + ')">ชั้น ' + f + '</button>'; }).join('') +
     '</div>' +
     '<div class="rooms" id="bkRooms">' + rooms.map(function(r){
-      return '<label class="room" style="cursor:pointer"><input type="checkbox" class="bk" value="' + r + '"> <b>' + r + '</b></label>';
-    }).join('') + '</div>';
+      var fan = fans.indexOf(String(r)) >= 0;
+      return '<label class="room' + (fan ? ' s-fan' : '') + '" style="cursor:pointer"' + (fan ? ' title="ห้องพัดลม (ไม่มีแอร์)"' : '') + '>' +
+        '<input type="checkbox" class="bk" value="' + r + '"' + (fan ? ' data-fan="1"' : '') + '> <b>' + r + '</b>' + (fan ? ' 🌀' : '') + '</label>';
+    }).join('') + '</div>' +
+    (fans.length ? '<div class="hint mt8">🌀 = ห้องพัดลม ไม่ถูกเลือกเมื่อกด "ทั้งหมด" หรือเลือกทั้งชั้น</div>' : '');
 
   openModal('📅 นัดล้างแอร์หลายห้องพร้อมกัน', body,
     '<button class="btn" onclick="closeModal()">ยกเลิก</button>' +
@@ -1246,9 +1250,10 @@ function formBulkAc(){
 
 function bulkPick(what){
   document.querySelectorAll('.bk').forEach(function(c){
-    if (what === 'all') c.checked = true;
+    var fan = c.getAttribute('data-fan') === '1';
+    if (what === 'all') c.checked = !fan;
     else if (what === 'none') c.checked = false;
-    else c.checked = String(c.value).charAt(0) === String(what);
+    else c.checked = !fan && String(c.value).charAt(0) === String(what);
   });
 }
 
@@ -1348,6 +1353,8 @@ function formRoom(rec){
       { key:'phone',  label:'เบอร์ติดต่อ' },
       rentField,
       { key:'moveIn', label:'วันที่เข้าอยู่', type:'date' },
+      { key:'cooling', label:'เครื่องปรับอากาศ', type:'select', options:['แอร์','พัดลม'], blank:false,
+        hint:'ห้องพัดลม = ไม่มีแอร์ ระบบจะไม่เตือนล้างแอร์ · ติดตั้ง/ถอดแอร์ภายหลังมาเปลี่ยนตรงนี้ได้' },
       { key:'note',   label:'หมายเหตุ', type:'textarea', full:true }
     ]
   });

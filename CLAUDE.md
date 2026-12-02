@@ -30,9 +30,9 @@
 ## คำสั่ง (ต้องผ่านทั้งหมดก่อน commit/deploy)
 ```bash
 node build/bundle.js                 # ประกอบไฟล์ Apps Script
-node test/run.js                     # ตรรกะ (965 ข้อ)
+node test/run.js                     # ตรรกะ (984 ข้อ)
 node test/upgrade.js                 # อัปเกรดระบบที่มีข้อมูล (46)
-node build/verify-bundle.js          # เปิดหน้าเว็บจริงด้วย Chromium (324) — ต้องมี cloudflare/node_modules (npm install ใน cloudflare/)
+node build/verify-bundle.js          # เปิดหน้าเว็บจริงด้วย Chromium (333) — ต้องมี cloudflare/node_modules (npm install ใน cloudflare/)
 node artifact/build.js && node artifact/verify.js   # เว็บแอปหน้าเดียว (30)
 node test/gen-demo.js                # สร้าง demo/index.html ใหม่
 node cloudflare/build.js && node test/cloudflare.js # Cloudflare + ซิงก์ + เว็บบิลค่าเช่า (544)
@@ -57,7 +57,7 @@ cd cloudflare && node e2e.js         # runtime จริงของ Cloudflare 
 
 ## สถานะล่าสุด
 - รุ่น 1.11.0 (SCHEMA_VERSION 10) · ตัวหลักจับคู่กับ Apps Script ของเจ้าของแล้ว ซิงก์ปกติ
-- ฟีเจอร์ล่าสุด: แนบรูปสลิป/ใบเสร็จแล้วอ่านยอดเงิน-วันที่-QR กรอกให้อัตโนมัติ · ปุ่มสแกนสลิป · เตือนสลิปซ้ำ · เว็บ M Corner Rent (ภาพรวมค่าเช่า ผังห้อง)
+- ฟีเจอร์ล่าสุด: แนบรูปสลิป/ใบเสร็จแล้วอ่านยอดเงิน-วันที่-QR กรอกให้อัตโนมัติ · ปุ่มสแกนสลิป · เตือนสลิปซ้ำ · เว็บ M Corner Rent (ภาพรวมค่าเช่า ผังห้อง) · ห้องพัดลม (ไม่เตือนล้างแอร์ — เก็บในชีต Settings คีย์ `fan_rooms` ไม่เพิ่มคอลัมน์ Rooms เพื่อให้ Apps Script รุ่นเก่าซิงก์ได้)
 - เจ้าของยังไม่ได้วาง `AllInOne.gs` รุ่นล่าสุดใน Apps Script (รอบแก้ซิงก์ + อ่านสลิป) — เตือนได้
 - ศึกษา Horga ครบทุกเมนูแล้ว (1 ธ.ค. 2569) ผลอยู่ใน `docs/HORGA-RESEARCH.md` หัวข้อ 1 และ 6 · แพ็กเกจ Horga หมดราว 25 มี.ค. 2570
 - ค้นคว้าก่อนเฟส 1 เสร็จแล้ว (1 ธ.ค. 2569): กฎหมาย สคบ. 2568 · ภาษี/ใบเสร็จ/PDPA · ค่าไฟค่าน้ำ กฟน./กปน. · QR พร้อมเพย์/ตรวจสลิป · LINE/ไฟล์บิล · คู่มือ Horga/คู่แข่ง — สรุปอยู่ใน `docs/HORGA-RESEARCH.md` หัวข้อ 3 และ 7 · รายงานฉบับเต็มอยู่ในเครื่องเจ้าของเท่านั้น (`reports/`, `research_notes/` — ไม่ขึ้น git)

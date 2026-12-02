@@ -54,7 +54,7 @@ function dashboard_(year) {
       topCategory: buy.byCategory[0] || null, warranty: buy.warranty
     },
     ac: {
-      doneInYear: ac.doneInYear, roomsDone: ac.roomsDoneInYear,
+      doneInYear: ac.doneInYear, roomsDone: ac.roomsDoneInYear, acRooms: ac.acRooms,
       roomsPending: ac.roomsPending.length, pendingList: ac.roomsPending,
       overdue: ac.overdue.length, cycleMonths: ac.cycleMonths
     },

@@ -41,7 +41,7 @@ const check = (n, ok, extra) => { if (ok) { pass++; console.log('  ✓ ' + n); }
     const errs = [];
     pg.on('pageerror', e => errs.push(e.message));
     pg.on('console', m => { if (m.type() === 'error' && !/ERR_CONNECTION|ERR_NAME|net::/.test(m.text())) errs.push(m.text()); });
-    await pg.goto('file://' + file);
+    await pg.goto(require('url').pathToFileURL(file).href);
     await pg.waitForTimeout(1300);
     return { pg, errs };
   }
@@ -52,8 +52,11 @@ const check = (n, ok, extra) => { if (ok) { pass++; console.log('  ✓ ' + n); }
   check('ไม่มี JS error', g1.errs.length === 0, g1.errs.join(' | '));
   // เทียบกับรายการหน้าจริง ๆ จะได้ไม่ต้องตามแก้ตัวเลขทุกครั้งที่เพิ่มหน้า
   const navCount = await g1.pg.$$eval('.nav-item', e => e.length);
-  const pageCount = await g1.pg.evaluate(() => PAGES.length);
+  // หน้า cfOnly (ตั้งค่าบิล) มีเฉพาะบน Cloudflare — เว็บแอปหน้าเดียวไม่มีเมนูนี้
+  const pageCount = await g1.pg.evaluate(() => PAGES.filter(p => !p.cfOnly).length);
   check('เมนูขึ้นครบทุกหน้า (' + pageCount + ')', navCount === pageCount, navCount + '/' + pageCount);
+  check('ไม่มีเมนู "ตั้งค่าบิล" (มีเฉพาะบน Cloudflare)',
+    !(await g1.pg.$$eval('.nav-item', e => e.map(x => x.innerText).join('|'))).includes('ตั้งค่าบิล'));
   check('สถานะ = พร้อมบันทึก (ไม่ใช่อ่านอย่างเดียว)',
     !(await g1.pg.$eval('#saveState', e => e.textContent)).includes('ดูอย่างเดียว'));
 

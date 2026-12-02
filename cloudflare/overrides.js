@@ -52,6 +52,7 @@ var CF_EXPORTS = {
   isProxied: function (action) { return SYNC_PROXY_ACTIONS.indexOf(String(action)) >= 0; },
   applyOps: function (ops, opts) { return applySyncOps_(ops, opts); },
   exportAll: function () { return syncExport_(); },
+  billSheets: function () { return BILL_SHEETS.slice(); },
   rowOut: function (name, row) { return syncRowOut_(name, row); },
   readRows: function (name) { return readRows_(name); },
   findRow: function (name, k) { return findRow_(name, k, syncKey_(name)); },

@@ -25,7 +25,7 @@
  * ส่งไม่สำเร็จ (อีกฝั่งล่ม/เน็ตหลุด) เก็บเข้าคิวแล้วลองใหม่เองจนกว่าจะสำเร็จ
  */
 
-var SYNC_SKIP = [SHEETS.SESSIONS];
+var SYNC_SKIP = [SHEETS.SESSIONS].concat(BILL_SHEETS);
 
 /** คำสั่งที่ต้องใช้ Google Drive/อีเมล — ฝั่ง Cloudflare ส่งต่อให้ Apps Script ทำแทน */
 var SYNC_PROXY_ACTIONS = ['file.upload', 'file.trash', 'ocr.read',

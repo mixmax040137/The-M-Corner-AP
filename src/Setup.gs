@@ -47,8 +47,7 @@ function setupSystem() {
   runMigrations_();
 
   var created = [];
-  Object.keys(SHEETS).forEach(function (k) {
-    var name = SHEETS[k];
+  hostSheets_().forEach(function (name) {
     var existed = !!ss.getSheetByName(name);
     ensureSheet_(name);
     applyFormatting_(name);
@@ -143,7 +142,8 @@ function setSetting_(key, value) {
       return value;
     }
   }
-  insertRow_(SHEETS.SETTINGS, { key: key, label: key, value: String(value), note: '' });
+  var meta = settingMeta_(key);
+  insertRow_(SHEETS.SETTINGS, { key: key, label: meta.label || key, value: String(value), note: meta.note || '' });
   return value;
 }
 

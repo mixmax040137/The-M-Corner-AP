@@ -30,7 +30,7 @@ ${indent(body)}
 
 /* ---------- หน้าเว็บหลัก: รวม src/ui แบบเดียวกับ build/bundle.js ---------- */
 let html = read(path.join(SRC, 'ui', 'Index.html'));
-['Style', 'App', 'Auth', 'Views', 'Settings', 'Forms'].forEach(name => {
+['Style', 'App', 'Auth', 'Views', 'Settings', 'Forms', 'BillSettings'].forEach(name => {
   const tag = new RegExp(`<\\?!=\\s*include\\('ui/${name}'\\);?\\s*\\?>`);
   if (!tag.test(html)) throw new Error('ไม่พบจุดแทรก ui/' + name);
   html = html.replace(tag, () => read(path.join(SRC, 'ui', name + '.html')).trimEnd());

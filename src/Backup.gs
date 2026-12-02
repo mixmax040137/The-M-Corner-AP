@@ -29,8 +29,7 @@ function isSecretRow_(sheetName, row) {
 /** ส่งออกทุกชีตเป็นก้อน JSON เดียว — เฉพาะผู้ดูแล (ดู ADMIN_ONLY_ACTIONS) */
 function exportAll_() {
   var out = { app: APP.NAME, version: APP.VERSION, exportedAt: nowStamp_(), sheets: {} };
-  Object.keys(SHEETS).forEach(function (k) {
-    var name = SHEETS[k];
+  hostSheets_().forEach(function (name) {
     if (!exportable_(name)) return;
     out.sheets[name] = readRows_(name).filter(function (r) { return !isSecretRow_(name, r); }).map(function (r) {
       var c = {};
@@ -47,6 +46,8 @@ function exportAll_() {
 function exportCsv_(sheetName) {
   var cols = SCHEMA[sheetName];
   if (!cols) throw new Error('ไม่รู้จักชีต: ' + sheetName);
+  if (hostSheets_().indexOf(sheetName) < 0) throw new Error('ชีต ' + sheetName + ' ใช้ได้บนระบบหลัก (Cloudflare) เท่านั้น');
+  if (sheetName === SHEETS.BILL_FILES) throw new Error('ตารางรูปภาพส่งออกเป็น CSV ไม่ได้ (เป็นข้อมูลรูป) — ใช้ไฟล์สำรองแบบ JSON แทน');
   if (!exportable_(sheetName)) throw new Error('ชีตนี้ส่งออกไม่ได้เพราะมีข้อมูลการเข้าใช้งานอยู่');
   var rows = readRows_(sheetName).filter(function (r) { return !isSecretRow_(sheetName, r); });
   var lines = [cols.map(function (c) { return csvCell_(c.label); }).join(',')];
@@ -80,6 +81,7 @@ function importAll_(payload) {
   var stat = {};
   Object.keys(data.sheets).forEach(function (name) {
     if (!SCHEMA[name]) return;
+    if (hostSheets_().indexOf(name) < 0) return;   // ตาราง Bill* ไม่รับบนฝั่งที่ไม่ใช่ Cloudflare
     if (!exportable_(name)) return;      // ไม่ยอมให้ยัดรหัสอ้างอิงปลอมเข้ามาทางไฟล์สำรอง
     var incoming = (data.sheets[name] || []).filter(function (r) { return r && !isSecretRow_(name, r); });
     // แทนที่บัญชีผู้ใช้ทั้งชุดด้วยไฟล์ที่ไม่มีผู้ดูแลที่ใช้งานได้ = ล็อกทุกคนออกจากระบบ ไม่ยอม
@@ -91,7 +93,7 @@ function importAll_(payload) {
       stat[name] = bulkInsert_(name, incoming);
       return;
     }
-    var idKey = (name === SHEETS.ROOMS) ? 'room' : (name === SHEETS.SETTINGS ? 'key' : 'id');
+    var idKey = syncKey_(name);      // คอลัมน์แรกของตาราง = กุญแจ (room / key / id)
     var existing = {};
     readRows_(name).forEach(function (r) { existing[String(r[idKey])] = true; });
     var fresh = incoming.filter(function (r) { return !existing[String(r[idKey])]; });

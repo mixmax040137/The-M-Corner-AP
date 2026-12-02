@@ -4,7 +4,7 @@
  *
  * ⚠️ อย่าแก้ไฟล์นี้โดยตรง — แก้ที่ src/ แล้วรัน  node build/bundle.js
  *
- * ประกอบด้วย: Config.gs, Util.gs, Setup.gs, Users.gs, Auth.gs, Settings.gs, Drive.gs, Ocr.gs, Seed.gs, Finance.gs, Migrate.gs, Backup.gs, Debt.gs, Purchase.gs, Maintenance.gs, Building.gs, Dashboard.gs, Api.gs, Sync.gs, Notify.gs, Web.gs
+ * ประกอบด้วย: Config.gs, Util.gs, Setup.gs, Users.gs, Auth.gs, Settings.gs, Drive.gs, Ocr.gs, Seed.gs, Finance.gs, Migrate.gs, Backup.gs, Debt.gs, Purchase.gs, Maintenance.gs, Building.gs, Dashboard.gs, BillCalc.gs, BillSettings.gs, Api.gs, Sync.gs, Notify.gs, Web.gs
  */
 
 
@@ -22,7 +22,7 @@
 var APP = {
   NAME: 'The M Corner AP',
   SUBTITLE: 'ระบบบริหารหอพัก',
-  VERSION: '1.9.1',
+  VERSION: '1.10.1',
   TIMEZONE: 'Asia/Bangkok',
   CURRENCY: 'THB'
 };
@@ -62,8 +62,21 @@ var SHEETS = {
   USERS: 'Users',                     // บัญชีผู้ใช้และรหัสผ่าน
   SESSIONS: 'Sessions',               // การเข้าใช้งานที่ยังไม่หมดอายุ + อุปกรณ์ที่ตั้ง PIN ไว้
   SETTINGS: 'Settings',               // ค่าตั้งต้น / ข้อมูลอาคาร
-  LOG: 'ActivityLog'                  // ประวัติการแก้ไข
+  LOG: 'ActivityLog',                 // ประวัติการแก้ไข
+  // ตารางตั้งค่าบิล — เก็บบน Cloudflare อย่างเดียว ไม่ซิงก์ ไม่สร้างใน Google Sheet (ดู BILL_SHEETS)
+  BILL_ROOMS: 'BillRooms',            // ราคาและวิธีคิดค่าน้ำ-ไฟรายห้อง
+  BILL_SERVICES: 'BillServices',      // ค่าบริการ/ส่วนลดที่เจ้าของสร้างเอง
+  BILL_ROOM_SERVICES: 'BillRoomServices', // ห้อง x ค่าบริการ
+  BILL_ACCOUNTS: 'BillAccounts',      // บัญชีรับเงิน
+  BILL_UTILITIES: 'BillUtilities',    // บิลการไฟฟ้า/การประปา
+  BILL_FILES: 'BillFiles'             // รูปภาพ (โลโก้ QR รูปบิล) แยกเก็บ
 };
+
+/** ตารางที่อยู่บน Cloudflare อย่างเดียว — ห้ามซิงก์ ห้ามสร้างใน Google Sheet (ประกาศที่เดียว ใช้ทุกจุด) */
+var BILL_SHEETS = [
+  SHEETS.BILL_ROOMS, SHEETS.BILL_SERVICES, SHEETS.BILL_ROOM_SERVICES,
+  SHEETS.BILL_ACCOUNTS, SHEETS.BILL_UTILITIES, SHEETS.BILL_FILES
+];
 
 /**
  * โครงสร้างคอลัมน์ของแต่ละชีต
@@ -283,6 +296,85 @@ SCHEMA[SHEETS.LOG] = [
   { key: 'detail', label: 'รายละเอียด', type: 'multiline' }
 ];
 
+/* ---------- ตาราง Bill* (Cloudflare อย่างเดียว) ---------- */
+SCHEMA[SHEETS.BILL_ROOMS] = [
+  { key: 'room',          label: 'ห้อง',                 type: 'text' },
+  { key: 'rentRoom',      label: 'ค่าห้อง',               type: 'money' },
+  { key: 'rentFurniture', label: 'ค่าเฟอร์นิเจอร์',        type: 'money' },
+  { key: 'elecMethod',    label: 'วิธีคิดค่าไฟ',          type: 'text' },
+  { key: 'elecRate',      label: 'อัตราค่าไฟ',            type: 'number' },
+  { key: 'elecParams',    label: 'ค่าตั้งเพิ่มเติมค่าไฟ',   type: 'text' },
+  { key: 'waterMethod',   label: 'วิธีคิดค่าน้ำ',          type: 'text' },
+  { key: 'waterRate',     label: 'อัตราค่าน้ำ',            type: 'number' },
+  { key: 'waterParams',   label: 'ค่าตั้งเพิ่มเติมค่าน้ำ',   type: 'text' },
+  { key: 'persons',       label: 'จำนวนคน',              type: 'number' },
+  { key: 'accountId',     label: 'บัญชีรับเงิน',           type: 'text' },
+  { key: 'lateFeeMode',   label: 'วิธีคิดค่าปรับของห้อง',   type: 'text' },
+  { key: 'note',          label: 'หมายเหตุ',              type: 'multiline' },
+  { key: 'updatedAt',     label: 'แก้ไขล่าสุด',            type: 'date' }
+];
+
+SCHEMA[SHEETS.BILL_SERVICES] = [
+  { key: 'id',        label: 'รหัส',          type: 'text' },
+  { key: 'name',      label: 'ชื่อรายการ',     type: 'text' },
+  { key: 'kind',      label: 'ประเภท',        type: 'select', options: ['ค่าบริการ', 'ส่วนลด'] },
+  { key: 'calc',      label: 'วิธีคิด',        type: 'select', options: ['เหมาต่อเดือน', 'อ้างอิงมิเตอร์น้ำ', 'อ้างอิงมิเตอร์ไฟ'] },
+  { key: 'parts',     label: 'รายการย่อย',     type: 'text' },
+  { key: 'taxTag',    label: 'ป้ายภาษี',       type: 'select', options: ['ค่าบริการ', 'ค่าสาธารณูปโภค', 'ยกเว้น VAT'] },
+  { key: 'order',     label: 'ลำดับ',         type: 'number' },
+  { key: 'active',    label: 'เปิดใช้',        type: 'bool' },
+  { key: 'note',      label: 'หมายเหตุ',       type: 'multiline' },
+  { key: 'updatedAt', label: 'แก้ไขล่าสุด',     type: 'date' }
+];
+
+SCHEMA[SHEETS.BILL_ROOM_SERVICES] = [
+  { key: 'id',        label: 'รหัส',          type: 'text' },
+  { key: 'room',      label: 'ห้อง',          type: 'text' },
+  { key: 'serviceId', label: 'รหัสค่าบริการ',   type: 'text' },
+  { key: 'amount',    label: 'จำนวนเงิน',      type: 'money' },
+  { key: 'updatedAt', label: 'แก้ไขล่าสุด',     type: 'date' }
+];
+
+SCHEMA[SHEETS.BILL_ACCOUNTS] = [
+  { key: 'id',             label: 'รหัส',            type: 'text' },
+  { key: 'bank',           label: 'ธนาคาร',          type: 'text' },
+  { key: 'branch',         label: 'สาขา',            type: 'text' },
+  { key: 'accountName',    label: 'ชื่อบัญชี',         type: 'text' },
+  { key: 'accountNo',      label: 'เลขที่บัญชี',       type: 'text' },
+  { key: 'promptpayType',  label: 'ประเภทพร้อมเพย์',   type: 'select', options: ['เบอร์โทร', 'เลขบัตร/ผู้เสียภาษี', 'e-wallet', 'ไม่มี'] },
+  { key: 'promptpayId',    label: 'หมายเลขพร้อมเพย์',  type: 'text' },
+  { key: 'qrImage',        label: 'รูป QR',          type: 'text' },
+  { key: 'qrKind',         label: 'ชนิด QR',         type: 'text' },
+  { key: 'hideFromTenant', label: 'ซ่อนจากผู้เช่า',    type: 'bool' },
+  { key: 'isDefault',      label: 'บัญชีหลัก',        type: 'bool' },
+  { key: 'order',          label: 'ลำดับ',           type: 'number' },
+  { key: 'note',           label: 'หมายเหตุ',         type: 'multiline' },
+  { key: 'updatedAt',      label: 'แก้ไขล่าสุด',       type: 'date' }
+];
+
+SCHEMA[SHEETS.BILL_UTILITIES] = [
+  { key: 'id',         label: 'รหัส',            type: 'text' },
+  { key: 'month',      label: 'เดือนที่ใช้',       type: 'text' },
+  { key: 'kind',       label: 'ประเภท',          type: 'select', options: ['ไฟ', 'น้ำ'] },
+  { key: 'meter',      label: 'มิเตอร์หลัก',       type: 'text' },
+  { key: 'total',      label: 'ยอดรวมตามบิล',     type: 'money' },
+  { key: 'units',      label: 'จำนวนหน่วย',       type: 'number' },
+  { key: 'periodFrom', label: 'รอบบิลตั้งแต่',      type: 'date' },
+  { key: 'periodTo',   label: 'รอบบิลถึง',        type: 'date' },
+  { key: 'tariffType', label: 'ประเภทผู้ใช้บนบิล',  type: 'text' },
+  { key: 'photo',      label: 'รูปบิล',           type: 'text' },
+  { key: 'note',       label: 'หมายเหตุ',         type: 'multiline' },
+  { key: 'updatedAt',  label: 'แก้ไขล่าสุด',       type: 'date' }
+];
+
+SCHEMA[SHEETS.BILL_FILES] = [
+  { key: 'id',        label: 'รหัส',        type: 'text' },
+  { key: 'mime',      label: 'ชนิดไฟล์',     type: 'text' },
+  { key: 'data',      label: 'ข้อมูลรูป',     type: 'text' },
+  { key: 'size',      label: 'ขนาด (ไบต์)',   type: 'number' },
+  { key: 'updatedAt', label: 'แก้ไขล่าสุด',   type: 'date' }
+];
+
 /** ชีตที่มีคอลัมน์ปี — ใช้ทำตัวกรอง "แยกตามปี" */
 var YEAR_SHEETS = [
   SHEETS.DEBT_PAYMENTS, SHEETS.PURCHASES,
@@ -334,7 +426,29 @@ var DEFAULT_SETTINGS = [
   { key: 'currency',        label: 'สกุลเงิน',                 value: 'บาท', note: '' },
   { key: 'default_due_day', label: 'วันครบกำหนดชำระประจำเดือน',  value: '20', note: 'ใช้เป็นค่าตั้งต้นตอนเพิ่มก้อนหนี้ใหม่' },
   { key: 'late_fee',        label: 'ค่าปรับชำระล่าช้า (บาท)',    value: '0', note: 'ใส่ 0 ถ้าไม่มี' },
-  { key: 'backup_hour',     label: 'สำรองข้อมูลอัตโนมัติตอนกี่โมง', value: '2', note: '0–23 · ค่าเริ่มต้นคือตีสอง' }
+  { key: 'backup_hour',     label: 'สำรองข้อมูลอัตโนมัติตอนกี่โมง', value: '2', note: '0–23 · ค่าเริ่มต้นคือตีสอง' },
+  // ตั้งค่าบิลค่าเช่า (ระบบบิล) — ขึ้นต้น bill_ ไม่ชนกับ late_fee / default_due_day ของระบบหนี้
+  { key: 'bill_issue_day',     label: 'วันออกบิลของเดือน',        value: '31', note: 'ถ้าเดือนนั้นมีวันน้อยกว่า ใช้วันสุดท้ายของเดือน' },
+  { key: 'bill_due_day',       label: 'วันครบกำหนดชำระของเดือนถัดไป', value: '10', note: '' },
+  { key: 'bill_round_total',   label: 'การปัดเศษยอดบิล',          value: 'ปัดยอดรวมขึ้นเป็นบาทเต็ม', note: 'ปัดยอดรวมขึ้นเป็นบาทเต็ม · ไม่ปัด · ปัดทุกรายการขึ้น' },
+  { key: 'bill_late_mode',     label: 'วิธีคิดค่าปรับชำระล่าช้า',    value: 'ดอกเบี้ยผิดนัด', note: 'ดอกเบี้ยผิดนัด · รายวัน · ขั้นบันได · ปิด' },
+  { key: 'bill_late_interest', label: 'ดอกเบี้ยผิดนัด (% ต่อปี)',   value: '5', note: '' },
+  { key: 'bill_late_daily',    label: 'ค่าปรับรายวัน (บาท/วัน)',    value: '0', note: '' },
+  { key: 'bill_late_cap',      label: 'เพดานค่าปรับ (บาท)',        value: '0', note: '0 = เพดานเท่ากับจำนวนวันในเดือน × ค่าปรับรายวัน' },
+  { key: 'bill_late_tiers',    label: 'ค่าปรับแบบขั้นบันได',        value: '[]', note: 'ตั้งจากหน้าตั้งค่าบิล' },
+  { key: 'bill_business_type', label: 'ประเภทผู้ออกบิล',          value: 'บุคคลธรรมดา', note: '' },
+  { key: 'bill_name',          label: 'ชื่อที่แสดงบนบิล',          value: 'The M Corner AP', note: '' },
+  { key: 'bill_address',       label: 'ที่อยู่บนบิล',              value: '', note: '' },
+  { key: 'bill_tax_id',        label: 'เลขประจำตัวผู้เสียภาษี',     value: '', note: 'กรอกในหน้าตั้งค่าบิลเท่านั้น' },
+  { key: 'bill_phone',         label: 'เบอร์โทรบนบิล',            value: '', note: '' },
+  { key: 'bill_email',         label: 'อีเมลบนบิล',               value: '', note: '' },
+  { key: 'bill_logo',          label: 'โลโก้บนบิล',               value: '', note: 'รหัสรูปในตารางรูปภาพ' },
+  { key: 'bill_signer',        label: 'ชื่อผู้วางบิล/ผู้รับเงิน',    value: '', note: '' },
+  { key: 'bill_signature',     label: 'รูปลายเซ็น',               value: '', note: 'รหัสรูปในตารางรูปภาพ' },
+  { key: 'bill_copy_mode',     label: 'รูปแบบต้นฉบับ/สำเนา',       value: 'ต้นฉบับ+สำเนาใน 1 แผ่น', note: '' },
+  { key: 'bill_footer_invoice', label: 'ข้อความท้ายใบแจ้งหนี้',     value: '', note: '' },
+  { key: 'bill_footer_receipt', label: 'ข้อความท้ายใบเสร็จ',        value: '', note: '' },
+  { key: 'bill_non_vat_note',  label: 'ข้อความกรณีไม่จด VAT',      value: 'ผู้ออกใบรับไม่ได้จดทะเบียนภาษีมูลค่าเพิ่ม', note: '' }
 ];
 
 
@@ -389,6 +503,16 @@ function withScriptLock_(fn, waitMs) {
     LOCK_DEPTH_--;
     lock.releaseLock();
   }
+}
+
+/** ชื่อตารางนี้เป็นตาราง Bill* (Cloudflare อย่างเดียว) หรือไม่ */
+function isBillSheet_(name) { return BILL_SHEETS.indexOf(name) >= 0; }
+
+/** รายชื่อตารางที่ฝั่งนี้ต้องมี — ทุกตารางใน SHEETS ตัดตาราง Bill* ออกเมื่อไม่ได้รันบน Cloudflare */
+function hostSheets_() {
+  var onCf = onCloudflare_();
+  return Object.keys(SHEETS).map(function (k) { return SHEETS[k]; })
+    .filter(function (n) { return onCf || !isBillSheet_(n); });
 }
 
 function ensureSheet_(name) {
@@ -1022,8 +1146,7 @@ function setupSystem() {
   runMigrations_();
 
   var created = [];
-  Object.keys(SHEETS).forEach(function (k) {
-    var name = SHEETS[k];
+  hostSheets_().forEach(function (name) {
     var existed = !!ss.getSheetByName(name);
     ensureSheet_(name);
     applyFormatting_(name);
@@ -1118,7 +1241,8 @@ function setSetting_(key, value) {
       return value;
     }
   }
-  insertRow_(SHEETS.SETTINGS, { key: key, label: key, value: String(value), note: '' });
+  var meta = settingMeta_(key);
+  insertRow_(SHEETS.SETTINGS, { key: key, label: meta.label || key, value: String(value), note: meta.note || '' });
   return value;
 }
 
@@ -4025,8 +4149,7 @@ function isSecretRow_(sheetName, row) {
 /** ส่งออกทุกชีตเป็นก้อน JSON เดียว — เฉพาะผู้ดูแล (ดู ADMIN_ONLY_ACTIONS) */
 function exportAll_() {
   var out = { app: APP.NAME, version: APP.VERSION, exportedAt: nowStamp_(), sheets: {} };
-  Object.keys(SHEETS).forEach(function (k) {
-    var name = SHEETS[k];
+  hostSheets_().forEach(function (name) {
     if (!exportable_(name)) return;
     out.sheets[name] = readRows_(name).filter(function (r) { return !isSecretRow_(name, r); }).map(function (r) {
       var c = {};
@@ -4043,6 +4166,8 @@ function exportAll_() {
 function exportCsv_(sheetName) {
   var cols = SCHEMA[sheetName];
   if (!cols) throw new Error('ไม่รู้จักชีต: ' + sheetName);
+  if (hostSheets_().indexOf(sheetName) < 0) throw new Error('ชีต ' + sheetName + ' ใช้ได้บนระบบหลัก (Cloudflare) เท่านั้น');
+  if (sheetName === SHEETS.BILL_FILES) throw new Error('ตารางรูปภาพส่งออกเป็น CSV ไม่ได้ (เป็นข้อมูลรูป) — ใช้ไฟล์สำรองแบบ JSON แทน');
   if (!exportable_(sheetName)) throw new Error('ชีตนี้ส่งออกไม่ได้เพราะมีข้อมูลการเข้าใช้งานอยู่');
   var rows = readRows_(sheetName).filter(function (r) { return !isSecretRow_(sheetName, r); });
   var lines = [cols.map(function (c) { return csvCell_(c.label); }).join(',')];
@@ -4076,6 +4201,7 @@ function importAll_(payload) {
   var stat = {};
   Object.keys(data.sheets).forEach(function (name) {
     if (!SCHEMA[name]) return;
+    if (hostSheets_().indexOf(name) < 0) return;   // ตาราง Bill* ไม่รับบนฝั่งที่ไม่ใช่ Cloudflare
     if (!exportable_(name)) return;      // ไม่ยอมให้ยัดรหัสอ้างอิงปลอมเข้ามาทางไฟล์สำรอง
     var incoming = (data.sheets[name] || []).filter(function (r) { return r && !isSecretRow_(name, r); });
     // แทนที่บัญชีผู้ใช้ทั้งชุดด้วยไฟล์ที่ไม่มีผู้ดูแลที่ใช้งานได้ = ล็อกทุกคนออกจากระบบ ไม่ยอม
@@ -4087,7 +4213,7 @@ function importAll_(payload) {
       stat[name] = bulkInsert_(name, incoming);
       return;
     }
-    var idKey = (name === SHEETS.ROOMS) ? 'room' : (name === SHEETS.SETTINGS ? 'key' : 'id');
+    var idKey = syncKey_(name);      // คอลัมน์แรกของตาราง = กุญแจ (room / key / id)
     var existing = {};
     readRows_(name).forEach(function (r) { existing[String(r[idKey])] = true; });
     var fresh = incoming.filter(function (r) { return !existing[String(r[idKey])]; });
@@ -6383,6 +6509,1051 @@ function calendarMonth_(ym) {
 
 
 /* ══════════════════════════════════════════════════════════════
+   BillCalc.gs
+   ══════════════════════════════════════════════════════════════ */
+
+/**
+ * BillCalc.gs — สูตรกลางของระบบบิล (ฟังก์ชันล้วน ไม่อ่าน/เขียนตาราง)
+ * ค่าน้ำ-ค่าไฟ · ค่าปรับ · แบ่งรายการย่อย · ปัดเศษ
+ * เงินคิดเป็นสตางค์จำนวนเต็มเสมอ · ตัวเลขธุรกิจรับจากพารามิเตอร์เท่านั้น ไม่ฝังในโค้ด
+ */
+
+var BILL_UTIL_METHODS = ['ไม่เก็บ', 'เหมาจ่ายรายเดือน', 'เหมาจ่ายรายหัว', 'คิดตามจริง',
+  'คิดตามจริง (ขั้นต่ำเป็นจำนวนเงิน)', 'คิดตามจริง (ขั้นต่ำเป็นยูนิต)',
+  'คิดตามจริง (บวกส่วนต่างจากราคาขั้นต่ำ)', 'คิดตามจริง (แบบขั้นบันได)', 'อ้างอิงตามใบแจ้งหนี้'];
+var BILL_LATE_MODES = ['ดอกเบี้ยผิดนัด', 'รายวัน', 'ขั้นบันได', 'ปิด'];
+var BILL_ROUND_MODES = ['ปัดยอดรวมขึ้นเป็นบาทเต็ม', 'ไม่ปัด', 'ปัดทุกรายการขึ้น'];
+
+/** ตัวเลขจากข้อความ/ตัวเลข ("2,600" → 2600) · ไม่ใช่ตัวเลข → 0 */
+function billNum_(v) {
+  if (typeof v === 'number') return isFinite(v) ? v : 0;
+  var n = Number(String(v === null || v === undefined ? '' : v).replace(/,/g, '').replace(/^\s+|\s+$/g, ''));
+  return isFinite(n) ? n : 0;
+}
+
+/** ตัดเศษลอยตัวจากทศนิยม (เช่น 933.9999999) ก่อนปัดขึ้น/ลง */
+function billClean_(x) { return Math.round(x * 1e6) / 1e6; }
+
+/** บาท → สตางค์ (ปัดเศษสตางค์ขึ้น) */
+function bahtToSatang_(v) { return Math.ceil(billClean_(billNum_(v) * 100)); }
+function satangToBaht_(s) { return Math.round(billNum_(s)) / 100; }
+
+/** ราคาต่อหน่วย (บาท) → สตางค์ต่อหน่วย */
+function billRateSatang_(rate) { return Math.round(billClean_(billNum_(rate) * 100)); }
+
+/** สตางค์ → ข้อความบาท "1,234.50" */
+function billMoneyText_(satang) {
+  var s = (Math.round(satang) / 100).toFixed(2).split('.');
+  return s[0].replace(/\B(?=(\d{3})+(?!\d))/g, ',') + '.' + s[1];
+}
+
+/** จำนวนหน่วยเป็นข้อความ */
+function billUnitsText_(u) { return String(billClean_(u)); }
+
+/** ปัดเศษสตางค์ขึ้น (ตัดเศษลอยตัวก่อน) */
+function billCeil_(x) { return Math.ceil(billClean_(x)); }
+
+function billHas_(v) { return v !== null && v !== undefined && v !== ''; }
+
+/**
+ * ค่าน้ำ/ค่าไฟ → {satang, incomplete, text}
+ * cfg (หน่วยบาท) = {rate, flat, perHead, minAmount, minUnits, minFlat, tiers:[{from,to|null,rate?,flat?}], billRate}
+ */
+function billUtilityCharge_(method, cfg, units, persons) {
+  cfg = cfg || {};
+  var u = Math.max(0, billNum_(units));
+  var rate = billRateSatang_(cfg.rate);
+  var out = { satang: 0, incomplete: false, text: '' };
+  var uTxt = billUnitsText_(u);
+  var rTxt = billMoneyText_(rate);
+  var real = billCeil_(rate * u);
+  var i;
+
+  if (BILL_UTIL_METHODS.indexOf(method) < 0) {
+    out.incomplete = true;
+    out.text = 'ไม่รู้จักวิธีคิด: ' + method;
+    return out;
+  }
+  if (method === 'เหมาจ่ายรายเดือน') {
+    out.satang = bahtToSatang_(cfg.flat);
+    out.text = 'เหมาจ่ายรายเดือน ' + billMoneyText_(out.satang) + ' บาท';
+  } else if (method === 'เหมาจ่ายรายหัว') {
+    var p = Math.max(0, billNum_(persons)), ph = bahtToSatang_(cfg.perHead);
+    out.satang = billCeil_(ph * p);
+    out.text = billMoneyText_(ph) + ' บาท × ' + billUnitsText_(p) + ' คน = ' + billMoneyText_(out.satang) + ' บาท';
+  } else if (method === 'คิดตามจริง') {
+    out.satang = real;
+    out.text = rTxt + ' บาท × ' + uTxt + ' หน่วย = ' + billMoneyText_(out.satang) + ' บาท';
+  } else if (method === 'คิดตามจริง (ขั้นต่ำเป็นจำนวนเงิน)') {
+    var minAmt = bahtToSatang_(cfg.minAmount);
+    out.satang = Math.max(real, minAmt);
+    out.text = rTxt + ' บาท × ' + uTxt + ' หน่วย = ' + billMoneyText_(real) + ' บาท' +
+      (real < minAmt ? ' (ต่ำกว่าขั้นต่ำ ' + billMoneyText_(minAmt) + ' บาท) คิด ' : ' (ไม่ต่ำกว่าขั้นต่ำ) คิด ') +
+      billMoneyText_(out.satang) + ' บาท';
+  } else if (method === 'คิดตามจริง (ขั้นต่ำเป็นยูนิต)') {
+    var minU = billNum_(cfg.minUnits), minF = bahtToSatang_(cfg.minFlat);
+    if (u <= minU) {
+      out.satang = minF;
+      out.text = uTxt + ' หน่วย ไม่เกิน ' + billUnitsText_(minU) + ' หน่วย เหมา ' + billMoneyText_(minF) + ' บาท';
+    } else {
+      out.satang = real;
+      out.text = rTxt + ' บาท × ' + uTxt + ' หน่วย = ' + billMoneyText_(real) + ' บาท';
+    }
+  } else if (method === 'คิดตามจริง (บวกส่วนต่างจากราคาขั้นต่ำ)') {
+    var minU2 = billNum_(cfg.minUnits), minF2 = bahtToSatang_(cfg.minFlat);
+    if (u <= minU2) {
+      out.satang = minF2;
+      out.text = uTxt + ' หน่วย ไม่เกิน ' + billUnitsText_(minU2) + ' หน่วย เหมา ' + billMoneyText_(minF2) + ' บาท';
+    } else {
+      out.satang = minF2 + billCeil_(rate * (u - minU2));
+      out.text = 'เหมา ' + billMoneyText_(minF2) + ' บาท + (' + rTxt + ' บาท × ' + billUnitsText_(u - minU2) +
+        ' หน่วยที่เกิน) = ' + billMoneyText_(out.satang) + ' บาท';
+    }
+  } else if (method === 'คิดตามจริง (แบบขั้นบันได)') {
+    var tiers = cfg.tiers || [], parts = [], sum = 0;
+    for (i = 0; i < tiers.length; i++) {
+      var t = tiers[i], lower = billNum_(t.from) - 1;
+      if (u <= lower) continue;
+      if (billHas_(t.flat)) {
+        var f = bahtToSatang_(t.flat);
+        sum += f;
+        parts.push('เหมา ' + billMoneyText_(f));
+      } else {
+        var inTier = (billHas_(t.to) ? Math.min(u, billNum_(t.to)) : u) - lower;
+        if (inTier <= 0) continue;
+        var tr = billRateSatang_(t.rate), amt = billCeil_(tr * inTier);
+        sum += amt;
+        parts.push(billMoneyText_(tr) + ' × ' + billUnitsText_(inTier) + ' = ' + billMoneyText_(amt));
+      }
+    }
+    out.satang = sum;
+    out.text = parts.length ? parts.join(' + ') + ' = ' + billMoneyText_(sum) + ' บาท'
+      : 'ไม่มีช่วงที่ตรงกับ ' + uTxt + ' หน่วย = 0.00 บาท';
+  } else if (method === 'อ้างอิงตามใบแจ้งหนี้') {
+    if (!(billNum_(cfg.billRate) > 0)) {
+      out.incomplete = true;
+      out.text = 'ยังไม่มีบิลจริงของเดือนนี้ — กรอกยอดบิลการไฟฟ้า/การประปาก่อน';
+    } else {
+      var brs = billRateSatang_(cfg.billRate);
+      out.satang = billCeil_(brs * u);
+      out.text = billMoneyText_(brs) + ' บาท (จากบิลจริง) × ' + uTxt + ' หน่วย = ' + billMoneyText_(out.satang) + ' บาท';
+    }
+  } else if (method === 'ไม่เก็บ') {
+    out.text = 'ไม่เก็บ = 0.00 บาท';
+  } else {
+    out.incomplete = true;
+    out.text = 'ไม่รู้จักวิธีคิด: ' + method;
+  }
+  return out;
+}
+
+/** ราคาต่อหน่วยจากบิลจริง = ผลรวมยอดบิล ÷ ผลรวมหน่วย ปัดขึ้น 2 ตำแหน่ง · ไม่มีบิล/หน่วย 0 → null */
+function billRateFromBills_(bills) {
+  var tot = 0, units = 0, i;
+  bills = bills || [];
+  for (i = 0; i < bills.length; i++) {
+    tot += bahtToSatang_(bills[i].total);
+    units += billNum_(bills[i].units);
+  }
+  if (!(units > 0) || !(tot > 0)) return null;
+  return Math.ceil(billClean_(tot / units)) / 100;
+}
+
+/**
+ * ค่าปรับ (สตางค์) · cfg = {interest, daily, cap, tiers:[{from,to|null,daily?,flat?}]}
+ * overdueSatang = ยอดค้าง · daysLate = วันที่เลยกำหนด · daysInMonth = วันในเดือนของบิล
+ */
+function billLateFee_(mode, cfg, overdueSatang, daysLate, daysInMonth) {
+  cfg = cfg || {};
+  if (BILL_LATE_MODES.indexOf(mode) < 0) throw new Error('ไม่รู้จักแบบค่าปรับ: ' + mode);
+  var days = Math.floor(billNum_(daysLate));
+  if (days <= 0) return 0;
+  var i;
+  if (mode === 'ดอกเบี้ยผิดนัด') {
+    var overdue = Math.max(0, Math.round(billNum_(overdueSatang)));
+    return Math.ceil(billClean_(overdue * billNum_(cfg.interest) / 100 * days / 365));
+  }
+  if (mode === 'รายวัน') {
+    var daily = bahtToSatang_(cfg.daily);
+    var cap = bahtToSatang_(cfg.cap);
+    if (cap <= 0) {
+      var dim = Math.floor(billNum_(daysInMonth));
+      if (!(dim >= 1)) throw new Error('ค่าปรับรายวัน: ไม่ได้ตั้งเพดาน จึงต้องระบุจำนวนวันในเดือนของบิลเพื่อคิดเพดาน');
+      cap = dim * daily;
+    }
+    return Math.min(days * daily, cap);
+  }
+  if (mode === 'ขั้นบันได') {
+    var tiers = cfg.tiers || [], sum = 0;
+    for (i = 0; i < tiers.length; i++) {
+      var t = tiers[i], from = billNum_(t.from);
+      if (days < from) continue;
+      if (billHas_(t.flat)) {
+        sum += bahtToSatang_(t.flat);
+      } else {
+        var n = (billHas_(t.to) ? Math.min(days, billNum_(t.to)) : days) - (from - 1);
+        if (n > 0) sum += n * bahtToSatang_(t.daily);
+      }
+    }
+    return sum;
+  }
+  return 0;
+}
+
+/** แบ่งยอดรวม (สตางค์) ให้รายการย่อยตามสัดส่วนจำนวนเงิน · เศษให้ตัวสุดท้าย */
+function billSplitParts_(parts, amountSatang) {
+  parts = parts || [];
+  var total = Math.round(billNum_(amountSatang)), weights = [], sum = 0, i;
+  for (i = 0; i < parts.length; i++) { weights.push(bahtToSatang_(parts[i].amount)); sum += weights[i]; }
+  var out = [], used = 0;
+  for (i = 0; i < parts.length; i++) {
+    if (i === parts.length - 1) { out.push(total - used); break; }
+    var share = sum > 0 ? Math.floor(total * weights[i] / sum) : 0;
+    out.push(share);
+    used += share;
+  }
+  return out;
+}
+
+/** ปัดเศษบิล → {lines, total, adjust} (สตางค์) · adjust = ส่วนที่บวกเพิ่มจากการปัด */
+function billRoundBill_(lineSatangs, mode) {
+  if (BILL_ROUND_MODES.indexOf(mode) < 0) throw new Error('ไม่รู้จักแบบปัดเศษ: ' + mode);
+  var src = lineSatangs || [], lines = [], sum = 0, i;
+  for (i = 0; i < src.length; i++) { lines.push(Math.round(billNum_(src[i]))); sum += lines[i]; }
+  if (mode === 'ปัดยอดรวมขึ้นเป็นบาทเต็ม') {
+    var total = Math.ceil(sum / 100) * 100;
+    return { lines: lines, total: total, adjust: total - sum };
+  }
+  if (mode === 'ปัดทุกรายการขึ้น') {
+    var up = [], t = 0;
+    for (i = 0; i < lines.length; i++) { up.push(Math.ceil(lines[i] / 100) * 100); t += up[i]; }
+    return { lines: up, total: t, adjust: t - sum };
+  }
+  return { lines: lines, total: sum, adjust: 0 };
+}
+
+
+/* ══════════════════════════════════════════════════════════════
+   BillSettings.gs
+   ══════════════════════════════════════════════════════════════ */
+
+/**
+ * BillSettings.gs — เก็บ/อ่าน/ตรวจสิทธิ์ ของ "ตั้งค่าบิล" (ตาราง Bill* อยู่บน Cloudflare อย่างเดียว)
+ * สูตรคำนวณอยู่ที่ BillCalc.gs · ที่นี่ตรวจข้อมูลที่รับเข้า แล้วอ่าน/เขียนตาราง
+ * ข้อมูลผิด → throw Error ภาษาไทยที่บอกชื่อช่อง (api() แปลงเป็น ok:false ให้)
+ * ห้ามเขียนเลขบัญชี/พร้อมเพย์เต็มลงประวัติการแก้ไข
+ */
+
+var BILL_FILE_MAX_BYTES = 400 * 1024;
+var BILL_FILE_MIME = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+\/]+={0,2})$/;
+var BILL_MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+var BILL_TIER_METHOD = 'คิดตามจริง (แบบขั้นบันได)';
+var BILL_FLAT_METHOD = 'เหมาจ่ายรายเดือน';
+var BILL_HEAD_METHOD = 'เหมาจ่ายรายหัว';
+var BILL_NO_METHOD = 'ไม่เก็บ';
+var BILL_OCCUPIED = 'มีผู้เช่า';
+var BILL_QR_PROMPTPAY_AID = 'A000000677010111';
+/** ช่องของ BillRooms ที่แก้ได้ทีละช่อง (patch) */
+var BILL_ROOM_FIELDS = ['rentRoom', 'rentFurniture', 'elecMethod', 'elecRate', 'elecParams',
+  'waterMethod', 'waterRate', 'waterParams', 'persons', 'accountId', 'lateFeeMode', 'note'];
+/** ช่องตัวเลขในค่าตั้งเพิ่มเติม (elecParams/waterParams) */
+var BILL_CFG_NUMBERS = ['rate', 'flat', 'perHead', 'minAmount', 'minUnits', 'minFlat'];
+
+/** ใช้ได้เฉพาะบนระบบหลัก (Cloudflare) — ฝั่ง Apps Script ไม่สร้างตาราง Bill */
+function requireBillHost_() {
+  if (!onCloudflare_()) throw new Error('ตั้งค่าบิลใช้ได้บนระบบหลัก (Cloudflare) เท่านั้น');
+}
+
+/* ------------------------------------------------------------------ */
+/*  ตัวช่วยตรวจข้อมูล                                                   */
+/* ------------------------------------------------------------------ */
+
+function billColLabel_(sheet, key) {
+  var cols = SCHEMA[sheet] || [];
+  for (var i = 0; i < cols.length; i++) if (cols[i].key === key) return cols[i].label;
+  return key;
+}
+
+function billHasKey_(obj, key) {
+  return Object.prototype.hasOwnProperty.call(obj, key);
+}
+
+/** ทศนิยมเกิน 2 ตำแหน่งหรือไม่ (เงิน/ราคาต่อหน่วยเก็บเป็นสตางค์ ไม่ปัดเศษให้เงียบ ๆ) */
+function billOverTwoDec_(n) {
+  return Math.abs(n * 100 - Math.round(n * 100)) > 1e-6;
+}
+
+/** ตัวเลขจำกัดค่า (ไม่ใช่ Infinity/NaN) → number · ไม่ใช่ → null */
+function billFiniteNum_(v) {
+  var n = toNumber_(v);
+  return n === null || !isFinite(n) ? null : n;
+}
+
+/**
+ * ตัวเลข ≥ min · ว่าง → emptyValue · ไม่ใช่ตัวเลข/อนันต์ → error ที่มีชื่อช่อง
+ * maxDec: ไม่ระบุ = ทศนิยมได้ไม่เกิน 2 ตำแหน่ง (เงิน/ราคา) · null = ไม่จำกัด (จำนวนหน่วย)
+ */
+function billCleanNumber_(v, label, min, emptyValue, maxDec) {
+  if (v === null || v === undefined || String(v).trim() === '') return emptyValue;
+  var n = billFiniteNum_(v);
+  if (n === null) throw new Error(label + ': ต้องเป็นตัวเลข');
+  if (min !== null && n < min) throw new Error(label + ': ต้องไม่น้อยกว่า ' + min);
+  if (maxDec !== null && billOverTwoDec_(n)) throw new Error(label + ': ใส่ทศนิยมได้ไม่เกิน 2 ตำแหน่ง');
+  return n;
+}
+
+function billCleanText_(v, label, max, required) {
+  var s = String(v === null || v === undefined ? '' : v).replace(/\s+/g, ' ').replace(/^ | $/g, '');
+  if (required && !s) throw new Error(label + ': กรุณาระบุ');
+  if (s.length > max) throw new Error(label + ': ยาวเกินไป (ไม่เกิน ' + max + ' ตัวอักษร)');
+  return s;
+}
+
+function billCleanBool_(v) {
+  return v === true || String(v).toLowerCase() === 'true';
+}
+
+function billCleanOption_(v, options, label, emptyOk) {
+  var s = String(v === null || v === undefined ? '' : v).trim();
+  if (!s && emptyOk) return '';
+  if (options.indexOf(s) < 0) throw new Error(label + ': ค่าที่เลือกไม่ถูกต้อง' + (s ? ' (' + s + ')' : ''));
+  return s;
+}
+
+function billFileExists_(id) {
+  return !!findRow_(SHEETS.BILL_FILES, id);
+}
+
+function billCleanFileRef_(v, label) {
+  var id = String(v === null || v === undefined ? '' : v).trim();
+  if (id && !billFileExists_(id)) throw new Error(label + ': ไม่พบรูปที่อ้างถึง');
+  return id;
+}
+
+function billLast4_(s) {
+  s = String(s || '');
+  return s.length > 4 ? s.slice(s.length - 4) : s;
+}
+
+function billMask_(s) {
+  s = String(s || '');
+  return s ? '•••• ' + billLast4_(s) : '';
+}
+
+/** แปลง JSON/Object → Object (ว่าง = null) */
+function billParseJson_(v, label) {
+  if (v === null || v === undefined || v === '') return null;
+  if (typeof v === 'object') return v;
+  try { return JSON.parse(String(v)); }
+  catch (e) { throw new Error(label + ': รูปแบบข้อมูลไม่ถูกต้อง'); }
+}
+
+/**
+ * ตรวจขั้นบันได → คืนรายการที่จัดรูปแล้ว
+ * kind 'util' = rate|flat · 'late' = daily|flat · from เป็นจำนวนเต็มเริ่ม 1 ต่อเนื่องไม่ซ้อนไม่เว้น
+ * เฉพาะช่วงสุดท้ายที่ to = null ได้ · แต่ละช่วงมี rate/daily หรือ flat อย่างใดอย่างหนึ่ง ≥ 0
+ */
+function billCheckTiers_(tiers, label, kind) {
+  if (tiers === null || tiers === undefined || tiers === '') return [];
+  if (!Array.isArray(tiers)) throw new Error(label + ': ขั้นบันไดต้องเป็นรายการ');
+  var per = kind === 'late' ? 'daily' : 'rate';
+  var perLabel = kind === 'late' ? 'ค่าปรับต่อวัน' : 'ราคาต่อหน่วย';
+  var out = [], prevTo = 0;
+  for (var i = 0; i < tiers.length; i++) {
+    var t = tiers[i], at = label + ' ช่วงที่ ' + (i + 1);
+    if (!t || typeof t !== 'object') throw new Error(at + ': ข้อมูลไม่ถูกต้อง');
+    var from = toNumber_(t.from);
+    if (from === null || Math.floor(from) !== from || from < 1) throw new Error(at + ': "ตั้งแต่" ต้องเป็นจำนวนเต็มตั้งแต่ 1');
+    if (from !== prevTo + 1) {
+      throw new Error(at + ': "ตั้งแต่" ต้องเป็น ' + (prevTo + 1) + (i === 0 ? ' (ช่วงแรกเริ่มที่ 1)' : ' ต่อจากช่วงก่อนหน้าไม่เว้นไม่ซ้อน'));
+    }
+    var to = null;
+    if (t.to !== null && t.to !== undefined && String(t.to).trim() !== '') {
+      to = toNumber_(t.to);
+      if (to === null || Math.floor(to) !== to || to < from) throw new Error(at + ': "ถึง" ต้องเป็นจำนวนเต็มไม่น้อยกว่า "ตั้งแต่"');
+    } else if (i < tiers.length - 1) {
+      throw new Error(at + ': เฉพาะช่วงสุดท้ายเท่านั้นที่ไม่ใส่ "ถึง" ได้');
+    }
+    var hasPer = t[per] !== null && t[per] !== undefined && String(t[per]).trim() !== '';
+    var hasFlat = t.flat !== null && t.flat !== undefined && String(t.flat).trim() !== '';
+    if (hasPer === hasFlat) throw new Error(at + ': ต้องใส่ ' + perLabel + ' หรือ ยอดเหมา อย่างใดอย่างหนึ่งเท่านั้น');
+    var val = billFiniteNum_(hasPer ? t[per] : t.flat);
+    if (val === null || val < 0) throw new Error(at + ': ' + (hasPer ? perLabel : 'ยอดเหมา') + ' ต้องเป็นตัวเลขตั้งแต่ 0 ขึ้นไป');
+    if (billOverTwoDec_(val)) throw new Error(at + ': ' + (hasPer ? perLabel : 'ยอดเหมา') + ' ใส่ทศนิยมได้ไม่เกิน 2 ตำแหน่ง');
+    var rec = { from: from, to: to };
+    rec[hasPer ? per : 'flat'] = val;
+    out.push(rec);
+    prevTo = to === null ? from : to;
+  }
+  return out;
+}
+
+/** ค่าตั้งเพิ่มเติมค่าน้ำ/ไฟ → Object ที่จัดรูปแล้ว (เก็บเป็น JSON) */
+function billCleanUtilCfg_(raw, label, allowBillRate) {
+  var obj = billParseJson_(raw, label);
+  if (obj === null) return {};
+  if (typeof obj !== 'object' || Array.isArray(obj)) throw new Error(label + ': รูปแบบข้อมูลไม่ถูกต้อง');
+  var out = {}, keys = BILL_CFG_NUMBERS.slice();
+  if (allowBillRate) keys.push('billRate');
+  keys.forEach(function (k) {
+    if (!billHasKey_(obj, k)) return;
+    var n = billCleanNumber_(obj[k], label + ' (' + k + ')', 0, null);
+    if (n !== null) out[k] = n;
+  });
+  if (billHasKey_(obj, 'tiers')) out.tiers = billCheckTiers_(obj.tiers, label, 'util');
+  return out;
+}
+
+/** ค่าตั้งของห้องหนึ่งฝั่ง ('elec'|'water') → cfg สำหรับ billUtilityCharge_ */
+function billRoomCfg_(row, side) {
+  var cfg = {}, params = {};
+  try { params = billParseJson_(row[side + 'Params'], '') || {}; } catch (e) { params = {}; }
+  Object.keys(params).forEach(function (k) { cfg[k] = params[k]; });
+  var rate = row[side + 'Rate'];
+  if (rate !== null && rate !== undefined && rate !== '') cfg.rate = rate;
+  var method = row[side + 'Method'];
+  // เหมาจ่าย: ยอดอยู่ในค่าตั้งเพิ่มเติม ถ้าไม่ได้ใส่ ใช้ช่องอัตราแทน
+  if (method === BILL_FLAT_METHOD && !billHas_(cfg.flat) && billHas_(rate)) cfg.flat = rate;
+  if (method === BILL_HEAD_METHOD && !billHas_(cfg.perHead) && billHas_(rate)) cfg.perHead = rate;
+  return cfg;
+}
+
+/* ------------------------------------------------------------------ */
+/*  อ่านทั้งหมด                                                         */
+/* ------------------------------------------------------------------ */
+
+function billSettingMap_() {
+  var map = {};
+  readRows_(SHEETS.SETTINGS).forEach(function (r) { map[String(r.key)] = String(r.value === null || r.value === undefined ? '' : r.value); });
+  return map;
+}
+
+/** ค่าทั้งตึก: ค่าในตารางตั้งค่าถ้ามี ไม่งั้นค่าเริ่มต้นจาก DEFAULT_SETTINGS */
+function billBuildingValues_() {
+  var map = billSettingMap_(), out = {};
+  DEFAULT_SETTINGS.forEach(function (d) {
+    if (String(d.key).indexOf('bill_') !== 0) return;
+    out[d.key] = billHasKey_(map, d.key) ? map[d.key] : String(d.value);
+  });
+  return out;
+}
+
+/** ค่าทั้งตึก — ผู้ดูอย่างเดียวเห็นเลขผู้เสียภาษี 4 ตัวท้ายเท่านั้น */
+function billBuildingForRole_(canEdit) {
+  var b = billBuildingValues_();
+  if (!canEdit) b.bill_tax_id = billMask_(b.bill_tax_id);
+  return b;
+}
+
+function billRoomView_(roomRow, billRow) {
+  var has = !!billRow;
+  var base = billRow || {};
+  var out = { room: roomRow.room, floor: roomRow.floor, status: roomRow.status, rent: roomRow.rent === undefined ? null : roomRow.rent };
+  BILL_ROOM_FIELDS.forEach(function (k) { out[k] = has ? base[k] : null; });
+  if (!has) {
+    out.rentRoom = roomRow.rent === null || roomRow.rent === undefined ? 0 : roomRow.rent;
+    out.rentFurniture = 0;
+    ['elecMethod', 'waterMethod', 'elecParams', 'waterParams', 'accountId', 'lateFeeMode', 'note'].forEach(function (k) { out[k] = ''; });
+  }
+  out.persons = has ? base.persons : null;
+  out.updatedAt = has ? base.updatedAt : '';
+  out.hasRow = has;
+  var sum = Math.round((billNum_(out.rentRoom) + billNum_(out.rentFurniture)) * 100);
+  out.rentMismatch = has && sum !== Math.round(billNum_(roomRow.rent) * 100);
+  return out;
+}
+
+function billSettingsAll_(role) {
+  requireBillHost_();
+  var canEdit = roleRank_(role) >= roleRank_(ROLE.EDITOR);
+  var billRows = {};
+  readRows_(SHEETS.BILL_ROOMS).forEach(function (r) { billRows[String(r.room)] = r; });
+  var rooms = readRows_(SHEETS.ROOMS).map(function (r) { return billRoomView_(r, billRows[String(r.room)]); });
+
+  var services = readRows_(SHEETS.BILL_SERVICES).map(function (s) {
+    var list = [];
+    try { list = billParseJson_(s.parts, '') || []; } catch (e) { list = []; }
+    s.partsList = Array.isArray(list) ? list : [];
+    return s;
+  }).sort(function (a, b) { return billNum_(a.order) - billNum_(b.order); });
+
+  var accounts = readRows_(SHEETS.BILL_ACCOUNTS).map(function (a) {
+    if (!canEdit) { a.accountNo = billMask_(a.accountNo); a.promptpayId = billMask_(a.promptpayId); a.qrImage = ''; }
+    return a;
+  }).sort(function (a, b) { return billNum_(a.order) - billNum_(b.order); });
+
+  var utils = readRows_(SHEETS.BILL_UTILITIES);
+  var months = {};
+  utils.forEach(function (u) { months[String(u.month)] = true; });
+  var keep = Object.keys(months).sort().reverse().slice(0, 12);
+  utils = utils.filter(function (u) { return keep.indexOf(String(u.month)) >= 0; })
+    .sort(function (a, b) { return String(b.month).localeCompare(String(a.month)); });
+
+  return {
+    building: billBuildingForRole_(canEdit),
+    rooms: rooms,
+    services: services,
+    roomServices: readRows_(SHEETS.BILL_ROOM_SERVICES),
+    accounts: accounts,
+    utilities: utils,
+    methods: BILL_UTIL_METHODS.slice(),
+    lateModes: BILL_LATE_MODES.slice(),
+    roundModes: BILL_ROUND_MODES.slice(),
+    serviceKinds: fieldOptions_(SHEETS.BILL_SERVICES, 'kind'),
+    serviceCalcs: fieldOptions_(SHEETS.BILL_SERVICES, 'calc'),
+    serviceTaxTags: fieldOptions_(SHEETS.BILL_SERVICES, 'taxTag'),
+    promptpayTypes: fieldOptions_(SHEETS.BILL_ACCOUNTS, 'promptpayType'),   // ตัวสุดท้าย = "ไม่มี"
+    utilityKinds: fieldOptions_(SHEETS.BILL_UTILITIES, 'kind'),
+    canEdit: canEdit
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/*  ค่าทั้งตึก                                                          */
+/* ------------------------------------------------------------------ */
+
+function billCleanBuildingValue_(key, raw) {
+  var label = settingMeta_(key).label;
+  var v = String(raw === null || raw === undefined ? '' : raw).trim();
+  var n;
+  switch (key) {
+    case 'bill_issue_day':
+    case 'bill_due_day':
+      n = toNumber_(v);
+      if (n === null || Math.floor(n) !== n || n < 1 || n > 31) throw new Error(label + ': ต้องเป็นวันที่ 1–31');
+      return String(n);
+    case 'bill_late_interest':
+      n = billFiniteNum_(v);
+      if (n === null || n < 0 || n > 15) throw new Error(label + ': ต้องอยู่ระหว่าง 0–15');
+      if (billOverTwoDec_(n)) throw new Error(label + ': ใส่ทศนิยมได้ไม่เกิน 2 ตำแหน่ง');
+      return String(n);
+    case 'bill_late_daily':
+    case 'bill_late_cap':
+      n = billFiniteNum_(v);
+      if (n === null || n < 0) throw new Error(label + ': ต้องเป็นตัวเลขตั้งแต่ 0 ขึ้นไป');
+      if (billOverTwoDec_(n)) throw new Error(label + ': ใส่ทศนิยมได้ไม่เกิน 2 ตำแหน่ง');
+      return String(n);
+    case 'bill_round_total':
+      return billCleanOption_(v, BILL_ROUND_MODES, label, false);
+    case 'bill_late_mode':
+      return billCleanOption_(v, BILL_LATE_MODES, label, false);
+    case 'bill_late_tiers':
+      return JSON.stringify(billCheckTiers_(billParseJson_(v, label), label, 'late'));
+    case 'bill_logo':
+    case 'bill_signature':
+      return billCleanFileRef_(v, label);
+    default:
+      return billCleanText_(v, label, 500, false);
+  }
+}
+
+function saveBillBuilding_(values) {
+  requireBillHost_();
+  values = values || {};
+  var known = {};
+  DEFAULT_SETTINGS.forEach(function (d) { if (String(d.key).indexOf('bill_') === 0) known[d.key] = true; });
+  var clean = {};
+  Object.keys(values).forEach(function (k) {
+    if (!known[k]) throw new Error('ไม่รู้จักค่าตั้งบิล: ' + k);
+    clean[k] = billCleanBuildingValue_(k, values[k]);
+  });
+  var current = billBuildingValues_(), changed = [];
+  Object.keys(clean).forEach(function (k) {
+    if (String(current[k]) === clean[k]) return;
+    setSetting_(k, clean[k]);
+    changed.push(settingMeta_(k).label);
+  });
+  // ไม่ใส่ค่าลงประวัติ (มีเลขผู้เสียภาษี/ที่อยู่) — ใส่เฉพาะชื่อช่องที่เปลี่ยน
+  if (changed.length) logActivity_('แก้ไขค่าตั้งบิล', changed.join(', '), '');
+  return { saved: changed.length };
+}
+
+/* ------------------------------------------------------------------ */
+/*  ค่าเช่า/วิธีคิดน้ำ-ไฟรายห้อง                                          */
+/* ------------------------------------------------------------------ */
+
+function billCleanRoomPatch_(patch) {
+  patch = patch || {};
+  var out = {};
+  Object.keys(patch).forEach(function (k) {
+    if (BILL_ROOM_FIELDS.indexOf(k) < 0) throw new Error('ไม่รู้จักช่อง: ' + k);
+    var v = patch[k], label = billColLabel_(SHEETS.BILL_ROOMS, k);
+    switch (k) {
+      case 'rentRoom':
+      case 'rentFurniture':
+        if (v === null || v === undefined || String(v).trim() === '') throw new Error(label + ': กรุณากรอกตัวเลข (ไม่ใช้ค่าว่าง)');
+        out[k] = billCleanNumber_(v, label, 0, 0); break;
+      case 'elecRate':
+      case 'waterRate':
+        out[k] = billCleanNumber_(v, label, 0, null); break;
+      case 'persons':
+        out[k] = billCleanNumber_(v, label, 0, null);
+        if (out[k] !== null && Math.floor(out[k]) !== out[k]) throw new Error(label + ': ต้องเป็นจำนวนเต็ม');
+        break;
+      case 'elecMethod':
+      case 'waterMethod':
+        out[k] = billCleanOption_(v, BILL_UTIL_METHODS, label, false); break;
+      case 'elecParams':
+      case 'waterParams':
+        out[k] = JSON.stringify(billCleanUtilCfg_(v, label, false)); break;
+      case 'accountId':
+        out[k] = String(v === null || v === undefined ? '' : v).trim();
+        if (out[k] && !findRow_(SHEETS.BILL_ACCOUNTS, out[k])) throw new Error(label + ': ไม่พบบัญชีรับเงินนี้');
+        break;
+      case 'lateFeeMode':
+        out[k] = billCleanOption_(v, BILL_LATE_MODES, label, true); break;
+      default:
+        out[k] = billCleanText_(v, label, 500, false);
+    }
+  });
+  return out;
+}
+
+/** ตรวจรายชื่อห้องกับทะเบียนห้อง → [{room, row}] */
+function billResolveRooms_(rooms) {
+  if (!Array.isArray(rooms) || !rooms.length) throw new Error('ห้อง: กรุณาเลือกอย่างน้อย 1 ห้อง');
+  var byRoom = {};
+  readRows_(SHEETS.ROOMS).forEach(function (r) { byRoom[String(r.room)] = r; });
+  var seen = {}, out = [];
+  rooms.forEach(function (r) {
+    var key = String(r);
+    if (!byRoom[key]) throw new Error('ห้อง: ไม่พบห้อง ' + key + ' ในทะเบียนห้อง');
+    if (seen[key]) return;
+    seen[key] = true;
+    out.push(byRoom[key]);
+  });
+  return out;
+}
+
+function saveBillRooms_(p) {
+  requireBillHost_();
+  p = p || {};
+  var targets = billResolveRooms_(p.rooms);
+  var patch = billCleanRoomPatch_(p.patch);
+  var keys = Object.keys(patch);
+  if (!keys.length) throw new Error('ไม่มีช่องที่จะบันทึก');
+  var existing = {};
+  readRows_(SHEETS.BILL_ROOMS).forEach(function (r) { existing[String(r.room)] = r; });
+
+  // ตรวจทุกห้องก่อนเขียนจริง
+  var plan = targets.map(function (roomRow) {
+    var found = existing[String(roomRow.room)] || null;
+    var base = found ? Object.assign({}, found) : {
+      room: roomRow.room,
+      rentRoom: roomRow.rent === null || roomRow.rent === undefined ? 0 : roomRow.rent,
+      rentFurniture: 0
+    };
+    var merged = Object.assign(base, patch);
+    ['elec', 'water'].forEach(function (side) {
+      if (merged[side + 'Method'] !== BILL_TIER_METHOD) return;
+      if (!billHas_(patch[side + 'Method']) && !billHas_(patch[side + 'Params'])) return;
+      var cfg = billCleanUtilCfg_(merged[side + 'Params'], billColLabel_(SHEETS.BILL_ROOMS, side + 'Params'), false);
+      if (!cfg.tiers || !cfg.tiers.length) {
+        throw new Error(billColLabel_(SHEETS.BILL_ROOMS, side + 'Params') + ': วิธีขั้นบันไดต้องมีอย่างน้อย 1 ช่วง (ห้อง ' + roomRow.room + ')');
+      }
+    });
+    merged.updatedAt = new Date();
+    return { roomRow: roomRow, found: found, merged: merged };
+  });
+
+  var rentChanged = billHasKey_(patch, 'rentRoom') || billHasKey_(patch, 'rentFurniture');
+  var result = [];
+  plan.forEach(function (it) {
+    var saved = it.found ? updateRow_(SHEETS.BILL_ROOMS, it.found._row, it.merged) : insertRow_(SHEETS.BILL_ROOMS, it.merged);
+    var roomRow = it.roomRow;
+    if (rentChanged) {
+      var total = round2_(billNum_(saved.rentRoom) + billNum_(saved.rentFurniture));
+      var fresh = findRow_(SHEETS.ROOMS, roomRow.room, 'room');
+      updateRow_(SHEETS.ROOMS, fresh._row, Object.assign({}, fresh, { rent: total, updatedAt: new Date() }));
+      roomRow = findRow_(SHEETS.ROOMS, roomRow.room, 'room');
+    }
+    result.push(billRoomView_(roomRow, saved));
+  });
+
+  var labels = keys.map(function (k) { return billColLabel_(SHEETS.BILL_ROOMS, k); });
+  logActivity_('แก้ไขค่าตั้งบิลรายห้อง', targets.map(function (r) { return r.room; }).join(','), labels.join(', '));
+  return { rooms: result };
+}
+
+/* ------------------------------------------------------------------ */
+/*  ค่าบริการ/ส่วนลด                                                    */
+/* ------------------------------------------------------------------ */
+
+function billCleanParts_(raw, label) {
+  var list = billParseJson_(raw, label);
+  if (list === null) return [];
+  if (!Array.isArray(list)) throw new Error(label + ': ต้องเป็นรายการ');
+  return list.map(function (it, i) {
+    var at = label + ' รายการที่ ' + (i + 1);
+    if (!it || typeof it !== 'object') throw new Error(at + ': ข้อมูลไม่ถูกต้อง');
+    return {
+      name: billCleanText_(it.name, at + ' ชื่อ', 80, true),
+      amount: billCleanNumber_(it.amount, at + ' จำนวนเงิน', 0, 0),
+      isWater: billCleanBool_(it.isWater)
+    };
+  });
+}
+
+function billPick_(rec, found, key) {
+  if (billHasKey_(rec, key)) return rec[key];
+  return found ? found[key] : undefined;
+}
+
+function saveBillService_(rec) {
+  requireBillHost_();
+  rec = rec || {};
+  var found = rec.id ? findRow_(SHEETS.BILL_SERVICES, rec.id) : null;
+  if (rec.id && !found) throw new Error('ไม่พบค่าบริการ: ' + rec.id);
+  var S = SHEETS.BILL_SERVICES;
+  var opt = function (key) { return fieldOptions_(S, key); };
+  var kindV = billPick_(rec, found, 'kind'), calcV = billPick_(rec, found, 'calc'), tagV = billPick_(rec, found, 'taxTag');
+  var obj = {
+    id: found ? found.id : uid_('SVC'),
+    name: billCleanText_(billPick_(rec, found, 'name'), billColLabel_(S, 'name'), 80, true),
+    kind: billCleanOption_(kindV === undefined || kindV === '' ? opt('kind')[0] : kindV, opt('kind'), billColLabel_(S, 'kind'), false),
+    calc: billCleanOption_(calcV === undefined || calcV === '' ? opt('calc')[0] : calcV, opt('calc'), billColLabel_(S, 'calc'), false),
+    parts: JSON.stringify(billCleanParts_(billPick_(rec, found, 'parts'), billColLabel_(S, 'parts'))),
+    taxTag: billCleanOption_(tagV === undefined || tagV === '' ? opt('taxTag')[0] : tagV, opt('taxTag'), billColLabel_(S, 'taxTag'), false),
+    active: billHasKey_(rec, 'active') ? billCleanBool_(rec.active) : (found ? found.active : true),
+    note: billCleanText_(billPick_(rec, found, 'note'), billColLabel_(S, 'note'), 500, false),
+    updatedAt: new Date()
+  };
+  var order = billPick_(rec, found, 'order');
+  if (order === undefined || order === null || order === '') {
+    var max = 0;
+    readRows_(S).forEach(function (r) { if (billNum_(r.order) > max) max = billNum_(r.order); });
+    order = found ? found.order : max + 1;
+  }
+  obj.order = billCleanNumber_(order, billColLabel_(S, 'order'), 0, 0);
+  var saved = found ? updateRow_(S, found._row, obj) : insertRow_(S, obj);
+  logActivity_(found ? 'แก้ไขค่าบริการบิล' : 'เพิ่มค่าบริการบิล', saved.id, saved.name);
+  return saved;
+}
+
+function deleteBillService_(id) {
+  requireBillHost_();
+  var found = findRow_(SHEETS.BILL_SERVICES, id);
+  if (!found) throw new Error('ไม่พบค่าบริการ: ' + id);
+  var links = readRows_(SHEETS.BILL_ROOM_SERVICES).filter(function (r) { return String(r.serviceId) === String(id); });
+  links.sort(function (a, b) { return b._row - a._row; });      // ลบจากล่างขึ้นบน เลขแถวไม่เลื่อน
+  links.forEach(function (r) { deleteRow_(SHEETS.BILL_ROOM_SERVICES, r._row, r); });
+  deleteRow_(SHEETS.BILL_SERVICES, found._row, found);
+  logActivity_('ลบค่าบริการบิล', id, found.name);
+  return { id: id, removedRooms: links.length };
+}
+
+function saveBillRoomServices_(p) {
+  requireBillHost_();
+  p = p || {};
+  var service = findRow_(SHEETS.BILL_SERVICES, p.serviceId);
+  if (!service) throw new Error('รหัสค่าบริการ: ไม่พบค่าบริการ ' + (p.serviceId || ''));
+  var targets = billResolveRooms_(p.rooms);
+  var remove = p.amount === null;
+  var amount = 0;
+  if (!remove) {
+    if (p.amount === undefined || String(p.amount).trim() === '') throw new Error('จำนวนเงิน: กรุณาระบุ (หรือ null เพื่อเอาออก)');
+    amount = billCleanNumber_(p.amount, billColLabel_(SHEETS.BILL_ROOM_SERVICES, 'amount'), 0, 0);
+  }
+  targets.forEach(function (roomRow) {
+    var id = roomRow.room + '|' + service.id;
+    var found = findRow_(SHEETS.BILL_ROOM_SERVICES, id);     // อ่านใหม่ทุกห้อง — ลบแล้วเลขแถวเลื่อน
+    if (remove) {
+      if (found) deleteRow_(SHEETS.BILL_ROOM_SERVICES, found._row, found);
+      return;
+    }
+    var obj = { id: id, room: roomRow.room, serviceId: service.id, amount: amount, updatedAt: new Date() };
+    if (found) updateRow_(SHEETS.BILL_ROOM_SERVICES, found._row, obj);
+    else insertRow_(SHEETS.BILL_ROOM_SERVICES, obj);
+  });
+  logActivity_(remove ? 'เอาค่าบริการออกจากห้อง' : 'ตั้งยอดค่าบริการรายห้อง', service.name,
+    targets.map(function (r) { return r.room; }).join(',') + (remove ? '' : ' = ' + amount));
+  return { count: targets.length };
+}
+
+/* ------------------------------------------------------------------ */
+/*  บัญชีรับเงิน                                                        */
+/* ------------------------------------------------------------------ */
+
+function billDigits_(v) { return String(v === null || v === undefined ? '' : v).replace(/[\s\-]/g, ''); }
+
+function saveBillAccount_(rec) {
+  requireBillHost_();
+  rec = rec || {};
+  var A = SHEETS.BILL_ACCOUNTS;
+  var found = rec.id ? findRow_(A, rec.id) : null;
+  if (rec.id && !found) throw new Error('ไม่พบบัญชีรับเงิน: ' + rec.id);
+  var types = fieldOptions_(A, 'promptpayType');
+  var typeV = billPick_(rec, found, 'promptpayType');
+  var noV = billPick_(rec, found, 'accountNo'), ppV = billPick_(rec, found, 'promptpayId');
+  // หน้าเว็บโชว์เลขที่ปิดบังไว้ (•••• 1234) — ส่งกลับมาทั้งอย่างนั้น = ไม่แก้ ใช้ค่าเดิม
+  if (found && String(noV).charAt(0) === '•') noV = found.accountNo;
+  if (found && String(ppV).charAt(0) === '•') ppV = found.promptpayId;
+  var accountNo = billDigits_(noV), ppId = billDigits_(ppV);
+  if (accountNo && !/^\d{6,20}$/.test(accountNo)) throw new Error(billColLabel_(A, 'accountNo') + ': ต้องเป็นตัวเลข 6–20 หลัก');
+  var type = billCleanOption_(typeV === undefined || typeV === '' ? types[types.length - 1] : typeV, types, billColLabel_(A, 'promptpayType'), false);
+  if (type === types[types.length - 1]) ppId = '';
+  else if (!/^\d{9,15}$/.test(ppId)) throw new Error(billColLabel_(A, 'promptpayId') + ': ต้องเป็นตัวเลข 9–15 หลัก');
+  var bank = billCleanText_(billPick_(rec, found, 'bank'), billColLabel_(A, 'bank'), 60, true);
+  var obj = {
+    id: found ? found.id : uid_('ACC'),
+    bank: bank,
+    branch: billCleanText_(billPick_(rec, found, 'branch'), billColLabel_(A, 'branch'), 60, false),
+    accountName: billCleanText_(billPick_(rec, found, 'accountName'), billColLabel_(A, 'accountName'), 120, true),
+    accountNo: accountNo,
+    promptpayType: type,
+    promptpayId: ppId,
+    qrImage: billCleanFileRef_(billPick_(rec, found, 'qrImage'), billColLabel_(A, 'qrImage')),
+    qrKind: billCleanText_(billPick_(rec, found, 'qrKind'), billColLabel_(A, 'qrKind'), 40, false),
+    hideFromTenant: billCleanBool_(billPick_(rec, found, 'hideFromTenant')),
+    isDefault: billCleanBool_(billPick_(rec, found, 'isDefault')),
+    note: billCleanText_(billPick_(rec, found, 'note'), billColLabel_(A, 'note'), 500, false),
+    updatedAt: new Date()
+  };
+  var order = billPick_(rec, found, 'order');
+  if (order === undefined || order === null || order === '') {
+    var max = 0;
+    readRows_(A).forEach(function (r) { if (billNum_(r.order) > max) max = billNum_(r.order); });
+    order = found ? found.order : max + 1;
+  }
+  obj.order = billCleanNumber_(order, billColLabel_(A, 'order'), 0, 0);
+  var saved = found ? updateRow_(A, found._row, obj) : insertRow_(A, obj);
+  if (saved.isDefault) {       // มีบัญชีหลักได้บัญชีเดียว
+    readRows_(A).forEach(function (r) {
+      if (String(r.id) !== String(saved.id) && r.isDefault) updateRow_(A, r._row, Object.assign({}, r, { isDefault: false, updatedAt: new Date() }));
+    });
+  }
+  logActivity_(found ? 'แก้ไขบัญชีรับเงิน' : 'เพิ่มบัญชีรับเงิน', saved.id, saved.bank + ' ลงท้าย ' + billLast4_(saved.accountNo));
+  return saved;
+}
+
+function deleteBillAccount_(id) {
+  requireBillHost_();
+  var found = findRow_(SHEETS.BILL_ACCOUNTS, id);
+  if (!found) throw new Error('ไม่พบบัญชีรับเงิน: ' + id);
+  var used = readRows_(SHEETS.BILL_ROOMS).filter(function (r) { return String(r.accountId) === String(id); })
+    .map(function (r) { return r.room; });
+  if (used.length) throw new Error('ลบบัญชีนี้ไม่ได้ ยังผูกกับห้อง ' + used.join(', ') + ' — ย้ายห้องไปบัญชีอื่นก่อน');
+  deleteRow_(SHEETS.BILL_ACCOUNTS, found._row, found);
+  logActivity_('ลบบัญชีรับเงิน', id, found.bank + ' ลงท้าย ' + billLast4_(found.accountNo));
+  return true;
+}
+
+/* ------------------------------------------------------------------ */
+/*  บิลการไฟฟ้า-ประปา                                                   */
+/* ------------------------------------------------------------------ */
+
+function saveBillUtility_(rec) {
+  requireBillHost_();
+  rec = rec || {};
+  var U = SHEETS.BILL_UTILITIES;
+  var found = rec.id ? findRow_(U, rec.id) : null;
+  if (rec.id && !found) throw new Error('ไม่พบบิลการไฟฟ้า/ประปา: ' + rec.id);
+  var month = String(billPick_(rec, found, 'month') || '').trim();
+  if (!BILL_MONTH_RE.test(month)) throw new Error(billColLabel_(U, 'month') + ': ต้องเป็นรูปแบบ YYYY-MM เช่น 2026-11');
+  var units = billCleanNumber_(billPick_(rec, found, 'units'), billColLabel_(U, 'units'), 0, null, null);
+  if (units === null || units <= 0) throw new Error(billColLabel_(U, 'units') + ': ต้องมากกว่า 0');
+  var total = billCleanNumber_(billPick_(rec, found, 'total'), billColLabel_(U, 'total'), 0, null);
+  if (total === null) throw new Error(billColLabel_(U, 'total') + ': กรุณาระบุตัวเลข');
+  var from = cleanDate_(billPick_(rec, found, 'periodFrom'), billColLabel_(U, 'periodFrom'), false);
+  var to = cleanDate_(billPick_(rec, found, 'periodTo'), billColLabel_(U, 'periodTo'), false);
+  if (from && to && from > to) throw new Error(billColLabel_(U, 'periodTo') + ': ต้องไม่ก่อนวันเริ่มรอบบิล');
+  var obj = {
+    id: found ? found.id : uid_('UTL'),
+    month: month,
+    kind: billCleanOption_(billPick_(rec, found, 'kind'), fieldOptions_(U, 'kind'), billColLabel_(U, 'kind'), false),
+    meter: billCleanText_(billPick_(rec, found, 'meter'), billColLabel_(U, 'meter'), 80, false),
+    total: total,
+    units: units,
+    periodFrom: from,
+    periodTo: to,
+    tariffType: billCleanText_(billPick_(rec, found, 'tariffType'), billColLabel_(U, 'tariffType'), 80, false),
+    photo: billCleanFileRef_(billPick_(rec, found, 'photo'), billColLabel_(U, 'photo')),
+    note: billCleanText_(billPick_(rec, found, 'note'), billColLabel_(U, 'note'), 500, false),
+    updatedAt: new Date()
+  };
+  var saved = found ? updateRow_(U, found._row, obj) : insertRow_(U, obj);
+  logActivity_(found ? 'แก้ไขบิลการไฟฟ้า/ประปา' : 'เพิ่มบิลการไฟฟ้า/ประปา', saved.id, saved.kind + ' ' + saved.month);
+  return saved;
+}
+
+function deleteBillUtility_(id) {
+  requireBillHost_();
+  var found = findRow_(SHEETS.BILL_UTILITIES, id);
+  if (!found) throw new Error('ไม่พบบิลการไฟฟ้า/ประปา: ' + id);
+  deleteRow_(SHEETS.BILL_UTILITIES, found._row, found);
+  logActivity_('ลบบิลการไฟฟ้า/ประปา', id, found.kind + ' ' + found.month);
+  return true;
+}
+
+/* ------------------------------------------------------------------ */
+/*  รูปภาพ                                                              */
+/* ------------------------------------------------------------------ */
+
+function saveBillFile_(p) {
+  requireBillHost_();
+  var url = String((p && p.dataUrl) || '');
+  var m = BILL_FILE_MIME.exec(url);
+  if (!m) throw new Error('รูปภาพ: รับเฉพาะไฟล์ PNG, JPEG หรือ WebP');
+  var b64 = m[2];
+  var pad = b64.match(/=+$/);
+  var size = Math.floor(b64.length * 3 / 4) - (pad ? pad[0].length : 0);
+  if (size > BILL_FILE_MAX_BYTES) throw new Error('รูปภาพ: ใหญ่เกินไป (ไม่เกิน ' + Math.floor(BILL_FILE_MAX_BYTES / 1024) + ' KB)');
+  var row = insertRow_(SHEETS.BILL_FILES, { id: uid_('IMG'), mime: m[1], data: b64, size: size, updatedAt: new Date() });
+  logActivity_('อัปโหลดรูปตั้งค่าบิล', row.id, Math.round(size / 1024) + ' KB');
+  return { id: row.id, size: size };
+}
+
+function billFile_(id, role) {
+  requireBillHost_();
+  var f = findRow_(SHEETS.BILL_FILES, id);
+  if (!f) throw new Error('ไม่พบรูปภาพ: ' + id);
+  if (roleRank_(role) < roleRank_(ROLE.EDITOR)) {
+    var isQr = readRows_(SHEETS.BILL_ACCOUNTS).some(function (a) { return String(a.qrImage) === String(id); });
+    if (isQr) throw new Error('บัญชีนี้เปิดดูได้อย่างเดียว จึงดูรูป QR บัญชีรับเงินไม่ได้');
+  }
+  return { mime: f.mime, data: f.data };
+}
+
+/* ------------------------------------------------------------------ */
+/*  เทียบค่าน้ำที่จะเก็บ กับบิลการประปา                                    */
+/* ------------------------------------------------------------------ */
+
+/** ชื่อประเภท "ส่วนลด" ของค่าบริการ — ตัวเลือกสุดท้ายใน schema */
+function billDiscountKind_() {
+  var opts = fieldOptions_(SHEETS.BILL_SERVICES, 'kind');
+  return opts[opts.length - 1];
+}
+
+function billWaterCheck_(month) {
+  requireBillHost_();
+  month = String(month || '').trim();
+  if (!BILL_MONTH_RE.test(month)) throw new Error('เดือนที่ใช้: ต้องเป็นรูปแบบ YYYY-MM เช่น 2026-11');
+  var occupied = {}, occList = [];
+  readRows_(SHEETS.ROOMS).forEach(function (r) {
+    if (r.status === BILL_OCCUPIED) { occupied[String(r.room)] = true; occList.push(String(r.room)); }
+  });
+  var byRoom = {};
+  readRows_(SHEETS.BILL_ROOMS).forEach(function (r) { byRoom[String(r.room)] = r; });
+  var expected = 0, missingRooms = [];
+
+  // ห้องที่มีผู้เช่าทุกห้องต้องถูกนับ หรือขึ้นรายชื่อ "ยังไม่รวม" (ไม่ปล่อยเงียบ)
+  occList.forEach(function (room) {
+    var r = byRoom[room];
+    var method = r ? r.waterMethod : '';
+    if (!method) { missingRooms.push(room); return; }          // ยังไม่ตั้งวิธีคิดค่าน้ำ
+    if (method === BILL_NO_METHOD) return;                      // ตั้งใจไม่เก็บ
+    if (method === BILL_FLAT_METHOD) {
+      expected += billUtilityCharge_(method, billRoomCfg_(r, 'water'), 0, 0).satang;
+    } else if (method === BILL_HEAD_METHOD) {
+      var persons = billNum_(r.persons);
+      if (!(persons > 0)) { missingRooms.push(room); return; }  // เหมาจ่ายรายหัวแต่ยังไม่ใส่จำนวนคน
+      expected += billUtilityCharge_(method, billRoomCfg_(r, 'water'), 0, persons).satang;
+    } else {
+      missingRooms.push(room);   // คิดตามหน่วย — ยังไม่มีเลขมิเตอร์ใน 1a
+    }
+  });
+
+  var services = {};
+  readRows_(SHEETS.BILL_SERVICES).forEach(function (s) { if (s.active !== false && s.kind !== billDiscountKind_()) services[String(s.id)] = s; });
+  readRows_(SHEETS.BILL_ROOM_SERVICES).forEach(function (rs) {
+    var s = services[String(rs.serviceId)];
+    if (!s || !occupied[String(rs.room)]) return;
+    var parts = [];
+    try { parts = billParseJson_(s.parts, '') || []; } catch (e) { parts = []; }
+    if (!Array.isArray(parts) || !parts.length) return;
+    var split = billSplitParts_(parts, bahtToSatang_(rs.amount));
+    parts.forEach(function (part, i) { if (part.isWater) expected += split[i]; });
+  });
+
+  var bill = null;
+  readRows_(SHEETS.BILL_UTILITIES).forEach(function (u) {
+    if (String(u.month) !== month || u.kind !== 'น้ำ') return;
+    bill = (bill === null ? 0 : bill) + bahtToSatang_(u.total);
+  });
+  return { expectedSatang: expected, billSatang: bill, notCounted: missingRooms.length, missingRooms: missingRooms, over: bill !== null && expected > bill };
+}
+
+/* ------------------------------------------------------------------ */
+/*  อ่านชนิด QR (EMV)                                                   */
+/* ------------------------------------------------------------------ */
+
+/** แตกข้อมูลแบบ tag(2) ความยาว(2) ค่า → {tag: value} · ผิดรูปแบบ → null */
+function billTlv_(s) {
+  var out = [], i = 0;
+  while (i < s.length) {
+    if (i + 4 > s.length) return null;
+    var tag = s.substr(i, 2), len = s.substr(i + 2, 2);
+    if (!/^\d{2}$/.test(tag) || !/^\d{2}$/.test(len)) return null;
+    var n = Number(len);
+    if (i + 4 + n > s.length) return null;
+    out.push({ tag: tag, value: s.substr(i + 4, n) });
+    i += 4 + n;
+  }
+  return out;
+}
+
+function billQrKind_(payload) {
+  requireBillHost_();
+  var s = String(payload === null || payload === undefined ? '' : payload).replace(/^\s+|\s+$/g, '');
+  var top = s.length > 2000 ? null : billTlv_(s);
+  if (!top || !top.length) return { kind: 'อ่านไม่ได้' };
+  var merchant = top.filter(function (t) { return Number(t.tag) >= 26 && Number(t.tag) <= 51; });
+  if (!merchant.length) return { kind: 'อ่านไม่ได้' };
+  for (var i = 0; i < merchant.length; i++) {
+    if (merchant[i].tag !== '29') continue;
+    var sub = billTlv_(merchant[i].value);
+    if (!sub) continue;
+    var aid = '', got = {};
+    sub.forEach(function (t) { if (t.tag === '00') aid = t.value; else got[t.tag] = t.value; });
+    if (aid !== BILL_QR_PROMPTPAY_AID) continue;
+    var types = { '01': 'เบอร์โทร', '02': 'เลขบัตร/ผู้เสียภาษี', '03': 'e-wallet' };
+    var k = ['01', '02', '03'].filter(function (x) { return got[x]; })[0];
+    var out = { kind: 'พร้อมเพย์ธรรมดา' };
+    if (k) {
+      out.promptpayType = types[k];
+      out.promptpayId = (k === '01' && /^0066/.test(got[k])) ? '0' + got[k].slice(4) : got[k];
+    }
+    return out;
+  }
+  return { kind: 'QR ร้านค้า' };
+}
+
+/* ------------------------------------------------------------------ */
+/*  ตัวอย่างการคำนวณ (อ่านอย่างเดียว — ใช้สูตรกลางของ BillCalc.gs)             */
+/* ------------------------------------------------------------------ */
+
+function billCalcPreview_(p) {
+  requireBillHost_();
+  p = p || {};
+  if (p.kind === 'utility') {
+    var method = billCleanOption_(p.method, BILL_UTIL_METHODS, 'วิธีคิด', false);
+    var cfg = billCleanUtilCfg_(p.cfg, 'ค่าตั้ง', true);
+    var units = billCleanNumber_(p.units, 'จำนวนหน่วย', 0, 0, null);
+    var persons = billCleanNumber_(p.persons, 'จำนวนคน', 0, 0);
+    var r = billUtilityCharge_(method, cfg, units, persons);
+    return { satang: r.satang, text: r.text, incomplete: !!r.incomplete };
+  }
+  if (p.kind === 'late') {
+    var mode = billCleanOption_(p.method, BILL_LATE_MODES, 'วิธีคิดค่าปรับ', false);
+    var c = p.cfg || {};
+    var lateCfg = {
+      interest: billCleanNumber_(c.interest, 'ดอกเบี้ย (% ต่อปี)', 0, 0),
+      daily: billCleanNumber_(c.daily, 'ค่าปรับรายวัน', 0, 0),
+      cap: billCleanNumber_(c.cap, 'เพดานค่าปรับ', 0, 0),
+      tiers: billCheckTiers_(c.tiers, 'ค่าปรับแบบขั้นบันได', 'late')
+    };
+    var overdue = bahtToSatang_(billCleanNumber_(p.overdue, 'ยอดค้าง', 0, 0));
+    var days = billCleanNumber_(p.days, 'จำนวนวันที่เลยกำหนด', 0, 0);
+    var now = new Date();
+    var dim = billCleanNumber_(p.daysInMonth, 'จำนวนวันในเดือน', 1, new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate());
+    var fee = billLateFee_(mode, lateCfg, overdue, days, dim);
+    return { satang: fee, text: 'ค่าปรับ ' + billMoneyText_(fee) + ' บาท (เลยกำหนด ' + billUnitsText_(days) + ' วัน)' };
+  }
+  throw new Error('ประเภทตัวอย่าง: ต้องเป็น utility หรือ late');
+}
+
+
+/* ══════════════════════════════════════════════════════════════
    Api.gs
    ══════════════════════════════════════════════════════════════ */
 
@@ -6444,6 +7615,8 @@ var API_ROUTES = {
       user: whoAmI(p),
       canEdit: roleRank_(role) >= roleRank_(ROLE.EDITOR),
       isAdmin: role === ROLE.ADMIN,
+      // เมนู "ตั้งค่าบิล" มีเฉพาะบน Cloudflare (ตาราง Bill* อยู่ที่นั่นอย่างเดียว) — เว็บ Apps Script ซ่อนเมนูนี้
+      billSettings: onCloudflare_(),
       floors: FLOORS,
       rooms: ROOMS,
       schema: {
@@ -6564,7 +7737,7 @@ var API_ROUTES = {
   'backup.csv': function (p) { return exportCsv_(p.sheet); },
   'backup.import': function (p) { return importAll_(p); },
   'backup.sheets': function () {
-    return Object.keys(SHEETS).map(function (k) { return SHEETS[k]; });
+    return hostSheets_().filter(function (n) { return n !== SHEETS.BILL_FILES; });   // รูปภาพส่งออก CSV ไม่มีประโยชน์
   },
 
   /* ---------- การแจ้งเตือน ---------- */
@@ -6628,6 +7801,23 @@ var API_ROUTES = {
   'settings.list': function (p, role) { return listSettings_(role); },
   'settings.save': function (p) { return saveSettings_(p.values); },
 
+  /* ---------- ตั้งค่าบิล (Cloudflare อย่างเดียว) ---------- */
+  'billset.get': function (p, role) { return billSettingsAll_(role); },
+  'billBuilding.save': function (p) { return saveBillBuilding_(p.values); },
+  'billRoom.save': function (p) { return saveBillRooms_({ rooms: p.rooms, patch: p.patch }); },
+  'billService.save': function (p) { return saveBillService_(p.record); },
+  'billService.delete': function (p) { return deleteBillService_(p.id); },
+  'billRoomService.save': function (p) { return saveBillRoomServices_({ rooms: p.rooms, serviceId: p.serviceId, amount: p.amount }); },
+  'billAccount.save': function (p) { return saveBillAccount_(p.record); },
+  'billAccount.delete': function (p) { return deleteBillAccount_(p.id); },
+  'billUtility.save': function (p) { return saveBillUtility_(p.record); },
+  'billUtility.delete': function (p) { return deleteBillUtility_(p.id); },
+  'billFile.save': function (p) { return saveBillFile_({ dataUrl: p.dataUrl }); },
+  'billFile.get': function (p, role) { return billFile_(p.id, role); },
+  'billWater.check': function (p) { return billWaterCheck_(p.month); },
+  'billQr.kind': function (p) { return billQrKind_(p.payload); },
+  'billCalc.preview': function (p) { return billCalcPreview_(p); },
+
   /* ---------- อ่านข้อความจากรูป ---------- */
   'ocr.read': function (p) { return ocrRead_(p); }
 };
@@ -6678,7 +7868,7 @@ function fieldOptions_(sheetName, key) {
  * ส่งไม่สำเร็จ (อีกฝั่งล่ม/เน็ตหลุด) เก็บเข้าคิวแล้วลองใหม่เองจนกว่าจะสำเร็จ
  */
 
-var SYNC_SKIP = [SHEETS.SESSIONS];
+var SYNC_SKIP = [SHEETS.SESSIONS].concat(BILL_SHEETS);
 
 /** คำสั่งที่ต้องใช้ Google Drive/อีเมล — ฝั่ง Cloudflare ส่งต่อให้ Apps Script ทำแทน */
 var SYNC_PROXY_ACTIONS = ['file.upload', 'file.trash', 'ocr.read',

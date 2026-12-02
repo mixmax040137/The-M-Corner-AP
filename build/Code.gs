@@ -1,6 +1,6 @@
 /**
  * The M Corner AP — ระบบบริหารหอพัก
- * ไฟล์นี้สร้างอัตโนมัติจากโฟลเดอร์ src/ เมื่อ 2026-12-01 05:02 UTC
+ * ไฟล์นี้สร้างอัตโนมัติจากโฟลเดอร์ src/ เมื่อ 2026-12-02 04:53 UTC
  *
  * ⚠️ อย่าแก้ไฟล์นี้โดยตรง — แก้ที่ src/ แล้วรัน  node build/bundle.js
  *
@@ -22,7 +22,7 @@
 var APP = {
   NAME: 'The M Corner AP',
   SUBTITLE: 'ระบบบริหารหอพัก',
-  VERSION: '1.9.0',
+  VERSION: '1.9.1',
   TIMEZONE: 'Asia/Bangkok',
   CURRENCY: 'THB'
 };
@@ -306,6 +306,7 @@ var DEFAULT_SETTINGS = [
   { key: 'door_code',       label: 'รหัสเข้าตึก',            value: '', note: 'ข้อมูลลับ — กรอกในชีตเท่านั้น อย่าใส่ในโค้ด' },
   { key: 'admin_code',      label: 'รหัสดูแลระบบคีย์การ์ด',   value: '', note: 'ข้อมูลลับ — กรอกในชีตเท่านั้น' },
   { key: 'ac_cycle_months', label: 'รอบล้างแอร์ (เดือน)',     value: '6',  note: 'ใช้คำนวณห้องที่ถึงกำหนดล้างแอร์' },
+  { key: 'fan_rooms',       label: 'ห้องพัดลม (ไม่มีแอร์)',   value: '',   note: 'เลขห้องคั่นด้วยจุลภาค — ไม่เตือนล้างแอร์ · เปลี่ยนได้ที่หน้าข้อมูลห้องหรือหน้าล้างแอร์' },
   { key: 'warranty_alert_days', label: 'แจ้งเตือนก่อนประกันหมด (วัน)', value: '30', note: '' },
   { key: 'overdue_alert_days',  label: 'แจ้งเตือนงานซ่อมค้างเกิน (วัน)', value: '7', note: '' },
   { key: 'admin_token',     label: 'กุญแจผู้ดูแล (แก้ไขได้)',  value: '', note: 'สร้างอัตโนมัติตอนติดตั้ง — อย่าแชร์ให้ใคร' },
@@ -1743,7 +1744,7 @@ var PUBLIC_ACTIONS = /^auth\.(login|unlock|me|ping)$/;
  * รวม upload/trash ด้วย เพราะเป็นการเขียนและลบไฟล์ใน Google Drive ของเจ้าของ
  * และ ocr.read ที่สร้างไฟล์ชั่วคราวใน Drive ทุกครั้งที่เรียก
  */
-var MUTATING_ACTIONS = /^ocr\.read$|\.(save|delete|savePayment|deletePayment|bulkBook|import|send|rotateToken|backupNow|upload|trash|toggle|setStatus|reconcile)$/;
+var MUTATING_ACTIONS = /^ocr\.read$|\.(save|delete|savePayment|deletePayment|bulkBook|import|send|rotateToken|backupNow|upload|trash|toggle|setStatus|setCooling|reconcile)$/;
 
 /**
  * คำสั่งที่เฉพาะผู้ดูแลเท่านั้น
@@ -5094,13 +5095,16 @@ function listRooms_() {
   var rows = readRows_(SHEETS.ROOMS);
   var map = {};
   rows.forEach(function (r) { map[String(r.room)] = r; });
+  var fans = fanRooms_();
 
   // เติมห้องที่ยังไม่มีในชีตให้ครบ 24 ห้องเสมอ
   return FLOORS.map(function (f) {
     return {
       floor: f.floor,
       rooms: f.rooms.map(function (room) {
-        return map[room] || { room: room, floor: f.floor, status: 'มีผู้เช่า', tenant: '', phone: '', rent: null, moveIn: '', note: '' };
+        var r = map[room] || { room: room, floor: f.floor, status: 'มีผู้เช่า', tenant: '', phone: '', rent: null, moveIn: '', note: '' };
+        r.cooling = coolingOf_(room, fans);
+        return r;
       })
     };
   });
@@ -5109,13 +5113,67 @@ function listRooms_() {
 function saveRoom_(obj) {
   obj.room = cleanRoom_(obj.room, true);
   obj.updatedAt = new Date();
+  var cooling = obj.cooling;   // ไม่ได้เก็บในชีต Rooms — เก็บเป็นรายการห้องพัดลมในชีต Settings
+  var saved;
   var found = findRow_(SHEETS.ROOMS, obj.room, 'room');
   if (found) {
     logActivity_('แก้ไขข้อมูลห้อง', obj.room, obj.tenant);
-    return updateRow_(SHEETS.ROOMS, found._row, Object.assign({}, found, obj));
+    saved = updateRow_(SHEETS.ROOMS, found._row, Object.assign({}, found, obj));
+  } else {
+    logActivity_('เพิ่มห้อง', obj.room, '');
+    saved = insertRow_(SHEETS.ROOMS, obj);
   }
-  logActivity_('เพิ่มห้อง', obj.room, '');
-  return insertRow_(SHEETS.ROOMS, obj);
+  if (cooling) setRoomCooling_(obj.room, cooling);
+  saved.cooling = coolingOf_(obj.room);
+  return saved;
+}
+
+/* ---------- ห้องแอร์ / ห้องพัดลม ----------
+   ห้องพัดลมไม่มีแอร์ให้ล้าง → ไม่นับในตารางล้างแอร์และไม่เตือนครบรอบ
+   ติดตั้งหรือถอดแอร์ภายหลังเปลี่ยนได้ ประวัติการล้างเดิมยังอยู่ครบ
+
+   เก็บเป็นรายการเลขห้องในชีต Settings (fan_rooms) แทนการเพิ่มคอลัมน์ในชีต Rooms
+   เพราะ Apps Script ที่ยังเป็นโค้ดรุ่นก่อนจะซิงก์ชีต Settings ต่อได้ตามปกติ
+   (ถ้าเพิ่มคอลัมน์ ฝั่งที่ยังเป็นรุ่นเก่าจะเขียนแถวห้องทับโดยไม่มีค่านี้ แล้วค่าหาย) */
+var COOLING_AC = 'แอร์';
+var COOLING_FAN = 'พัดลม';
+
+function fanRooms_() {
+  var seen = {};
+  return String(getSetting_('fan_rooms', '') || '').split(/[\s,]+/).map(function (r) {
+    return String(r).trim();
+  }).filter(function (r) {
+    if (!r || seen[r]) return false;
+    seen[r] = true;
+    return true;
+  });
+}
+
+function coolingOf_(room, fans) {
+  return (fans || fanRooms_()).indexOf(String(room)) >= 0 ? COOLING_FAN : COOLING_AC;
+}
+
+function setRoomCooling_(room, cooling) {
+  room = cleanRoom_(room, true);
+  cooling = String(cooling || '').trim();
+  if (cooling !== COOLING_AC && cooling !== COOLING_FAN) throw new Error('เลือกได้แค่ "' + COOLING_AC + '" หรือ "' + COOLING_FAN + '"');
+  var list = fanRooms_();
+  var has = list.indexOf(room) >= 0;
+  var fan = cooling === COOLING_FAN;
+  if (fan === has) return { room: room, cooling: cooling, changed: false };
+
+  list = fan ? list.concat([room]) : list.filter(function (r) { return r !== room; });
+  var order = function (r) { var i = ROOMS.indexOf(r); return i < 0 ? 9999 : i; };
+  list.sort(function (a, b) { return order(a) - order(b) || String(a).localeCompare(String(b)); });
+  var value = list.join(',');
+  if (readRows_(SHEETS.SETTINGS).some(function (r) { return String(r.key) === 'fan_rooms'; })) {
+    setSetting_('fan_rooms', value);
+  } else {
+    var def = DEFAULT_SETTINGS.filter(function (s) { return s.key === 'fan_rooms'; })[0] || { label: 'fan_rooms', note: '' };
+    insertRow_(SHEETS.SETTINGS, { key: 'fan_rooms', label: def.label, value: value, note: def.note });
+  }
+  logActivity_(fan ? 'ตั้งเป็นห้องพัดลม (ไม่มีแอร์)' : 'ตั้งเป็นห้องแอร์', room, '');
+  return { room: room, cooling: cooling, changed: true };
 }
 
 /* ---------- ล้างแอร์ ---------- */
@@ -5146,6 +5204,7 @@ function acMatrix_(year) {
   var all = readRows_(SHEETS.AC_SERVICE);
   var cycle = Number(getSetting_('ac_cycle_months', 6)) || 6;
   var today = todayIso_();
+  var fans = fanRooms_();
 
   var byRoom = {};
   var roomList = roomsInPlay_(all);
@@ -5160,7 +5219,8 @@ function acMatrix_(year) {
 
     var done = list.filter(function (r) { return r.serviceDate; });
     var last = done.length ? done[0].serviceDate : '';
-    var nextDue = last ? toIsoDate_(addMonths_(last, cycle)) : '';
+    var fan = fans.indexOf(String(room)) >= 0;   // ห้องพัดลม: ไม่มีกำหนดล้าง
+    var nextDue = last && !fan ? toIsoDate_(addMonths_(last, cycle)) : '';
     var overdueDays = nextDue ? -daysBetween_(today, nextDue) : null;
 
     return {
@@ -5172,19 +5232,23 @@ function acMatrix_(year) {
       lastService: last,
       nextDue: nextDue,
       overdueDays: overdueDays,
-      state: !last ? 'ยังไม่เคยล้าง' : (overdueDays > 0 ? 'เกินกำหนด' : 'ปกติ')
+      fan: fan,
+      state: fan ? 'ห้องพัดลม' : (!last ? 'ยังไม่เคยล้าง' : (overdueDays > 0 ? 'เกินกำหนด' : 'ปกติ'))
     };
   });
 
   var years = uniqueYears_(all, ['serviceDate', 'bookDate']);
+  var acRows = rows.filter(function (r) { return !r.fan; });
   return {
     year: year || 'all',
     years: years,
     cycleMonths: cycle,
     rooms: rows,
+    acRooms: acRows.length,
+    fanRooms: rows.filter(function (r) { return r.fan; }).map(function (r) { return r.room; }),
     doneInYear: rows.reduce(function (a, r) { return a + r.roundsInYear; }, 0),
-    roomsDoneInYear: rows.filter(function (r) { return r.roundsInYear > 0; }).length,
-    roomsPending: rows.filter(function (r) { return r.roundsInYear === 0; }).map(function (r) { return r.room; }),
+    roomsDoneInYear: acRows.filter(function (r) { return r.roundsInYear > 0; }).length,
+    roomsPending: acRows.filter(function (r) { return r.roundsInYear === 0; }).map(function (r) { return r.room; }),
     overdue: rows.filter(function (r) { return r.state === 'เกินกำหนด' || r.state === 'ยังไม่เคยล้าง'; })
   };
 }
@@ -5590,6 +5654,7 @@ function deleteAsset_(id) {
 function roomProfile_(room) {
   var info = findRow_(SHEETS.ROOMS, room, 'room') ||
              { room: room, floor: floorOf_(room), status: '', tenant: '', phone: '', rent: null, moveIn: '', note: '' };
+  info.cooling = coolingOf_(room);
 
   var ac = listAcService_('all', room);
   var repairs = listRoomRepairs_('all', room, 'all');
@@ -5831,7 +5896,7 @@ function dashboard_(year) {
       topCategory: buy.byCategory[0] || null, warranty: buy.warranty
     },
     ac: {
-      doneInYear: ac.doneInYear, roomsDone: ac.roomsDoneInYear,
+      doneInYear: ac.doneInYear, roomsDone: ac.roomsDoneInYear, acRooms: ac.acRooms,
       roomsPending: ac.roomsPending.length, pendingList: ac.roomsPending,
       overdue: ac.overdue.length, cycleMonths: ac.cycleMonths
     },
@@ -6475,6 +6540,7 @@ var API_ROUTES = {
   'room.list': function () { return listRooms_(); },
   'room.profile': function (p) { return roomProfile_(p.room); },
   'room.save': function (p) { return saveRoom_(p.record); },
+  'room.setCooling': function (p) { return setRoomCooling_(p.room, p.cooling); },
   'asset.list': function (p) { return listAssets_(p.room); },
   'asset.save': function (p) { return saveAsset_(p.record); },
   'asset.delete': function (p) { return deleteAsset_(p.id); },

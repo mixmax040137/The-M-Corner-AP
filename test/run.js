@@ -404,6 +404,41 @@ const n = bulkBookAc_({ rooms: ['111','112','114'], bookDate: '2026-10-01', tech
 check('นัดหลายห้องพร้อมกัน', n, 3);
 readRows_(SHEETS.AC_SERVICE).filter(r => r.bookDate === '2026-10-01').forEach(r => deleteAcService_(r.id));
 
+// ห้องพัดลม (ไม่มีแอร์): ไม่นับในตารางล้างแอร์ ไม่เตือน เปลี่ยนกลับได้
+{
+  const before = acMatrix_('all');
+  const target = before.rooms.find(r => r.state === 'เกินกำหนด' || r.state === 'ยังไม่เคยล้าง');
+  check('ห้องพัดลม: มีห้องที่ถูกเตือนล้างแอร์ไว้ทดสอบ', !!target, true);
+  const room = target.room;
+  check('ห้องพัดลม: ค่าเริ่มต้นทุกห้องเป็นห้องแอร์', listRooms_().flatMap(f => f.rooms).every(r => r.cooling === 'แอร์'), true);
+  const r1 = api('room.setCooling', { room, cooling: 'พัดลม' });
+  check('ห้องพัดลม: ตั้งผ่าน API ได้', [r1.ok, r1.data && r1.data.cooling], [true, 'พัดลม']);
+  const m = acMatrix_('all');
+  const fr = m.rooms.find(r => r.room === room);
+  check('ห้องพัดลม: สถานะในตารางล้างแอร์', [fr.fan, fr.state, fr.nextDue], [true, 'ห้องพัดลม', '']);
+  check('ห้องพัดลม: ไม่อยู่ในรายการถึงกำหนดล้าง', m.overdue.some(r => r.room === room), false);
+  check('ห้องพัดลม: ไม่อยู่ในรายการยังไม่ได้ล้าง', m.roomsPending.indexOf(room), -1);
+  check('ห้องพัดลม: จำนวนห้องแอร์ลดลง 1', [m.acRooms, m.fanRooms], [before.acRooms - 1, [room]]);
+  check('ห้องพัดลม: แดชบอร์ดไม่เตือนล้างแอร์ห้องนี้', dashboard_('2026').alerts.some(a => a.module === 'ac' && String(a.title).indexOf(room) >= 0), false);
+  check('ห้องพัดลม: ทะเบียนห้องรู้ว่าเป็นพัดลม', listRooms_().flatMap(f => f.rooms).find(r => r.room === room).cooling, 'พัดลม');
+  check('ห้องพัดลม: หน้าห้องรู้ว่าเป็นพัดลม', roomProfile_(room).info.cooling, 'พัดลม');
+  check('ห้องพัดลม: เก็บในชีต Settings', getSetting_('fan_rooms', ''), room);
+  check('ห้องพัดลม: ป้ายชื่อในชีต Settings อ่านง่าย', readRows_(SHEETS.SETTINGS).find(r => r.key === 'fan_rooms').label, 'ห้องพัดลม (ไม่มีแอร์)');
+  check('ห้องพัดลม: ตั้งซ้ำไม่เพิ่มซ้ำ', [setRoomCooling_(room, 'พัดลม').changed, getSetting_('fan_rooms', '')], [false, room]);
+  check('ห้องพัดลม: ค่าแปลกปลอมถูกปฏิเสธ', api('room.setCooling', { room, cooling: 'อื่น ๆ' }).ok, false);
+  // บันทึกข้อมูลห้องจากฟอร์ม (ติดตั้งแอร์แล้ว) → กลับเป็นห้องแอร์ และไม่มีคอลัมน์ใหม่ในชีต Rooms
+  const saved = saveRoom_({ room, status: 'มีผู้เช่า', cooling: 'แอร์' });
+  check('ติดตั้งแอร์: เปลี่ยนจากฟอร์มข้อมูลห้องได้', [saved.cooling, getSetting_('fan_rooms', '')], ['แอร์', '']);
+  check('ติดตั้งแอร์: กลับมาเตือนล้างแอร์ตามปกติ', acMatrix_('all').overdue.some(r => r.room === room), true);
+  check('ชีต Rooms ไม่มีคอลัมน์ใหม่', SCHEMA[SHEETS.ROOMS].some(c => c.key === 'cooling'), false);
+  // นัดหลายห้อง/ปฏิทิน: ห้องพัดลมไม่มีครบรอบ
+  setRoomCooling_(room, 'พัดลม');
+  check('ห้องพัดลม: หลายห้องเรียงตามผังห้อง', (setRoomCooling_(ROOMS[0] === room ? ROOMS[1] : ROOMS[0], 'พัดลม'), getSetting_('fan_rooms', '').split(',').length), 2);
+  setRoomCooling_(ROOMS[0] === room ? ROOMS[1] : ROOMS[0], 'แอร์');
+  setRoomCooling_(room, 'แอร์');
+  check('ห้องพัดลม: คืนค่าเดิมครบ', acMatrix_('all').acRooms, before.acRooms);
+}
+
 console.log('\n── 9. Dashboard & API ──');
 const dash = dashboard_('2026');
 check('dashboard มี 24 ห้อง', dash.building.totalRooms, 24);
@@ -414,7 +449,7 @@ check('api bootstrap สำเร็จ', boot.ok, true);
 check('bootstrap ส่ง 24 ห้อง', boot.data.rooms.length, 24);
 check('bootstrap ส่งตัวเลือกหมวดหมู่', boot.data.schema.purchaseCategories.length > 5, true);
 check('api คำสั่งผิดคืน error', api('ไม่มีจริง').ok, false);
-check("api ทุก route เรียกได้", Object.keys(API_ROUTES).length, 80);
+check("api ทุก route เรียกได้", Object.keys(API_ROUTES).length, 81);
 
 console.log('\n── 10. รายรับ-รายจ่ายรายเดือน ──');
 check('นำเข้า 32 รายการ', readRows_(SHEETS.FINANCE).length, 32);

@@ -27,7 +27,7 @@ check('สร้างครบ 13 ชีต', Object.keys(SHEETS).length === 13
 check('รายการซื้อ 94 รายการ', readRows_(SHEETS.PURCHASES).length === 94);
 check('ยอดชำระหนี้ 5,049,654', Math.round(debtSummary_('หนี้หลัก', 'all').paid) === 5049654);
 check('รายรับ-รายจ่าย 32 รายการ', readRows_(SHEETS.FINANCE).length === 32);
-check('มีคำสั่ง API ครบ 80 คำสั่ง', Object.keys(API_ROUTES).length === 80);
+check('มีคำสั่ง API ครบ 81 คำสั่ง', Object.keys(API_ROUTES).length === 81);
 check('มีบัญชีผู้ดูแลคนแรกให้ล็อกอิน', !!findUser_('admin'), true);
 const adminKey = getSetting_('admin_token', ''), viewKey = getSetting_('view_token', '');
 check('มีกุญแจผู้ดูแลและกุญแจแชร์', !!(adminKey && viewKey && adminKey !== viewKey), true);
@@ -118,6 +118,11 @@ console.log('\n── build/AllInOne.gs ──');
   // (ไม่เรียก api จริง เพราะไม่อยากให้ข้อมูลทดสอบไปปนกับ fixture ชุดอื่น)
   fx['purchase.save|{"record":{"item":"ทดสอบ","price":1,"buyDate":"2026-01-01"}}'] =
     { ok: true, data: { id: 'PUR-TEST' } };
+
+  // ห้องพัดลม: ตอบรับคำสั่งสลับแอร์/พัดลมของทุกห้อง
+  ROOMS.forEach(function (room) { ['แอร์', 'พัดลม'].forEach(function (c) {
+    fx['room.setCooling|' + JSON.stringify({ room: room, cooling: c })] = { ok: true, data: { room: room, cooling: c, changed: true } };
+  }); });
 
   // เปลี่ยนสถานะล้างแอร์จากตาราง — เตรียมคำตอบไว้ทั้งกรณีสำเร็จและกรณีเติมวันที่ให้
   // เตรียมให้ทุกแถว เพราะไม่รู้ว่าหน้าเว็บจะเรียงแถวไหนขึ้นก่อนในปีที่เลือก
@@ -434,6 +439,56 @@ console.log('\n── build/AllInOne.gs ──');
       }));
 
     check('หน้าล้างแอร์ไม่มี JS error', errs.length === 0, errs.join(' | '));
+  }
+
+  console.log('\n── ห้องพัดลม (ไม่มีแอร์) ──');
+  {
+    // หน้าเว็บทดสอบตอบจาก fixture ที่เตรียมไว้ (สถานะไม่เปลี่ยนตาม) — ตรวจหน้าจอด้วยข้อมูลชุดที่มีห้องพัดลม
+    // และตรวจว่าปุ่มส่งคำสั่งถูกต้อง (ตรรกะฝั่งเซิร์ฟเวอร์ตรวจแล้วใน test/run.js)
+    await pg.evaluate(() => { S.year = '2026'; go('ac'); });
+    await pg.waitForFunction(() => !/กำลังโหลดข้อมูล/.test(document.getElementById('view').innerText), { timeout: 9000 });
+    const room = await pg.evaluate(() => S.cache.ac.rooms[0].room);
+    await pg.evaluate(r => openAcRoom(r), room);
+    check('ห้องแอร์มีปุ่ม "ห้องนี้ไม่มีแอร์"', await pg.$$eval('#modalRoot button', b => b.some(x => /ห้องนี้ไม่มีแอร์/.test(x.innerText))));
+    await pg.evaluate(() => { window.__calls = []; [...document.querySelectorAll('#modalRoot button')].find(x => /ห้องนี้ไม่มีแอร์/.test(x.innerText)).click(); });
+    await pg.waitForTimeout(200);
+    check('กดแล้วส่งคำสั่งตั้งเป็นห้องพัดลม',
+      JSON.stringify((await pg.evaluate(() => window.__calls)).filter(c => c.a === 'room.setCooling').map(c => c.p)) ===
+      JSON.stringify([{ room: room, cooling: 'พัดลม' }]));
+    await pg.waitForTimeout(400);
+
+    // แสดงผลเมื่อห้องนี้เป็นห้องพัดลม
+    const view = await pg.evaluate(r => {
+      const d = JSON.parse(JSON.stringify(S.cache.ac));
+      const x = d.rooms.find(y => y.room === r);
+      x.fan = true; x.state = 'ห้องพัดลม'; x.nextDue = '';
+      d.fanRooms = [r]; d.acRooms = d.rooms.length - 1;
+      S.cache.ac = d;
+      document.getElementById('view').innerHTML = ROUTES.ac.render(d);
+      const el = [...document.querySelectorAll('#view .room')].find(c => c.querySelector('.no').innerText.trim() === r);
+      return { cls: el.className, txt: el.innerText, kpi: document.querySelector('#view .kpi').innerText };
+    }, room);
+    check('ผังล้างแอร์โชว์ "ห้องพัดลม"', /s-fan/.test(view.cls) && /ห้องพัดลม/.test(view.txt), JSON.stringify(view));
+    check('ตัวเลขนับเฉพาะห้องแอร์ (23 ห้อง)', /\/23 ห้อง/.test(view.kpi) && /ห้องพัดลม 1 ห้อง/.test(view.kpi), view.kpi);
+    await pg.screenshot({ path: OUT + '/bundle-ac-fan.png', fullPage: false });
+    await pg.evaluate(() => { formBulkAc(); bulkPick('all'); });
+    check('นัดหลายห้อง: ห้องพัดลมไม่ถูกเลือกเมื่อกด "ทั้งหมด"',
+      await pg.evaluate(r => { const c = document.querySelector('.bk[value="' + r + '"]'); const all = document.querySelectorAll('.bk:checked').length; return !!c && !c.checked && all === 23; }, room));
+    await pg.evaluate(() => closeModal());
+    await pg.evaluate(r => openAcRoom(r), room);
+    check('ห้องพัดลมมีปุ่ม "ติดตั้งแอร์แล้ว" และไม่มีปุ่มเพิ่มรอบล้าง',
+      await pg.$$eval('#modalRoot button', b => b.some(x => /ติดตั้งแอร์แล้ว/.test(x.innerText)) && !b.some(x => /เพิ่มรอบการล้าง/.test(x.innerText))));
+    await pg.evaluate(() => { window.__calls = []; [...document.querySelectorAll('#modalRoot button')].find(x => /ติดตั้งแอร์แล้ว/.test(x.innerText)).click(); });
+    await pg.waitForTimeout(200);
+    check('กดแล้วส่งคำสั่งตั้งเป็นห้องแอร์',
+      JSON.stringify((await pg.evaluate(() => window.__calls)).filter(c => c.a === 'room.setCooling').map(c => c.p)) ===
+      JSON.stringify([{ room: room, cooling: 'แอร์' }]));
+    await pg.waitForTimeout(400);
+    await pg.evaluate(r => formRoom({ room: r, status: 'มีผู้เช่า', cooling: 'พัดลม' }), room);
+    check('ฟอร์มข้อมูลห้องมีช่อง "เครื่องปรับอากาศ" (แอร์/พัดลม)',
+      await pg.evaluate(() => { const s = document.getElementById('f_cooling'); return !!s && [...s.options].map(o => o.value).join() === 'แอร์,พัดลม' && s.value === 'พัดลม'; }));
+    await pg.evaluate(() => closeModal());
+    check('ห้องพัดลมไม่มี JS error', errs.length === 0, errs.join(' | '));
   }
 
   console.log('\n── ปี ค.ศ. ทั้งระบบ ──');

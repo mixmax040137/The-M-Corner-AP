@@ -30,9 +30,9 @@
 ## คำสั่ง (ต้องผ่านทั้งหมดก่อน commit/deploy)
 ```bash
 node build/bundle.js                 # ประกอบไฟล์ Apps Script
-node test/run.js                     # ตรรกะ (726 ข้อ)
+node test/run.js                     # ตรรกะ (746 ข้อ)
 node test/upgrade.js                 # อัปเกรดระบบที่มีข้อมูล (46)
-node build/verify-bundle.js          # เปิดหน้าเว็บจริงด้วย Chromium (320) — ต้องมี cloudflare/node_modules (npm install ใน cloudflare/)
+node build/verify-bundle.js          # เปิดหน้าเว็บจริงด้วย Chromium (329) — ต้องมี cloudflare/node_modules (npm install ใน cloudflare/)
 node artifact/build.js && node artifact/verify.js   # เว็บแอปหน้าเดียว (29)
 node test/gen-demo.js                # สร้าง demo/index.html ใหม่
 node cloudflare/build.js && node test/cloudflare.js # Cloudflare + ซิงก์ + เว็บบิลค่าเช่า (196)
@@ -52,8 +52,8 @@ cd cloudflare && node e2e.js         # runtime จริงของ Cloudflare 
 - ค่าน้ำ-ไฟ/เงินประกัน/การส่งบิล ต้องเป็นไปตามประกาศ สคบ. พ.ศ. 2568 (สรุปใน `docs/HORGA-RESEARCH.md`)
 
 ## สถานะล่าสุด
-- รุ่น 1.9.0 (SCHEMA_VERSION 10) · ตัวหลักจับคู่กับ Apps Script ของเจ้าของแล้ว ซิงก์ปกติ
-- ฟีเจอร์ล่าสุด: แนบรูปสลิป/ใบเสร็จแล้วอ่านยอดเงิน-วันที่-QR กรอกให้อัตโนมัติ · ปุ่มสแกนสลิป · เตือนสลิปซ้ำ · เว็บ M Corner Rent (ภาพรวมค่าเช่า ผังห้อง)
+- รุ่น 1.9.1 (SCHEMA_VERSION 10) · ตัวหลักจับคู่กับ Apps Script ของเจ้าของแล้ว ซิงก์ปกติ
+- ฟีเจอร์ล่าสุด: แนบรูปสลิป/ใบเสร็จแล้วอ่านยอดเงิน-วันที่-QR กรอกให้อัตโนมัติ · ปุ่มสแกนสลิป · เตือนสลิปซ้ำ · เว็บ M Corner Rent (ภาพรวมค่าเช่า ผังห้อง) · ห้องพัดลม (ไม่เตือนล้างแอร์ — เก็บในชีต Settings คีย์ `fan_rooms` ไม่เพิ่มคอลัมน์ Rooms เพื่อให้ Apps Script รุ่นเก่าซิงก์ได้)
 - เจ้าของยังไม่ได้วาง `AllInOne.gs` รุ่นล่าสุดใน Apps Script (รอบแก้ซิงก์ + อ่านสลิป) — เตือนได้
 - **งานถัดไป:** ศึกษาระบบ Horga ที่เจ้าของใช้อยู่ให้ลึกที่สุด (เจ้าของจะให้ควบคุมคอมพิวเตอร์/เบราว์เซอร์ที่ล็อกอินไว้) แล้วบันทึกผลลง `docs/HORGA-RESEARCH.md` ก่อนเริ่มเฟส 1 — ดูรายการที่ต้องเก็บในไฟล์นั้น
 - branch หลัก: `claude/m-corner-ap-system-18u8bz` (เป็น default ของรีโป) · มี branch อื่นของงาน M Hub/L'Arts ที่ไม่เกี่ยวกับหอพัก (`claude/fervent-bell-aiypch`) อย่าไปแก้

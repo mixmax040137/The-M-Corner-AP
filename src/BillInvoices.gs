@@ -496,3 +496,29 @@ function billInvCancel_(p) {
   logActivity_('ยกเลิกบิล', row.room, row.docNo + ' · ' + reason);
   return billInvDraft_(String(row.month), p.role);
 }
+
+/* ------------------------------------------------------------------ */
+/*  ป้าย "ส่งแล้ว" (ส่งบิลให้ผู้เช่าผ่าน LINE ฯลฯ — ระบบแค่จดว่าส่งแล้วเมื่อไร)      */
+/* ------------------------------------------------------------------ */
+
+/** p = { id, sent: true|false, by, role } — ผู้แก้ไขขึ้นไป · เฉพาะบิล "ออกแล้ว" · ส่งซ้ำ = อัปเดตเวลา */
+function billInvMarkSent_(p) {
+  requireBillHost_();
+  p = p || {};
+  if (roleRank_(p.role) < roleRank_(ROLE.EDITOR)) throw new Error('บัญชีนี้เปิดดูได้อย่างเดียว จึงแก้ไขข้อมูลไม่ได้');
+  var row = findRow_(SHEETS.BILL_INVOICES, p.id);
+  if (!row) throw new Error('ไม่พบบิลนี้');
+  if (p.sent !== true && p.sent !== false && p.sent !== 'true' && p.sent !== 'false') throw new Error('ต้องระบุว่าส่งแล้วหรือยกเลิกป้ายส่งแล้ว');
+  var sent = p.sent === true || p.sent === 'true';
+  if (row.status === 'ยกเลิก') throw new Error('บิลนี้ยกเลิกแล้ว ใส่ป้ายส่งแล้วไม่ได้');
+  if (row.status !== 'ออกแล้ว') throw new Error('ใส่ป้ายส่งแล้วได้เฉพาะบิลที่ออกแล้ว (ร่างยังไม่ได้ออกเลขที่)');
+  var nowIso = new Date().toISOString(), by = String(p.by || '');
+  var again = sent && !!row.sentAt;
+  var obj = Object.assign({}, row, {
+    sentAt: sent ? nowIso : '', sentBy: sent ? by : '', updatedAt: nowIso,
+    history: billInvPushHist_(row, { at: nowIso, by: by, action: sent ? (again ? 'ส่งบิลซ้ำ' : 'ส่งบิล') : 'ยกเลิกป้ายส่งแล้ว', docNo: row.docNo })
+  });
+  updateRow_(SHEETS.BILL_INVOICES, row._row, obj);
+  logActivity_(sent ? 'ส่งบิล' : 'ยกเลิกป้ายส่งบิล', row.room, row.docNo);
+  return billInvDraft_(String(row.month), p.role);
+}

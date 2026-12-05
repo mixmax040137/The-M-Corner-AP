@@ -400,7 +400,9 @@ SCHEMA[SHEETS.BILL_INVOICES] = [
   { key: 'cancelledAt', label: 'ยกเลิกเมื่อ',         type: 'text' },
   { key: 'replacedBy',  label: 'ถูกแทนที่ด้วยบิล',     type: 'text' },
   { key: 'history',     label: 'ประวัติการแก้ (JSON)', type: 'text' },
-  { key: 'updatedAt',   label: 'แก้ไขล่าสุด',         type: 'text' }
+  { key: 'updatedAt',   label: 'แก้ไขล่าสุด',         type: 'text' },
+  { key: 'sentAt',      label: 'ส่งบิลให้ผู้เช่าเมื่อ',   type: 'text' },
+  { key: 'sentBy',      label: 'ส่งบิลโดย',           type: 'text' }
 ];
 SCHEMA[SHEETS.BILL_FILES] = [
   { key: 'id',        label: 'รหัส',        type: 'text' },

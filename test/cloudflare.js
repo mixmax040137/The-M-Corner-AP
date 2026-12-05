@@ -1069,7 +1069,7 @@ function makeCtx(db) {
       await bctx.route(/fonts\.(googleapis|gstatic)/, rt => rt.abort());
       await pg.goto(RENT + '/');
       await loginAsOwner(pg);
-      const ok = await pg.waitForFunction(() => /อัตราเข้าพัก/.test(document.getElementById('view').innerText), null, { timeout: 30000 }).then(() => true, () => false);
+      const ok = await pg.waitForFunction(() => /อัตราเข้าพัก/.test(document.getElementById('view')?.innerText), null, { timeout: 30000 }).then(() => true, () => false);
       check(name + ': ล็อกอินแล้วเห็นภาพรวมค่าเช่า + ผังห้อง', ok, true);
       // หลังล็อกอินครั้งแรกระบบถามว่าจะตั้ง PIN ไหม — ตอบ "ไว้ก่อน" แบบผู้ใช้จริง
       await pg.getByText('ไว้ก่อน').click({ timeout: 5000 }).catch(() => {});
@@ -1079,7 +1079,7 @@ function makeCtx(db) {
       check(name + ': ชื่อเว็บที่หัวเมนู', /M Corner Rent/.test(await pg.innerText('.brand')), true);
       check(name + ': ผังห้องครบ 24 ห้อง', (await pg.$$('#view .room')).length, 24);
       await pg.evaluate(() => go('finance'));
-      await pg.waitForFunction(() => /รายรับ/.test(document.getElementById('view').innerText), null, { timeout: 15000 }).catch(() => {});
+      await pg.waitForFunction(() => /รายรับ/.test(document.getElementById('view')?.innerText), null, { timeout: 15000 }).catch(() => {});
       check(name + ': เปิดหน้ารายรับ-รายจ่ายของระบบหลักได้', /รายรับ/.test(await pg.innerText('#view')), true);
       await pg.evaluate(() => go('rentHome'));
       await pg.waitForTimeout(800);
@@ -1247,7 +1247,7 @@ function makeCtx(db) {
       await pg.fill('#bsu_rate', '150');
       await pg.fill('#bsu_units', '6');
       await pg.click('#modalRoot >> text=ดูตัวอย่างการคำนวณ', { timeout: 5000 });
-      await pg.waitForFunction(() => /175/.test((document.getElementById('bsuOut') || {}).innerText || ''), null, { timeout: 10000 });
+      await pg.waitForFunction(() => /175/.test((document.getElementById('bsuOut') || {})?.innerText || ''), null, { timeout: 10000 });
       check(name + ': ดูตัวอย่างการคำนวณ (บวกส่วนต่าง 25 / 5 หน่วย / 150 / ใช้ 6) โชว์ 175', /175/.test(await pg.innerText('#bsuOut')), true);
       check(name + ': ดูตัวอย่างแล้วยังไม่บันทึกอะไร', ((await capi('billset.get', { _session: ses2 })).data.rooms.find(x => String(x.room) === '115') || {}).waterMethod, 'คิดตามจริง (แบบขั้นบันได)');
       await pg.click('#modalRoot >> text=ยกเลิก', { timeout: 5000 });
@@ -1293,7 +1293,7 @@ function makeCtx(db) {
       await roomCard(pg, '115').click({ timeout: 5000 });
       await pg.click('.bs-bar >> text=เอาออกจากห้อง', { timeout: 5000 });
       await pg.click('#cfmBtn', { timeout: 5000 });
-      await pg.waitForFunction(() => /ไม่ผูก/.test([...document.querySelectorAll('#view .bs-grid .room')].find(e => e.querySelector('.no').textContent.trim() === '115').innerText), null, { timeout: 15000 });
+      await pg.waitForFunction(() => /ไม่ผูก/.test([...document.querySelectorAll('#view .bs-grid .room')].find(e => e.querySelector('.no').textContent.trim() === '115')?.innerText), null, { timeout: 15000 });
       check(name + ': เอาค่าบริการออกจากห้อง 115 → เหลือ 3 ห้อง', (await capi('billset.get', { _session: ses2 })).data.roomServices.length, 3);
 
       // --- ค่าปรับ ---
@@ -1309,14 +1309,14 @@ function makeCtx(db) {
       await pg.fill('#bsl_overdue', '10000');
       await pg.fill('#bsl_days', '30');
       await pg.click('#modalRoot >> text=ดูตัวอย่างการคำนวณ', { timeout: 5000 });
-      await pg.waitForFunction(() => /41\.10/.test((document.getElementById('bslOut') || {}).innerText || ''), null, { timeout: 10000 });
+      await pg.waitForFunction(() => /41\.10/.test((document.getElementById('bslOut') || {})?.innerText || ''), null, { timeout: 10000 });
       check(name + ': ตัวอย่างค่าปรับดอกเบี้ย (ค้าง 10,000 เลย 30 วัน) = 41.10', /41\.10/.test(await pg.innerText('#bslOut')), true);
       await pg.selectOption('#f_bill_late_mode', 'รายวัน');
       await pg.fill('#bsl_daily', '20');
       await pg.fill('#bsl_cap', '200');
       await pg.click('#bsSave', { timeout: 5000 });
       await modalClosed();
-      await pg.waitForFunction(() => /ต้องเขียนข้อค่าปรับในสัญญาก่อน/.test(document.getElementById('view').innerText), null, { timeout: 15000 });
+      await pg.waitForFunction(() => /ต้องเขียนข้อค่าปรับในสัญญาก่อน/.test(document.getElementById('view')?.innerText), null, { timeout: 15000 });
       const lb = (await capi('billset.get', { _session: ses2 })).data.building;
       check(name + ': บันทึกค่าปรับรายวัน 20/วัน เพดาน 200 → การ์ดค่าปรับโชว์ข้อความเตือนสัญญา', [lb.bill_late_mode, Number(lb.bill_late_daily), Number(lb.bill_late_cap)], ['รายวัน', 20, 200]);
       // ขั้นบันไดของค่าปรับ
@@ -1329,7 +1329,7 @@ function makeCtx(db) {
       await pg.fill('#bsl_overdue', '1000');
       await pg.fill('#bsl_days', '8');
       await pg.click('#modalRoot >> text=ดูตัวอย่างการคำนวณ', { timeout: 5000 });
-      await pg.waitForFunction(() => /250\.00/.test((document.getElementById('bslOut') || {}).innerText || ''), null, { timeout: 10000 });
+      await pg.waitForFunction(() => /250\.00/.test((document.getElementById('bslOut') || {})?.innerText || ''), null, { timeout: 10000 });
       check(name + ': ตัวอย่างค่าปรับขั้นบันได (1–5 วัน 20/วัน, 6 วันขึ้นไป 50/วัน, เลย 8 วัน) = 250', /250\.00/.test(await pg.innerText('#bslOut')), true);
       await pg.click('#modalRoot >> text=ยกเลิก', { timeout: 5000 });
       // คืนค่าเริ่มต้นให้รอบถัดไป
@@ -1365,7 +1365,7 @@ function makeCtx(db) {
         const spikeDefault = await hasSpike();
         await pg.fill('#bsm_spike_pct', '80');
         await pg.click('#bsMeterSave', { timeout: 5000 });
-        await pg.waitForFunction(() => /บันทึกแล้ว/.test(document.getElementById('toastRoot').innerText), null, { timeout: 10000 }).catch(() => {});
+        await pg.waitForFunction(() => /บันทึกแล้ว/.test(document.getElementById('toastRoot')?.innerText), null, { timeout: 10000 }).catch(() => {});
         const s80 = (await wm()).settings || {};
         const spike80 = await hasSpike();
         check(name + ': แก้ "สูงกว่าเฉลี่ยกี่ %" เป็น 80 แล้วบันทึก → billMeter.get คืน 80 (อีก 2 ค่าเดิม) และคำเตือนพุ่ง (ใช้ 60% เหนือเฉลี่ย) หายไป',
@@ -1467,7 +1467,7 @@ function makeCtx(db) {
       await clearToasts();
       await pg.evaluate(() => { window.__qr = null; });
       await pg.setInputFiles('#bsa_qrfile', { name: 'blank.png', mimeType: 'image/png', buffer: SMALL_PNG });
-      const noQr = await pg.waitForFunction(() => /ไม่พบ QR/.test((document.getElementById('bsa_qrmsg') || {}).innerText || ''), null, { timeout: 15000 }).then(() => true, () => false);
+      const noQr = await pg.waitForFunction(() => /ไม่พบ QR/.test((document.getElementById('bsa_qrmsg') || {})?.innerText || ''), null, { timeout: 15000 }).then(() => true, () => false);
       check(name + ': รูปที่ไม่มี QR → ขึ้น "ไม่พบ QR" และไม่เติมพร้อมเพย์', [noQr, await pg.inputValue('#bsa_type')], [true, 'ไม่มี']);
       before = imgPosts;
       await pg.setInputFiles('#bsa_qrfile', { name: 'q.pdf', mimeType: 'application/pdf', buffer: FAKE_PDF });
@@ -1475,7 +1475,7 @@ function makeCtx(db) {
       check(name + ': ไฟล์ .pdf เป็นรูป QR → เตือนว่าไม่ใช่รูป', [/ไม่ใช่รูป/.test(await toastText()), imgPosts - before], [true, 0]);
       await pg.evaluate(q => { window.__qr = q; }, QR_PP);
       await pg.setInputFiles('#bsa_qrfile', { name: 'qr.png', mimeType: 'image/png', buffer: BIG_PNG });
-      const gotKind = await pg.waitForFunction(() => /พร้อมเพย์ธรรมดา/.test((document.getElementById('bsa_qrmsg') || {}).innerText || ''), null, { timeout: 30000 }).then(() => true, () => false);
+      const gotKind = await pg.waitForFunction(() => /พร้อมเพย์ธรรมดา/.test((document.getElementById('bsa_qrmsg') || {})?.innerText || ''), null, { timeout: 30000 }).then(() => true, () => false);
       check(name + ': อัปโหลดรูป QR → บอกชนิด "พร้อมเพย์ธรรมดา" และเติมเบอร์โทร/พร้อมเพย์ให้ (แก้ได้)',
         [gotKind, await pg.inputValue('#bsa_type'), await pg.inputValue('#bsa_pp')], [true, 'เบอร์โทร', '0800000099']);
       await pg.click('#bsSave');
@@ -1733,11 +1733,11 @@ function makeCtx(db) {
         check(name + ': หัวหน้าบอกรอบ พ.ย. 2569 และ "ขึ้นบิลเดือน ธ.ค. 2569"', [/พ\.ย\. 2569/.test(head), /ขึ้นบิลเดือน ธ\.ค\. 2569/.test(head)], [true, true]);
         await mopen('2026-12');
         await pg.click('#mtNext');
-        await pg.waitForFunction(() => /ม\.ค\. 2570/.test(document.querySelector('#view .mt-head').innerText), null, { timeout: 10000 }).catch(() => {});
+        await pg.waitForFunction(() => /ม\.ค\. 2570/.test(document.querySelector('#view .mt-head')?.innerText), null, { timeout: 10000 }).catch(() => {});
         const head2 = await pg.innerText('#view .mt-head');
         check(name + ': ปุ่ม › ข้ามปี ธ.ค. 2569 → ม.ค. 2570 (ขึ้นบิลเดือน ก.พ. 2570)', [/ม\.ค\. 2570/.test(head2), /ขึ้นบิลเดือน ก\.พ\. 2570/.test(head2)], [true, true]);
         await pg.click('#mtPrev');
-        await pg.waitForFunction(() => /ธ\.ค\. 2569/.test(document.querySelector('#view .mt-head').innerText), null, { timeout: 10000 }).catch(() => {});
+        await pg.waitForFunction(() => /ธ\.ค\. 2569/.test(document.querySelector('#view .mt-head')?.innerText), null, { timeout: 10000 }).catch(() => {});
         check(name + ': ปุ่ม ‹ ย้อนกลับข้ามปี ม.ค. 2570 → ธ.ค. 2569', /ธ\.ค\. 2569/.test(await pg.innerText('#view .mt-head')), true);
 
         await mopen(MM);
@@ -1759,7 +1759,7 @@ function makeCtx(db) {
         await pg.fill(inp('112', 'cur'), '30');
         check(name + ': กรอกห้อง 112 (เลขถอยหลัง) ด้วย → แถบล่าง "บันทึก (2 ห้อง)"', /บันทึก \(2 ห้อง\)/.test(await pg.innerText('.mt-bar')), true);
         await pg.click('#mtSave');
-        await pg.waitForFunction(() => /ต้องแก้ 1 ห้อง/.test((document.getElementById('mtMsg') || {}).innerText || ''), null, { timeout: 15000 }).catch(() => {});
+        await pg.waitForFunction(() => /ต้องแก้ 1 ห้อง/.test((document.getElementById('mtMsg') || {})?.innerText || ''), null, { timeout: 15000 }).catch(() => {});
         check(name + ': บันทึกทั้งหน้า → "บันทึกแล้ว 1 ห้อง · ต้องแก้ 1 ห้อง"', /บันทึกแล้ว 1 ห้อง · ต้องแก้ 1 ห้อง/.test(await pg.innerText('#mtMsg')), true);
         const r111 = await mrow('111');
         check(name + ': ห้อง 111 บันทึกแล้ว หน่วย 118 ค่าไฟ 767.00 · ห้อง 112 ไม่ถูกเก็บ (ล้มทั้งห้อง)', [r111.cur, r111.units, r111.charge.satang, (await mrow('112')).cur], [4630, 118, 76700, null]);
@@ -1810,7 +1810,7 @@ function makeCtx(db) {
         check(name + ': เปลี่ยนมิเตอร์ — หน้าต่างโชว์หน่วยรวม 125 ก่อนยืนยัน', /125/.test(await pg.innerText('#mtChgU')), true);
         await pg.click('#mtDlgOk');
         await modalGone();
-        await pg.waitForFunction(() => /125/.test((document.querySelector('.mt-row[data-room="114"] .mt-un') || {}).innerText || ''), null, { timeout: 15000 }).catch(() => {});
+        await pg.waitForFunction(() => /125/.test((document.querySelector('.mt-row[data-room="114"] .mt-un') || {})?.innerText || ''), null, { timeout: 15000 }).catch(() => {});
         const r114 = await mrow('114');
         check(name + ': เปลี่ยนมิเตอร์แล้ว หน่วยตรงกับ billMeter.get (125) และเก็บคู่ถอด/ใหม่',
           [r114.units, r114.change && r114.change.oldEnd, r114.change && r114.change.newStart, await pg.innerText('.mt-row[data-room="114"] .mt-un')], [125, 4600, 0, '125']);
@@ -1818,7 +1818,7 @@ function makeCtx(db) {
         // หัวหน้า/กล่องสรุป ตรงกับ summary · บิลการไฟฟ้าน้อยกว่าหน่วยรวม → เตือน
         const ub = (await capi('billUtility.save', { _session: ses2, record: { month: MM, kind: 'ไฟ', total: 500, units: 100 } })).data;
         await pg.evaluate(() => load({ quiet: true }));
-        await pg.waitForFunction(() => /เกิน/.test((document.querySelector('#view .mt-sum') || {}).innerText || ''), null, { timeout: 15000 }).catch(() => {});
+        await pg.waitForFunction(() => /เกิน/.test((document.querySelector('#view .mt-sum') || {})?.innerText || ''), null, { timeout: 15000 }).catch(() => {});
         const sm = (await mget()).summary;
         const prog = await pg.innerText('#view .mt-prog');
         check(name + ': หัวหน้าแสดง "จดแล้ว x/y" และ "ยังไม่ได้จด n ห้อง" ตรงกับ summary',
@@ -2026,7 +2026,7 @@ function makeCtx(db) {
             await pg.fill(inp(rL2, 'cur'), '600');
             await shoot({ name: 'l.png', mimeType: 'image/png', buffer: SMALL_PNG });
             await pg.click('#mtCardSave');
-            await pg.waitForFunction(() => /รอส่ง 2 ห้อง/.test((document.getElementById('mtQBadge') || {}).innerText || ''), null, { timeout: 15000 }).catch(() => {});
+            await pg.waitForFunction(() => /รอส่ง 2 ห้อง/.test((document.getElementById('mtQBadge') || {})?.innerText || ''), null, { timeout: 15000 }).catch(() => {});
             check(name + ': คำตอบหาย → ป้าย "รอส่ง 2 ห้อง" (เซิร์ฟเวอร์บันทึกไปแล้วทั้งสองห้อง)', [/รอส่ง 2 ห้อง/.test(await pg.innerText('#view')), (await mrow(rL1)).cur, (await mrow(rL2)).cur], [true, 500, 600]);
             dropResp = false;
             await pg.evaluate(() => window.dispatchEvent(new Event('online')));
@@ -2071,7 +2071,7 @@ function makeCtx(db) {
             await pg.waitForFunction(() => /เก็บไว้ในเครื่อง/.test(MT.msg || ''), null, { timeout: 15000 }).catch(() => {});
             netBlocked = false;
             await pg.evaluate(() => window.dispatchEvent(new Event('online')));
-            await pg.waitForFunction(() => /ต้องดู 1/.test((document.getElementById('mtQBadge') || {}).innerText || ''), null, { timeout: 20000 }).catch(() => {});
+            await pg.waitForFunction(() => /ต้องดู 1/.test((document.getElementById('mtQBadge') || {})?.innerText || ''), null, { timeout: 20000 }).catch(() => {});
             check(name + ': ค้างเลข 900 + รูป → ส่งแล้วเซิร์ฟเวอร์ตีกลับ (เลขน้อยกว่าเลขก่อน) → ป้าย "ต้องดู 1" · เซิร์ฟเวอร์ยังไม่มีเลข',
               [/ต้องดู 1/.test(await pg.innerText('#view').catch(() => '')), (await mrow(rF)).cur], [true, null]);
             await pg.evaluate(r => mtCardGo(r), rF);
@@ -2148,7 +2148,7 @@ function makeCtx(db) {
               [await pg.evaluate(() => { const i = document.getElementById('mtPhImg'); return !!i && i.naturalWidth > 0; }), /ห้อง/.test(await pg.innerText('#modalRoot')), (await pg.innerText('#modalRoot')).indexOf(pA) >= 0], [true, true, true]);
             await pg.fill('#mt_phv', '1500');
             await pg.press('#mt_phv', 'Enter');
-            await pg.waitForFunction(r => (document.querySelector('#modalRoot') || {}).innerText.indexOf(r) >= 0 && !!document.getElementById('mt_phv') && document.getElementById('mt_phv').value === '', pB, { timeout: 15000 }).catch(() => {});
+            await pg.waitForFunction(r => (document.querySelector('#modalRoot') || {})?.innerText.indexOf(r) >= 0 && !!document.getElementById('mt_phv') && document.getElementById('mt_phv').value === '', pB, { timeout: 15000 }).catch(() => {});
             check(name + ': Enter → บันทึกเลข 1,500 แล้วไปห้องถัดไปที่มีรูปรอกรอก (' + pB + ')', [(await mrow(pA)).cur, (await pg.innerText('#modalRoot')).indexOf(pB) >= 0], [1500, true]);
             await pg.evaluate(() => closeModal());
             check(name + ': ไม่มี JS error ตอนเปิดรูปรอกรอก', errs, []);
@@ -2171,7 +2171,7 @@ function makeCtx(db) {
       await mctx.route(/fonts\.(googleapis|gstatic)/, rt => rt.abort());
       await mp.goto(CF_ORIGIN + '/');
       await loginAsOwner(mp);
-      await mp.waitForFunction(() => /หนี้/.test(document.getElementById('view').innerText), null, { timeout: 30000 }).catch(() => {});
+      await mp.waitForFunction(() => /หนี้/.test(document.getElementById('view')?.innerText), null, { timeout: 30000 }).catch(() => {});
       await mp.getByText('ไว้ก่อน').click({ timeout: 5000 }).catch(() => {});
       const mnav = await mp.$$eval('.nav-item', els => els.map(e => e.innerText.trim()));
       check(name + ': ระบบหลักบน Cloudflare มีเมนู "ตั้งค่าบิล"', mnav.some(t => /ตั้งค่าบิล/.test(t)), true);
@@ -2208,7 +2208,7 @@ function makeCtx(db) {
       await mp.fill('#ivNote', 'บรรทัดหนึ่ง\n<b>บรรทัดสอง</b>');
       check(name + ': แก้แล้วมีงานค้าง (กันออกจากหน้าโดยไม่บันทึก)', await mp.evaluate(() => ivDirty()), true);
       await mp.click('#ivSave');
-      await mp.waitForFunction(() => !ivDirty() && /12\.50/.test(document.getElementById('modalRoot').innerText), null, { timeout: 8000 }).catch(() => {});
+      await mp.waitForFunction(() => !ivDirty() && /12\.50/.test(document.getElementById('modalRoot')?.innerText), null, { timeout: 8000 }).catch(() => {});
       const ivTxt = await mp.innerText('#modalRoot').catch(() => '');
       check(name + ': บันทึกร่างแล้วเห็นรายการเพิ่ม 12.50 · ข้อความ HTML ถูก escape (ไม่รันสคริปต์ แสดงเป็นตัวอักษร)',
         [/12\.50/.test(ivTxt), ivTxt.indexOf('<img src=x') >= 0, await mp.evaluate(() => window.__ivxss === undefined), (await mp.$$('#modalRoot img')).length], [true, true, true, 0]);
@@ -2278,17 +2278,17 @@ function makeCtx(db) {
           await mp.waitForSelector('#view .iv-row', { timeout: 15000 }).catch(() => {});
           await mp.click('#ivSendAll');
           await mp.waitForSelector('#idocRoot #idocTitle', { timeout: 15000 }).catch(() => {});
-          const qt = await mp.evaluate(() => ({ t: document.getElementById('idocTitle').innerText, n: IDOC.queue ? IDOC.queue.rooms.length : -1, mark: !!document.getElementById('idocMarkSent'), next: !!document.getElementById('idocNext') }));
+          const qt = await mp.evaluate(() => ({ t: document.getElementById('idocTitle')?.innerText, n: IDOC.queue ? IDOC.queue.rooms.length : -1, mark: !!document.getElementById('idocMarkSent'), next: !!document.getElementById('idocNext') }));
           check(name + ': โหมดส่งทั้งตึก แสดง "ห้อง X (n/N)" · มีปุ่มข้าม/ทำป้าย', [/^ส่งบิล ห้อง \S+ \(1\/\d+\)$/.test(qt.t), qt.n >= 1, qt.mark, qt.next], [true, true, true, true]);
           await mp.click('#idocMarkSent');
           await mp.waitForFunction(() => document.getElementById('idocSent'), null, { timeout: 10000 }).catch(() => {});
-          check(name + ': ทำป้ายว่าส่งแล้ว → ขึ้น "ส่งแล้ว" + ปุ่มถัดไป · เซิร์ฟเวอร์จดเวลา', [await mp.evaluate(() => !!document.getElementById('idocSent') && document.getElementById('idocNext').innerText), (cf.app.readRows('BillInvoices').filter(r => r.room === readyRoom && r.month === '2027-03' && r.status === 'ออกแล้ว')[0] || {}).sentAt !== ''], ['ถัดไป ›', true]);
+          check(name + ': ทำป้ายว่าส่งแล้ว → ขึ้น "ส่งแล้ว" + ปุ่มถัดไป · เซิร์ฟเวอร์จดเวลา', [await mp.evaluate(() => !!document.getElementById('idocSent') && document.getElementById('idocNext')?.innerText), (cf.app.readRows('BillInvoices').filter(r => r.room === readyRoom && r.month === '2027-03' && r.status === 'ออกแล้ว')[0] || {}).sentAt !== ''], ['ถัดไป ›', true]);
           await mp.click('#idocNext');
           await mp.waitForTimeout(300);
-          const fin = await mp.evaluate(() => IDOC.queue && IDOC.queue.done ? document.getElementById('idocQueueDone').innerText : (document.getElementById('idocTitle') || {}).innerText);
+          const fin = await mp.evaluate(() => IDOC.queue && IDOC.queue.done ? document.getElementById('idocQueueDone')?.innerText : (document.getElementById('idocTitle') || {})?.innerText);
           check(name + ': ครบคิว → สรุปส่งแล้ว/ข้าม', /ส่งแล้ว \d+ ห้อง · ข้าม \d+ ห้อง/.test(fin) || /\(\d+\/\d+\)/.test(fin), true);
           await mp.click('#idocClose');
-          check(name + ': หน้าออกบิลเห็น "ส่งแล้ว" ของห้องที่เพิ่งจด', await mp.evaluate(r => /ส่งแล้ว/.test(document.querySelector('.iv-row[data-room="' + r + '"] .iv-wn').innerText), readyRoom), true);
+          check(name + ': หน้าออกบิลเห็น "ส่งแล้ว" ของห้องที่เพิ่งจด', await mp.evaluate(r => /ส่งแล้ว/.test(document.querySelector('.iv-row[data-room="' + r + '"] .iv-wn')?.innerText), readyRoom), true);
           await capi('billInv.cancel', { _session: ses2, id: issuedId, reason: 'ล้างบิลทดสอบ' });
           await mp.evaluate(() => { IV.month = '2026-12'; IV.monthPicked = true; go('invoices'); });
           await mp.waitForSelector('#view .iv-row', { timeout: 15000 }).catch(() => {});
@@ -2312,7 +2312,7 @@ function makeCtx(db) {
         await vctx.route(/fonts\.(googleapis|gstatic)/, rt => rt.abort());
         await vp.goto(RENT + '/');
         await login(vp, 'viewer', 'Viewer#2026pass');
-        await vp.waitForFunction(() => /อัตราเข้าพัก/.test(document.getElementById('view').innerText), null, { timeout: 30000 }).catch(() => {});
+        await vp.waitForFunction(() => /อัตราเข้าพัก/.test(document.getElementById('view')?.innerText), null, { timeout: 30000 }).catch(() => {});
         await vp.getByText('ไว้ก่อน').click({ timeout: 5000 }).catch(() => {});
         await vp.click('#nav-billSettings', { timeout: 5000 }).catch(() => {});
         await vp.waitForSelector('#view .bs-tabs', { timeout: 15000 }).catch(() => {});

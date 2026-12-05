@@ -3034,6 +3034,7 @@ onCloudflare_ = () => true;
   check('markSent: ยอดและเลขที่ไม่เปลี่ยน', [row1().docNo, row1().total], [issued.docNo, issued.total]);
   check('markSent ซ้ำ = อัปเดตเวลา + ประวัติ "ส่งบิลซ้ำ"', (() => { ms1(issued.invoiceId, true); const h = JSON.parse(row1().history).map(x => x.action); return [row1().sentAt >= t1, h.slice(-2)]; })(), [true, ['ส่งบิล', 'ส่งบิลซ้ำ']]);
   check('markSent false: ล้างป้าย + ประวัติ', (() => { ms1(issued.invoiceId, false); return [row1().sentAt, row1().sentBy, JSON.parse(row1().history).pop().action, B('311').sentAt]; })(), ['', '', 'ยกเลิกป้ายส่งแล้ว', '']);
+  check('markSent false ตอนยังไม่มีป้าย = ไม่ทำอะไร (ไม่เพิ่มประวัติ ไม่เปลี่ยน updatedAt)', (() => { const h0 = row1().history, u0 = row1().updatedAt; const r = ms1(issued.invoiceId, false); return [r.ok, row1().history === h0, row1().updatedAt === u0]; })(), [true, true, true]);
   check('markSent: ค่า sent ไม่ชัดเจน → ok:false', ms1(issued.invoiceId, 'maybe').ok, false);
   check('markSent: ไม่พบบิล → ok:false', ms1('nope', true).ok, false);
   ms1(issued.invoiceId, true);

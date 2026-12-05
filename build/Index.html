@@ -1304,7 +1304,7 @@ button.sync-pill:active{transform:translateY(1px)}
   body.idoc-open{overflow:visible!important;background:#fff!important}
   body.idoc-open > *:not(#idocRoot){display:none!important}
   body.idoc-open #idocRoot{position:static;display:block;background:#fff;overflow:visible}
-  .idoc-bar,.idoc-warns{display:none!important}
+  #idocRoot > :not(.idoc-body){display:none!important}
   .idoc-body{display:block;overflow:visible;padding:0}
   .idoc-sheets{display:block}
   .idoc-sheet{zoom:1!important;box-shadow:none;margin:0;break-after:page;page-break-after:always}
@@ -6477,7 +6477,14 @@ function bsFormInfo(id){
   var g = d && bsInfoGroups(d).filter(function(x){ return x.id === id; })[0];
   if (!g) return;
   var specs = g.fields.map(function(f){
-    return { key: f.key, label: f.label, type: f.type, options: f.options, blank: f.blank, full: f.full, hint: f.hint };
+    var spec = { key: f.key, label: f.label, type: f.type, options: f.options, blank: f.blank, full: f.full, hint: f.hint };
+    // ค่าเดิมที่ไม่อยู่ในตัวเลือก: ไม่เลือกให้เงียบ ๆ — ขึ้นช่องว่าง + บอกให้เลือกใหม่ (ไม่เลือกแล้วบันทึก = เซิร์ฟเวอร์แจ้ง error)
+    var cur = (d.building || {})[f.key];
+    if (f.type === 'select' && cur != null && String(cur) !== '' && (f.options || []).indexOf(cur) < 0) {
+      spec.blank = true;
+      spec.hint = (f.hint ? f.hint + ' · ' : '') + 'ค่าเดิม "' + cur + '" ไม่อยู่ในตัวเลือก กรุณาเลือกใหม่';
+    }
+    return spec;
   });
   openModal(g.title, fieldsHtml(specs, d.building || {}), bsFormFoot('บันทึก'));
   document.getElementById('bsSave').onclick = function(){
@@ -9902,7 +9909,7 @@ function ivReopen(room){ if (room) ivShowModal(); else closeModal(); }
      IDOC.hooks.actions(bill)      จุดต่อปุ่มเพิ่ม (แชร์/คัดลอก/ป้ายส่งแล้ว — ขั้นถัดไป)
    ========================================================= */
 
-var IDOC = { data: null, mode: 'a4', pick: '', imgs: {}, pngs: {}, queue: null, busy: false, hooks: { actions: idocActionsHtml } };
+var IDOC = { data: null, mode: 'a4', pick: '', imgs: {}, pngs: {}, queue: null, busy: false, blobs: {}, blobReady: {}, hooks: { actions: idocActionsHtml } };
 var IDOC_FONT = 'Sarabun, "IBM Plex Sans Thai", "Noto Sans Thai", sans-serif';
 var IDOC_W = 1080;
 var IDOC_MAX_LINES_HALF = 7;
@@ -9911,7 +9918,7 @@ function idocOpen(month, rooms){
   var payload = { month: month };
   if (rooms) payload.rooms = rooms;
   return callApi('billInv.doc', payload).then(function(d){
-    IDOC.data = d; IDOC.mode = 'a4'; IDOC.pngs = {}; IDOC.queue = null;
+    IDOC.data = d; IDOC.mode = 'a4'; IDOC.pngs = {}; IDOC.queue = null; IDOC.blobs = {}; IDOC.blobReady = {};
     IDOC.pick = d.bills.length ? d.bills[0].room : '';
     return idocPreload(d);
   }).then(function(){ idocShow(); });
@@ -10102,6 +10109,7 @@ function idocRender(){
     '<div class="idoc-body" id="idocBody">' + idocBodyHtml() + '</div>';
   idocFit();
   if (IDOC.mode === 'png' && !(q && q.done)) idocFillPng();
+  if (cur && idocCanSend(cur) && !(q && q.done)) idocBlobFor(cur);     // เตรียมรูปไว้ก่อน — กดแชร์แล้วเรียกทันที (iOS ไม่ยอมถ้ารอสร้างรูปหลังกด)
 }
 
 function idocBodyHtml(){
@@ -10367,6 +10375,14 @@ function idocBlob(b){
     return new Promise(function(res, rej){ cv.toBlob(function(bl){ bl ? res(bl) : rej(new Error('สร้างรูปไม่ได้')); }, 'image/png'); });
   });
 }
+/** รูปของบิลหนึ่งใบ เก็บไว้ใช้ซ้ำ (เปลี่ยนเมื่อเปิดบิลชุดใหม่) · พร้อมแล้วเก็บ Blob ไว้ใน IDOC.blobReady ให้กดแชร์ได้ทันที */
+function idocBlobFor(b){
+  var k = b.room + '|' + b.docNo;
+  if (!IDOC.blobs[k]) {
+    IDOC.blobs[k] = idocBlob(b).then(function(bl){ IDOC.blobReady[k] = bl; return bl; }, function(e){ delete IDOC.blobs[k]; throw e; });
+  }
+  return IDOC.blobs[k];
+}
 function idocFileName(b){ return (b.docNo || ('บิล-' + b.room)) + '.png'; }
 
 /** รับข้อมูลเดือนที่เซิร์ฟเวอร์ส่งกลับ → อัปเดตป้ายในหน้านี้และหน้าออกบิล */
@@ -10385,14 +10401,14 @@ function idocMark(sent){
   if (!idocCanSend(b) || IDOC.busy) return;
   IDOC.busy = true;
   idocMarkApi(b, sent).then(function(){
-    if (IDOC.queue && sent) IDOC.queue.marked[b.room] = true;
+    if (IDOC.queue) { if (sent) IDOC.queue.marked[b.room] = true; else delete IDOC.queue.marked[b.room]; }
     IDOC.busy = false; idocRender();
   }, function(e){ IDOC.busy = false; toast(e.message || 'บันทึกไม่ได้', 'err'); });
 }
 
 /** สำเร็จแล้ว → จดป้ายส่งแล้วให้เอง (ส่งซ้ำ = อัปเดตเวลา) */
 function idocAfterSent(b){
-  if (IDOC.queue) { IDOC.queue.marked[b.room] = true; IDOC.queue.sent++; }
+  if (IDOC.queue) IDOC.queue.marked[b.room] = true;
   return idocMarkApi(b, true).then(function(){ IDOC.busy = false; idocRender(); toast('จดว่าส่งบิลห้อง ' + b.room + ' แล้ว', 'ok'); },
     function(e){ IDOC.busy = false; toast('ส่งแล้วแต่จดป้ายไม่สำเร็จ: ' + (e.message || ''), 'err'); });
 }
@@ -10401,10 +10417,12 @@ function idocShare(){
   var b = idocBill(IDOC.pick);
   if (!idocCanSend(b) || IDOC.busy) return;
   IDOC.busy = true;
-  idocBlob(b).then(function(bl){
-    var file = new File([bl], idocFileName(b), { type: 'image/png' });
-    return navigator.share({ files: [file], title: 'ใบแจ้งหนี้ ' + (b.docNo || b.room) });
-  }).then(function(){ return idocAfterSent(b); }, function(e){
+  var ready = IDOC.blobReady[b.room + '|' + b.docNo];
+  var go = function(bl){ return navigator.share({ files: [new File([bl], idocFileName(b), { type: 'image/png' })], title: 'ใบแจ้งหนี้ ' + (b.docNo || b.room) }); };
+  var p;
+  // รูปพร้อมแล้ว → เรียก share ทันทีในจังหวะที่กด (iOS Safari ไม่ให้เรียกหลังรอนาน) · ยังไม่พร้อม → รอรูปแล้วลอง (บางเบราว์เซอร์อาจไม่ยอม)
+  try { p = ready ? go(ready) : idocBlobFor(b).then(go); } catch (e) { p = Promise.reject(e); }
+  p.then(function(){ return idocAfterSent(b); }, function(e){
     IDOC.busy = false;
     if (e && e.name === 'AbortError') return;          // ผู้ใช้กดยกเลิกเอง ไม่ใช่ข้อผิดพลาด ไม่จดป้าย
     toast('แชร์ไม่ได้ในเบราว์เซอร์นี้ — ลองคัดลอกรูปหรือดาวน์โหลดแทน', 'err');
@@ -10416,7 +10434,7 @@ function idocCopy(){
   if (!idocCanSend(b) || IDOC.busy) return;
   IDOC.busy = true;
   var p;
-  try { p = navigator.clipboard.write([new ClipboardItem({ 'image/png': idocBlob(b) })]); } catch (e) { p = Promise.reject(e); }
+  try { p = navigator.clipboard.write([new ClipboardItem({ 'image/png': idocBlobFor(b) })]); } catch (e) { p = Promise.reject(e); }
   p.then(function(){ return idocAfterSent(b); }, function(e){
     IDOC.busy = false;
     toast('คัดลอกรูปไม่ได้ในเบราว์เซอร์นี้ — กด "ดาวน์โหลดรูป" แทน', 'err');
@@ -10427,7 +10445,7 @@ function idocCopy(){
 function idocDownload(){
   var b = idocBill(IDOC.pick);
   if (!idocCanSend(b)) return;
-  idocBlob(b).then(function(bl){
+  idocBlobFor(b).then(function(bl){
     var url = URL.createObjectURL(bl), a = document.createElement('a');
     a.href = url; a.download = idocFileName(b);
     document.body.appendChild(a); a.click(); document.body.removeChild(a);
@@ -10452,8 +10470,8 @@ function idocStartQueue(){
 function idocQueueNext(){
   var q = IDOC.queue, b = idocBill(IDOC.pick);
   if (!q || q.done || IDOC.busy) return;
-  if (!(b && b.sentAt)) q.skipped++;
-  if (q.i + 1 >= q.rooms.length) q.done = true; else q.i++;
+  if (q.i + 1 >= q.rooms.length) { q.done = true; q.sent = q.rooms.filter(function(r){ return q.marked[r]; }).length; q.skipped = q.rooms.length - q.sent; }     // นับห้องไม่ซ้ำ
+  else q.i++;
   idocRender();
 }
 </script>

@@ -512,6 +512,7 @@ function billInvMarkSent_(p) {
   var sent = p.sent === true || p.sent === 'true';
   if (row.status === 'ยกเลิก') throw new Error('บิลนี้ยกเลิกแล้ว ใส่ป้ายส่งแล้วไม่ได้');
   if (row.status !== 'ออกแล้ว') throw new Error('ใส่ป้ายส่งแล้วได้เฉพาะบิลที่ออกแล้ว (ร่างยังไม่ได้ออกเลขที่)');
+  if (!sent && !row.sentAt) return billInvDraft_(String(row.month), p.role);     // ยังไม่มีป้ายอยู่แล้ว — ไม่ต้องเขียนอะไร
   var nowIso = new Date().toISOString(), by = String(p.by || '');
   var again = sent && !!row.sentAt;
   var obj = Object.assign({}, row, {

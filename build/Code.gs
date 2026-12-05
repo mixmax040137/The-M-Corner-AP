@@ -1,6 +1,6 @@
 /**
  * The M Corner AP — ระบบบริหารหอพัก
- * ไฟล์นี้สร้างอัตโนมัติจากโฟลเดอร์ src/ เมื่อ 2026-12-05 17:56 UTC
+ * ไฟล์นี้สร้างอัตโนมัติจากโฟลเดอร์ src/ เมื่อ 2026-12-05 18:38 UTC
  *
  * ⚠️ อย่าแก้ไฟล์นี้โดยตรง — แก้ที่ src/ แล้วรัน  node build/bundle.js
  *
@@ -22,7 +22,7 @@
 var APP = {
   NAME: 'The M Corner AP',
   SUBTITLE: 'ระบบบริหารหอพัก',
-  VERSION: '1.13.0',
+  VERSION: '1.14.0',
   TIMEZONE: 'Asia/Bangkok',
   CURRENCY: 'THB'
 };
@@ -8896,6 +8896,7 @@ function billInvMarkSent_(p) {
   var sent = p.sent === true || p.sent === 'true';
   if (row.status === 'ยกเลิก') throw new Error('บิลนี้ยกเลิกแล้ว ใส่ป้ายส่งแล้วไม่ได้');
   if (row.status !== 'ออกแล้ว') throw new Error('ใส่ป้ายส่งแล้วได้เฉพาะบิลที่ออกแล้ว (ร่างยังไม่ได้ออกเลขที่)');
+  if (!sent && !row.sentAt) return billInvDraft_(String(row.month), p.role);     // ยังไม่มีป้ายอยู่แล้ว — ไม่ต้องเขียนอะไร
   var nowIso = new Date().toISOString(), by = String(p.by || '');
   var again = sent && !!row.sentAt;
   var obj = Object.assign({}, row, {

@@ -323,7 +323,14 @@ function bsFormInfo(id){
   var g = d && bsInfoGroups(d).filter(function(x){ return x.id === id; })[0];
   if (!g) return;
   var specs = g.fields.map(function(f){
-    return { key: f.key, label: f.label, type: f.type, options: f.options, blank: f.blank, full: f.full, hint: f.hint };
+    var spec = { key: f.key, label: f.label, type: f.type, options: f.options, blank: f.blank, full: f.full, hint: f.hint };
+    // ค่าเดิมที่ไม่อยู่ในตัวเลือก: ไม่เลือกให้เงียบ ๆ — ขึ้นช่องว่าง + บอกให้เลือกใหม่ (ไม่เลือกแล้วบันทึก = เซิร์ฟเวอร์แจ้ง error)
+    var cur = (d.building || {})[f.key];
+    if (f.type === 'select' && cur != null && String(cur) !== '' && (f.options || []).indexOf(cur) < 0) {
+      spec.blank = true;
+      spec.hint = (f.hint ? f.hint + ' · ' : '') + 'ค่าเดิม "' + cur + '" ไม่อยู่ในตัวเลือก กรุณาเลือกใหม่';
+    }
+    return spec;
   });
   openModal(g.title, fieldsHtml(specs, d.building || {}), bsFormFoot('บันทึก'));
   document.getElementById('bsSave').onclick = function(){

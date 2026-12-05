@@ -1656,7 +1656,7 @@ console.log('\n── build/AllInOne.gs ──');
     const r = await p10.evaluate(async () => {
       const DAY = 86400000, now = Date.now();
       const key = (room, days) => 'ph-ไฟ-2026-11-' + room + '-' + (now - days * DAY);
-      const K = { oldFree: key('101', 40), oldQueued: key('102', 40), oldOrphan: key('103', 45), oldEdit: key('104', 50), fresh: key('106', 2), sent: key('106', 1), edge: key('107', 29) };
+      const K = { oldFree: key('101', 40), oldQueued: key('102', 40), oldOrphan: key('103', 45), oldEdit: key('104', 50), fresh: key('105', 2), sent: key('106', 1), edge: key('107', 29) };
       for (const k of Object.values(K)) await mtPhotoPut(k, 'data:image/png;base64,AA==');
       window.localStorage.setItem('mt-queue-v1', JSON.stringify([
         { k: 'ไฟ|2026-11|102', room: '102', kind: 'ไฟ', month: '2026-11', at: 1, entries: [{ room: '102', kind: 'ไฟ', month: '2026-11', type: 'ประจำเดือน', value: '5', pk: K.oldQueued }] },

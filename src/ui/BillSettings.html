@@ -260,7 +260,7 @@ function bsInfoGroups(d){
   return [
     { id:'issuer', title:'🏢 ผู้ออกบิล', fields:[
       { key:'bill_name',          label:'ชื่อที่แสดงบนบิล', full:true },
-      { key:'bill_business_type', label:'ประเภทผู้ออกบิล' },
+      { key:'bill_business_type', label:'ประเภทผู้ออกบิล', type:'select', options: (d && d.businessTypes) || [], blank:false },
       { key:'bill_tax_id',        label:'เลขประจำตัวผู้เสียภาษี', hint:'พิมพ์บนใบเสร็จ · ผู้ดูอย่างเดียวเห็นแค่ 4 ตัวท้าย' },
       { key:'bill_address',       label:'ที่อยู่บนบิล', type:'textarea', full:true },
       { key:'bill_phone',         label:'เบอร์โทรบนบิล' },
@@ -278,7 +278,7 @@ function bsInfoGroups(d){
         hint:'กรอกเฉพาะตอนย้ายมาออกบิลกลางเดือน เพื่อให้เลขต่อจากที่ Horga ออกไปแล้ว เช่น INV202612000005 (ใช้กับเดือนนั้นเท่านั้น) · ถ้าเริ่มใช้ตั้งแต่ต้นเดือนหรือไม่เคยออกที่ Horga เว้นว่างไว้' }
     ] },
     { id:'text', title:'📝 ข้อความบนบิล', fields:[
-      { key:'bill_copy_mode',      label:'รูปแบบต้นฉบับ/สำเนา', full:true },
+      { key:'bill_copy_mode',      label:'รูปแบบต้นฉบับ/สำเนา', type:'select', options: (d && d.copyModes) || [], blank:false, full:true },
       { key:'bill_non_vat_note',   label:'ข้อความกรณีไม่จด VAT', full:true },
       { key:'bill_footer_invoice', label:'ข้อความท้ายใบแจ้งหนี้', type:'textarea', full:true },
       { key:'bill_footer_receipt', label:'ข้อความท้ายใบเสร็จ', type:'textarea', full:true }

@@ -13,6 +13,9 @@ var BILL_FLAT_METHOD = 'เหมาจ่ายรายเดือน';
 var BILL_HEAD_METHOD = 'เหมาจ่ายรายหัว';
 var BILL_NO_METHOD = 'ไม่เก็บ';
 var BILL_OCCUPIED = 'มีผู้เช่า';
+var BILL_BUSINESS_TYPES = ['บุคคลธรรมดา', 'นิติบุคคล'];
+var BILL_COPY_MODES = ['ต้นฉบับ+สำเนาใน 1 แผ่น', 'ต้นฉบับอย่างเดียว', 'ต้นฉบับและสำเนาแยกแผ่น'];
+var BILL_EMAIL_RE = /^[^\s@]+@[^\s@.]+(\.[^\s@.]+)+$/;
 var BILL_QR_PROMPTPAY_AID = 'A000000677010111';
 /** ช่องของ BillRooms ที่แก้ได้ทีละช่อง (patch) */
 var BILL_ROOM_FIELDS = ['rentRoom', 'rentFurniture', 'elecMethod', 'elecRate', 'elecParams',
@@ -79,6 +82,15 @@ function billCleanOption_(v, options, label, emptyOk) {
   if (!s && emptyOk) return '';
   if (options.indexOf(s) < 0) throw new Error(label + ': ค่าที่เลือกไม่ถูกต้อง' + (s ? ' (' + s + ')' : ''));
   return s;
+}
+
+/** เลขผู้เสียภาษี/บัตรประชาชน 13 หลัก ตรวจตัวเลขท้าย (หลักที่ 13 = (11 − (Σ หลัก i × (14−i), i=1..12) mod 11) mod 10) */
+function billTaxIdValid_(id) {
+  var s = String(id === null || id === undefined ? '' : id);
+  if (!/^\d{13}$/.test(s)) return false;
+  var sum = 0;
+  for (var i = 0; i < 12; i++) sum += Number(s.charAt(i)) * (13 - i);
+  return (11 - (sum % 11)) % 10 === Number(s.charAt(12));
 }
 
 function billFileExists_(id) {
@@ -260,6 +272,8 @@ function billSettingsAll_(role) {
     methods: BILL_UTIL_METHODS.slice(),
     lateModes: BILL_LATE_MODES.slice(),
     roundModes: BILL_ROUND_MODES.slice(),
+    businessTypes: BILL_BUSINESS_TYPES.slice(),
+    copyModes: BILL_COPY_MODES.slice(),
     serviceKinds: fieldOptions_(SHEETS.BILL_SERVICES, 'kind'),
     serviceCalcs: fieldOptions_(SHEETS.BILL_SERVICES, 'calc'),
     serviceTaxTags: fieldOptions_(SHEETS.BILL_SERVICES, 'taxTag'),
@@ -308,6 +322,17 @@ function billCleanBuildingValue_(key, raw) {
       return billCleanOption_(v, BILL_ROUND_MODES, label, false);
     case 'bill_late_mode':
       return billCleanOption_(v, BILL_LATE_MODES, label, false);
+    case 'bill_business_type':
+      return billCleanOption_(v, BILL_BUSINESS_TYPES, label, false);
+    case 'bill_copy_mode':
+      return billCleanOption_(v, BILL_COPY_MODES, label, false);
+    case 'bill_tax_id':
+      v = v.replace(/[\s-]/g, '');
+      if (v && !billTaxIdValid_(v)) throw new Error(label + ': ต้องเป็นเลข 13 หลักและตัวเลขตรวจสอบต้องถูกต้อง');
+      return v;
+    case 'bill_email':
+      if (v && !BILL_EMAIL_RE.test(v)) throw new Error(label + ': รูปแบบอีเมลไม่ถูกต้อง');
+      return billCleanText_(v, label, 500, false);
     case 'bill_late_tiers':
       return JSON.stringify(billCheckTiers_(billParseJson_(v, label), label, 'late'));
     case 'bill_logo':

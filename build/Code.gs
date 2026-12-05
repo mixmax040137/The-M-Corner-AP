@@ -1,10 +1,10 @@
 /**
  * The M Corner AP — ระบบบริหารหอพัก
- * ไฟล์นี้สร้างอัตโนมัติจากโฟลเดอร์ src/ เมื่อ 2026-12-05 17:34 UTC
+ * ไฟล์นี้สร้างอัตโนมัติจากโฟลเดอร์ src/ เมื่อ 2026-12-05 17:48 UTC
  *
  * ⚠️ อย่าแก้ไฟล์นี้โดยตรง — แก้ที่ src/ แล้วรัน  node build/bundle.js
  *
- * ประกอบด้วย: Config.gs, Util.gs, Setup.gs, Users.gs, Auth.gs, Settings.gs, Drive.gs, Ocr.gs, Seed.gs, Finance.gs, Migrate.gs, Backup.gs, Debt.gs, Purchase.gs, Maintenance.gs, Building.gs, Dashboard.gs, BillCalc.gs, BillSettings.gs, BillMeterCalc.gs, BillMeters.gs, BillInvoices.gs, BillPromptPay.gs, Api.gs, Sync.gs, Notify.gs, Web.gs
+ * ประกอบด้วย: Config.gs, Util.gs, Setup.gs, Users.gs, Auth.gs, Settings.gs, Drive.gs, Ocr.gs, Seed.gs, Finance.gs, Migrate.gs, Backup.gs, Debt.gs, Purchase.gs, Maintenance.gs, Building.gs, Dashboard.gs, BillCalc.gs, BillSettings.gs, BillMeterCalc.gs, BillMeters.gs, BillInvoices.gs, BillPromptPay.gs, BillDoc.gs, Api.gs, Sync.gs, Notify.gs, Web.gs
  */
 
 
@@ -8473,7 +8473,7 @@ function billInvSummary_(row) {
   return {
     id: row.id, status: row.status, docNo: row.docNo || '', issueDate: row.issueDate || '', dueDate: row.dueDate || '',
     note: row.note || '', extras: billInvParse_(row.extras, []), issuedBy: row.issuedBy || '', issuedAt: row.issuedAt || '',
-    updatedAt: row.updatedAt || ''
+    updatedAt: row.updatedAt || '', sentAt: row.sentAt || ''
   };
 }
 
@@ -8495,7 +8495,17 @@ function billInvUtilLine_(side, kindKey, usageLabel, br, mr, lines, reasons) {
     detail = 'เลขมิเตอร์ ' + mr.prev + ' → ' + mr.cur + ' (' + billUnitsText_(mr.units) + ' หน่วย)' +
       (mr.months > 1 ? ' รวม ' + mr.months + ' เดือน' : '') + ' · ' + res.text;
   }
-  lines.push(billInvLine_(kindKey, kindKey, 'ค่า' + name + ' เดือน ' + usageLabel, detail, res.satang));
+  var line = billInvLine_(kindKey, kindKey, 'ค่า' + name + ' เดือน ' + usageLabel, detail, res.satang);
+  // ข้อมูลโครงสร้างสำหรับพิมพ์บิล: เลขมิเตอร์ก่อน/หลัง หน่วย วิธีคิด (ที่มาราคา) ราคาต่อหน่วยเมื่อมีราคาเดียว (บิลที่ออกก่อน 1d ไม่มีฟิลด์นี้ — แสดงเท่าที่มี)
+  var method = br[side + 'Method'];
+  if (method && billMethodUsesUnits_(method) && mr && mr.units !== null && mr.units !== undefined) {
+    line.meter = { prev: mr.prev, cur: mr.cur, units: mr.units, months: mr.months || 1 };
+    line.method = method;
+    line.priceText = res.text;
+    var cfg = billRoomCfg_(br, side);
+    if ((method === 'คิดตามจริง' || method === 'คิดตามจริง (ขั้นต่ำเป็นจำนวนเงิน)' || method === 'คิดตามจริง (ขั้นต่ำเป็นยูนิต)') && billHas_(cfg.rate)) line.unitPrice = billMoneyText_(billRateSatang_(cfg.rate));
+  }
+  lines.push(line);
 }
 
 function billInvServiceLines_(room, services, allServices, roomServices, lines, reasons) {
@@ -9212,6 +9222,151 @@ function billQrMatrix_(text) {
 
 
 /* ══════════════════════════════════════════════════════════════
+   BillDoc.gs
+   ══════════════════════════════════════════════════════════════ */
+
+/**
+ * BillDoc.gs — ข้อมูลพร้อมวาดของใบแจ้งหนี้ (เฟส 1d ขั้น 3) · หน้าเว็บไม่คิดเงินเอง วาดจากข้อมูลชุดนี้อย่างเดียว
+ *   billBahtText_(satang)  ยอดเป็นตัวหนังสือภาษาไทย
+ *   billInvDoc_(p)         { month, rooms?, role } → { month, header, bills:[...], skipped:[...] }
+ * บิล "ออกแล้ว" ใช้รายการ/ยอดที่ถ่ายสำเนาไว้ตอนออกเท่านั้น · บิลร่างใช้ผลคำนวณสด (isDraft:true)
+ * ไม่ส่งเลขบัตร/เบอร์ผู้เช่า (ระบบไม่มีข้อมูลนี้) · ดูได้เฉพาะผู้แก้ไขขึ้นไป (มีเลขบัญชีเต็ม)
+ */
+
+var BILL_DOC_DIGITS = ['ศูนย์', 'หนึ่ง', 'สอง', 'สาม', 'สี่', 'ห้า', 'หก', 'เจ็ด', 'แปด', 'เก้า'];
+var BILL_DOC_PLACES = ['', 'สิบ', 'ร้อย', 'พัน', 'หมื่น', 'แสน'];
+var BILL_DOC_TRANSFER_HINT = 'กรุณาโอนตามยอดในบิล';
+
+/** จำนวนเต็ม 1–999,999 → คำอ่านไทย (hasHigher = มีหลักล้านนำหน้า ให้หลักหน่วย 1 อ่าน "เอ็ด") */
+function billDocBelowMillion_(n, hasHigher) {
+  var out = '', digits = String(n), len = digits.length;
+  for (var i = 0; i < len; i++) {
+    var d = Number(digits.charAt(i)), p = len - 1 - i;
+    if (d === 0) continue;
+    if (p === 0) {
+      out += (d === 1 && (len > 1 || hasHigher)) ? 'เอ็ด' : BILL_DOC_DIGITS[d];
+    } else if (p === 1) {
+      out += d === 1 ? 'สิบ' : (d === 2 ? 'ยี่สิบ' : BILL_DOC_DIGITS[d] + 'สิบ');
+    } else {
+      out += BILL_DOC_DIGITS[d] + BILL_DOC_PLACES[p];
+    }
+  }
+  return out;
+}
+
+/** จำนวนเต็มไม่ติดลบ → คำอ่านไทย (รองรับหลักล้านซ้อน) */
+function billDocInt_(n) {
+  if (n === 0) return BILL_DOC_DIGITS[0];
+  if (n >= 1000000) {
+    var high = Math.floor(n / 1000000), low = n % 1000000;
+    return billDocInt_(high) + 'ล้าน' + (low ? billDocBelowMillion_(low, true) : '');
+  }
+  return billDocBelowMillion_(n, false);
+}
+
+/** สตางค์ (จำนวนเต็ม) → "…บาทถ้วน" / "…บาท…สตางค์" / "…สตางค์" (ไม่ถึงบาท) */
+function billBahtText_(satang) {
+  if (typeof satang !== 'number' || Math.floor(satang) !== satang || !isFinite(satang)) throw new Error('ยอดเงินต้องเป็นสตางค์จำนวนเต็ม');
+  var neg = satang < 0, s = Math.abs(satang);
+  var baht = Math.floor(s / 100), st = s % 100;
+  var t;
+  if (baht === 0 && st > 0) t = billDocInt_(st) + 'สตางค์';
+  else t = billDocInt_(baht) + 'บาท' + (st ? billDocInt_(st) + 'สตางค์' : 'ถ้วน');
+  return (neg ? 'ลบ' : '') + t;
+}
+
+/** บัญชีของห้อง: accountId ของห้อง → ไม่มี/ไม่พบ ใช้บัญชีหลัก (isDefault) */
+function billDocPickAccount_(accounts, accountId) {
+  var acc = null;
+  if (accountId) accounts.forEach(function (a) { if (String(a.id) === String(accountId)) acc = a; });
+  if (!acc) accounts.forEach(function (a) { if (!acc && a.isDefault === true) acc = a; });
+  return acc;
+}
+
+/**
+ * กล่องชำระเงินของบิลหนึ่งใบ — mode: 'promptpay' (QR จากตาราง) | 'image' (รูป QR ที่อัปโหลด) | 'account' (เลขบัญชีอย่างเดียว) | 'none'
+ */
+function billDocPay_(acc, totalSatang, room) {
+  var warn = [];
+  if (!acc) {
+    return { mode: 'none', warning: 'ห้อง ' + room + ': ยังไม่มีบัญชีรับเงิน (ตั้งบัญชีหลักหรือเลือกบัญชีของห้องในตั้งค่าบิล)' };
+  }
+  if (acc.hideFromTenant === true) {
+    return { mode: 'none', hidden: true, warning: 'ห้อง ' + room + ': บัญชีที่ใช้ตั้งไว้ "ซ่อนจากผู้เช่า" จึงไม่แสดงบัญชี/QR บนบิล' };
+  }
+  var pay = {
+    mode: 'account', bank: acc.bank || '', branch: acc.branch || '', accountName: acc.accountName || '', accountNo: acc.accountNo || '',
+    qr: null, qrImage: '', hint: '', warning: ''
+  };
+  var ppType = String(acc.promptpayType || '');
+  if (ppType && ppType !== 'ไม่มี' && acc.promptpayId) {
+    if (totalSatang > 0) {
+      try {
+        var payload = billPpPayload_(ppType, acc.promptpayId, totalSatang);
+        pay.mode = 'promptpay';
+        pay.qr = { matrix: billQrMatrix_(payload) };
+        return pay;
+      } catch (e) {
+        pay.warning = 'ห้อง ' + room + ': สร้าง QR พร้อมเพย์ไม่ได้ (' + e.message + ')';
+      }
+    }
+  }
+  if (acc.qrImage) {
+    pay.mode = 'image'; pay.qrImage = String(acc.qrImage); pay.hint = BILL_DOC_TRANSFER_HINT;
+  } else if (!pay.accountNo) {
+    pay.mode = 'none';
+    pay.warning = pay.warning || 'ห้อง ' + room + ': บัญชีรับเงินยังไม่มีเลขบัญชีหรือพร้อมเพย์';
+  }
+  return pay;
+}
+
+function billDocHeader_(vals) {
+  return {
+    name: vals.bill_name, businessType: vals.bill_business_type, taxId: vals.bill_tax_id, address: vals.bill_address,
+    phone: vals.bill_phone, email: vals.bill_email, logo: vals.bill_logo, signature: vals.bill_signature, signer: vals.bill_signer,
+    copyMode: vals.bill_copy_mode, footer: vals.bill_footer_invoice, nonVatNote: vals.bill_non_vat_note
+  };
+}
+
+/** p = { month, rooms?: [ห้อง], role } — ผู้แก้ไขขึ้นไปเท่านั้น */
+function billInvDoc_(p) {
+  requireBillHost_();
+  p = p || {};
+  if (roleRank_(p.role) < roleRank_(ROLE.EDITOR)) throw new Error('ดูใบแจ้งหนี้สำหรับพิมพ์ได้เฉพาะผู้แก้ไขขึ้นไป');
+  var draft = billInvDraft_(p.month, p.role);
+  var vals = billBuildingValues_();
+  var want = null;
+  if (p.rooms !== undefined && p.rooms !== null) {
+    if (!Array.isArray(p.rooms)) throw new Error('ห้อง: ต้องเป็นรายการ');
+    want = {};
+    p.rooms.forEach(function (r) { want[String(r)] = true; });
+  }
+  var billRooms = {};
+  readRows_(SHEETS.BILL_ROOMS).forEach(function (r) { billRooms[String(r.room)] = r; });
+  var accounts = readRows_(SHEETS.BILL_ACCOUNTS);
+  var bills = [], skipped = [], warnings = [];
+  draft.rooms.forEach(function (r) {
+    if (want && !want[r.room]) return;
+    if (r.status === 'ห้องว่าง') return;
+    var issued = r.status === 'ออกแล้ว';
+    if (!issued && r.status !== BILL_INV_READY) { skipped.push({ room: r.room, reason: r.reasons.join(' · ') || r.status }); return; }
+    var inv = r.invoice || {};
+    var acc = billDocPickAccount_(accounts, billRooms[r.room] ? billRooms[r.room].accountId : '');
+    var pay = billDocPay_(acc, r.total, r.room);
+    if (pay.warning) warnings.push(pay.warning);
+    bills.push({
+      room: r.room, floor: r.floor, tenant: r.tenant, month: draft.month, usageMonth: draft.usageMonth,
+      isDraft: !issued, status: issued ? 'ออกแล้ว' : 'ร่าง', invoiceId: inv.id || '',
+      docNo: issued ? inv.docNo : '', issueDate: issued ? inv.issueDate : draft.issueDateIfToday, dueDate: issued ? inv.dueDate : draft.dueDate,
+      lines: r.lines, subtotal: r.subtotal, roundAdjust: r.roundAdjust, total: r.total, totalText: billBahtText_(r.total),
+      note: r.note || '', sentAt: inv.sentAt || '', pay: pay
+    });
+  });
+  return { month: draft.month, header: billDocHeader_(vals), bills: bills, skipped: skipped, warnings: warnings };
+}
+
+
+/* ══════════════════════════════════════════════════════════════
    Api.gs
    ══════════════════════════════════════════════════════════════ */
 
@@ -9486,6 +9641,7 @@ var API_ROUTES = {
   'billInv.get': function (p, role) { return billInvDraft_(p.month, role); },
   'billInv.saveDraft': function (p, role) { return billInvSaveDraft_({ month: p.month, room: p.room, extras: p.extras, note: p.note, base: p.base, by: actorUsername_(p), role: role }); },
   'billInv.issue': function (p, role) { return billInvIssue_({ month: p.month, rooms: p.rooms, expect: p.expect, base: p.base, by: actorUsername_(p), role: role }); },
+  'billInv.doc': function (p, role) { return billInvDoc_({ month: p.month, rooms: p.rooms, role: role }); },
   'billInv.cancel': function (p, role) { return billInvCancel_({ id: p.id, reason: p.reason, by: actorUsername_(p), role: role }); },
 
   /* ---------- อ่านข้อความจากรูป ---------- */

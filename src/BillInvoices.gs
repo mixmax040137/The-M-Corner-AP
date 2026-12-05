@@ -91,7 +91,7 @@ function billInvSummary_(row) {
   return {
     id: row.id, status: row.status, docNo: row.docNo || '', issueDate: row.issueDate || '', dueDate: row.dueDate || '',
     note: row.note || '', extras: billInvParse_(row.extras, []), issuedBy: row.issuedBy || '', issuedAt: row.issuedAt || '',
-    updatedAt: row.updatedAt || ''
+    updatedAt: row.updatedAt || '', sentAt: row.sentAt || ''
   };
 }
 
@@ -113,7 +113,17 @@ function billInvUtilLine_(side, kindKey, usageLabel, br, mr, lines, reasons) {
     detail = 'เลขมิเตอร์ ' + mr.prev + ' → ' + mr.cur + ' (' + billUnitsText_(mr.units) + ' หน่วย)' +
       (mr.months > 1 ? ' รวม ' + mr.months + ' เดือน' : '') + ' · ' + res.text;
   }
-  lines.push(billInvLine_(kindKey, kindKey, 'ค่า' + name + ' เดือน ' + usageLabel, detail, res.satang));
+  var line = billInvLine_(kindKey, kindKey, 'ค่า' + name + ' เดือน ' + usageLabel, detail, res.satang);
+  // ข้อมูลโครงสร้างสำหรับพิมพ์บิล: เลขมิเตอร์ก่อน/หลัง หน่วย วิธีคิด (ที่มาราคา) ราคาต่อหน่วยเมื่อมีราคาเดียว (บิลที่ออกก่อน 1d ไม่มีฟิลด์นี้ — แสดงเท่าที่มี)
+  var method = br[side + 'Method'];
+  if (method && billMethodUsesUnits_(method) && mr && mr.units !== null && mr.units !== undefined) {
+    line.meter = { prev: mr.prev, cur: mr.cur, units: mr.units, months: mr.months || 1 };
+    line.method = method;
+    line.priceText = res.text;
+    var cfg = billRoomCfg_(br, side);
+    if ((method === 'คิดตามจริง' || method === 'คิดตามจริง (ขั้นต่ำเป็นจำนวนเงิน)' || method === 'คิดตามจริง (ขั้นต่ำเป็นยูนิต)') && billHas_(cfg.rate)) line.unitPrice = billMoneyText_(billRateSatang_(cfg.rate));
+  }
+  lines.push(line);
 }
 
 function billInvServiceLines_(room, services, allServices, roomServices, lines, reasons) {

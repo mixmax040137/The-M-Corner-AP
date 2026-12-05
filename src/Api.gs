@@ -269,6 +269,7 @@ var API_ROUTES = {
   'billInv.get': function (p, role) { return billInvDraft_(p.month, role); },
   'billInv.saveDraft': function (p, role) { return billInvSaveDraft_({ month: p.month, room: p.room, extras: p.extras, note: p.note, base: p.base, by: actorUsername_(p), role: role }); },
   'billInv.issue': function (p, role) { return billInvIssue_({ month: p.month, rooms: p.rooms, expect: p.expect, base: p.base, by: actorUsername_(p), role: role }); },
+  'billInv.doc': function (p, role) { return billInvDoc_({ month: p.month, rooms: p.rooms, role: role }); },
   'billInv.cancel': function (p, role) { return billInvCancel_({ id: p.id, reason: p.reason, by: actorUsername_(p), role: role }); },
 
   /* ---------- อ่านข้อความจากรูป ---------- */

@@ -1169,7 +1169,7 @@ button.sync-pill:active{transform:translateY(1px)}
 .iv-sum-t{display:flex;gap:6px 18px;flex-wrap:wrap}
 .iv-miss{color:var(--warn)}
 .iv-table{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--sh);overflow-x:auto}
-.iv-hd,.iv-row{display:grid;gap:4px 12px;align-items:center;padding:8px 14px;grid-template-columns:62px minmax(100px,1fr) 128px 96px minmax(0,2fr) 74px}
+.iv-hd,.iv-row{display:grid;gap:4px 12px;align-items:center;padding:8px 14px;grid-template-columns:62px minmax(100px,1fr) 128px 96px minmax(0,2fr) 118px}
 .iv-hd{background:var(--surface-2);font-size:12px;font-weight:600;color:var(--muted);border-bottom:1px solid var(--line)}
 .iv-hd .r,.iv-tt{text-align:right}
 .iv-floor-h{padding:7px 14px;font-family:var(--font-display);font-weight:600;font-size:13.5px;background:var(--surface-2);border-top:1px solid var(--line);border-bottom:1px solid var(--line-2)}
@@ -1220,5 +1220,80 @@ button.sync-pill:active{transform:translateY(1px)}
   .iv-print{display:block}
   .iv-print h2{margin:0 0 4px;font-size:18px}
   .iv-pp-sub{font-size:13px;margin-bottom:10px}
+}
+
+/* ============ ดู/พิมพ์ใบแจ้งหนี้ (InvoiceDoc.html) ============ ------------
+   A4 = 210×297mm (หน้าจอย่อด้วย zoom ให้พอดีความกว้าง · ตอนพิมพ์ zoom=1) · ซ่อนทุกอย่างอื่นตอนพิมพ์
+------------------------------------------------------------------ */
+.idoc-ov{position:fixed;inset:0;z-index:300;background:#e9edf2;display:flex;flex-direction:column;overflow:hidden}
+.idoc-bar{display:flex;align-items:center;gap:8px 10px;flex-wrap:wrap;padding:8px 12px;background:var(--surface);border-bottom:1px solid var(--line)}
+.idoc-bar .sp{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap}
+.idoc-bt{font-family:var(--font-display);font-size:15px}
+.idoc-modes{display:flex;gap:6px}
+.idoc-pick{width:auto;min-width:96px}
+.idoc-warns{padding:8px 12px;display:grid;gap:6px;max-height:30vh;overflow:auto}
+.idoc-body{flex:1;min-height:0;overflow:auto;padding:12px 8px;display:flex;flex-direction:column;align-items:center}
+.idoc-sheets{display:flex;flex-direction:column;gap:14px;align-items:center;max-width:100%}
+.idoc-empty{padding:30px;text-align:center;color:var(--muted)}
+.idoc-sheet{position:relative;width:210mm;height:296.5mm;background:#fff;color:#1f2733;box-shadow:0 2px 12px rgba(0,0,0,.18);overflow:hidden;
+  font-family:'Sarabun','IBM Plex Sans Thai','Noto Sans Thai',sans-serif;font-size:13.5px;line-height:1.45;box-sizing:border-box;padding:12mm 14mm;flex:none}
+.idoc-half{height:50%;box-sizing:border-box;overflow:hidden;font-size:11px;line-height:1.35}
+.idoc-half.cut{border-top:1px dashed #999;padding-top:3mm}
+.idoc-half .idoc-top{margin-bottom:4px}.idoc-half .idoc-logo{max-height:38px}.idoc-half .idoc-title{font-size:16px}
+.idoc-half .idoc-tbl th,.idoc-half .idoc-tbl td{padding:2px 5px}.idoc-half .idoc-qr{width:24mm;height:24mm}.idoc-half .idoc-qrimg{max-width:24mm;max-height:24mm}
+.idoc-half .idoc-sign{margin-top:2px}.idoc-half .idoc-sigsp{height:14px}.idoc-half .idoc-sigimg{max-height:30px}
+.idoc-half .idoc-due{margin:3px 0;font-size:12px}.idoc-half .idoc-words,.idoc-half .idoc-cust{margin:2px 0}
+.idoc-bill{display:block;min-width:0}
+.idoc-top{display:grid;grid-template-columns:auto 1fr auto;gap:10px 14px;align-items:start;margin-bottom:8px}
+.idoc-top > :first-child:not(.idoc-logo){grid-column:1 / 3}
+.idoc-logo{max-height:64px;max-width:120px;object-fit:contain}
+.idoc-iss{min-width:0;overflow-wrap:anywhere}
+.idoc-iss-n{font-size:1.25em;display:block}
+.idoc-meta{text-align:right}
+.idoc-title{font-weight:700;font-size:1.5em;color:#2563a6}
+.idoc-tag{display:inline-block;border:1px solid #2563a6;color:#2563a6;border-radius:4px;padding:0 8px;font-size:.9em;margin:2px 0}
+.idoc-mt{margin-left:auto;border-collapse:collapse}
+.idoc-mt td{padding:1px 0 1px 10px;text-align:left}
+.idoc-cust{margin:6px 0}
+.idoc-cust span{color:#5d6978}
+.idoc-tbl{width:100%;border-collapse:collapse}
+.idoc-tbl th,.idoc-tbl td{border:1px solid #b7bfca;padding:4px 7px;vertical-align:top;text-align:left}
+.idoc-tbl th{background:#eef2f7}
+.idoc-tbl .c{text-align:center;width:44px}
+.idoc-tbl .r{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.idoc-tbl td.neg{color:#1f7a4d}
+.idoc-tbl tfoot td{border-color:#b7bfca}
+.idoc-tot td{font-weight:700;font-size:1.15em;background:#eef2f7}
+.idoc-ln-d{font-size:.88em;color:#5d6978;overflow-wrap:anywhere}
+.idoc-words{margin:6px 0;font-weight:600}
+.idoc-due{margin:8px 0;padding:6px 10px;border:2px solid #e8a33a;background:#fff4e0;border-radius:6px;font-size:1.15em;color:#7a4a00}
+.idoc-due b{color:#b45309;font-size:1.15em}
+.idoc-pay{display:flex;gap:14px;align-items:center;border:1px solid #b7bfca;border-radius:6px;padding:8px 10px;margin:8px 0}
+.idoc-qrbox{flex:none}
+.idoc-qr{display:block;width:34mm;height:34mm}
+.idoc-qrimg{display:block;max-width:34mm;max-height:34mm}
+.idoc-pay-i{min-width:0;overflow-wrap:anywhere}
+.idoc-pay-t{font-weight:700;color:#2563a6}
+.idoc-pay-s{color:#5d6978}
+.idoc-note,.idoc-foot{margin:6px 0;overflow-wrap:anywhere}
+.idoc-foot.sm{font-size:.85em;color:#5d6978}
+.idoc-sign{margin-top:8px;margin-left:auto;width:60mm;text-align:center}
+.idoc-sigsp{height:34px}
+.idoc-sigimg{max-height:56px;max-width:100%}
+.idoc-sigl{font-size:.95em}
+.idoc-wm{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:220px;font-weight:700;color:rgba(192,57,43,.13);transform:rotate(-30deg);pointer-events:none;z-index:2}
+.idoc-pngwrap{width:100%;max-width:560px}
+.idoc-png{display:block;width:100%;height:auto;background:#fff;box-shadow:0 2px 12px rgba(0,0,0,.18)}
+@media print{
+  body.idoc-open{overflow:visible!important;background:#fff!important}
+  body.idoc-open > *:not(#idocRoot){display:none!important}
+  body.idoc-open #idocRoot{position:static;display:block;background:#fff;overflow:visible}
+  .idoc-bar,.idoc-warns{display:none!important}
+  .idoc-body{display:block;overflow:visible;padding:0}
+  .idoc-sheets{display:block}
+  .idoc-sheet{zoom:1!important;box-shadow:none;margin:0;break-after:page;page-break-after:always}
+  .idoc-sheet:last-child{break-after:auto;page-break-after:auto}
+  .idoc-pngwrap{display:none}
+  @page{size:A4;margin:0}
 }
 </style>

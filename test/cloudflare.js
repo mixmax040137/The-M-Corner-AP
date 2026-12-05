@@ -2214,6 +2214,25 @@ function makeCtx(db) {
       await capi('billInv.saveDraft', { _session: ses2, month: '2026-12', room: ivRoomNo, extras: [], note: '' });
       await mp.evaluate(() => { IV.month = '2026-12'; go('invoices'); });
       await mp.waitForSelector('#view .iv-row', { timeout: 15000 }).catch(() => {});
+      /* ---- ดู/พิมพ์บิล (เฟส 1d) ---- */
+      const docN = await mp.evaluate(() => IV.data.rooms.filter(r => r.status === 'พร้อมออก' || r.status === 'ออกแล้ว').length);
+      check(name + ': ปุ่ม 👁 ดูบิล มีเฉพาะห้องที่พร้อมออก/ออกแล้ว', await mp.$$eval('.iv-eye', e => e.length), docN);
+      if (docN) {
+        await mp.click('.iv-eye >> nth=0');
+        await mp.waitForSelector('#idocRoot .idoc-sheet', { timeout: 15000 }).catch(() => {});
+        const docInfo = await mp.evaluate(() => ({ sheets: document.querySelectorAll('#idocRoot .idoc-sheet').length, wm: document.querySelectorAll('#idocRoot .idoc-wm').length, draft: IDOC.data.bills[0].isDraft,
+          inside: [].every.call(document.querySelectorAll('#idocRoot .idoc-sheet'), s => s.getBoundingClientRect().right <= innerWidth + 1), due: !!document.querySelector('#idocRoot .idoc-due') }));
+        check(name + ': หน้าดูบิลเปิดได้ มีแผ่น A4 · ลายน้ำ "ร่าง" เฉพาะบิลร่าง · มีวันครบกำหนด · แผ่นไม่ล้นจอ', [docInfo.sheets >= 1, (docInfo.wm > 0) === docInfo.draft, docInfo.due, docInfo.inside, await noOverflow(mp)], [true, true, true, true, 0]);
+        await mp.click('#idocModePng');
+        await mp.waitForSelector('#idocPngImg', { timeout: 15000 }).catch(() => {});
+        check(name + ': รูปมือถือ (Canvas) กว้าง 1080px · ไม่ล้นจอ', [await mp.evaluate(() => { var i = document.getElementById('idocPngImg'); return i ? i.naturalWidth : 0; }), await noOverflow(mp)], [1080, 0]);
+        await mp.click('#idocClose');
+        check(name + ': ปิดหน้าดูบิลแล้วกลับหน้าเดิม', [(await mp.$$('#idocRoot')).length, await mp.evaluate(() => document.body.classList.contains('idoc-open'))], [0, false]);
+        await mp.click('#ivDocAll');
+        await mp.waitForSelector('#idocRoot .idoc-sheet', { timeout: 15000 }).catch(() => {});
+        check(name + ': ดูบิลทั้งตึก — จอไม่ล้น', [(await mp.$$('#idocRoot .idoc-sheet')).length >= docN, await noOverflow(mp)], [true, 0]);
+        await mp.click('#idocClose');
+      }
       check(name + ': ระบบหลัก — หน้าออกบิลไม่มี JS error และจอไม่ล้น', [merrs, await noOverflow(mp)], [[], 0]);
       check(name + ': ระบบหลัก — ไม่มี JS error', merrs, []);
       await mctx.close();

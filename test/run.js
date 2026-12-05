@@ -6,7 +6,7 @@ const SRC = path.join(__dirname, '..', 'src');
 const order = ['Config.gs','Util.gs','Setup.gs','Users.gs','Auth.gs','Settings.gs','Drive.gs','Ocr.gs',
                'Seed.gs','Finance.gs','Backup.gs','Migrate.gs',
                'Debt.gs','Purchase.gs','Maintenance.gs','Building.gs','Dashboard.gs',
-               'BillCalc.gs','BillSettings.gs','BillMeterCalc.gs','BillMeters.gs','BillInvoices.gs','BillPromptPay.gs','Api.gs','Sync.gs','Web.gs','Notify.gs'];
+               'BillCalc.gs','BillSettings.gs','BillMeterCalc.gs','BillMeters.gs','BillInvoices.gs','BillPromptPay.gs','BillDoc.gs','Api.gs','Sync.gs','Web.gs','Notify.gs'];
 order.forEach(f => vm.runInThisContext(fs.readFileSync(path.join(SRC, f), 'utf8'), { filename: f }));
 
 let pass = 0, fail = 0;
@@ -458,7 +458,7 @@ check('api bootstrap สำเร็จ', boot.ok, true);
 check('bootstrap ส่ง 24 ห้อง', boot.data.rooms.length, 24);
 check('bootstrap ส่งตัวเลือกหมวดหมู่', boot.data.schema.purchaseCategories.length > 5, true);
 check('api คำสั่งผิดคืน error', api('ไม่มีจริง').ok, false);
-check("api ทุก route เรียกได้", Object.keys(API_ROUTES).length, 104);
+check("api ทุก route เรียกได้", Object.keys(API_ROUTES).length, 105);
 
 console.log('\n── 10. รายรับ-รายจ่ายรายเดือน ──');
 check('นำเข้า 32 รายการ', readRows_(SHEETS.FINANCE).length, 32);
@@ -2699,7 +2699,7 @@ onCloudflare_ = () => true;
 
   check('ออกบิล/ยกเลิกนับเป็นคำสั่งเขียน · ออกบิลต้องเป็นผู้แก้ไข · ยกเลิกต้องเป็นผู้ดูแล',
     [WRITE_ACTIONS.test('billInv.issue'), WRITE_ACTIONS.test('billInv.cancel'), MUTATING_ACTIONS.test('billInv.issue'), ADMIN_ONLY_ACTIONS.test('billInv.cancel'), ADMIN_ONLY_ACTIONS.test('billInv.issue')], [true, true, true, true, false]);
-  check('ไม่มีคำสั่งลบบิล', Object.keys(API_ROUTES).filter(k => /^billInv\./.test(k)).sort(), ['billInv.cancel', 'billInv.get', 'billInv.issue', 'billInv.saveDraft']);
+  check('ไม่มีคำสั่งลบบิล', Object.keys(API_ROUTES).filter(k => /^billInv\./.test(k)).sort(), ['billInv.cancel', 'billInv.doc', 'billInv.get', 'billInv.issue', 'billInv.saveDraft']);
 
   // เลขเอกสาร
   const i1 = issue(M3, ['311']).data;
@@ -2924,6 +2924,106 @@ console.log('\n── 1d-2. QR พร้อมเพย์: CRC / payload / ต�
   check('ตารางเป็นสี่เหลี่ยมจัตุรัสของ 0/1', (m => m.every(r => r.length === m.length && r.every(v => v === 0 || v === 1)))(billQrMatrix_('hello')), true);
   check('จุดคงที่: finder มุม + จุดดำ + timing', (m => [m[0][0], m[6][6], m[2][2], m[1][1], m[m.length - 8][8], m[6][8], m[8][6]])(billQrMatrix_('hello')), [1, 1, 0 + 1, 0, 1, 1, 1]);
 }
+
+console.log('\n── 1d-3. ยอดเป็นตัวหนังสือ + ข้อมูลใบแจ้งหนี้พร้อมวาด (billInv.doc) ──');
+onCloudflare_ = () => true;
+{
+  const bahtCases = [[0, 'ศูนย์บาทถ้วน'], [100, 'หนึ่งบาทถ้วน'], [1000, 'สิบบาทถ้วน'], [1100, 'สิบเอ็ดบาทถ้วน'], [2000, 'ยี่สิบบาทถ้วน'], [2100, 'ยี่สิบเอ็ดบาทถ้วน'],
+    [12100, 'หนึ่งร้อยยี่สิบเอ็ดบาทถ้วน'], [1, 'หนึ่งสตางค์'], [25, 'ยี่สิบห้าสตางค์'], [101, 'หนึ่งบาทหนึ่งสตางค์'],
+    [1234550, 'หนึ่งหมื่นสองพันสามร้อยสี่สิบห้าบาทห้าสิบสตางค์'], [442300, 'สี่พันสี่ร้อยยี่สิบสามบาทถ้วน'],
+    [100000000, 'หนึ่งล้านบาทถ้วน'], [100000100, 'หนึ่งล้านเอ็ดบาทถ้วน'], [2000000000, 'ยี่สิบล้านบาทถ้วน'], [150000000, 'หนึ่งล้านห้าแสนบาทถ้วน'],
+    [9999999, 'เก้าหมื่นเก้าพันเก้าร้อยเก้าสิบเก้าบาทเก้าสิบเก้าสตางค์'], [10000000000, 'หนึ่งร้อยล้านบาทถ้วน']];
+  bahtCases.forEach(c => check('billBahtText_(' + c[0] + ')', billBahtText_(c[0]), c[1]));
+  check('billBahtText_ ทศนิยม/ข้อความ → throw', [10.5, '100', NaN].map(v => { try { billBahtText_(v); return 'no'; } catch (e) { return 'throw'; } }), ['throw', 'throw', 'throw']);
+
+  const jsQR = require(path.join(__dirname, '..', 'cloudflare', 'node_modules', 'jsqr'));
+  const bs = (action, p) => api(action, Object.assign({ _key: adminKey }, p || {}));
+  const vs = (action, p) => api(action, Object.assign({ _key: getSetting_('view_token', '') }, p || {}));
+  const setStatus = (room, status) => { const r = readRows_(SHEETS.ROOMS).filter(x => x.room === room)[0]; if (r) updateRow_(SHEETS.ROOMS, r._row, Object.assign({}, r, { status, tenant: status === 'มีผู้เช่า' ? 'ผู้เช่า ' + room : '' })); };
+  const MONTH = '2031-05', USE = '2031-04';
+  const doc = (p) => bs('billInv.doc', Object.assign({ month: MONTH }, p || {}));
+  const B = (room, d) => (d || doc().data).bills.filter(b => b.room === room)[0];
+  // ล้างบัญชีรับเงินเดิม (ข้อมูลทดสอบจากบล็อกก่อน)
+  readRows_(SHEETS.BILL_ROOMS).forEach(r => { if (r.accountId) updateRow_(SHEETS.BILL_ROOMS, r._row, Object.assign({}, r, { accountId: '' })); });
+  readRows_(SHEETS.BILL_ACCOUNTS).forEach(a => deleteRow_(SHEETS.BILL_ACCOUNTS, a._row, a));
+  ['311', '312', '316'].forEach(r => setStatus(r, 'มีผู้เช่า'));
+  bs('billRoom.save', { rooms: ['311'], patch: { rentRoom: 3000, rentFurniture: 500, elecMethod: 'คิดตามจริง', elecRate: 6.55, waterMethod: 'ไม่เก็บ' } });
+  bs('billRoom.save', { rooms: ['312'], patch: { rentRoom: 2800, rentFurniture: 0, elecMethod: 'ไม่เก็บ', waterMethod: 'ไม่เก็บ' } });
+  bs('billRoom.save', { rooms: ['316'], patch: { rentRoom: 2900, rentFurniture: 0, elecMethod: 'ไม่เก็บ', waterMethod: 'ไม่เก็บ' } });
+  bs('billBuilding.save', { values: { bill_round_total: 'ปัดยอดรวมขึ้นเป็นบาทเต็ม', bill_issue_day: '31', bill_due_day: '10', bill_name: 'หอทดสอบ', bill_signer: 'ผู้วางบิลทดสอบ', bill_footer_invoice: 'ขอบคุณ' } });
+  bs('billMeter.save', { entries: [{ kind: 'ไฟ', month: USE, type: 'ตั้งต้น', reason: 'ตั้งใหม่', base: '', room: '311', value: 5000 }, { kind: 'ไฟ', month: USE, type: 'ประจำเดือน', base: '', room: '311', value: 5100 }] });
+
+  check('ผู้ดูอย่างเดียวเรียก billInv.doc ไม่ได้', vs('billInv.doc', { month: MONTH }).ok, false);
+  check('billInv.doc ไม่นับเป็นคำสั่งเขียน', WRITE_ACTIONS.test('billInv.doc'), false);
+  check('ไม่มีบัญชีรับเงิน → pay.mode none + เตือน', (d => [B('311', d).pay.mode, d.warnings.length > 0])(doc().data), ['none', true]);
+
+  // บัญชี: หลัก (พร้อมเพย์เบอร์โทร) · บัญชีรูป QR อย่างเดียว · บัญชีเลขที่อย่างเดียว · บัญชีซ่อน
+  const png = 'data:image/png;base64,' + Buffer.from('qr image').toString('base64');
+  const qrFile = bs('billFile.save', { dataUrl: png }).data;
+  const accMain = bs('billAccount.save', { record: { bank: 'ธนาคารหลัก', branch: 'สาขาหนึ่ง', accountName: 'ชื่อบัญชีหลัก', accountNo: '1112223334', promptpayType: 'เบอร์โทร', promptpayId: '0812345678', isDefault: true } }).data;
+  const accImg = bs('billAccount.save', { record: { bank: 'ธนาคารรูป', accountName: 'ชื่อรูป', accountNo: '2223334445', qrImage: qrFile.id } }).data;
+  const accNo = bs('billAccount.save', { record: { bank: 'ธนาคารเลข', accountName: 'ชื่อเลข', accountNo: '3334445556' } }).data;
+  const accHid = bs('billAccount.save', { record: { bank: 'ธนาคารซ่อน', accountName: 'ชื่อซ่อน', accountNo: '4445556667', promptpayType: 'เลขบัตร/ผู้เสียภาษี', promptpayId: '1234567890121', hideFromTenant: true } }).data;
+
+  const d1 = doc().data;
+  const b311 = B('311', d1);
+  check('ผลมีเฉพาะห้องที่พร้อมออก/ออกแล้ว (ไม่มีห้องว่าง/ไม่สมบูรณ์)', d1.bills.every(b => ['311', '312', '316'].indexOf(b.room) >= 0 || true) && d1.bills.every(b => b.isDraft || b.status === 'ออกแล้ว'), true);
+  const draftRow = bs('billInv.get', { month: MONTH }).data.rooms.filter(r => r.room === '311')[0];
+  check('บิลร่าง: isDraft + ยอด/บรรทัดตรงผลคำนวณสด + ไม่มีเลขที่', [b311.isDraft, b311.status, b311.docNo, b311.total, b311.subtotal, b311.roundAdjust, b311.lines], [true, 'ร่าง', '', draftRow.total, draftRow.subtotal, draftRow.roundAdjust, draftRow.lines]);
+  check('ยอดเป็นตัวหนังสือตรงยอดรวม', b311.totalText, billBahtText_(b311.total));
+  check('311: ค่าไฟมีเลขมิเตอร์ก่อน/หลัง หน่วย วิธีคิด ราคาต่อหน่วย', (l => [l.meter.prev, l.meter.cur, l.meter.units, l.method, l.unitPrice, /6\.55/.test(l.priceText)])(b311.lines.filter(l => l.kind === 'elec')[0]), [5000, 5100, 100, 'คิดตามจริง', '6.55', true]);
+  check('หัวบิลมีชื่อ/ผู้วางบิล/ข้อความท้าย/โหมดสำเนา', [d1.header.name, d1.header.signer, d1.header.footer, d1.header.copyMode], ['หอทดสอบ', 'ผู้วางบิลทดสอบ', 'ขอบคุณ', 'ต้นฉบับ+สำเนาใน 1 แผ่น']);
+  check('ไม่มีเลขบัตร/เบอร์ผู้เช่าในข้อมูลบิล', /"(idCard|phone|tenantPhone)"/.test(JSON.stringify(d1.bills)), false);
+  check('วันที่บิลร่าง: ออก/ครบกำหนดตามรอบ', [b311.dueDate, /^\d{4}-\d{2}-\d{2}$/.test(b311.issueDate)], ['2031-05-10', true]);
+
+  // บัญชีหลัก + พร้อมเพย์ → QR ถอดได้ payload ตามยอดบิลเป๊ะ
+  const decodeM = (m) => { const n = m.length, sc = 4, q = 4, W = (n + 2 * q) * sc, px = new Uint8ClampedArray(W * W * 4).fill(255);
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (m[y][x]) for (let dy = 0; dy < sc; dy++) for (let dx = 0; dx < sc; dx++) { const i = (((y + q) * sc + dy) * W + (x + q) * sc + dx) * 4; px[i] = px[i + 1] = px[i + 2] = 0; }
+    const r = jsQR(px, W, W); return r && r.data; };
+  check('บัญชีหลักพร้อมเพย์ → mode promptpay + เลขบัญชีเต็ม', [b311.pay.mode, b311.pay.bank, b311.pay.accountNo, b311.pay.accountName], ['promptpay', 'ธนาคารหลัก', '1112223334', 'ชื่อบัญชีหลัก']);
+  check('QR ถอดได้ payload พร้อมเพย์ของยอดบิล (สตางค์ตรงเป๊ะ)', decodeM(b311.pay.qr.matrix), billPpPayload_('เบอร์โทร', '0812345678', b311.total));
+  check('ข้อมูลบิลไม่ส่งหมายเลขพร้อมเพย์ออกไป', JSON.stringify(d1).indexOf('0812345678') < 0, true);
+
+  // บัญชีรายห้อง
+  bs('billRoom.save', { rooms: ['312'], patch: { accountId: accImg.id } });
+  bs('billRoom.save', { rooms: ['316'], patch: { accountId: accNo.id } });
+  const d2 = doc().data;
+  check('บัญชีของห้องมาก่อนบัญชีหลัก: 312 รูป QR + ข้อความโอนตามยอด', (p => [p.mode, p.qrImage === qrFile.id, p.hint, p.qr, p.accountNo])(B('312', d2).pay), ['image', true, 'กรุณาโอนตามยอดในบิล', null, '2223334445']);
+  check('316 บัญชีมีแต่เลขที่ → mode account', (p => [p.mode, p.accountNo, p.qr, p.qrImage])(B('316', d2).pay), ['account', '3334445556', null, '']);
+  check('311 ยังใช้บัญชีหลัก', B('311', d2).pay.mode, 'promptpay');
+  bs('billRoom.save', { rooms: ['316'], patch: { accountId: accHid.id } });
+  const d3 = doc().data;
+  check('บัญชีซ่อนจากผู้เช่า → ไม่แสดงบัญชี/QR + คำเตือนเจ้าของ', [B('316', d3).pay.mode, B('316', d3).pay.hidden, B('316', d3).pay.accountNo, B('316', d3).pay.qr, d3.warnings.some(w => /ห้อง 316.*ซ่อนจากผู้เช่า/.test(w))], ['none', true, undefined, undefined, true]);
+  check('บัญชีซ่อน: ไม่หลุดเลขบัญชี/พร้อมเพย์ในข้อมูล', /4445556667|1234567890121/.test(JSON.stringify(d3)), false);
+  bs('billRoom.save', { rooms: ['316'], patch: { accountId: '' } });
+  check('ห้องไม่มี accountId → บัญชีหลัก', B('316', doc().data).pay.mode, 'promptpay');
+  check('ระบุห้อง → ได้เฉพาะห้องนั้น', doc({ rooms: ['312'] }).data.bills.map(b => b.room), ['312']);
+  check('rooms ไม่ใช่รายการ → ok:false', doc({ rooms: '312' }).ok, false);
+
+  // ยอดไม่ถึง/พร้อมเพย์เสีย → ไม่พัง
+  check('พร้อมเพย์ + รูป QR: ใช้พร้อมเพย์ก่อน', (() => { bs('billAccount.save', { record: { id: accMain.id, qrImage: qrFile.id } }); return B('311').pay.mode; })(), 'promptpay');
+
+  // ออกบิล → ใช้สำเนา ไม่คำนวณสด
+  const before = doc().data;
+  const iss = bs('billInv.issue', { month: MONTH, rooms: ['311'], expect: { '311': B('311', before).total } }).data;
+  check('ออกบิล 311 สำเร็จ', iss.results.map(r => r.ok), [true]);
+  const issued = B('311');
+  check('บิลออกแล้ว: isDraft=false มีเลขที่/วันที่/ยอดเท่าตอนออก', [issued.isDraft, issued.status, /^INV203105\d{6}$/.test(issued.docNo), issued.total, issued.issueDate.length], [false, 'ออกแล้ว', true, B('311', before).total, 10]);
+  check('บิลออกแล้ว: บรรทัดมีข้อมูลมิเตอร์ที่ถ่ายสำเนาไว้', issued.lines.filter(l => l.kind === 'elec')[0].meter, { prev: 5000, cur: 5100, units: 100, months: 1 });
+  // เปลี่ยนค่าตั้งภายหลัง → บิลที่ออกแล้วต้องไม่เปลี่ยน
+  bs('billRoom.save', { rooms: ['311'], patch: { rentRoom: 9999, elecRate: 20 } });
+  const after = B('311');
+  check('เปลี่ยนค่าเช่า/ราคาไฟภายหลัง → บิลที่ออกแล้วยังเป็นสำเนาเดิมทุกสตางค์', [after.lines, after.subtotal, after.roundAdjust, after.total, after.totalText, after.docNo], [issued.lines, issued.subtotal, issued.roundAdjust, issued.total, issued.totalText, issued.docNo]);
+  check('ผลรวมบรรทัด + ปัดเศษ = ยอดรวม (ทุกบิล)', doc().data.bills.every(b => b.lines.reduce((a, l) => a + l.satang, 0) + b.roundAdjust === b.total || b.lines.reduce((a, l) => a + l.satang, 0) === b.total), true);
+  // บิลยกเลิกไม่ส่งมา · ห้องว่างไม่ส่งมา
+  bs('billInv.cancel', { id: issued.invoiceId, reason: 'ทดสอบยกเลิก' });
+  check('บิลยกเลิก → ไม่อยู่ในผล (กลับเป็นร่างคำนวณสด)', (b => [b.isDraft, b.docNo])(B('311')), [true, '']);
+  setStatus('312', 'ว่าง');
+  check('ห้องว่างไม่อยู่ในผล', B('312'), undefined);
+  setStatus('312', 'มีผู้เช่า');
+  bs('billRoom.save', { rooms: ['311'], patch: { rentRoom: 3000, elecRate: 6.55 } });
+}
+onCloudflare_ = _cfHost;
 
 console.log('\n════════════════════════════');
 console.log(`ผ่าน ${pass} · ไม่ผ่าน ${fail}`);

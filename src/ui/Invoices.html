@@ -124,7 +124,7 @@ function ivHead(d){
       '<span class="iv-sub">ค่าไฟรอบ ' + esc(ivMonthLabel(d.usageMonth)) + ' · ออกบิล ' + esc(ivDateLabel(d.issueDate)) +
         (d.issueDateIfToday && d.issueDateIfToday !== d.issueDate ? ' (ถ้าออกวันนี้ จะลงวันที่ ' + esc(ivDateLabel(d.issueDateIfToday)) + ')' : '') +
         ' · ครบกำหนด ' + esc(ivDateLabel(d.dueDate)) + '</span>' +
-      '<span class="sp"><button type="button" class="btn sm" id="ivPrint" onclick="ivPrint()">🖨 พิมพ์ใบสรุปทั้งตึก</button></span>' +
+      '<span class="sp">' + (d.canEdit ? '<button type="button" class="btn sm" id="ivDocAll" onclick="ivDocAll()"' + (d.summary.ready + d.summary.issued ? '' : ' disabled') + '>🧾 ดู/พิมพ์บิลทั้งตึก</button> ' : '') + '<button type="button" class="btn sm" id="ivPrint" onclick="ivPrint()">🖨 พิมพ์ใบสรุปทั้งตึก</button></span>' +
     '</div>' +
     (d.canEdit ? '' : '<div class="bs-note mt12">🔒 บัญชีนี้ดูได้อย่างเดียว — ออกบิลหรือแก้ร่างได้เฉพาะผู้แก้ไขขึ้นไป</div>') +
   '</div>';
@@ -186,9 +186,14 @@ function ivRow(r){
     '<div class="iv-c iv-tt r" data-l="ยอดรวม (บาท)"><b>' + total + '</b></div>' +
     '<div class="iv-c iv-st">' + ivBadge(r) + '</div>' +
     '<div class="iv-c iv-wn">' + ivRowNote(r) + '</div>' +
-    '<div class="iv-c iv-mn">' + (vac ? '' : '<button type="button" class="btn sm iv-open" data-room="' + esc(room) + '" onclick="ivOpen(' + jsq(room) + ')" aria-label="ดูรายละเอียดห้อง ' + esc(room) + '">' + (ivCanEdit() && r.status !== 'ออกแล้ว' ? 'ตรวจ/แก้' : 'ดู') + '</button>') + '</div>' +
+    '<div class="iv-c iv-mn">' + (ivCanEdit() && (r.status === 'ออกแล้ว' || r.status === 'พร้อมออก') ? '<button type="button" class="btn sm iv-eye" data-room="' + esc(room) + '" onclick="ivDoc(' + jsq(room) + ')" title="ดูบิล" aria-label="ดูบิลห้อง ' + esc(room) + '">👁</button> ' : '') + (vac ? '' : '<button type="button" class="btn sm iv-open" data-room="' + esc(room) + '" onclick="ivOpen(' + jsq(room) + ')" aria-label="ดูรายละเอียดห้อง ' + esc(room) + '">' + (ivCanEdit() && r.status !== 'ออกแล้ว' ? 'ตรวจ/แก้' : 'ดู') + '</button>') + '</div>' +
   '</div>';
 }
+
+/* ---------------- ดูบิล (หน้า InvoiceDoc.html) ---------------- */
+
+function ivDoc(room){ idocOpen(IV.month, [String(room)]).catch(function(e){ toast(e.message || 'เปิดบิลไม่ได้', 'err'); }); }
+function ivDocAll(){ idocOpen(IV.month, null).catch(function(e){ toast(e.message || 'เปิดบิลไม่ได้', 'err'); }); }
 
 /* ---------------- พิมพ์ใบสรุปทั้งตึก ---------------- */
 

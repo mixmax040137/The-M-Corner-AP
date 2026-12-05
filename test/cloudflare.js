@@ -609,6 +609,7 @@ function makeCtx(db) {
     check('ผู้ดูอย่างเดียวขอรูป QR → ถูกปฏิเสธ', [vq.ok, /เปิดดูได้อย่างเดียว/.test(vq.error || '')], [false, true]);
     check('ผู้ดูอย่างเดียวยังเปิดรูปทั่วไปได้', (await capi('billFile.get', { _session: vs, id: ids[1] })).ok, true);
 
+    cf.store.setProp('BILL_INV_HW_209901', '7');
     r = await post('/setup/pair', { gasUrl: GAS_URL, adminKey });
     check('เชื่อมต่อใหม่สำเร็จ (14c)', r.ok, true);
     const ses5 = (await capi('auth.login', { username: 'owner', password: 'Owner#2026pass' })).data.session;
@@ -617,6 +618,7 @@ function makeCtx(db) {
     const after = [];
     for (const id of ids) after.push(((await capi('billFile.get', { _session: ses5, id })).data || {}).data);
     check('หลังจับคู่ใหม่ เปิดรูปทั้ง 3 ได้ครบ', after, [1, 2, 3].map(i => png(i).split(',')[1]));
+    check('หลังจับคู่ใหม่ ระดับเลขใบแจ้งหนี้สูงสุดไม่ถูกล้าง', cf.store.getProp('BILL_INV_HW_209901'), '7');
     check('หลังจับคู่ใหม่ แถว BillMeters ยังอยู่', cf.app.readRows('BillMeters').map(x => x.id), ['MTR-c1']);
     check('หลังจับคู่ใหม่ รูปเก่า 1a ยังอยู่', ((await capi('billFile.get', { _session: ses5, id: 'IMGold1a' })).data || {}).data, oldB64);
   }
@@ -683,6 +685,25 @@ function makeCtx(db) {
     // ไฟล์ข้อมูลนำกลับเข้าระบบด้วยปุ่มกู้คืนเดิมได้
     const imp = await capi('backup.import', { _session: owner, data: dumped, mode: 'merge' });
     check('ไฟล์สำรองบิลกู้คืนผ่าน backup.import เดิมได้', [imp.ok, cf.app.billSheets().every(n => n in (imp.data || {}))], [true, true]);
+
+    // ออกบิลพร้อมกันผ่าน Durable Object (คำสั่งเขียนทำทีละคำขอ) → เลขต่อเนื่อง ไม่ซ้ำ ไม่ขาด
+    {
+      for (const rm of ['111', '112']) {
+        await capi('room.save', { _session: owner, record: { room: rm, floor: 1, status: 'มีผู้เช่า', rent: 2750 } });
+        await capi('billRoom.save', { _session: owner, rooms: [rm], patch: { rentRoom: 2750, rentFurniture: 0, elecMethod: 'ไม่เก็บ', waterMethod: 'ไม่เก็บ' } });
+      }
+      const g0 = await capi('billInv.get', { _session: owner, month: '2033-04' });
+      const tot0 = {}; g0.data.rooms.forEach(r => { tot0[r.room] = r.total; });
+      const iss = (rooms) => capi('billInv.issue', { _session: owner, month: '2033-04', rooms, expect: Object.fromEntries(rooms.map(r => [r, tot0[r]])) });
+      const [a, b, c] = await Promise.all([iss(['111']), iss(['112']), iss(['111'])]);
+      const got = [a, b, c].map(r => r.ok && r.data.results[0]);
+      const nos = got.filter(r => r.ok).map(r => r.docNo).sort();
+      check('ออกบิลพร้อมกัน 3 คำสั่ง (2 ห้อง ห้อง 111 ซ้ำ): สำเร็จ 2 ใบ เลขต่อเนื่อง ไม่ซ้ำ', [got.filter(r => r.ok).length, nos], [2, ['INV203304000001', 'INV203304000002']]);
+      check('แถวบิลเดือนนั้นมี 2 แถว ทุกแถวมีเลข', cf.app.readRows('BillInvoices').filter(r => r.month === '2033-04').map(r => r.docNo).sort(), ['INV203304000001', 'INV203304000002']);
+      const cx = await capi('billInv.cancel', { _session: owner, id: cf.app.readRows('BillInvoices').filter(r => r.docNo === 'INV203304000002')[0].id, reason: 'ทดสอบยกเลิก' });
+      const [d1, d2] = await Promise.all([iss(['112']), iss(['112'])]);
+      check('ยกเลิกแล้วออกใหม่พร้อมกัน: ได้ใบเดียว เลขถัดไป 000003 (ไม่ใช้เลขที่ยกเลิก)', [cx.ok, [d1, d2].map(r => r.data.results[0]).filter(r => r.ok).map(r => r.docNo)], [true, ['INV203304000003']]);
+    }
 
     // รอบถัดไป: ส่งเฉพาะรูปที่เพิ่มใหม่ ไม่ส่งซ้ำของเดิม
     cf.store.blobPut('IMG-new-1', 'image/jpeg', b64(400), 300);
@@ -1037,7 +1058,7 @@ function makeCtx(db) {
       // หลังล็อกอินครั้งแรกระบบถามว่าจะตั้ง PIN ไหม — ตอบ "ไว้ก่อน" แบบผู้ใช้จริง
       await pg.getByText('ไว้ก่อน').click({ timeout: 5000 }).catch(() => {});
       const nav = await pg.$$eval('.nav-item', els => els.map(e => e.innerText.trim()));
-      check(name + ': เมนูเฉพาะงานค่าเช่า 6 หน้า (มี "ตั้งค่าบิล" และ "จดมิเตอร์")', [nav.length, nav.some(t => /ตั้งค่าบิล/.test(t)), nav.some(t => /จดมิเตอร์/.test(t))], [6, true, true]);
+      check(name + ': เมนูเฉพาะงานค่าเช่า 7 หน้า (มี "ตั้งค่าบิล" "จดมิเตอร์" และ "ออกบิล")', [nav.length, nav.some(t => /ตั้งค่าบิล/.test(t)), nav.some(t => /จดมิเตอร์/.test(t))], [7, true, true]);
       check(name + ': หัวข้อ "ระบบ" ในเมนูขึ้นครั้งเดียว', await pg.$$eval('.nav-sec', els => els.filter(e => e.textContent.trim() === 'ระบบ').length), 1);
       check(name + ': ชื่อเว็บที่หัวเมนู', /M Corner Rent/.test(await pg.innerText('.brand')), true);
       check(name + ': ผังห้องครบ 24 ห้อง', (await pg.$$('#view .room')).length, 24);
@@ -1674,6 +1695,10 @@ function makeCtx(db) {
         const origEl = ((await capi('billset.get', { _session: ses2 })).data.rooms || []).filter(r => ['111', '112', '114'].indexOf(String(r.room)) >= 0);
         const allRooms = ((await capi('billset.get', { _session: ses2 })).data.rooms || []).map(r => String(r.room));
         await mwipe();
+        await pg.evaluate(() => { IV.month = '2026-12'; IV.monthPicked = true; IV.edit = null; go('invoices'); });
+        await pg.waitForSelector('#view .iv-row', { timeout: 15000 }).catch(() => {});
+        check(name + ': เว็บบิลค่าเช่า — หน้าออกบิลเปิดได้ 24 ห้อง · ใบสรุปพิมพ์ 24 แถว · จอไม่ล้น',
+          [(await pg.$$('#view .iv-row')).length, (await pg.$$('#ivPrintSheet tbody tr')).length, await noOverflow(pg)], [24, 24, 0]);
         await capi('billRoom.save', { _session: ses2, rooms: allRooms, patch: { waterMethod: 'ไม่เก็บ', waterRate: '', waterParams: '{}' } });
         await capi('billRoom.save', { _session: ses2, rooms: ['111', '112', '114'], patch: { elecMethod: 'คิดตามจริง', elecRate: 6.5 } });
         await msave([{ room: '111', month: '2026-10', value: 4512 }, { room: '114', month: '2026-10', value: 4500 }]);
@@ -2148,6 +2173,48 @@ function makeCtx(db) {
       check(name + ': ระบบหลัก — หน้าจดมิเตอร์เปิดได้ มี "ขึ้นบิลเดือน" และตาราง 24 ห้อง · จอไม่ล้น',
         [/ขึ้นบิลเดือน/.test(await mp.innerText('#view .mt-head').catch(() => '')), (await mp.$$('#view .mt-row')).length, await noOverflow(mp)], [true, 24, 0]);
       check(name + ': ระบบหลัก — จอไม่ล้นด้านข้าง', await noOverflow(mp), 0);
+      /* ---- หน้าออกบิล (เฟส 1c) ---- */
+      await mp.evaluate(() => { IV.month = '2026-12'; IV.monthPicked = true; IV.edit = null; go('invoices'); });
+      await mp.waitForSelector('#view .iv-row', { timeout: 15000 }).catch(() => {});
+      check(name + ': ระบบหลัก — หน้าออกบิลเปิดได้ มีหัว "บิล ธ.ค. 2569" และตาราง 24 ห้อง · จอไม่ล้น',
+        [/บิล ธ\.ค\. 2569/.test(await mp.innerText('#view .iv-head').catch(() => '')), (await mp.$$('#view .iv-row')).length, await noOverflow(mp)], [true, 24, 0]);
+      check(name + ': ระบบหลัก — ออกบิลมีเมนู · ปุ่มออกทุกห้องที่พร้อม · ใบสรุปพิมพ์ 24 แถว',
+        [mnav.some(t => /ออกบิล/.test(t)), (await mp.$$('#ivIssueAll')).length, (await mp.$$('#ivPrintSheet tbody tr')).length], [true, 1, 24]);
+      const ivRoomNo = await mp.evaluate(() => (IV.data.rooms.filter(r => r.status !== 'ห้องว่าง')[0] || {}).room);
+      await mp.click('.iv-open[data-room="' + ivRoomNo + '"]');
+      await mp.waitForSelector('#modalRoot .iv-modal', { timeout: 5000 }).catch(() => {});
+      check(name + ': หน้าต่างรายละเอียดห้องเปิดได้ มีตัวแก้รายการเพิ่ม/บันทึกร่าง · จอไม่ล้น',
+        [(await mp.$$('#modalRoot .iv-modal')).length, (await mp.$$('#ivExAdd')).length, (await mp.$$('#ivSave')).length, await noOverflow(mp)], [1, 1, 1, 0]);
+      const XSS = '<img src=x onerror="window.__ivxss=1">';
+      await mp.click('#ivExAdd');
+      await mp.fill('.iv-ex-l', XSS);
+      await mp.fill('.iv-ex-a', '12.50');
+      await mp.fill('#ivNote', 'บรรทัดหนึ่ง\n<b>บรรทัดสอง</b>');
+      check(name + ': แก้แล้วมีงานค้าง (กันออกจากหน้าโดยไม่บันทึก)', await mp.evaluate(() => ivDirty()), true);
+      await mp.click('#ivSave');
+      await mp.waitForFunction(() => !ivDirty() && /12\.50/.test(document.getElementById('modalRoot').innerText), null, { timeout: 8000 }).catch(() => {});
+      const ivTxt = await mp.innerText('#modalRoot').catch(() => '');
+      check(name + ': บันทึกร่างแล้วเห็นรายการเพิ่ม 12.50 · ข้อความ HTML ถูก escape (ไม่รันสคริปต์ แสดงเป็นตัวอักษร)',
+        [/12\.50/.test(ivTxt), ivTxt.indexOf('<img src=x') >= 0, await mp.evaluate(() => window.__ivxss === undefined), (await mp.$$('#modalRoot img')).length], [true, true, true, 0]);
+      check(name + ': ไม่มีงานค้างหลังบันทึก · ยังไม่ออกบิลจึงไม่มีปุ่มยกเลิกบิล', [await mp.evaluate(() => ivDirty()), (await mp.$$('#ivCancel')).length], [false, 0]);
+      // ปุ่ม × / พื้นหลัง / Esc ต้องผ่านการเช็กงานค้างเหมือนปุ่มปิด
+      await mp.fill('#ivNote', 'พิมพ์ค้างไว้');
+      await mp.click('#modalRoot .x');
+      const ivg1 = [(await mp.$$('#modalRoot #cfmBtn')).length, await mp.evaluate(() => ivDirty())];
+      await mp.click('#cfmNo');
+      const ivg2 = [(await mp.$$('#modalRoot .iv-modal')).length, await mp.inputValue('#ivNote')];
+      await mp.keyboard.press('Escape');
+      const ivg3 = (await mp.$$('#modalRoot #cfmBtn')).length;
+      await mp.click('#cfmBtn');
+      const ivg4 = [(await mp.$$('#modalRoot .iv-modal')).length, await mp.evaluate(() => IV.edit === null)];
+      check(name + ': กด × แล้วมีงานค้าง → ถามก่อน · ไม่ยอมทิ้ง = หน้าต่างเดิมกลับมา ข้อความยังอยู่ · Esc ถามเหมือนกัน · ยอมทิ้งแล้วปิดจริง',
+        [ivg1, ivg2, ivg3, ivg4], [[1, true], [1, 'พิมพ์ค้างไว้'], 1, [0, true]]);
+      await mp.evaluate(() => { closeModal(); IV.edit = null; });
+      check(name + ': ร่างถูกเก็บฝั่งเซิร์ฟเวอร์ (รายการเพิ่ม 1)', await mp.evaluate(room => ivRoom(room).extras.length, ivRoomNo), 1);
+      await capi('billInv.saveDraft', { _session: ses2, month: '2026-12', room: ivRoomNo, extras: [], note: '' });
+      await mp.evaluate(() => { IV.month = '2026-12'; go('invoices'); });
+      await mp.waitForSelector('#view .iv-row', { timeout: 15000 }).catch(() => {});
+      check(name + ': ระบบหลัก — หน้าออกบิลไม่มี JS error และจอไม่ล้น', [merrs, await noOverflow(mp)], [[], 0]);
       check(name + ': ระบบหลัก — ไม่มี JS error', merrs, []);
       await mctx.close();
 
@@ -2226,6 +2293,16 @@ function makeCtx(db) {
         await vp.click('.mt-more').catch(() => {});
         const vmenu = await vp.innerText('#modalRoot').catch(() => '');
         check('ผู้ดูอย่างเดียว: เมนู ⋯ มีแต่ "ประวัติ" (ไม่มีลบ/เปลี่ยนมิเตอร์)', [/ประวัติ/.test(vmenu), /ลบเลข|เปลี่ยนมิเตอร์|มิเตอร์หมุน/.test(vmenu)], [true, false]);
+        await vp.evaluate(() => closeModal());
+        await vp.evaluate(() => { IV.month = '2026-12'; IV.monthPicked = true; go('invoices'); });
+        await vp.waitForSelector('#view .iv-row', { timeout: 15000 }).catch(() => {});
+        const vOpen = await vp.evaluate(() => (IV.data.rooms.filter(r => r.status !== 'ห้องว่าง')[0] || {}).room);
+        check('ผู้ดูอย่างเดียว: หน้าออกบิลดูได้ 24 ห้อง แต่ไม่มีปุ่มออกบิล/ออกทุกห้อง',
+          [(await vp.$$('#view .iv-row')).length, (await vp.$$('#ivIssueAll')).length, await vp.evaluate(() => IV.data.canEdit)], [24, 0, false]);
+        await vp.click('.iv-open[data-room="' + vOpen + '"]');
+        await vp.waitForSelector('#modalRoot .iv-modal', { timeout: 5000 }).catch(() => {});
+        check('ผู้ดูอย่างเดียว: หน้าต่างห้องไม่มีช่องแก้ ไม่มีปุ่มบันทึกร่าง/ออกบิล/ยกเลิกบิล',
+          [(await vp.$$('#modalRoot .iv-modal')).length, (await vp.$$('#ivSave')).length, (await vp.$$('#ivIssueOne')).length, (await vp.$$('#ivCancel')).length, (await vp.$$('#modalRoot input, #modalRoot textarea')).length], [1, 0, 0, 0, 0]);
         await vp.evaluate(() => closeModal());
         check('ผู้ดูอย่างเดียว: ไม่มี JS error', verrs, []);
         await vctx.close();

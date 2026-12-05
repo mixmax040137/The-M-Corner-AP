@@ -11,7 +11,7 @@
  * และการล้างรายการหมดอายุตอนล็อกอินก็ลบแถวเหมือนกัน — ให้รอคิวกันทีละคน
  * (คำสั่งอ่านไม่ต้องรอ หน้าเว็บจึงไม่ช้าลง)
  */
-var WRITE_ACTIONS = /\.(save|delete|savePayment|deletePayment|reconcile|setStatus|bulkBook|toggle|import|backupNow|rotateToken|send|login|unlock|logout|setPin|forgetDevice|forgetAllDevices|changePassword|resetPin|signOutAll)$/;
+var WRITE_ACTIONS = /\.(save|delete|savePayment|deletePayment|reconcile|setStatus|bulkBook|toggle|import|backupNow|rotateToken|send|login|unlock|logout|setPin|forgetDevice|forgetAllDevices|changePassword|resetPin|signOutAll|saveDraft|issue|cancel)$/;
 
 function api(action, payload) {
   payload = payload || {};
@@ -264,6 +264,12 @@ var API_ROUTES = {
   'billMeter.save': function (p, role) { return saveBillMeters_({ entries: p.entries, by: actorUsername_(p), role: role }); },
   'billMeter.delete': function (p, role) { return deleteBillMeter_({ id: p.id, reason: p.reason, by: actorUsername_(p), role: role }); },
   'billMeter.effect': function (p) { return billMeterEffect_(p.id); },
+
+  /* ---------- ออกบิล (Cloudflare อย่างเดียว) ---------- */
+  'billInv.get': function (p, role) { return billInvDraft_(p.month, role); },
+  'billInv.saveDraft': function (p, role) { return billInvSaveDraft_({ month: p.month, room: p.room, extras: p.extras, note: p.note, base: p.base, by: actorUsername_(p), role: role }); },
+  'billInv.issue': function (p, role) { return billInvIssue_({ month: p.month, rooms: p.rooms, expect: p.expect, base: p.base, by: actorUsername_(p), role: role }); },
+  'billInv.cancel': function (p, role) { return billInvCancel_({ id: p.id, reason: p.reason, by: actorUsername_(p), role: role }); },
 
   /* ---------- อ่านข้อความจากรูป ---------- */
   'ocr.read': function (p) { return ocrRead_(p); }

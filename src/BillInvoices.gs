@@ -1,0 +1,488 @@
+/**
+ * BillInvoices.gs — ใบแจ้งหนี้รายห้องรายเดือน (เฟส 1c ขั้นที่ 1: ตัวคำนวณร่าง + บันทึกรายการที่เจ้าของเพิ่ม)
+ * ตารางอยู่บน Cloudflare อย่างเดียว (BillInvoices ไม่ซิงก์) · เงินเป็นสตางค์จำนวนเต็ม
+ * สูตรอยู่ที่ BillCalc.gs · ค่าไฟ/ค่าน้ำตามหน่วยมาจากสรุปรอบมิเตอร์ (billMeterRound_) ตัวเดียว · ค่าห้องอ่านผ่าน billRoomCfg_ เท่านั้น
+ * บิลเดือน X = ค่าห้อง/เฟอร์นิเจอร์/ค่าบริการของเดือน X + ค่าไฟ(และค่าน้ำตามหน่วย)ของเดือนใช้งาน X−1
+ * ขั้นนี้ยังไม่มี: เลขเอกสาร · ออกบิล · ยกเลิก (ขั้นถัดไป)
+ */
+
+var BILL_INV_EXTRA_KINDS = ['extra', 'discount', 'carry'];
+var BILL_INV_EXTRA_MAX = 20;
+var BILL_INV_EXTRA_MAX_BAHT = 10000000;
+var BILL_INV_NOTE_MAX = 500;
+/** สคบ.: วันออกบิลต้องห่างวันครบกำหนดอย่างน้อยกี่วัน (ต่ำกว่านี้เตือน ไม่บล็อก) */
+var BILL_INV_MIN_GAP_DAYS = 3;
+var BILL_INV_READY = 'พร้อมออก';
+var BILL_INV_INCOMPLETE = 'ไม่สมบูรณ์';
+var BILL_INV_VACANT = 'ห้องว่าง';
+
+/* ------------------------------------------------------------------ */
+/*  ตัวช่วยวันที่ (คิดเป็นข้อความ ไม่พึ่ง Date เพื่อไม่ให้เขตเวลาเพี้ยน)            */
+/* ------------------------------------------------------------------ */
+
+function billInvDaysIn_(y, m) {
+  if (m === 2) return (y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0)) ? 29 : 28;
+  return [4, 6, 9, 11].indexOf(m) >= 0 ? 30 : 31;
+}
+
+/** เลขวันนับต่อเนื่อง (ใช้หาจำนวนวันระหว่างสองวัน) */
+function billInvDayNum_(y, m, d) {
+  var a = Math.floor((14 - m) / 12), yy = y + 4800 - a, mm = m + 12 * a - 3;
+  return d + Math.floor((153 * mm + 2) / 5) + 365 * yy + Math.floor(yy / 4) - Math.floor(yy / 100) + Math.floor(yy / 400) - 32045;
+}
+
+function billInvPad_(n) { return (n < 10 ? '0' : '') + n; }
+
+/** วันที่ day ของเดือน 'YYYY-MM' (ถ้าเดือนนั้นมีวันน้อยกว่า ใช้วันสุดท้าย) → {iso, y, m, d} */
+function billInvDate_(month, day) {
+  var p = String(month).split('-'), y = Number(p[0]), m = Number(p[1]);
+  var d = Math.min(Math.max(1, Math.floor(billNum_(day)) || 1), billInvDaysIn_(y, m));
+  return { iso: y + '-' + billInvPad_(m) + '-' + billInvPad_(d), y: y, m: m, d: d };
+}
+
+/** 'YYYY-MM' → 'MM/YYYY' (ป้ายบนบรรทัดบิล แบบ Horga) */
+function billInvMonthLabel_(month) {
+  var p = String(month).split('-');
+  return p[1] + '/' + p[0];
+}
+
+/**
+ * วันออกบิล/วันครบกำหนดตั้งต้นของเดือนบิล
+ * ออกบิล = วันที่ bill_issue_day ของเดือนก่อนเดือนบิล (เดือนสั้นกว่าใช้วันสุดท้าย) · ครบกำหนด = วันที่ bill_due_day ของเดือนบิล (แบบ Horga: บิล พ.ย. ออก 31/10 ครบ 10/11)
+ */
+function billInvDates_(month, vals) {
+  var issue = billInvDate_(billMonthAdd_(month, -1), vals.bill_issue_day);
+  var due = billInvDate_(month, vals.bill_due_day);
+  var gap = billInvDayNum_(due.y, due.m, due.d) - billInvDayNum_(issue.y, issue.m, issue.d);
+  var warn = gap < BILL_INV_MIN_GAP_DAYS
+    ? 'วันออกบิล ' + issue.iso + ' ห่างวันครบกำหนด ' + due.iso + ' เพียง ' + gap + ' วัน (ควรอย่างน้อย ' + BILL_INV_MIN_GAP_DAYS + ' วัน ตามประกาศ สคบ.) — ปรับได้ที่ ตั้งค่าบิล'
+    : '';
+  // วันออกบิลจริงตอนกดออก = ไม่ก่อนวันนี้ (ไม่ย้อนวันที่) · ถ้าช้าจนผู้เช่ามีเวลาจ่ายน้อยกว่าเกณฑ์ → เตือน
+  var today = todayIso_();
+  var effIso = today > issue.iso ? today : issue.iso;
+  var ep = effIso.split('-');
+  var effGap = billInvDayNum_(due.y, due.m, due.d) - billInvDayNum_(Number(ep[0]), Number(ep[1]), Number(ep[2]));
+  var late = effIso > issue.iso && effGap < BILL_INV_MIN_GAP_DAYS
+    ? 'ออกบิลช้า ผู้เช่ามีเวลาจ่ายไม่ถึง ' + BILL_INV_MIN_GAP_DAYS + ' วัน — ควรเลื่อนวันครบกำหนดในตั้งค่าบิลก่อน'
+    : '';
+  return { issueDate: issue.iso, dueDate: due.iso, gapDays: gap, warning: warn, effIssueDate: effIso, effGapDays: effGap, lateWarning: late };
+}
+
+/* ------------------------------------------------------------------ */
+/*  ตัวช่วยแถวบิล                                                       */
+/* ------------------------------------------------------------------ */
+
+function billInvParse_(s, fallback) {
+  if (s === null || s === undefined || s === '') return fallback;
+  try { var v = JSON.parse(String(s)); return v === null || v === undefined ? fallback : v; } catch (e) { return fallback; }
+}
+
+/** แถวที่ยังใช้งานอยู่ของห้อง/เดือน (ร่าง หรือ ออกแล้ว) — ยกเลิกแล้วไม่นับ · 1 ห้อง 1 บิลที่ใช้งานอยู่ต่อเดือน */
+function billInvActive_(rows, month, room) {
+  var found = null;
+  rows.forEach(function (r) {
+    if (String(r.month) !== month || String(r.room) !== String(room) || r.status === 'ยกเลิก') return;
+    if (!found || r.status === 'ออกแล้ว') found = r;
+  });
+  return found;
+}
+
+function billInvSummary_(row) {
+  return {
+    id: row.id, status: row.status, docNo: row.docNo || '', issueDate: row.issueDate || '', dueDate: row.dueDate || '',
+    note: row.note || '', extras: billInvParse_(row.extras, []), issuedBy: row.issuedBy || '', issuedAt: row.issuedAt || '',
+    updatedAt: row.updatedAt || ''
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/*  ตัวคำนวณร่างของห้องเดียว                                             */
+/* ------------------------------------------------------------------ */
+
+function billInvLine_(key, kind, label, detail, satang) {
+  return { key: key, kind: kind, label: label, detail: detail || '', satang: Math.round(satang) };
+}
+
+function billInvUtilLine_(side, kindKey, usageLabel, br, mr, lines, reasons) {
+  var name = side === 'elec' ? 'ไฟฟ้า' : 'น้ำประปา';
+  var res = billUtilRoomCharge_(side, br, mr);
+  if (res.state === 'skip') return;
+  if (res.state === 'unset' || res.state === 'missing') { reasons.push(res.reason); return; }
+  var detail = res.text;
+  if (br[side + 'Method'] && billMethodUsesUnits_(br[side + 'Method']) && mr && mr.units !== null && mr.units !== undefined) {
+    detail = 'เลขมิเตอร์ ' + mr.prev + ' → ' + mr.cur + ' (' + billUnitsText_(mr.units) + ' หน่วย)' +
+      (mr.months > 1 ? ' รวม ' + mr.months + ' เดือน' : '') + ' · ' + res.text;
+  }
+  lines.push(billInvLine_(kindKey, kindKey, 'ค่า' + name + ' เดือน ' + usageLabel, detail, res.satang));
+}
+
+function billInvServiceLines_(room, services, allServices, roomServices, lines, reasons) {
+  var disc = billDiscountKind_();
+  roomServices.forEach(function (rs) {
+    if (String(rs.room) !== room || services[String(rs.serviceId)]) return;
+    var gone = allServices[String(rs.serviceId)];
+    reasons.push('ห้องนี้ผูกค่าบริการ/ส่วนลดที่ถูกปิดหรือลบ: ' + (gone ? gone.name : rs.serviceId) + ' — แก้ที่ตั้งค่าบิลก่อน');
+  });
+  roomServices.filter(function (rs) { return String(rs.room) === room && services[String(rs.serviceId)]; })
+    .sort(function (a, b) { return billNum_(services[String(a.serviceId)].order) - billNum_(services[String(b.serviceId)].order); })
+    .forEach(function (rs) {
+      var s = services[String(rs.serviceId)], sign = s.kind === disc ? -1 : 1;
+      var kind = s.kind === disc ? 'discount' : 'service';
+      var total = Math.abs(bahtToSatang_(rs.amount));      // เครื่องหมายมาจากชนิด (ส่วนลด = ลบ) ที่เดียว ไม่ติดลบซ้ำ
+      var parts = billInvParse_(s.parts, []);
+      if (!Array.isArray(parts) || !parts.length) {
+        if (total) lines.push(billInvLine_('svc-' + s.id, kind, s.name, '', sign * total));
+        return;
+      }
+      var split = billSplitParts_(parts, total);
+      parts.forEach(function (part, i) {
+        if (!split[i]) return;
+        var label = parts.length > 1 ? s.name + ' · ' + part.name : s.name;
+        lines.push(billInvLine_('svc-' + s.id + '-' + i, kind, label, '', sign * split[i]));
+      });
+    });
+}
+
+/** รายการที่เจ้าของเพิ่ม (extras JSON) → บรรทัดบิล */
+function billInvExtraLines_(extras, lines) {
+  extras.forEach(function (x, i) {
+    lines.push(billInvLine_('extra-' + i, x.kind, x.label, '', x.satang));
+  });
+}
+
+/** ปัดเศษ + รวมยอด → {subtotal, roundAdjust, total} (บรรทัดถูกแก้เป็นยอดหลังปัดถ้าเลือกปัดทุกรายการ) */
+function billInvTotals_(lines, mode) {
+  var raw = 0;
+  lines.forEach(function (l) { raw += l.satang; });
+  var r = billRoundBill_(lines.map(function (l) { return l.satang; }), mode);
+  lines.forEach(function (l, i) { if (r.lines[i] !== l.satang) { l.rawSatang = l.satang; l.satang = r.lines[i]; } });
+  return { subtotal: raw, roundAdjust: r.adjust, total: r.total };
+}
+
+/* ------------------------------------------------------------------ */
+/*  ร่างของทั้งตึก                                                      */
+/* ------------------------------------------------------------------ */
+
+function billInvDraft_(month, role) {
+  requireBillHost_();
+  month = billMeterCheckMonth_(month);
+  var usageMonth = billMonthAdd_(month, -1);
+  var usageLabel = billInvMonthLabel_(usageMonth), billLabel = billInvMonthLabel_(month);
+  var vals = billBuildingValues_();
+  var warnings = [];
+  var mode = vals.bill_round_total;
+  if (BILL_ROUND_MODES.indexOf(mode) < 0) {
+    warnings.push('การปัดเศษยอดบิลในตั้งค่าบิลไม่ถูกต้อง ("' + mode + '") — ระบบไม่ปัดเศษให้ชั่วคราว');
+    mode = 'ไม่ปัด';
+  }
+  var dates = billInvDates_(month, vals);
+  if (dates.warning) warnings.push(dates.warning);
+
+  var billRooms = {};
+  readRows_(SHEETS.BILL_ROOMS).forEach(function (r) { billRooms[String(r.room)] = r; });
+  var services = {}, allServices = {};
+  readRows_(SHEETS.BILL_SERVICES).forEach(function (s) { allServices[String(s.id)] = s; if (s.active !== false) services[String(s.id)] = s; });
+  var roomServices = readRows_(SHEETS.BILL_ROOM_SERVICES);
+  var invRows = readRows_(SHEETS.BILL_INVOICES);
+  var elecRound = billMeterRound_('ไฟ', usageMonth, role);
+  var elecBy = {};
+  elecRound.rooms.forEach(function (x) { elecBy[x.room] = x; });
+  var waterRound = null, waterBy = {};
+
+  var roomRows = readRows_(SHEETS.ROOMS).slice().sort(function (a, b) {
+    var fa = billNum_(a.floor), fb = billNum_(b.floor);
+    if (fa !== fb) return fa - fb;
+    return String(a.room) < String(b.room) ? -1 : String(a.room) > String(b.room) ? 1 : 0;
+  });
+  var summary = { ready: 0, incomplete: 0, vacant: 0, issued: 0, totalSatang: 0 };
+
+  var rooms = roomRows.map(function (rr) {
+    var room = String(rr.room);
+    var out = { room: room, floor: rr.floor, tenant: rr.tenant || '', occupied: rr.status === BILL_OCCUPIED, status: '', reasons: [], lines: [], subtotal: 0, roundAdjust: 0, total: 0, invoice: null, extras: [], note: '', warnings: [], cancelled: [] };
+    invRows.forEach(function (r) {
+      if (String(r.month) === month && String(r.room) === room && r.status === 'ยกเลิก') out.cancelled.push({ id: r.id, docNo: r.docNo || '', cancelledAt: r.cancelledAt || '', cancelReason: r.cancelReason || '', replacedBy: r.replacedBy || '' });
+    });
+    var row = billInvActive_(invRows, month, room);
+    if (row) out.invoice = billInvSummary_(row);
+
+    if (row && row.status === 'ออกแล้ว') {
+      out.status = 'ออกแล้ว';
+      out.tenant = row.tenant || out.tenant;
+      out.lines = billInvParse_(row.lines, []);
+      out.subtotal = billNum_(row.subtotal); out.roundAdjust = billNum_(row.roundAdjust); out.total = billNum_(row.total);
+      out.extras = billInvParse_(row.extras, []); out.note = row.note || '';
+      summary.issued++; summary.totalSatang += out.total;
+      return out;
+    }
+    if (row) { out.extras = billInvParse_(row.extras, []); out.note = row.note || ''; }
+    else {
+      // ยกเลิกแล้วออกใหม่: ยกรายการเพิ่ม/หมายเหตุจากบิลที่ยกเลิกล่าสุดมาเป็นตั้งต้น (ไม่ต้องกรอกซ้ำ)
+      var seed = billInvLatestCancelled_(invRows, month, room);
+      if (seed && out.occupied) {
+        out.extras = billInvParse_(seed.extras, []); out.note = seed.note || '';
+        if (out.extras.length || out.note) out.seededFrom = seed.docNo || '';
+      }
+    }
+    if (!out.occupied) { out.status = BILL_INV_VACANT; summary.vacant++; return out; }
+
+    var br = billRooms[room] || null;
+    var lines = out.lines, reasons = out.reasons;
+    if (!br) {
+      reasons.push('ยังไม่ได้ตั้งค่าห้องนี้ในตั้งค่าบิล (ค่าเช่า วิธีคิดค่าน้ำ-ค่าไฟ)');
+    } else {
+      var rent = bahtToSatang_(br.rentRoom), furn = bahtToSatang_(br.rentFurniture);
+      if (!(rent > 0)) reasons.push('ยังไม่ได้ตั้งค่าเช่าห้อง');
+      else lines.push(billInvLine_('rent', 'rent', 'ค่าเช่าห้อง ' + room + ' เดือน ' + billLabel, '', rent));
+      if (furn > 0) lines.push(billInvLine_('furniture', 'furniture', 'ค่าเฟอร์นิเจอร์ห้อง ' + room + ' เดือน ' + billLabel, '', furn));
+      billInvUtilLine_('elec', 'elec', usageLabel, br, elecBy[room], lines, reasons);
+      if (br.waterMethod && billMethodUsesUnits_(br.waterMethod) && !waterRound) {
+        waterRound = billMeterRound_('น้ำ', usageMonth, role);
+        waterRound.rooms.forEach(function (x) { waterBy[x.room] = x; });
+      }
+      billInvUtilLine_('water', 'water', usageLabel, br, waterBy[room], lines, reasons);
+    }
+    billInvServiceLines_(room, services, allServices, roomServices, lines, reasons);
+    billInvExtraLines_(out.extras, lines);
+    if (!lines.length && !reasons.length) reasons.push('ไม่มีรายการในบิล');
+
+    var t = billInvTotals_(lines, mode);
+    out.subtotal = t.subtotal; out.roundAdjust = t.roundAdjust; out.total = t.total;
+    if (t.total === 0 && !reasons.length) { out.warnings.push('ยอดรวมเป็น 0 บาท'); warnings.push('ห้อง ' + room + ': ยอดรวมเป็น 0 บาท'); }
+    if (t.total < 0) reasons.push('ยอดรวมติดลบ (ส่วนลดมากกว่ายอดบิล)');
+    if (reasons.length) { out.status = BILL_INV_INCOMPLETE; summary.incomplete++; }
+    else { out.status = BILL_INV_READY; summary.ready++; summary.totalSatang += out.total; }
+    return out;
+  });
+
+  var waterCheck = null;
+  try {
+    waterCheck = billWaterCheck_(usageMonth);
+    if (waterCheck.over) warnings.push('ค่าน้ำรวมที่จะเก็บ (' + billMoneyText_(waterCheck.expectedSatang) + ' บาท) เกินบิลการประปา (' + billMoneyText_(waterCheck.billSatang) + ' บาท)');
+  } catch (e) { waterCheck = null; }
+
+  return {
+    month: month, usageMonth: usageMonth, canEdit: roleRank_(role) >= roleRank_(ROLE.EDITOR),
+    issueDate: dates.issueDate, dueDate: dates.dueDate, dueGapDays: dates.gapDays, dueGapWarning: dates.warning,
+    issueDateIfToday: dates.effIssueDate, dueGapIfToday: dates.effGapDays, lateWarning: dates.lateWarning,
+    roundMode: mode, warnings: warnings, waterCheck: waterCheck, summary: summary, rooms: rooms
+  };
+}
+
+/** แถวที่ยกเลิกล่าสุดของห้อง/เดือน (ไม่มี → null) */
+function billInvLatestCancelled_(rows, month, room) {
+  var prev = null;
+  rows.forEach(function (r) {
+    if (r.status === 'ยกเลิก' && String(r.month) === month && String(r.room) === String(room) &&
+        (!prev || String(r.cancelledAt) > String(prev.cancelledAt))) prev = r;
+  });
+  return prev;
+}
+
+/* ------------------------------------------------------------------ */
+/*  บันทึกร่าง (รายการที่เจ้าของเพิ่ม + หมายเหตุ)                          */
+/* ------------------------------------------------------------------ */
+
+function billInvCleanExtras_(raw) {
+  if (!Array.isArray(raw)) throw new Error('รายการเพิ่มเติม: ต้องเป็นรายการ');
+  if (raw.length > BILL_INV_EXTRA_MAX) throw new Error('รายการเพิ่มเติม: ใส่ได้ไม่เกิน ' + BILL_INV_EXTRA_MAX + ' รายการ');
+  return raw.map(function (x, i) {
+    var at = 'รายการเพิ่มเติมที่ ' + (i + 1);
+    if (!x || typeof x !== 'object') throw new Error(at + ': ข้อมูลไม่ถูกต้อง');
+    var kind = String(x.kind === undefined || x.kind === null ? '' : x.kind).trim();
+    if (BILL_INV_EXTRA_KINDS.indexOf(kind) < 0) throw new Error(at + ': ประเภทต้องเป็น ' + BILL_INV_EXTRA_KINDS.join(' / '));
+    var label = billCleanText_(x.label, at + ' ชื่อรายการ', 100, true);
+    var amt = billCleanNumber_(x.amount, at + ' จำนวนเงิน', 0, null);
+    if (amt === null || !(amt > 0)) throw new Error(at + ' จำนวนเงิน: ต้องมากกว่า 0' + (kind === 'discount' ? ' (ส่วนลดใส่เป็นจำนวนบวก ระบบหักให้เอง)' : ''));
+    if (amt > BILL_INV_EXTRA_MAX_BAHT) throw new Error(at + ' จำนวนเงิน: ต้องไม่เกิน ' + billMoneyText_(BILL_INV_EXTRA_MAX_BAHT * 100) + ' บาท');
+    var satang = bahtToSatang_(amt);
+    return { kind: kind, label: label, satang: kind === 'discount' ? -satang : satang };
+  });
+}
+
+/** หมายเหตุหลายบรรทัด: เก็บการขึ้นบรรทัด ตัดช่องว่างหัวท้าย/ท้ายบรรทัด จำกัดความยาว */
+function billInvCleanNote_(v) {
+  var s = String(v === null || v === undefined ? '' : v).replace(/\r\n?/g, '\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').replace(/^\s+|\s+$/g, '');
+  if (s.length > BILL_INV_NOTE_MAX) throw new Error('หมายเหตุ: ยาวเกินไป (ไม่เกิน ' + BILL_INV_NOTE_MAX + ' ตัวอักษร)');
+  return s;
+}
+
+function billInvSaveDraft_(p) {
+  requireBillHost_();
+  p = p || {};
+  var month = billMeterCheckMonth_(p.month);
+  var room = String(p.room === undefined || p.room === null ? '' : p.room).trim();
+  var roomRow = findRow_(SHEETS.ROOMS, room, 'room');
+  if (!room || !roomRow) throw new Error('ห้อง: ไม่พบห้องนี้ในทะเบียนห้อง');
+  if (roomRow.status !== BILL_OCCUPIED) throw new Error('ห้อง ' + room + ' ไม่มีผู้เช่า — ไม่มีบิลให้แก้');
+  var rows = readRows_(SHEETS.BILL_INVOICES);
+  var found = billInvActive_(rows, month, room);
+  if (found && found.status === 'ออกแล้ว') throw new Error('บิลห้อง ' + room + ' เดือนนี้ออกแล้ว แก้ไม่ได้ — ต้องยกเลิกบิลก่อนจึงจะแก้ได้');
+
+  // กันบันทึกชนกัน: หน้าจอส่งเวลาแก้ล่าสุดที่โหลดมา (ไม่มีแถว = ว่าง) · ไม่ตรง → ไม่เขียน ส่งข้อมูลปัจจุบันกลับ
+  if (p.base !== undefined && p.base !== null && String(p.base) !== String(found ? found.updatedAt || '' : '')) {
+    var cur = billInvDraft_(month, p.role);
+    return { conflict: true, current: cur.rooms.filter(function (r) { return r.room === room; })[0], draft: cur };
+  }
+  var hasExtras = p.extras !== undefined && p.extras !== null;
+  var hasNote = p.note !== undefined && p.note !== null;
+  var extras = hasExtras ? billInvCleanExtras_(p.extras) : (found ? billInvParse_(found.extras, []) : []);
+  var note = hasNote ? billInvCleanNote_(p.note) : (found ? String(found.note || '') : '');
+  if (!found && !extras.length && !note && !billInvLatestCancelled_(rows, month, room)) return billInvDraft_(month, p.role);     // ไม่มีอะไรให้เก็บ ไม่สร้างแถวเปล่า
+
+  var nowIso = new Date().toISOString();
+  var hist = found ? billInvParse_(found.history, []) : [];
+  hist.push({ at: nowIso, by: String(p.by || ''), action: 'แก้ร่าง', extras: extras.length });
+  if (hist.length > 30) hist = hist.slice(hist.length - 30);
+  var obj = {
+    id: found ? found.id : uid_('BI'), month: month, room: room, tenant: roomRow.tenant || '', status: 'ร่าง',
+    docNo: '', issueDate: '', dueDate: '', lines: '', extras: JSON.stringify(extras), note: note,
+    subtotal: 0, roundAdjust: 0, total: 0, issuedBy: '', issuedAt: '', cancelReason: '', cancelledBy: '', cancelledAt: '', replacedBy: '',
+    history: JSON.stringify(hist), updatedAt: nowIso
+  };
+  if (found) updateRow_(SHEETS.BILL_INVOICES, found._row, obj); else insertRow_(SHEETS.BILL_INVOICES, obj);
+  logActivity_('แก้ร่างบิล', room, month + ' · เพิ่มเติม ' + extras.length + ' รายการ');
+  return billInvDraft_(month, p.role);
+}
+
+/* ------------------------------------------------------------------ */
+/*  เลขเอกสาร                                                           */
+/* ------------------------------------------------------------------ */
+
+var BILL_INV_NO_RE = /^INV(\d{4})(0[1-9]|1[0-2])(\d{6})$/;
+var BILL_INV_SEQ_MAX = 999999;
+
+/** เลขลำดับของ docNo ถ้าเป็นของเดือนบิล month ('YYYY-MM') · ไม่ใช่ → null */
+function billInvSeqOf_(docNo, month) {
+  var m = BILL_INV_NO_RE.exec(String(docNo || ''));
+  if (!m || m[1] + '-' + m[2] !== month) return null;
+  return Number(m[3]);
+}
+
+/**
+ * ระดับเลขสูงสุดที่เคยออกของเดือนบิล — เก็บเป็นค่าของระบบ (Script Property) ไม่อยู่ในตารางที่กู้คืนจากไฟล์สำรองได้
+ * จึงไม่ลดลงแม้กู้ไฟล์สำรองเก่า (เลขที่ให้ผู้เช่าไปแล้วต้องไม่ถูกใช้ซ้ำ) · ล้างข้อมูลตอนจับคู่ใหม่ก็ไม่ลบ (server.mjs wipeData)
+ */
+function billInvHwKey_(month) { return 'BILL_INV_HW_' + String(month).replace('-', ''); }
+function billInvHwGet_(month) {
+  // อ่านไม่ได้ต้อง error (ห้ามถือว่า 0 — ไม่งั้นเลขอาจซ้ำ) · ไม่มีค่า = 0
+  return Math.max(0, Math.floor(Number(PropertiesService.getScriptProperties().getProperty(billInvHwKey_(month))) || 0));
+}
+function billInvHwSet_(month, seq) {
+  if (seq > billInvHwGet_(month)) PropertiesService.getScriptProperties().setProperty(billInvHwKey_(month), String(seq));
+}
+
+/**
+ * เลขถัดไปของเดือนบิล = มากสุดของ (ทุกแถวของเดือนนั้นที่มี docNo รวมที่ยกเลิก, ค่าตั้ง bill_inv_horga_last ถ้าเป็นเดือนเดียวกัน) + 1
+ * ต้องเรียกและเขียนในคำสั่ง api() เดียวกัน (ทำทีละคำขอ จึงไม่ซ้ำ ไม่ขาด) · เต็ม 999999 → error
+ */
+function billInvNextNo_(month, rows) {
+  var max = 0;
+  (rows || readRows_(SHEETS.BILL_INVOICES)).forEach(function (r) {
+    var n = billInvSeqOf_(r.docNo, month);
+    if (n !== null && n > max) max = n;
+  });
+  var seed = billInvSeqOf_(billBuildingValues_().bill_inv_horga_last, month);
+  if (seed !== null && seed > max) max = seed;
+  var hw = billInvHwGet_(month);
+  if (hw > max) max = hw;
+  if (max + 1 > BILL_INV_SEQ_MAX) throw new Error('เลขที่ใบแจ้งหนี้ของเดือน ' + month + ' เต็มแล้ว (เกิน ' + BILL_INV_SEQ_MAX + ')');
+  var p = month.split('-'), seq = String(max + 1);
+  while (seq.length < 6) seq = '0' + seq;
+  return 'INV' + p[0] + p[1] + seq;
+}
+
+/* ------------------------------------------------------------------ */
+/*  ออกบิล                                                              */
+/* ------------------------------------------------------------------ */
+
+function billInvPushHist_(row, entry) {
+  var hist = billInvParse_(row ? row.history : '', []);
+  hist.push(entry);
+  return JSON.stringify(hist.length > 30 ? hist.slice(hist.length - 30) : hist);
+}
+
+/**
+ * ออกบิลตามห้องที่เลือก (rooms) พร้อมยอดที่เห็นบนจอ (expect = { ห้อง: สตางค์ }) · คำนวณใหม่ที่เซิร์ฟเวอร์ทุกห้อง ไม่ตรง → conflict ไม่ออกเลข
+ * เลขเอกสารออกเรียงตามลำดับห้อง · สำเร็จบางห้องได้ (คืนผลรายห้อง) · base = { ห้อง: เวลาแก้ล่าสุดของร่างที่หน้าจอเห็น }
+ */
+function billInvIssue_(p) {
+  requireBillHost_();
+  p = p || {};
+  var month = billMeterCheckMonth_(p.month);
+  var draft = billInvDraft_(month, p.role);
+  var byRoom = {};
+  draft.rooms.forEach(function (r) { byRoom[r.room] = r; });
+  if (!Array.isArray(p.rooms) || !p.rooms.length) throw new Error('ห้อง: กรุณาเลือกอย่างน้อย 1 ห้อง');
+  var want = {};
+  p.rooms.forEach(function (r) { want[String(r)] = true; });
+  Object.keys(want).forEach(function (r) { if (!byRoom[r]) throw new Error('ห้อง ' + r + ': ไม่พบห้องนี้ในทะเบียนห้อง'); });
+  var targets = draft.rooms.map(function (r) { return r.room; }).filter(function (r) { return want[r]; });
+  var expect = p.expect && typeof p.expect === 'object' ? p.expect : {};
+  var base = p.base && typeof p.base === 'object' ? p.base : {};
+  var nowIso = new Date().toISOString(), by = String(p.by || '');
+  var results = targets.map(function (room) {
+    var d = byRoom[room];
+    try {
+      if (d.status === 'ออกแล้ว') return { room: room, ok: false, error: 'ห้อง ' + room + ': ออกบิลไปแล้ว (เลขที่ ' + d.invoice.docNo + ')' };
+      if (d.status !== BILL_INV_READY) return { room: room, ok: false, error: 'ห้อง ' + room + ': ออกบิลไม่ได้ — ' + (d.reasons.join(' · ') || d.status), reasons: d.reasons };
+      // ยืนยันยอดที่เจ้าของเห็นบนจอ: ยอดคำนวณใหม่ต้องตรงเป๊ะ ไม่งั้นไม่ออกเลข
+      if (!billHasKey_(expect, room) || Math.round(Number(expect[room])) !== d.total) {
+        return { room: room, ok: false, conflict: true, error: 'ห้อง ' + room + ': ยอดเปลี่ยนไปจากที่เห็น (มีการแก้เลขมิเตอร์/ค่าตั้ง) — โหลดใหม่แล้วตรวจอีกครั้ง' };
+      }
+      var rows = readRows_(SHEETS.BILL_INVOICES);
+      var found = billInvActive_(rows, month, room);
+      if (billHasKey_(base, room) && String(base[room] || '') !== String(found ? found.updatedAt || '' : '')) {
+        return { room: room, ok: false, conflict: true, error: 'ห้อง ' + room + ': มีคนแก้ร่างบิลไปก่อนแล้ว — โหลดหน้าใหม่แล้วดูอีกครั้ง' };
+      }
+      var docNo = billInvNextNo_(month, rows);
+      var obj = {
+        id: found ? found.id : uid_('BI'), month: month, room: room, tenant: d.tenant, status: 'ออกแล้ว', docNo: docNo,
+        issueDate: draft.issueDateIfToday, dueDate: draft.dueDate, lines: JSON.stringify(d.lines),
+        extras: JSON.stringify(d.extras), note: d.note,
+        subtotal: d.subtotal, roundAdjust: d.roundAdjust, total: d.total,
+        issuedBy: by, issuedAt: nowIso, cancelReason: '', cancelledBy: '', cancelledAt: '', replacedBy: '',
+        history: billInvPushHist_(found, { at: nowIso, by: by, action: 'ออกบิล', docNo: docNo }), updatedAt: nowIso
+      };
+      var saved = found ? updateRow_(SHEETS.BILL_INVOICES, found._row, obj) : insertRow_(SHEETS.BILL_INVOICES, obj);
+      // ใบนี้ออกแล้วจริง — งานเสริมต่อไปนี้พลาดได้ ต้องไม่ทำให้รายงานว่าออกไม่สำเร็จ (ไม่งั้นกดซ้ำแล้วได้อีกเลข)
+      try { billInvHwSet_(month, billInvSeqOf_(docNo, month)); } catch (e1) { console.error('billInv hw -> ' + e1); }
+      // บิลใบก่อนที่ยกเลิกไป → ชี้มาที่ใบใหม่
+      var prev = null;
+      rows.forEach(function (r) {
+        if (r.status === 'ยกเลิก' && String(r.month) === month && String(r.room) === room && !r.replacedBy &&
+            (!prev || String(r.cancelledAt) > String(prev.cancelledAt))) prev = r;
+      });
+      try { if (prev) updateRow_(SHEETS.BILL_INVOICES, prev._row, Object.assign({}, prev, { replacedBy: saved.id })); } catch (e2) { console.error('billInv replacedBy -> ' + e2); }
+      try { logActivity_('ออกบิล', room, docNo + ' · ' + month); } catch (e3) { console.error('billInv log -> ' + e3); }
+      return { room: room, ok: true, id: saved.id, docNo: docNo, total: d.total };
+    } catch (err) {
+      return { room: room, ok: false, error: 'ห้อง ' + room + ': ' + err.message };
+    }
+  });
+  var after = null;
+  try { after = billInvDraft_(month, p.role); } catch (e4) { console.error('billInv draft -> ' + e4); }
+  return { results: results, draft: after };
+}
+
+/* ------------------------------------------------------------------ */
+/*  ยกเลิกบิล (ผู้ดูแลเท่านั้น — กำหนดที่ ADMIN_ONLY_ACTIONS)                 */
+/* ------------------------------------------------------------------ */
+
+function billInvCancel_(p) {
+  requireBillHost_();
+  p = p || {};
+  var row = findRow_(SHEETS.BILL_INVOICES, p.id);
+  if (!row) throw new Error('ไม่พบบิลนี้');
+  var reason = billCleanText_(p.reason, 'เหตุผลที่ยกเลิก', 200, true);
+  if (reason.length < 3) throw new Error('เหตุผลที่ยกเลิก: ต้องยาวอย่างน้อย 3 ตัวอักษร');
+  if (row.status === 'ยกเลิก') throw new Error('บิลนี้ยกเลิกไปแล้ว');
+  if (row.status !== 'ออกแล้ว') throw new Error('ยกเลิกได้เฉพาะบิลที่ออกแล้ว (ร่างไม่ต้องยกเลิก)');
+  var nowIso = new Date().toISOString(), by = String(p.by || '');
+  var obj = Object.assign({}, row, {
+    status: 'ยกเลิก', cancelReason: reason, cancelledBy: by, cancelledAt: nowIso, updatedAt: nowIso,
+    history: billInvPushHist_(row, { at: nowIso, by: by, action: 'ยกเลิก', docNo: row.docNo, reason: reason })
+  });
+  updateRow_(SHEETS.BILL_INVOICES, row._row, obj);       // เลขเอกสารคงอยู่ ไม่ลบแถว ไม่นำเลขกลับมาใช้
+  logActivity_('ยกเลิกบิล', row.room, row.docNo + ' · ' + reason);
+  return billInvDraft_(String(row.month), p.role);
+}

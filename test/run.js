@@ -6,7 +6,7 @@ const SRC = path.join(__dirname, '..', 'src');
 const order = ['Config.gs','Util.gs','Setup.gs','Users.gs','Auth.gs','Settings.gs','Drive.gs','Ocr.gs',
                'Seed.gs','Finance.gs','Backup.gs','Migrate.gs',
                'Debt.gs','Purchase.gs','Maintenance.gs','Building.gs','Dashboard.gs',
-               'BillCalc.gs','BillSettings.gs','BillMeterCalc.gs','BillMeters.gs','Api.gs','Sync.gs','Web.gs','Notify.gs'];
+               'BillCalc.gs','BillSettings.gs','BillMeterCalc.gs','BillMeters.gs','BillInvoices.gs','Api.gs','Sync.gs','Web.gs','Notify.gs'];
 order.forEach(f => vm.runInThisContext(fs.readFileSync(path.join(SRC, f), 'utf8'), { filename: f }));
 
 let pass = 0, fail = 0;
@@ -40,7 +40,7 @@ check('ทะเบียนห้อง 24 แถว', readRows_(SHEETS.ROOMS).
 check('setupSystem ซ้ำไม่สร้างห้องเกิน', (setupSystem(), readRows_(SHEETS.ROOMS).length), 24);
 
 console.log('\n── 2b. ตาราง Bill เก็บบน Cloudflare อย่างเดียว ──');
-check('BILL_SHEETS มี 7 ตาราง', BILL_SHEETS.length, 7);
+check('BILL_SHEETS มี 8 ตาราง', BILL_SHEETS.length, 8);
 check('ตาราง Bill ไม่ซิงก์', BILL_SHEETS.every(n => !syncable_(n)), true);
 check('Apps Script ไม่สร้างตาราง Bill', BILL_SHEETS.some(n => !!SpreadsheetApp.getActiveSpreadsheet().getSheetByName(n)), false);
 check('ส่งออกให้อีกฝั่งไม่มีตาราง Bill', BILL_SHEETS.some(n => n in syncExport_().sheets), false);
@@ -458,7 +458,7 @@ check('api bootstrap สำเร็จ', boot.ok, true);
 check('bootstrap ส่ง 24 ห้อง', boot.data.rooms.length, 24);
 check('bootstrap ส่งตัวเลือกหมวดหมู่', boot.data.schema.purchaseCategories.length > 5, true);
 check('api คำสั่งผิดคืน error', api('ไม่มีจริง').ok, false);
-check("api ทุก route เรียกได้", Object.keys(API_ROUTES).length, 100);
+check("api ทุก route เรียกได้", Object.keys(API_ROUTES).length, 104);
 
 console.log('\n── 10. รายรับ-รายจ่ายรายเดือน ──');
 check('นำเข้า 32 รายการ', readRows_(SHEETS.FINANCE).length, 32);
@@ -2494,6 +2494,351 @@ onCloudflare_ = () => true;
   check('อ้างรูปที่ถูกลบ → ปฏิเสธด้วยข้อความ "ไม่พบรูปที่อ้างถึง" (หน้าเว็บจับข้อความนี้)', [r.ok, /ไม่พบรูปที่อ้างถึง/.test(r.error)], [false, true]);
   const r2 = ms([{ room: '118', value: 20 }]);
   check('ลองใหม่โดยไม่ส่งช่องรูป → บันทึกเลขได้', r2.ok, true);
+}
+onCloudflare_ = _cfHost;
+
+console.log('\n── 1c-1. ใบแจ้งหนี้: ตาราง BillInvoices + ตัวคำนวณร่าง ──');
+onCloudflare_ = () => true;
+{
+  const bs = (action, p) => api(action, Object.assign({ _key: adminKey }, p || {}));
+  const vs = (action, p) => api(action, Object.assign({ _key: getSetting_('view_token', '') }, p || {}));
+  const setStatus = (room, status) => { const r = readRows_(SHEETS.ROOMS).filter(x => x.room === room)[0]; if (r) updateRow_(SHEETS.ROOMS, r._row, Object.assign({}, r, { status, tenant: status === 'มีผู้เช่า' ? 'ผู้เช่า ' + room : '' })); };
+  const MONTH = '2030-02', USE = '2030-01';
+  const get = (m) => bs('billInv.get', { month: m || MONTH });
+  const R = (room, m) => get(m).data.rooms.filter(r => r.room === room)[0];
+  const ms = (entries) => bs('billMeter.save', { entries: entries.map(e => Object.assign({ kind: 'ไฟ', month: USE, type: 'ประจำเดือน', base: '' }, e)) });
+
+  check('BillInvoices เป็นตาราง Cloudflare อย่างเดียว ไม่ซิงก์', [BILL_SHEETS.indexOf('BillInvoices') >= 0, syncable_('BillInvoices'), SCHEMA['BillInvoices'].length], [true, false, 22]);
+  check('billInv.saveDraft นับเป็นคำสั่งเขียน (ต่อคิว + ต้องเป็นผู้แก้ไข)', [WRITE_ACTIONS.test('billInv.saveDraft'), MUTATING_ACTIONS.test('billInv.saveDraft'), WRITE_ACTIONS.test('billInv.get')], [true, true, false]);
+
+  ['311', '312', '411', '315', '316'].forEach(r => setStatus(r, 'มีผู้เช่า'));
+  setStatus('314', 'ว่าง');
+  // 311: ค่าห้อง+เฟอร์นิเจอร์ · ไฟตามจริง 6.55 · น้ำเหมา 150
+  bs('billRoom.save', { rooms: ['311'], patch: { rentRoom: 3000, rentFurniture: 500, elecMethod: 'คิดตามจริง', elecRate: 6.55, waterMethod: 'เหมาจ่ายรายเดือน', waterRate: 150 } });
+  // 312: น้ำรายหัวแต่ไม่ใส่จำนวนคน
+  bs('billRoom.save', { rooms: ['312'], patch: { rentRoom: 2800, rentFurniture: 0, elecMethod: 'ไม่เก็บ', waterMethod: 'เหมาจ่ายรายหัว', waterRate: 100 } });
+  // 313: ไฟตามจริงแต่ไม่มีเลขมิเตอร์
+  bs('billRoom.save', { rooms: ['411'], patch: { rentRoom: 2900, rentFurniture: 0, elecMethod: 'คิดตามจริง', elecRate: 7, waterMethod: 'ไม่เก็บ' } });
+  // 315: ไม่เก็บไฟ/น้ำ + ค่าบริการมีรายการย่อย + ส่วนลด
+  bs('billRoom.save', { rooms: ['315'], patch: { rentRoom: 3000, rentFurniture: 0, elecMethod: 'ไม่เก็บ', waterMethod: 'ไม่เก็บ' } });
+  // 316: ไม่ตั้งค่าห้อง (ไม่มีแถว BillRooms)
+  readRows_(SHEETS.BILL_ROOMS).filter(x => x.room === '316').forEach(x => deleteRow_(SHEETS.BILL_ROOMS, x._row, x));
+  const svc = bs('billService.save', { record: { name: 'ค่าส่วนกลาง', kind: 'ค่าบริการ', parts: JSON.stringify([{ name: 'ขยะ', amount: 30 }, { name: 'ลิฟต์', amount: 70 }]) } }).data;
+  const dsc = bs('billService.save', { record: { name: 'ส่วนลดพิเศษ', kind: 'ส่วนลด', parts: '[]' } }).data;
+  bs('billRoomService.save', { rooms: ['315'], serviceId: svc.id, amount: 100 });
+  bs('billRoomService.save', { rooms: ['315'], serviceId: dsc.id, amount: 200 });
+  // มิเตอร์ไฟรอบใช้งาน 2030-01 ของ 311 (118 หน่วย)
+  ms([{ room: '311', type: 'ตั้งต้น', value: 4512 }, { room: '311', value: 4630 }]);
+
+  const d = get().data;
+  check('บิลเดือน 2030-02 ใช้ค่าไฟรอบ 2030-01', [d.month, d.usageMonth], [MONTH, USE]);
+  check('ทุกห้องในทะเบียนอยู่ในผล เรียงตามชั้น', [d.rooms.length, d.rooms.map(r => r.floor).every((f, i, a) => i === 0 || a[i - 1] <= f)], [readRows_(SHEETS.ROOMS).length, true]);
+  const r311 = R('311');
+  check('311 พร้อมออก ผู้เช่าและชั้นถูก', [r311.status, r311.reasons, r311.tenant, r311.floor], ['พร้อมออก', [], 'ผู้เช่า 311', 3]);
+  check('311 บรรทัด: ค่าห้อง/เฟอร์นิเจอร์แยก 2 บรรทัด + ไฟ + น้ำ ตามลำดับ', r311.lines.map(l => [l.key, l.kind, l.satang]), [['rent', 'rent', 300000], ['furniture', 'furniture', 50000], ['elec', 'elec', 77290], ['water', 'water', 15000]]);
+  check('311 ป้ายบรรทัดแบบ Horga', r311.lines.map(l => l.label), ['ค่าเช่าห้อง 311 เดือน 02/2030', 'ค่าเฟอร์นิเจอร์ห้อง 311 เดือน 02/2030', 'ค่าไฟฟ้า เดือน 01/2030', 'ค่าน้ำประปา เดือน 01/2030']);
+  const mrow = billMeterRound_('ไฟ', USE, ROLE.VIEWER).rooms.filter(x => x.room === '311')[0];
+  check('ค่าไฟในบิล = ค่าไฟจาก billMeterRound_ รอบ 2030-01 (หน่วย 118)', [mrow.units, mrow.charge.satang, r311.lines[2].satang], [118, 77290, 77290]);
+  check('รายละเอียดค่าไฟบอกเลขก่อน→หลัง หน่วย และอัตรา', /4512 → 4630 \(118 หน่วย\)/.test(r311.lines[2].detail) && /6\.55/.test(r311.lines[2].detail), true);
+  check('ปัดยอดรวมขึ้นเป็นบาทเต็ม: 4422.90 → 4423.00', [r311.subtotal, r311.roundAdjust, r311.total], [442290, 10, 442300]);
+
+  const r312 = R('312');
+  check('312 ค่าน้ำรายหัวแต่ไม่มีจำนวนคน → ไม่สมบูรณ์ + เหตุผลภาษาไทย', [r312.status, r312.reasons.some(x => /รายหัว.*จำนวนคน/.test(x)), r312.lines.some(l => l.kind === 'water')], ['ไม่สมบูรณ์', true, false]);
+  bs('billRoom.save', { rooms: ['312'], patch: { persons: 2 } });
+  check('312 ใส่จำนวนคน 2 → น้ำ 200.00 พร้อมออก', [R('312').status, R('312').lines.filter(l => l.kind === 'water').map(l => l.satang)], ['พร้อมออก', [20000]]);
+  const r411 = R('411');
+  check('411 ไม่มีเลขมิเตอร์ → ไม่สมบูรณ์ "ยังไม่ได้จดเลขมิเตอร์ไฟ"', [r411.status, r411.reasons, r411.lines.map(l => l.kind)], ['ไม่สมบูรณ์', ['ยังไม่ได้จดเลขมิเตอร์ไฟ'], ['rent']]);
+  ms([{ room: '411', type: 'ตั้งต้น', value: 900 }]);
+  check('411 มีเลขตั้งต้นแต่ยังไม่จดเลขรอบนี้ → ยังไม่สมบูรณ์', R('411').status, 'ไม่สมบูรณ์');
+  const r316 = R('316');
+  check('316 ไม่ได้ตั้งค่าห้อง → ไม่สมบูรณ์', [r316.status, r316.reasons.length, r316.lines.length], ['ไม่สมบูรณ์', 1, 0]);
+  const r314 = R('314');
+  check('314 ห้องว่าง → ไม่มีบรรทัด ไม่มียอด', [r314.status, r314.occupied, r314.lines, r314.total], ['ห้องว่าง', false, [], 0]);
+  const r315 = R('315');
+  check('315 ค่าบริการแบ่งรายการย่อย 30/70 + ส่วนลดติดลบ', r315.lines.map(l => [l.kind, l.label, l.satang]),
+    [['rent', 'ค่าเช่าห้อง 315 เดือน 02/2030', 300000], ['service', 'ค่าส่วนกลาง · ขยะ', 3000], ['service', 'ค่าส่วนกลาง · ลิฟต์', 7000], ['discount', 'ส่วนลดพิเศษ', -20000]]);
+  check('315 ยอดรวม 2900.00', [r315.status, r315.subtotal, r315.total, r315.roundAdjust], ['พร้อมออก', 290000, 290000, 0]);
+  // ปิดการใช้ค่าบริการ → ไม่ขึ้นบิล
+  bs('billService.save', { record: { id: dsc.id, active: false } });
+  check('ปิดส่วนลด → ไม่ขึ้นบิล', R('315').lines.map(l => l.kind), ['rent', 'service', 'service']);
+  bs('billService.save', { record: { id: dsc.id, active: true } });
+
+  // รายการที่เจ้าของเพิ่ม
+  const sv = (extras, note, room, as) => (as || bs)('billInv.saveDraft', { month: MONTH, room: room || '311', extras, note });
+  const ok1 = sv([{ kind: 'extra', label: 'ค่าซ่อมก๊อกน้ำ', amount: '120.50' }, { kind: 'discount', label: 'ส่วนลดจ่ายเร็ว', amount: 50 }, { kind: 'carry', label: 'ยอดค้างยกมา', amount: 300 }], ' ชำระผ่อน ');
+  check('บันทึกร่างสำเร็จ คืนผลคำนวณใหม่', ok1.ok, true);
+  const x311 = R('311');
+  check('รายการเพิ่มต่อท้ายบรรทัดอัตโนมัติ ส่วนลดเป็นลบ', x311.lines.slice(4).map(l => [l.key, l.kind, l.label, l.satang]), [['extra-0', 'extra', 'ค่าซ่อมก๊อกน้ำ', 12050], ['extra-1', 'discount', 'ส่วนลดจ่ายเร็ว', -5000], ['extra-2', 'carry', 'ยอดค้างยกมา', 30000]]);
+  check('ยอดรวมหลังเพิ่ม: 4422.90+120.50-50+300 = 4793.40 → ปัดเป็น 4794.00', [x311.subtotal, x311.roundAdjust, x311.total], [442290 + 12050 - 5000 + 30000, 60, 479400]);
+  check('หมายเหตุถูกตัดช่องว่าง + มีแถวร่างเดียว ไม่มีเลขเอกสาร', [x311.note, x311.invoice.status, x311.invoice.docNo, readRows_(SHEETS.BILL_INVOICES).filter(r => r.room === '311' && r.month === MONTH).length], ['ชำระผ่อน', 'ร่าง', '', 1]);
+  sv([{ kind: 'extra', label: 'แก้ใหม่', amount: 10 }]);
+  check('บันทึกซ้ำแก้แถวเดิม ไม่เพิ่มแถว · history เพิ่ม', [readRows_(SHEETS.BILL_INVOICES).filter(r => r.room === '311' && r.month === MONTH).length, JSON.parse(readRows_(SHEETS.BILL_INVOICES).filter(r => r.room === '311')[0].history).length, R('311').lines.length], [1, 2, 5]);
+  check('ส่งเฉพาะหมายเหตุ ไม่แตะรายการเพิ่ม', (sv(undefined, 'โน้ตใหม่'), [R('311').note, R('311').lines.length]), ['โน้ตใหม่', 5]);
+  // ตรวจข้อมูลที่รับเข้า
+  const bad = (extras, rx, room) => { const r = sv(extras, undefined, room); return r.ok === false && rx.test(r.error); };
+  check('ชื่อรายการว่าง → ปฏิเสธ', bad([{ kind: 'extra', label: '  ', amount: 1 }], /ชื่อรายการ/), true);
+  check('ชื่อรายการเกิน 100 ตัว → ปฏิเสธ', bad([{ kind: 'extra', label: 'ก'.repeat(101), amount: 1 }], /ยาวเกินไป/), true);
+  check('ประเภทไม่รู้จัก → ปฏิเสธ', bad([{ kind: 'fee', label: 'x', amount: 1 }], /ประเภท/), true);
+  check('จำนวนเงินทศนิยมเกิน 2 ตำแหน่ง → ปฏิเสธ', bad([{ kind: 'extra', label: 'x', amount: 1.234 }], /ทศนิยม/), true);
+  check('จำนวนเงิน 0 / ติดลบ / ว่าง / ตัวอักษร → ปฏิเสธ', [0, -5, '', 'abc'].map(a => bad([{ kind: 'extra', label: 'x', amount: a }], /จำนวนเงิน/)), [true, true, true, true]);
+  check('เกิน 20 รายการ → ปฏิเสธ', bad(Array.from({ length: 21 }, (_, i) => ({ kind: 'extra', label: 'x' + i, amount: 1 })), /ไม่เกิน 20/), true);
+  check('รับครบ 20 รายการได้', sv(Array.from({ length: 20 }, (_, i) => ({ kind: 'extra', label: 'x' + i, amount: 1 }))).ok, true);
+  check('extras ไม่ใช่รายการ → ปฏิเสธ', sv('abc').ok, false);
+  check('ห้องว่าง/ไม่มีในทะเบียน → ปฏิเสธ', [bad([{ kind: 'extra', label: 'x', amount: 1 }], /ไม่มีผู้เช่า/, '314'), bad([{ kind: 'extra', label: 'x', amount: 1 }], /ไม่พบห้อง/, '999')], [true, true]);
+  check('ผิดรูปแบบเดือน → ปฏิเสธ', bs('billInv.saveDraft', { month: '2030-13', room: '311', extras: [] }).ok, false);
+  check('ปฏิเสธแล้วร่างเดิมยังอยู่ (20 รายการ)', R('311').lines.length, 24);
+  sv([]);
+  check('ล้างรายการเพิ่ม → กลับเหลือ 4 บรรทัด', R('311').lines.length, 4);
+  check('ห้องที่ยังไม่มีแถว + ไม่มีอะไรจะเก็บ → ไม่สร้างแถวเปล่า', [sv([], '', '312').ok, readRows_(SHEETS.BILL_INVOICES).filter(r => r.room === '312').length], [true, 0]);
+  // สิทธิ์
+  check('ผู้ดู: ดูได้ canEdit=false · บันทึกร่างไม่ได้', [vs('billInv.get', { month: MONTH }).ok, vs('billInv.get', { month: MONTH }).data.canEdit, sv([], 'x', '311', vs).ok], [true, false, false]);
+  check('ผู้ดูแล: canEdit=true', get().data.canEdit, true);
+  check('เดือนผิดรูปแบบ → ok:false', bs('billInv.get', { month: 'abc' }).ok, false);
+
+  // บิลที่ออกแล้ว → คืนสำเนาเดิม ไม่คำนวณใหม่
+  const snap = [{ key: 'rent', kind: 'rent', label: 'ค่าเช่าห้อง 316 เดือน 02/2030', detail: '', satang: 111100 }];
+  insertRow_(SHEETS.BILL_INVOICES, { id: 'BI-snap', month: MONTH, room: '316', tenant: 'ผู้เช่าเก่า', status: 'ออกแล้ว', docNo: 'INV203002000001', issueDate: '2030-01-31', dueDate: '2030-02-10',
+    lines: JSON.stringify(snap), extras: '[]', note: '', subtotal: 111100, roundAdjust: 0, total: 111100, issuedBy: 'x', issuedAt: '2030-02-28T00:00:00.000Z', history: '[]', updatedAt: '2030-02-28T00:00:00.000Z' });
+  const s316 = R('316');
+  check('บิลออกแล้ว: คืนสำเนาเดิม (บรรทัด ยอด ผู้เช่าตอนออก เลขที่)', [s316.status, s316.lines, s316.total, s316.tenant, s316.invoice.docNo, s316.reasons], ['ออกแล้ว', snap, 111100, 'ผู้เช่าเก่า', 'INV203002000001', []]);
+  check('บิลออกแล้ว แก้ร่างไม่ได้', (r => [r.ok, /ออกแล้ว/.test(r.error)])(sv([{ kind: 'extra', label: 'x', amount: 1 }], undefined, '316')), [false, true]);
+  check('สรุปเดือน: นับออกแล้ว/พร้อม/ไม่สมบูรณ์/ว่าง', (s => [s.issued, s.vacant > 0, s.ready > 0, s.incomplete > 0])(get().data.summary), [1, true, true, true]);
+  // ยกเลิกแล้ว → คำนวณร่างใหม่ และสร้างแถวร่างใหม่ ไม่ทับแถวยกเลิก
+  insertRow_(SHEETS.BILL_INVOICES, { id: 'BI-cx', month: MONTH, room: '315', tenant: 'ผู้เช่า 315', status: 'ยกเลิก', docNo: 'INV203002000002', lines: '[]', extras: '[]', total: 5, cancelReason: 'ทดสอบ', history: '[]' });
+  check('บิลยกเลิก: ไม่นับเป็นบิลใช้งาน → คำนวณสด invoice=null', [R('315').status, R('315').invoice], ['พร้อมออก', null]);
+  sv([{ kind: 'extra', label: 'ค่าใหม่', amount: 5 }], undefined, '315');
+  check('บันทึกร่างหลังยกเลิก → แถวใหม่ แถวยกเลิกคงเดิม', [readRows_(SHEETS.BILL_INVOICES).filter(r => r.room === '315' && r.month === MONTH).map(r => r.status).sort(), R('315').invoice.status, R('315').invoice.id !== 'BI-cx'], [['ยกเลิก', 'ร่าง'], 'ร่าง', true]);
+
+  // วันออกบิล / ครบกำหนด / เตือนห่าง < 3 วัน
+  bs('billBuilding.save', { values: { bill_issue_day: '31', bill_due_day: '10' } });
+  const d0 = get().data;
+  check('บิล 2030-02 ออกวันที่ 31 ของเดือนก่อน (31/1) ครบกำหนด 10 ของเดือนบิล ไม่เตือน', [d0.issueDate, d0.dueDate, d0.dueGapDays, d0.dueGapWarning], ['2030-01-31', '2030-02-10', 10, '']);
+  check('บิล ธ.ค. → ออกวันสุดท้ายของ พ.ย. (30) · ข้ามปี: บิล ม.ค. 2031 ออก 31/12', [get('2030-12').data, get('2031-01').data].map(x => [x.issueDate, x.dueDate]), [['2030-11-30', '2030-12-10'], ['2030-12-31', '2031-01-10']]);
+  bs('billBuilding.save', { values: { bill_due_day: '2' } });
+  const dd = get().data;
+  check('ครบกำหนดวันที่ 2 → ห่าง 2 วัน → เตือน (ไม่บล็อก ยังเรียกดูได้)', [dd.dueDate, dd.dueGapDays, /เพียง 2 วัน/.test(dd.dueGapWarning), dd.warnings.indexOf(dd.dueGapWarning) >= 0], ['2030-02-02', 2, true, true]);
+  bs('billBuilding.save', { values: { bill_due_day: '10', bill_issue_day: '1' } });
+  check('ออกบิลวันที่ 1 → ห่าง 40 วัน (2030-01-01 → 2030-02-10) ไม่เตือน', [get().data.issueDate, get().data.dueGapDays, get().data.dueGapWarning], ['2030-01-01', 40, '']);
+  bs('billBuilding.save', { values: { bill_issue_day: '31' } });
+  // การปัดเศษ
+  bs('billBuilding.save', { values: { bill_round_total: 'ไม่ปัด' } });
+  check('ไม่ปัด → ยอดรวม = ยอดก่อนปัด', (x => [x.roundAdjust, x.total === x.subtotal])(R('311')), [0, true]);
+  bs('billBuilding.save', { values: { bill_round_total: 'ปัดทุกรายการขึ้น' } });
+  check('ปัดทุกรายการขึ้น → ค่าไฟ 772.90 → 773.00 และยอดรวมเท่าผลรวมบรรทัด', (x => [x.lines[2].satang, x.lines[2].rawSatang, x.total === x.lines.reduce((a, l) => a + l.satang, 0)])(R('311')), [77300, 77290, true]);
+  bs('billBuilding.save', { values: { bill_round_total: 'ปัดยอดรวมขึ้นเป็นบาทเต็ม' } });
+  check('ค่าน้ำรวมที่จะเก็บอยู่ในผล waterCheck', typeof get().data.waterCheck.expectedSatang, 'number');
+  check('Apps Script: ใช้ไม่ได้ (ข้อความชัดเจน)', (() => { onCloudflare_ = _cfHost; const r = bs('billInv.get', { month: MONTH }); onCloudflare_ = () => true; return [r.ok, /Cloudflare/.test(r.error || '')]; })(), [false, true]);
+}
+onCloudflare_ = _cfHost;
+
+console.log('\n── 1c-1b. ร่างบิล: ค่าบริการที่ถูกปิด · ยอด 0 · เพดาน · หมายเหตุหลายบรรทัด · ชนกัน ──');
+onCloudflare_ = () => true;
+{
+  const bs = (action, p) => api(action, Object.assign({ _key: adminKey }, p || {}));
+  const MONTH = '2030-02';
+  const get = () => bs('billInv.get', { month: MONTH });
+  const R = (room) => get().data.rooms.filter(r => r.room === room)[0];
+  const sv = (room, extras, note, base) => bs('billInv.saveDraft', { month: MONTH, room, extras, note, base });
+  const svc = readRows_(SHEETS.BILL_SERVICES).filter(s => s.name === 'ค่าส่วนกลาง')[0];
+  bs('billService.save', { record: { id: svc.id, active: false } });
+  check('ผูกค่าบริการที่ถูกปิด → ไม่สมบูรณ์ + เหตุผลบอกชื่อ', [R('315').status, R('315').reasons.some(x => /ถูกปิดหรือลบ: ค่าส่วนกลาง — แก้ที่ตั้งค่าบิลก่อน/.test(x))], ['ไม่สมบูรณ์', true]);
+  bs('billService.save', { record: { id: svc.id, active: true } });
+  const ghost = insertRow_(SHEETS.BILL_ROOM_SERVICES, { id: '315|SVC-GONE', room: '315', serviceId: 'SVC-GONE', amount: 50 });
+  check('ผูกค่าบริการที่ถูกลบ → ไม่สมบูรณ์ + เหตุผลบอกรหัส', [R('315').status, R('315').reasons.some(x => /ถูกปิดหรือลบ: SVC-GONE/.test(x))], ['ไม่สมบูรณ์', true]);
+  deleteRow_(SHEETS.BILL_ROOM_SERVICES, ghost._row, ghost);
+  check('ผูกถูกต้องแล้ว → พร้อมออก', R('315').status, 'พร้อมออก');
+  // เครื่องหมายส่วนลดไม่ติดลบซ้ำแม้ยอดในตารางเป็นลบ
+  const dsc = readRows_(SHEETS.BILL_SERVICES).filter(s => s.name === 'ส่วนลดพิเศษ')[0];
+  const link = readRows_(SHEETS.BILL_ROOM_SERVICES).filter(r => r.room === '315' && r.serviceId === dsc.id)[0];
+  updateRow_(SHEETS.BILL_ROOM_SERVICES, link._row, Object.assign({}, link, { amount: -200 }));
+  check('ส่วนลดที่ยอดเก็บเป็นลบ → ยังหัก 200 ครั้งเดียว', R('315').lines.filter(l => l.kind === 'discount').map(l => l.satang), [-20000]);
+  updateRow_(SHEETS.BILL_ROOM_SERVICES, readRows_(SHEETS.BILL_ROOM_SERVICES).filter(r => r.room === '315' && r.serviceId === dsc.id)[0]._row, Object.assign({}, link, { amount: 200 }));
+  // ยอด 0 / ติดลบ
+  sv('315', [{ kind: 'discount', label: 'หักหมด', amount: 2900 }]);
+  const z = R('315');
+  check('ยอดรวม 0 → ยังพร้อมออก แต่มีคำเตือนของห้องและของตึก', [z.total, z.status, z.warnings, get().data.warnings.some(w => /ห้อง 315: ยอดรวมเป็น 0/.test(w))], [0, 'พร้อมออก', ['ยอดรวมเป็น 0 บาท'], true]);
+  sv('315', [{ kind: 'discount', label: 'หักเกิน', amount: 3000 }]);
+  check('ยอดรวมติดลบ → ไม่สมบูรณ์', [R('315').status, R('315').reasons.some(x => /ติดลบ/.test(x))], ['ไม่สมบูรณ์', true]);
+  sv('315', []);
+  // เพดานจำนวนเงิน
+  check('เพดาน 10,000,000 บาทต่อรายการ: รับ 10000000 · ปฏิเสธ 10000000.01', [sv('311', [{ kind: 'extra', label: 'ใหญ่', amount: 10000000 }]).ok, (r => [r.ok, /ไม่เกิน 10,000,000\.00 บาท/.test(r.error)])(sv('311', [{ kind: 'extra', label: 'ใหญ่', amount: 10000000.01 }]))], [true, [false, true]]);
+  // หมายเหตุหลายบรรทัด
+  sv('311', [], 'บรรทัด1  \r\n\r\n\r\n\r\nบรรทัด2 \n  ');
+  check('หมายเหตุเก็บการขึ้นบรรทัด ตัดท้าย/ย่อบรรทัดว่างเกิน', R('311').note, 'บรรทัด1\n\nบรรทัด2');
+  check('หมายเหตุเกิน 500 ตัว → ปฏิเสธ', sv('311', undefined, 'ก'.repeat(501)).ok, false);
+  // ชนกัน
+  const base0 = R('311').invoice.updatedAt;
+  const tick = () => { const t0 = Date.now(); while (Date.now() - t0 < 5); };
+  tick(); sv('311', [], 'ฉบับของคนแรก', base0);
+  const before = readRows_(SHEETS.BILL_INVOICES).filter(r => r.room === '311' && r.month === MONTH)[0];
+  const c = sv('311', [{ kind: 'extra', label: 'ของคนสอง', amount: 5 }], 'ฉบับคนสอง', base0).data;
+  const after = readRows_(SHEETS.BILL_INVOICES).filter(r => r.room === '311' && r.month === MONTH)[0];
+  check('base เก่า → conflict ไม่เขียน ส่งข้อมูลปัจจุบันกลับ', [c.conflict, c.current.note, after.updatedAt === before.updatedAt, after.extras === before.extras], [true, 'ฉบับของคนแรก', true, true]);
+  check('base ใหม่ล่าสุด → บันทึกได้', sv('311', [], 'ฉบับคนสอง', R('311').invoice.updatedAt).data.conflict, undefined);
+  check('ห้องที่ยังไม่มีแถว: base ว่างผ่าน · base ไม่ว่างชน', [sv('312', [{ kind: 'extra', label: 'x', amount: 1 }], '', '').ok, sv('312', [], '', 'ผิด').data.conflict, sv('314', [], '', '').ok], [true, true, false]);
+}
+onCloudflare_ = _cfHost;
+
+console.log('\n── 1c-2. ออกบิล: เลขเอกสาร · snapshot · ยกเลิก ──');
+onCloudflare_ = () => true;
+{
+  const bs = (action, p) => api(action, Object.assign({ _key: adminKey }, p || {}));
+  const vs = (action, p) => api(action, Object.assign({ _key: getSetting_('view_token', '') }, p || {}));
+  saveUser_({ username: 'invedit', name: 'คนออกบิล', role: 'แก้ไขได้', password: 'TestPass#2026' }, 'ผู้ดูแล');
+  const edSes = api('auth.login', { username: 'invedit', password: 'TestPass#2026' }).data.session;
+  const ed = (action, p) => api(action, Object.assign({ _session: edSes }, p || {}));
+  const M3 = '2031-03', M4 = '2031-04', M5 = '2031-05';
+  const rooms = (m) => bs('billInv.get', { month: m }).data.rooms;
+  const R = (room, m) => rooms(m).filter(r => r.room === room)[0];
+  const expectOf = (m, list) => { const e = {}; rooms(m).forEach(r => { if (list.indexOf(r.room) >= 0) e[r.room] = r.total; }); return e; };
+  const issue = (m, list, as) => (as || bs)('billInv.issue', { month: m, rooms: list, expect: expectOf(m, list) });
+  const rowsOf = (m, room) => readRows_(SHEETS.BILL_INVOICES).filter(r => r.month === m && (!room || r.room === room));
+  const ms = (entries) => bs('billMeter.save', { entries: entries });
+  bs('billBuilding.save', { values: { bill_issue_day: '31', bill_due_day: '10', bill_inv_horga_last: '' } });
+  ms([{ room: '311', kind: 'ไฟ', month: '2031-02', type: 'ประจำเดือน', value: 4730, base: '' }]);
+
+  check('ออกบิล/ยกเลิกนับเป็นคำสั่งเขียน · ออกบิลต้องเป็นผู้แก้ไข · ยกเลิกต้องเป็นผู้ดูแล',
+    [WRITE_ACTIONS.test('billInv.issue'), WRITE_ACTIONS.test('billInv.cancel'), MUTATING_ACTIONS.test('billInv.issue'), ADMIN_ONLY_ACTIONS.test('billInv.cancel'), ADMIN_ONLY_ACTIONS.test('billInv.issue')], [true, true, true, true, false]);
+  check('ไม่มีคำสั่งลบบิล', Object.keys(API_ROUTES).filter(k => /^billInv\./.test(k)).sort(), ['billInv.cancel', 'billInv.get', 'billInv.issue', 'billInv.saveDraft']);
+
+  // เลขเอกสาร
+  const i1 = issue(M3, ['311']).data;
+  check('ออกบิลห้อง 311: เลข INV + ปีเดือนบิล + ลำดับ 6 หลัก', [i1.results[0].ok, i1.results[0].docNo], [true, 'INV203103000001']);
+  const a311 = R('311', M3);
+  check('แถวบิลเก็บสำเนา: สถานะ เลข วันที่ ยอด ผู้เช่า ผู้ออก', [a311.status, a311.invoice.docNo, a311.invoice.issueDate, a311.invoice.dueDate, a311.total, a311.tenant, a311.invoice.issuedBy !== undefined], ['ออกแล้ว', 'INV203103000001', '2031-02-28', '2031-03-10', 430500, 'ผู้เช่า 311', true]);
+  const i2 = issue(M3, ['315', '312']).data;
+  check('หลายห้อง: เลขเรียงตามลำดับห้อง (312 ก่อน 315) ไม่ขาดไม่ซ้ำ', i2.results.map(r => [r.room, r.docNo]), [['312', 'INV203103000002'], ['315', 'INV203103000003']]);
+  const bad = issue(M3, ['316', '411']).data.results;
+  check('บิลไม่สมบูรณ์ → ปฏิเสธ พร้อมเหตุผลภาษาไทย และไม่ใช้เลข', [bad.every(r => !r.ok), /ออกบิลไม่ได้/.test(bad[0].error), bad[0].reasons.length > 0, rowsOf(M3).filter(r => r.docNo).length], [true, true, true, 3]);
+  check('ออกซ้ำห้องที่ออกแล้ว → ปฏิเสธ บอกเลขเดิม', (r => [r.ok, /INV203103000001/.test(r.error)])(issue(M3, ['311']).data.results[0]), [false, true]);
+  check('ห้องไม่มีในทะเบียน → error ทั้งคำสั่ง · ไม่เลือกห้อง → error', [issue(M3, ['999']).ok, issue(M3, []).ok], [false, false]);
+  const readyNow = rooms(M3).filter(r => r.status === 'พร้อมออก').map(r => r.room);
+  const all = issue(M3, readyNow).data;
+  const nos = all.results.map(r => r.docNo);
+  check('ออกทุกห้องที่พร้อม: ทุกรายการสำเร็จ เลขต่อจากเดิมเรียงกัน', [all.results.every(r => r.ok), nos.every((n, i) => n === 'INV2031030000' + String(4 + i).padStart(2, '0'))], [true, true]);
+  check('หลังออกทั้งหมด ไม่เหลือห้อง "พร้อมออก"', rooms(M3).filter(r => r.status === 'พร้อมออก').length, 0);
+  check('เลขที่ทุกใบของเดือนไม่ซ้ำและเรียงต่อเนื่อง 1..N', (n => rowsOf(M3).filter(r => r.docNo).map(r => Number(r.docNo.slice(-6))).sort((a, b) => a - b).every((x, i) => x === i + 1))(0), true);
+  // เริ่มใหม่ทุกเดือน
+  const m4 = issue(M4, ['315']).data.results[0];
+  check('เดือนใหม่เริ่ม 000001', m4.docNo, 'INV203104000001');
+  // เลขจาก Horga
+  check('ค่าตั้งเลข Horga: ผิดรูปแบบ/เดือน 13 ถูกปฏิเสธ · ว่างรับได้', ['INV20310500004', 'inv203105000041', 'INV203113000001', 'INV2031050000411'].map(v => bs('billBuilding.save', { values: { bill_inv_horga_last: v } }).ok).concat([bs('billBuilding.save', { values: { bill_inv_horga_last: '' } }).ok]), [false, false, false, false, true]);
+  check('ตั้งเลข Horga INV203105000041 ได้', bs('billBuilding.save', { values: { bill_inv_horga_last: 'INV203105000041' } }).ok, true);
+  check('เดือนเดียวกับค่าตั้ง → ต่อจาก 42', issue(M5, ['315']).data.results[0].docNo, 'INV203105000042');
+  check('เดือนอื่นไม่ใช้ค่าตั้ง → เดือน 04 ต่อจากใบ 000001 เป็น 000002', issue(M4, ['312']).data.results[0].docNo, 'INV203104000002');
+  check('ค่าตั้งเลขต่ำกว่าเลขที่ออกไปแล้ว → ใช้เลขที่ออกแล้วเป็นหลัก', (bs('billBuilding.save', { values: { bill_inv_horga_last: 'INV203105000001' } }), billInvNextNo_('2031-05')), 'INV203105000043');
+  bs('billBuilding.save', { values: { bill_inv_horga_last: '' } });
+
+  // ล้นเลข
+  insertRow_(SHEETS.BILL_INVOICES, { id: 'BI-full', month: '2031-06', room: '411', status: 'ยกเลิก', docNo: 'INV203106999999', lines: '[]', extras: '[]', history: '[]' });
+  check('เลขเต็ม 999999 → error ชัดเจน ไม่ออกเลขใหม่', [(() => { try { billInvNextNo_('2031-06'); return 'no error'; } catch (e) { return /เต็มแล้ว/.test(e.message); } })(), billInvNextNo_('2031-07')], [true, 'INV203107000001']);
+  check('เลขที่ล้นแล้วออกบิลของห้องที่พร้อม → ปฏิเสธรายห้อง ไม่เขียนแถวค้าง', (r => [r.ok, /เต็มแล้ว/.test(r.error), rowsOf('2031-06', '315').length])(issue('2031-06', ['315']).data.results[0]), [false, true, 0]);
+
+  // snapshot ไม่เปลี่ยนเมื่อค่าตั้งเปลี่ยน
+  const snapBefore = JSON.stringify([R('311', M3).lines, R('311', M3).total, R('311', M3).invoice.issueDate]);
+  bs('billRoom.save', { rooms: ['311'], patch: { rentRoom: 9999, elecRate: 20 } });
+  bs('billBuilding.save', { values: { bill_due_day: '20', bill_round_total: 'ไม่ปัด' } });
+  check('ค่าตั้งเปลี่ยนหลังออกบิล → ใบที่ออกแล้วไม่เปลี่ยน (บรรทัด ยอด วันที่)', JSON.stringify([R('311', M3).lines, R('311', M3).total, R('311', M3).invoice.issueDate]), snapBefore);
+  check('และแก้ร่าง/ออกซ้ำใบที่ออกแล้วไม่ได้', [bs('billInv.saveDraft', { month: M3, room: '311', extras: [] }).ok, issue(M3, ['311']).data.results[0].ok], [false, false]);
+  bs('billRoom.save', { rooms: ['311'], patch: { rentRoom: 3000, elecRate: 6.55 } });
+  bs('billBuilding.save', { values: { bill_due_day: '10', bill_round_total: 'ปัดยอดรวมขึ้นเป็นบาทเต็ม' } });
+
+  // สิทธิ์
+  check('ผู้ดู: ออกบิล/ยกเลิกไม่ได้', [issue(M3, ['311'], vs).ok, vs('billInv.cancel', { id: 'x', reason: 'ทดสอบ' }).ok], [false, false]);
+  const id311 = rowsOf(M3, '311').filter(r => r.status === 'ออกแล้ว')[0].id;
+  check('ผู้แก้ไข: ออกบิลได้ (ห้องที่พร้อม) แต่ยกเลิกไม่ได้', [issue(M4, ['411'], ed).ok, ed('billInv.cancel', { id: id311, reason: 'ลงผิดห้อง' }).ok, rowsOf(M3, '311')[0].status], [true, false, 'ออกแล้ว']);
+  check('ยกเลิกต้องมีเหตุผล ≥ 3 ตัวอักษร', ['', ' ', 'ก', 'กข'].map(r => bs('billInv.cancel', { id: id311, reason: r }).ok), [false, false, false, false]);
+  check('ไม่พบบิล → error', bs('billInv.cancel', { id: 'ไม่มี', reason: 'ทดสอบ' }).ok, false);
+  check('ยกเลิกร่าง (ไม่มีเลข) ไม่ได้', (() => { bs('billInv.saveDraft', { month: '2031-08', room: '311', extras: [{ kind: 'extra', label: 'x', amount: 1 }] }); const d = rowsOf('2031-08', '311')[0]; const r = bs('billInv.cancel', { id: d.id, reason: 'ทดสอบ' }); return [r.ok, /เฉพาะบิลที่ออกแล้ว/.test(r.error)]; })(), [false, true]);
+
+  // ยกเลิก + ออกใหม่
+  const cx = bs('billInv.cancel', { id: id311, reason: 'ออกผิดห้อง' });
+  const cxRow = readRows_(SHEETS.BILL_INVOICES).filter(r => r.id === id311)[0];
+  check('ยกเลิกสำเร็จ: เลขคงอยู่ เหตุผล/ผู้ยกเลิก/เวลา บันทึก ประวัติมี 2 รายการ', [cx.ok, cxRow.status, cxRow.docNo, cxRow.cancelReason, !!cxRow.cancelledAt, JSON.parse(cxRow.history).map(h => h.action)], [true, 'ยกเลิก', 'INV203103000001', 'ออกผิดห้อง', true, ['ออกบิล', 'ยกเลิก']]);
+  check('ยกเลิกซ้ำไม่ได้', bs('billInv.cancel', { id: id311, reason: 'อีกที' }).ok, false);
+  check('หลังยกเลิก ห้องกลับเป็นร่างคำนวณสด (พร้อมออก) invoice=null', [R('311', M3).status, R('311', M3).invoice], ['พร้อมออก', null]);
+  const re = issue(M3, ['311']).data.results[0];
+  const maxBefore = Math.max.apply(null, rowsOf(M3).filter(r => r.docNo).map(r => Number(r.docNo.slice(-6))));
+  check('ออกใหม่ได้เลขถัดไป ไม่ใช้เลขที่ยกเลิก', [re.ok, re.docNo !== 'INV203103000001', Number(re.docNo.slice(-6)) === maxBefore], [true, true, true]);
+  const old = readRows_(SHEETS.BILL_INVOICES).filter(r => r.id === id311)[0];
+  check('ใบที่ยกเลิกชี้ replacedBy มาที่ใบใหม่ · แถวยกเลิกไม่ถูกลบ', [old.replacedBy === re.id, old.status, rowsOf(M3, '311').length], [true, 'ยกเลิก', 2]);
+  check('ใบใหม่ใช้ค่าตั้งปัจจุบัน และใบเก่าที่ยกเลิกไม่ถูกนับในสรุป', [R('311', M3).status, bs('billInv.get', { month: M3 }).data.summary.issued > 0], ['ออกแล้ว', true]);
+  check('base ที่ไม่ตรงตอนออกบิล → conflict ไม่ออกเลข', (() => { bs('billInv.saveDraft', { month: '2031-09', room: '315', extras: [{ kind: 'extra', label: 'x', amount: 1 }] }); const r = bs('billInv.issue', { month: '2031-09', rooms: ['315'], base: { '315': 'ผิด' } }).data.results[0]; return [r.ok, !!r.conflict, rowsOf('2031-09', '315').filter(x => x.docNo).length]; })(), [false, true, 0]);
+
+  // กู้ไฟล์สำรองเก่า: เลขที่ออกไปแล้วต้องไม่ถูกใช้ซ้ำ (ระดับสูงสุดอยู่นอกข้อมูลที่กู้คืนได้)
+  {
+    const HM = '2032-01';
+    api('room.save', { _key: adminKey, record: { room: '515', floor: 5, status: 'มีผู้เช่า', rent: 2500 } });
+    bs('billRoom.save', { rooms: ['515'], patch: { rentRoom: 2500, rentFurniture: 0, elecMethod: 'ไม่เก็บ', waterMethod: 'ไม่เก็บ' } });
+    const n1 = issue(HM, ['315']).data.results[0].docNo;
+    const dump = JSON.parse(JSON.stringify(billBackupDump_()));
+    const n2 = issue(HM, ['312']).data.results[0].docNo, n3 = issue(HM, ['515']).data.results[0].docNo;
+    check('ออก 3 ใบเดือนเดียวกัน เลข 1-2-3', [n1, n2, n3], ['INV203201000001', 'INV203201000002', 'INV203201000003']);
+    importAll_({ mode: 'replace', data: dump });
+    check('กู้ไฟล์สำรองที่ทำหลังใบที่ 1 → เหลือบิลที่มีเลข 1 ใบ', rowsOf(HM).filter(r => r.docNo).map(r => r.docNo), ['INV203201000001']);
+    check('เลขถัดไปคือ 000004 (ไม่ย้อนกลับไปใช้ 000002 ซ้ำ)', issue(HM, ['312']).data.results[0].docNo, 'INV203201000004');
+  }
+  // ใบที่ออกแล้วต้องรายงานสำเร็จ แม้งานเสริมหลังบันทึกพลาด / คำนวณร่างตอนท้ายพลาด
+  {
+    const exp315 = {}; exp315['315'] = rooms('2032-02').filter(x => x.room === '315')[0].total;
+    const oldLog = logActivity_, oldDraft = billInvDraft_;
+    let calls = 0;
+    logActivity_ = () => { throw new Error('log พัง'); };
+    billInvDraft_ = function () { calls++; if (calls > 1) throw new Error('draft พัง'); return oldDraft.apply(null, arguments); };
+    let r;
+    try { r = bs('billInv.issue', { month: '2032-02', rooms: ['315'], expect: exp315 }); } finally { logActivity_ = oldLog; billInvDraft_ = oldDraft; }
+    check('บันทึกใบแล้ว log/คำนวณท้ายพัง → ยังรายงาน ok มีเลข draft=null', [r.ok, r.data.results[0].ok, r.data.results[0].docNo, r.data.draft], [true, true, 'INV203202000001', null]);
+    check('ใบนั้นอยู่ในตารางจริง', rowsOf('2032-02', '315').filter(x => x.status === 'ออกแล้ว').length, 1);
+  }
+
+  // ---- 1c รอบตรวจสุดท้าย ----
+  {
+    const MX = '2031-10';
+    const tot = (m, room) => rooms(m).filter(r => r.room === room)[0].total;
+    const t315 = tot(MX, '315');
+    const c1 = bs('billInv.issue', { month: MX, rooms: ['315'], expect: { '315': t315 + 100 } }).data.results[0];
+    check('ยอดที่เห็นไม่ตรงยอดคำนวณใหม่ → conflict ไม่ออกเลข ไม่เขียนแถว', [c1.ok, c1.conflict, /ยอดเปลี่ยนไปจากที่เห็น/.test(c1.error), rowsOf(MX, '315').length], [false, true, true, 0]);
+    const c2 = bs('billInv.issue', { month: MX, rooms: ['315'], expect: {} }).data.results[0];
+    const c3 = bs('billInv.issue', { month: MX, rooms: ['315'] }).data.results[0];
+    check('ห้องไม่อยู่ในรายการยอดที่เห็น (หรือไม่ส่ง expect) → conflict ไม่ออกเลข', [c2.ok, c2.conflict, c3.ok, c3.conflict, rowsOf(MX, '315').length], [false, true, false, true, 0]);
+    check('ไม่รับ all:true อีกต่อไป (ต้องระบุห้อง)', bs('billInv.issue', { month: MX, all: true }).ok, false);
+
+    // ยกเลิกแล้วออกใหม่ → รายการเพิ่ม/หมายเหตุตามมา
+    bs('billInv.saveDraft', { month: MX, room: '315', extras: [{ kind: 'extra', label: 'ค่าซ่อมประตู', amount: 50 }], note: 'หมายเหตุเดิม' });
+    const tx = tot(MX, '315');
+    const ix = issue(MX, ['315']).data.results[0];
+    const idx = rowsOf(MX, '315').filter(r => r.status === 'ออกแล้ว')[0].id;
+    bs('billInv.cancel', { id: idx, reason: 'ออกผิดทดสอบ' });
+    const afterCx = R('315', MX);
+    check('หลังยกเลิก ร่างใหม่ได้รายการเพิ่ม+หมายเหตุจากใบที่ยกเลิก (ไม่ต้องกรอกซ้ำ) บอกเลขใบเดิม', [afterCx.extras.length, afterCx.note, afterCx.seededFrom, afterCx.total === tx, afterCx.invoice], [1, 'หมายเหตุเดิม', ix.docNo, true, null]);
+    const ix2 = issue(MX, ['315']).data.results[0];
+    const newRow = rowsOf(MX, '315').filter(r => r.status === 'ออกแล้ว')[0];
+    check('ออกใหม่หลังยกเลิก: ใบใหม่มีรายการเพิ่มเดิม ยอดเท่าเดิม เลขใหม่', [ix2.ok, JSON.parse(newRow.extras).length, newRow.note, newRow.total === tx, ix2.docNo !== ix.docNo], [true, 1, 'หมายเหตุเดิม', true, true]);
+    // ล้างรายการที่ยกมาแล้วบันทึก → ไม่ยกมาซ้ำ (ยกเลิกใบใหม่อีกครั้งแล้วดูร่าง)
+    bs('billInv.cancel', { id: newRow.id, reason: 'ทดสอบอีกรอบ' });
+    bs('billInv.saveDraft', { month: MX, room: '315', extras: [], note: '' });
+    const cleared = R('315', MX);
+    check('ล้างรายการที่ยกมาแล้วบันทึกร่างว่าง → ไม่มีรายการ ไม่มีป้ายยกมา', [cleared.extras.length, cleared.note, cleared.seededFrom === undefined], [0, '', true]);
+
+    // วันออกบิลจริง = ไม่ก่อนวันนี้
+    const today = todayIso_();
+    const futureD = bs('billInv.get', { month: '2031-11' }).data;
+    check('เดือนบิลในอนาคต: วันออกบิลถ้าออกวันนี้ = วันตามค่าตั้ง ไม่มีเตือนช้า', [futureD.issueDateIfToday, futureD.issueDate, futureD.lateWarning], [futureD.issueDate, futureD.issueDate, '']);
+    const pastD = bs('billInv.get', { month: '2026-01' }).data;
+    check('เดือนบิลที่ผ่านมาแล้ว: วันออกบิลถ้าออกวันนี้ = วันนี้ + เตือนออกบิลช้า (เวลาจ่ายไม่ถึง 3 วัน)', [pastD.issueDateIfToday, /ออกบิลช้า ผู้เช่ามีเวลาจ่ายไม่ถึง 3 วัน/.test(pastD.lateWarning), pastD.issueDate < today], [today, true, true]);
+    const pr = issue('2026-01', ['315']).data.results[0];
+    check('ออกบิลย้อนหลัง: ลงวันที่ออกบิลเป็นวันนี้ (ไม่ย้อนวัน) ยังออกได้', [pr.ok, rowsOf('2026-01', '315').filter(r => r.status === 'ออกแล้ว')[0].issueDate], [true, today]);
+
+    // อ่านระดับเลขสูงสุดไม่ได้ → ไม่ออกเลข (ไม่ใช่ถือว่า 0)
+    const MY = '2031-12';
+    const expY = {}; expY['315'] = tot(MY, '315');
+    const realGet = PropertiesService.getScriptProperties;
+    PropertiesService.getScriptProperties = () => ({ getProperty: () => { throw new Error('prop พัง'); }, setProperty: () => {}, getKeys: () => [], getProperties: () => ({}) });
+    let hr;
+    try { hr = bs('billInv.issue', { month: MY, rooms: ['315'], expect: expY }); } finally { PropertiesService.getScriptProperties = realGet; }
+    check('อ่านค่าระดับเลขสูงสุดไม่ได้ → ปฏิเสธรายห้อง ไม่เขียนแถว ไม่ออกเลข', [!hr.ok || !hr.data.results[0].ok, rowsOf(MY, '315').length], [true, 0]);
+    check('อ่านได้ตามปกติแล้วออกได้', issue(MY, ['315']).data.results[0].docNo, 'INV203112000001');
+  }
 }
 onCloudflare_ = _cfHost;
 

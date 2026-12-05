@@ -301,6 +301,9 @@ function billCleanBuildingValue_(key, raw) {
       if (n === null || n < 0) throw new Error(label + ': ต้องเป็นตัวเลขตั้งแต่ 0 ขึ้นไป');
       if (billOverTwoDec_(n)) throw new Error(label + ': ใส่ทศนิยมได้ไม่เกิน 2 ตำแหน่ง');
       return String(n);
+    case 'bill_inv_horga_last':
+      if (v && !BILL_INV_NO_RE.test(v)) throw new Error(label + ': ต้องเป็นรูปแบบ INV + ปี 4 หลัก + เดือน 01–12 + ลำดับ 6 หลัก เช่น INV202612000005');
+      return v;
     case 'bill_round_total':
       return billCleanOption_(v, BILL_ROUND_MODES, label, false);
     case 'bill_late_mode':
@@ -709,6 +712,41 @@ function billDiscountKind_() {
   return opts[opts.length - 1];
 }
 
+/**
+ * ค่าน้ำ/ค่าไฟของห้องหนึ่ง ตามวิธีคิดของห้อง (ตัวเดียวที่ใช้ทั้งเทียบบิลการประปาและออกบิล)
+ * side 'elec'|'water' · r = แถว BillRooms (หรือ null) · mr = ห้องนั้นในผลของ billMeterRound_ (ใช้เฉพาะวิธีที่คิดตามหน่วย)
+ * คืน {state, satang, text, reason}: state = 'unset' (ยังไม่ตั้งวิธีคิด) | 'skip' (ตั้งใจไม่เก็บ) | 'missing' (ข้อมูลยังไม่ครบ — reason บอกเหตุ) | 'ok'
+ */
+function billUtilRoomCharge_(side, r, mr) {
+  var name = side === 'elec' ? 'ไฟ' : 'น้ำ';
+  var out = { state: 'unset', satang: 0, text: '', reason: 'ยังไม่ได้ตั้งวิธีคิดค่า' + name };
+  var method = r ? r[side + 'Method'] : '';
+  if (!method) return out;
+  out.reason = '';
+  if (method === BILL_NO_METHOD) { out.state = 'skip'; out.text = 'ไม่เก็บ'; return out; }
+  if (method === BILL_FLAT_METHOD) {
+    var f = billUtilityCharge_(method, billRoomCfg_(r, side), 0, 0);
+    out.state = 'ok'; out.satang = f.satang; out.text = f.text;
+    return out;
+  }
+  if (method === BILL_HEAD_METHOD) {
+    var persons = billNum_(r.persons);
+    if (!(persons > 0)) { out.state = 'missing'; out.reason = 'ค่า' + name + 'เหมาจ่ายรายหัว แต่ยังไม่ได้ใส่จำนวนคนของห้อง'; return out; }
+    var h = billUtilityCharge_(method, billRoomCfg_(r, side), 0, persons);
+    out.state = 'ok'; out.satang = h.satang; out.text = h.text;
+    return out;
+  }
+  // คิดตามหน่วย — ใช้ค่าที่คิดจากเลขมิเตอร์ (billMeterRound_) · ยังไม่มีเลข/คิดไม่ครบ → missing
+  out.state = 'missing';
+  if (mr && mr.charge && !mr.charge.incomplete) { out.state = 'ok'; out.satang = mr.charge.satang; out.text = mr.charge.text; return out; }
+  if (mr && mr.charge && mr.charge.incomplete) out.reason = 'ค่า' + name + ': ' + mr.charge.text;
+  else if (mr && mr.negative) out.reason = 'เลขมิเตอร์' + name + 'น้อยกว่าเลขก่อน (หน่วยติดลบ)';
+  else if (!mr || mr.cur === null || mr.cur === undefined) out.reason = 'ยังไม่ได้จดเลขมิเตอร์' + name;
+  else if (mr.units === null) out.reason = 'มิเตอร์' + name + ': ยังไม่มีเลขตั้งต้น';
+  else out.reason = 'คิดค่า' + name + 'ไม่ได้ (สถานะห้องตอนจดมิเตอร์ไม่ใช่ "' + BILL_OCCUPIED + '")';
+  return out;
+}
+
 function billWaterCheck_(month) {
   requireBillHost_();
   month = String(month || '').trim();
@@ -724,22 +762,14 @@ function billWaterCheck_(month) {
   // ห้องที่มีผู้เช่าทุกห้องต้องถูกนับ หรือขึ้นรายชื่อ "ยังไม่รวม" (ไม่ปล่อยเงียบ)
   occList.forEach(function (room) {
     var r = byRoom[room];
-    var method = r ? r.waterMethod : '';
-    if (!method) { missingRooms.push(room); return; }          // ยังไม่ตั้งวิธีคิดค่าน้ำ
-    if (method === BILL_NO_METHOD) return;                      // ตั้งใจไม่เก็บ
-    if (method === BILL_FLAT_METHOD) {
-      expected += billUtilityCharge_(method, billRoomCfg_(r, 'water'), 0, 0).satang;
-    } else if (method === BILL_HEAD_METHOD) {
-      var persons = billNum_(r.persons);
-      if (!(persons > 0)) { missingRooms.push(room); return; }  // เหมาจ่ายรายหัวแต่ยังไม่ใส่จำนวนคน
-      expected += billUtilityCharge_(method, billRoomCfg_(r, 'water'), 0, persons).satang;
-    } else {
-      // คิดตามหน่วย — ใช้ค่าน้ำที่คิดจากเลขมิเตอร์น้ำของเดือนนี้ · ยังไม่มีเลข/คิดไม่ครบ → ขึ้น "ยังไม่รวม"
-      if (!waterRound) waterRound = billMeterRound_('น้ำ', month, ROLE.VIEWER);
-      var wr = waterRound.rooms.filter(function (x) { return x.room === room; })[0];
-      if (wr && wr.charge && !wr.charge.incomplete) expected += wr.charge.satang;
-      else missingRooms.push(room);
+    var wr = waterRound ? waterRound.rooms.filter(function (x) { return x.room === room; })[0] : null;
+    if (!waterRound && r && r.waterMethod && billMethodUsesUnits_(r.waterMethod)) {
+      waterRound = billMeterRound_('น้ำ', month, ROLE.VIEWER);
+      wr = waterRound.rooms.filter(function (x) { return x.room === room; })[0];
     }
+    var res = billUtilRoomCharge_('water', r, wr);
+    if (res.state === 'ok') expected += res.satang;
+    else if (res.state !== 'skip') missingRooms.push(room);   // ยังไม่ตั้งวิธีคิด / ข้อมูลยังไม่ครบ
   });
 
   var services = {};

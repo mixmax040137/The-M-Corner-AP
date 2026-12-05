@@ -23,12 +23,12 @@ vm.runInThisContext(fs.readFileSync(path.join(ROOT, 'build', 'Code.gs'), 'utf8')
 setupSystem();
 seedHistoricalData();
 
-check('นิยามชีตครบ 20 (13 เดิม + 7 ตาราง Bill ของ Cloudflare)', Object.keys(SHEETS).length === 20);
+check('นิยามชีตครบ 21 (13 เดิม + 8 ตาราง Bill ของ Cloudflare)', Object.keys(SHEETS).length === 21);
 check('Apps Script เห็นเพียง 13 ชีต ไม่มีชื่อขึ้นต้น Bill', hostSheets_().length === 13 && !hostSheets_().some(n => /^bill/i.test(n)));
 check('รายการซื้อ 94 รายการ', readRows_(SHEETS.PURCHASES).length === 94);
 check('ยอดชำระหนี้ 5,049,654', Math.round(debtSummary_('หนี้หลัก', 'all').paid) === 5049654);
 check('รายรับ-รายจ่าย 32 รายการ', readRows_(SHEETS.FINANCE).length === 32);
-check('มีคำสั่ง API ครบ 100 คำสั่ง', Object.keys(API_ROUTES).length === 100);
+check('มีคำสั่ง API ครบ 104 คำสั่ง', Object.keys(API_ROUTES).length === 104);
 check('มีบัญชีผู้ดูแลคนแรกให้ล็อกอิน', !!findUser_('admin'), true);
 const adminKey = getSetting_('admin_token', ''), viewKey = getSetting_('view_token', '');
 check('มีกุญแจผู้ดูแลและกุญแจแชร์', !!(adminKey && viewKey && adminKey !== viewKey), true);
@@ -218,6 +218,7 @@ console.log('\n── build/AllInOne.gs ──');
     await pg.waitForTimeout(300);
     const at = await pg.evaluate(() => ({ page: S.page, title: document.getElementById('pageTitle').textContent }));
     check('เปิดหน้าตั้งค่าบิลบน Apps Script ไม่ได้ (พาไปหน้าแรกแทน)', at.page !== 'billSettings' && at.title !== 'ตั้งค่าบิล', JSON.stringify(at));
+    check('เว็บ Apps Script ไม่มีเมนู "ออกบิล" และเข้าทาง #invoices ไม่ได้', await (async () => { const nav2 = await pg.$$eval('.nav-item', e => e.map(x => x.innerText).join(' | ')); await pg.evaluate(() => go('invoices')); await pg.waitForTimeout(300); return !/ออกบิล/.test(nav2) && (await pg.evaluate(() => S.page)) !== 'invoices'; })());
   }
 
   for (const p of ['dashboard','calendar','debtMain','debtSub','purchases','finance','ac','repairs','building','rooms','reports','settings']) {

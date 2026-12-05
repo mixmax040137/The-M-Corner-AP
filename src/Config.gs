@@ -8,7 +8,7 @@
 var APP = {
   NAME: 'The M Corner AP',
   SUBTITLE: 'ระบบบริหารหอพัก',
-  VERSION: '1.12.0',
+  VERSION: '1.13.0',
   TIMEZONE: 'Asia/Bangkok',
   CURRENCY: 'THB'
 };
@@ -56,18 +56,22 @@ var SHEETS = {
   BILL_ACCOUNTS: 'BillAccounts',      // บัญชีรับเงิน
   BILL_UTILITIES: 'BillUtilities',    // บิลการไฟฟ้า/การประปา
   BILL_FILES: 'BillFiles',            // รูปภาพ (โลโก้ QR รูปบิล) แยกเก็บ
-  BILL_METERS: 'BillMeters'           // เลขมิเตอร์ไฟ/น้ำ แต่ละจุดที่อ่าน (เฟส 1b)
+  BILL_METERS: 'BillMeters',          // เลขมิเตอร์ไฟ/น้ำ แต่ละจุดที่อ่าน (เฟส 1b)
+  BILL_INVOICES: 'BillInvoices'       // ใบแจ้งหนี้รายห้องรายเดือน (เฟส 1c)
 };
 
 /** ตารางที่อยู่บน Cloudflare อย่างเดียว — ห้ามซิงก์ ห้ามสร้างใน Google Sheet (ประกาศที่เดียว ใช้ทุกจุด) */
 var BILL_SHEETS = [
   SHEETS.BILL_ROOMS, SHEETS.BILL_SERVICES, SHEETS.BILL_ROOM_SERVICES,
-  SHEETS.BILL_ACCOUNTS, SHEETS.BILL_UTILITIES, SHEETS.BILL_FILES, SHEETS.BILL_METERS
+  SHEETS.BILL_ACCOUNTS, SHEETS.BILL_UTILITIES, SHEETS.BILL_FILES, SHEETS.BILL_METERS, SHEETS.BILL_INVOICES
 ];
 
 /** มิเตอร์ที่จด · ชนิดจุดอ่าน (ลำดับ = ลำดับจุดในเดือนเดียวกัน) */
 var BILL_METER_KINDS = ['ไฟ', 'น้ำ'];
 var BILL_METER_TYPES = ['ตั้งต้น', 'ถอดมิเตอร์เก่า', 'มิเตอร์ใหม่', 'ประจำเดือน'];
+
+/** สถานะใบแจ้งหนี้ (เฟส 1c) */
+var BILL_INV_STATUSES = ['ร่าง', 'ออกแล้ว', 'ยกเลิก'];
 
 /**
  * โครงสร้างคอลัมน์ของแต่ละชีต
@@ -374,6 +378,30 @@ SCHEMA[SHEETS.BILL_METERS] = [
   { key: 'updatedBy',  label: 'บันทึกโดย',          type: 'text' },
   { key: 'updatedAt',  label: 'แก้ไขล่าสุด',          type: 'text' }     // ข้อความ ISO มีเวลา — ใช้เทียบหาคนแก้ชนกัน
 ];
+SCHEMA[SHEETS.BILL_INVOICES] = [
+  { key: 'id',          label: 'รหัส',              type: 'text' },
+  { key: 'month',       label: 'เดือนบิล',           type: 'text' },
+  { key: 'room',        label: 'ห้อง',              type: 'text' },
+  { key: 'tenant',      label: 'ผู้เช่า (ตอนออกบิล)',  type: 'text' },
+  { key: 'status',      label: 'สถานะ',             type: 'select', options: BILL_INV_STATUSES },
+  { key: 'docNo',       label: 'เลขที่เอกสาร',        type: 'text' },
+  { key: 'issueDate',   label: 'วันที่ออกบิล',        type: 'text' },
+  { key: 'dueDate',     label: 'วันครบกำหนดชำระ',     type: 'text' },
+  { key: 'lines',       label: 'รายการในบิล (JSON)',  type: 'text' },
+  { key: 'extras',      label: 'รายการที่เจ้าของเพิ่ม (JSON)', type: 'text' },
+  { key: 'note',        label: 'หมายเหตุ',           type: 'multiline' },
+  { key: 'subtotal',    label: 'ยอดก่อนปัด (สตางค์)',  type: 'number' },
+  { key: 'roundAdjust', label: 'เศษที่ปัดขึ้น (สตางค์)', type: 'number' },
+  { key: 'total',       label: 'ยอดรวม (สตางค์)',     type: 'number' },
+  { key: 'issuedBy',    label: 'ออกบิลโดย',          type: 'text' },
+  { key: 'issuedAt',    label: 'ออกบิลเมื่อ',         type: 'text' },
+  { key: 'cancelReason', label: 'เหตุผลที่ยกเลิก',     type: 'text' },
+  { key: 'cancelledBy', label: 'ยกเลิกโดย',          type: 'text' },
+  { key: 'cancelledAt', label: 'ยกเลิกเมื่อ',         type: 'text' },
+  { key: 'replacedBy',  label: 'ถูกแทนที่ด้วยบิล',     type: 'text' },
+  { key: 'history',     label: 'ประวัติการแก้ (JSON)', type: 'text' },
+  { key: 'updatedAt',   label: 'แก้ไขล่าสุด',         type: 'text' }
+];
 SCHEMA[SHEETS.BILL_FILES] = [
   { key: 'id',        label: 'รหัส',        type: 'text' },
   { key: 'mime',      label: 'ชนิดไฟล์',     type: 'text' },
@@ -435,11 +463,12 @@ var DEFAULT_SETTINGS = [
   { key: 'late_fee',        label: 'ค่าปรับชำระล่าช้า (บาท)',    value: '0', note: 'ใส่ 0 ถ้าไม่มี' },
   { key: 'backup_hour',     label: 'สำรองข้อมูลอัตโนมัติตอนกี่โมง', value: '2', note: '0–23 · ค่าเริ่มต้นคือตีสอง' },
   // ตั้งค่าบิลค่าเช่า (ระบบบิล) — ขึ้นต้น bill_ ไม่ชนกับ late_fee / default_due_day ของระบบหนี้
-  { key: 'bill_issue_day',     label: 'วันออกบิลของเดือน',        value: '31', note: 'ถ้าเดือนนั้นมีวันน้อยกว่า ใช้วันสุดท้ายของเดือน' },
-  { key: 'bill_due_day',       label: 'วันครบกำหนดชำระของเดือนถัดไป', value: '10', note: '' },
+  { key: 'bill_issue_day',     label: 'วันออกบิล (ในเดือนก่อนเดือนบิล)', value: '31', note: 'ถ้าเดือนนั้นมีวันน้อยกว่า ใช้วันสุดท้ายของเดือน' },
+  { key: 'bill_due_day',       label: 'วันครบกำหนดชำระ (ในเดือนบิล)', value: '10', note: '' },
   { key: 'bill_meter_spike_pct', label: 'เตือนใช้ไฟพุ่ง: เกินค่าเฉลี่ย 3 รอบล่าสุด (%)', value: '50', note: '' },
   { key: 'bill_meter_spike_min', label: 'เตือนใช้ไฟพุ่ง: เกินค่าเฉลี่ยอย่างน้อย (หน่วย)', value: '30', note: '' },
   { key: 'bill_meter_vacant_max', label: 'ห้องว่างใช้เกินกี่หน่วยจึงเตือน', value: '5', note: '' },
+  { key: 'bill_inv_horga_last', label: 'เลขที่ใบแจ้งหนี้ล่าสุดจาก Horga', value: '', note: 'เช่น INV202612000005 · ใช้นับต่อจากเดือนนั้น ว่างได้' },
   { key: 'bill_round_total',   label: 'การปัดเศษยอดบิล',          value: 'ปัดยอดรวมขึ้นเป็นบาทเต็ม', note: 'ปัดยอดรวมขึ้นเป็นบาทเต็ม · ไม่ปัด · ปัดทุกรายการขึ้น' },
   { key: 'bill_late_mode',     label: 'วิธีคิดค่าปรับชำระล่าช้า',    value: 'ดอกเบี้ยผิดนัด', note: 'ดอกเบี้ยผิดนัด · รายวัน · ขั้นบันได · ปิด' },
   { key: 'bill_late_interest', label: 'ดอกเบี้ยผิดนัด (% ต่อปี)',   value: '5', note: '' },

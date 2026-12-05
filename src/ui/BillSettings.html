@@ -269,11 +269,13 @@ function bsInfoGroups(d){
     ] },
     { id:'cycle', title:'🗓️ รอบบิลและการปัดเศษ', fields:[
       { key:'bill_issue_day', label:'วันออกบิล (วันที่ของเดือน)', type:'number',
-        hint:'1–31 · เดือนไหนมีวันน้อยกว่านี้ ใช้วันสุดท้ายของเดือน',
-        show: function(v){ return 'วันที่ ' + v + ' ของเดือน'; } },
-      { key:'bill_due_day',   label:'วันครบกำหนดชำระ (วันที่ของเดือนถัดไป)', type:'number', hint:'1–31',
-        show: function(v){ return 'วันที่ ' + v + ' ของเดือนถัดไป'; } },
-      { key:'bill_round_total', label:'การปัดเศษยอดบิล', type:'select', options: (d && d.roundModes) || [], blank:false, full:true }
+        hint:'1–31 · ออกในเดือนก่อนเดือนบิล (บิลเดือน ธ.ค. ออกวันนี้ของ พ.ย.) · เดือนไหนมีวันน้อยกว่านี้ ใช้วันสุดท้ายของเดือน',
+        show: function(v){ return 'วันที่ ' + v + ' ของเดือนก่อนเดือนบิล'; } },
+      { key:'bill_due_day',   label:'วันครบกำหนดชำระ (วันที่ของเดือนบิล)', type:'number', hint:'1–31 · บิลเดือน ธ.ค. ครบกำหนดวันนี้ของ ธ.ค. · ควรห่างวันออกบิลอย่างน้อย 3 วัน (สคบ.)',
+        show: function(v){ return 'วันที่ ' + v + ' ของเดือนบิล'; } },
+      { key:'bill_round_total', label:'การปัดเศษยอดบิล', type:'select', options: (d && d.roundModes) || [], blank:false, full:true },
+      { key:'bill_inv_horga_last', label:'เลขใบแจ้งหนี้ล่าสุดจาก Horga', full:true,
+        hint:'กรอกเฉพาะตอนย้ายมาออกบิลกลางเดือน เพื่อให้เลขต่อจากที่ Horga ออกไปแล้ว เช่น INV202612000005 (ใช้กับเดือนนั้นเท่านั้น) · ถ้าเริ่มใช้ตั้งแต่ต้นเดือนหรือไม่เคยออกที่ Horga เว้นว่างไว้' }
     ] },
     { id:'text', title:'📝 ข้อความบนบิล', fields:[
       { key:'bill_copy_mode',      label:'รูปแบบต้นฉบับ/สำเนา', full:true },

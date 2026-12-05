@@ -29,6 +29,7 @@ var PAGES = [
   { id:'building',  ic:'🏢', label:'ซ่อมแซมตึกโดยรวม',    sub:'งานส่วนกลางของอาคาร' },
   { id:'rooms',     ic:'🚪', label:'ห้องพัก',             sub:'ทะเบียนห้องและประวัติรายห้อง',       sec:'ข้อมูล' },
   { id:'meters', ic:'⚡', label:'จดมิเตอร์', sub:'จดเลขมิเตอร์ไฟรายห้อง แนบรูป พิมพ์ใบจด', cfOnly:true },
+  { id:'invoices', ic:'🧾', label:'ออกบิล', sub:'ตรวจยอดและออกใบแจ้งหนี้ทั้งตึก', cfOnly:true },
   { id:'reports',   ic:'📈', label:'รายงาน & สำรองข้อมูล', sub:'ค่าใช้จ่ายรายห้อง · ปฏิทินงาน · ส่งออกข้อมูล' },
   // cfOnly = มีเฉพาะตอนรันบน Cloudflare (ข้อมูลอยู่บน Cloudflare อย่างเดียว) — เว็บ Apps Script ซ่อนเมนูนี้
   { id:'billSettings', ic:'🧾', label:'ตั้งค่าบิล', sub:'ราคา ค่าน้ำ-ไฟ ค่าบริการ ค่าปรับ บัญชีรับเงิน', sec:'ระบบ', cfOnly:true },
@@ -357,7 +358,7 @@ function syncYearOptions(years){
 /* ---------------- โหมดดูอย่างเดียว ----------------
    ฝั่งเซิร์ฟเวอร์กันไว้แล้วในฟังก์ชัน api() ตรงนี้แค่ซ่อนปุ่มที่กดไปก็ทำไม่ได้
    เพื่อไม่ให้ผู้ที่เปิดด้วยลิงก์แชร์สับสน */
-var EDIT_ENTRYPOINTS = /\b(scanChooser|formDebt|formDebtPayment|formPurchase|formAc|formBulkAc|formRepair|formBuilding|formRoom|formFinance|formUser|delDebt|delDebtPayment|delPurchase|delAc|delRepair|delBuilding|delFinance|delUser|doImportJson|doRotateShare|doBackupNow|saveSettingsForm|bsForm\w*|mtForm\w*|mtSaveAll|mtUseMine|mtClearEdits)\s*\(/;
+var EDIT_ENTRYPOINTS = /\b(scanChooser|formDebt|formDebtPayment|formPurchase|formAc|formBulkAc|formRepair|formBuilding|formRoom|formFinance|formUser|delDebt|delDebtPayment|delPurchase|delAc|delRepair|delBuilding|delFinance|delUser|doImportJson|doRotateShare|doBackupNow|saveSettingsForm|bsForm\w*|mtForm\w*|ivForm\w*|mtSaveAll|mtUseMine|mtClearEdits)\s*\(/;
 
 /** ปุ่มสแกนสลิปบนหน้าต่าง ๆ — โชว์เมื่อเปิดใช้การอ่านรูปไว้ (ผู้ดูอย่างเดียวถูกซ่อนด้วย applyReadOnly) */
 function scanBtn(call, cls){
@@ -961,12 +962,20 @@ function labelCells(root){
   });
 }
 
-function openModal(title, bodyHtml, footHtml, wide){
+var MODAL_BEFORE_CLOSE = null;
+/** ปิดหน้าต่างจากปุ่ม ×/พื้นหลัง/Esc — ถ้าหน้านั้นตั้ง beforeClose ไว้ ต้องให้มันตอบ true ก่อนถึงปิด (ใช้กันของที่ยังไม่บันทึกหาย) */
+function requestCloseModal(){
+  var h = MODAL_BEFORE_CLOSE;
+  if (typeof h === 'function' && h() === false) return;
+  closeModal();
+}
+function openModal(title, bodyHtml, footHtml, wide, beforeClose){
+  MODAL_BEFORE_CLOSE = typeof beforeClose === 'function' ? beforeClose : null;
   var root = document.getElementById('modalRoot');
   root.innerHTML =
-    '<div class="ov" onclick="if(event.target===this)closeModal()">' +
+    '<div class="ov" onclick="if(event.target===this)requestCloseModal()">' +
       '<div class="modal' + (wide?' wide':'') + '">' +
-        '<div class="modal-h"><h3>' + esc(title) + '</h3><button class="x" onclick="closeModal()">×</button></div>' +
+        '<div class="modal-h"><h3>' + esc(title) + '</h3><button class="x" onclick="requestCloseModal()">×</button></div>' +
         '<div class="modal-b">' + bodyHtml + '</div>' +
         (footHtml ? '<div class="modal-f">' + footHtml + '</div>' : '') +
       '</div>' +
@@ -976,16 +985,19 @@ function openModal(title, bodyHtml, footHtml, wide){
   document.body.style.overflow = 'hidden';
 }
 function closeModal(){
+  MODAL_BEFORE_CLOSE = null;
   document.getElementById('modalRoot').innerHTML = '';
   document.body.style.overflow = '';
 }
-document.addEventListener('keydown', function(e){ if (e.key === 'Escape') closeModal(); });
+document.addEventListener('keydown', function(e){ if (e.key === 'Escape') requestCloseModal(); });
 
-function confirmAction(text, onYes){
+function confirmAction(text, onYes, onNo){
   openModal('ยืนยัน',
     '<p>' + esc(text) + '</p>',
-    '<button class="btn" onclick="closeModal()">ยกเลิก</button>' +
-    '<button class="btn dgr" id="cfmBtn">ยืนยัน</button>');
+    '<button class="btn" id="cfmNo">ยกเลิก</button>' +
+    '<button class="btn dgr" id="cfmBtn">ยืนยัน</button>',
+    false, typeof onNo === 'function' ? function(){ closeModal(); onNo(); return false; } : null);
+  document.getElementById('cfmNo').onclick = function(){ closeModal(); if (typeof onNo === 'function') onNo(); };
   document.getElementById('cfmBtn').onclick = function(){ closeModal(); onYes(); };
 }
 

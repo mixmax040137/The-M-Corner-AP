@@ -458,7 +458,7 @@ check('api bootstrap สำเร็จ', boot.ok, true);
 check('bootstrap ส่ง 24 ห้อง', boot.data.rooms.length, 24);
 check('bootstrap ส่งตัวเลือกหมวดหมู่', boot.data.schema.purchaseCategories.length > 5, true);
 check('api คำสั่งผิดคืน error', api('ไม่มีจริง').ok, false);
-check("api ทุก route เรียกได้", Object.keys(API_ROUTES).length, 105);
+check("api ทุก route เรียกได้", Object.keys(API_ROUTES).length, 106);
 
 console.log('\n── 10. รายรับ-รายจ่ายรายเดือน ──');
 check('นำเข้า 32 รายการ', readRows_(SHEETS.FINANCE).length, 32);
@@ -2508,7 +2508,7 @@ onCloudflare_ = () => true;
   const R = (room, m) => get(m).data.rooms.filter(r => r.room === room)[0];
   const ms = (entries) => bs('billMeter.save', { entries: entries.map(e => Object.assign({ kind: 'ไฟ', month: USE, type: 'ประจำเดือน', base: '' }, e)) });
 
-  check('BillInvoices เป็นตาราง Cloudflare อย่างเดียว ไม่ซิงก์', [BILL_SHEETS.indexOf('BillInvoices') >= 0, syncable_('BillInvoices'), SCHEMA['BillInvoices'].length], [true, false, 22]);
+  check('BillInvoices เป็นตาราง Cloudflare อย่างเดียว ไม่ซิงก์', [BILL_SHEETS.indexOf('BillInvoices') >= 0, syncable_('BillInvoices'), SCHEMA['BillInvoices'].length], [true, false, 24]);
   check('billInv.saveDraft นับเป็นคำสั่งเขียน (ต่อคิว + ต้องเป็นผู้แก้ไข)', [WRITE_ACTIONS.test('billInv.saveDraft'), MUTATING_ACTIONS.test('billInv.saveDraft'), WRITE_ACTIONS.test('billInv.get')], [true, true, false]);
 
   ['311', '312', '411', '315', '316'].forEach(r => setStatus(r, 'มีผู้เช่า'));
@@ -2699,7 +2699,7 @@ onCloudflare_ = () => true;
 
   check('ออกบิล/ยกเลิกนับเป็นคำสั่งเขียน · ออกบิลต้องเป็นผู้แก้ไข · ยกเลิกต้องเป็นผู้ดูแล',
     [WRITE_ACTIONS.test('billInv.issue'), WRITE_ACTIONS.test('billInv.cancel'), MUTATING_ACTIONS.test('billInv.issue'), ADMIN_ONLY_ACTIONS.test('billInv.cancel'), ADMIN_ONLY_ACTIONS.test('billInv.issue')], [true, true, true, true, false]);
-  check('ไม่มีคำสั่งลบบิล', Object.keys(API_ROUTES).filter(k => /^billInv\./.test(k)).sort(), ['billInv.cancel', 'billInv.doc', 'billInv.get', 'billInv.issue', 'billInv.saveDraft']);
+  check('ไม่มีคำสั่งลบบิล', Object.keys(API_ROUTES).filter(k => /^billInv\./.test(k)).sort(), ['billInv.cancel', 'billInv.doc', 'billInv.get', 'billInv.issue', 'billInv.markSent', 'billInv.saveDraft']);
 
   // เลขเอกสาร
   const i1 = issue(M3, ['311']).data;
@@ -2965,16 +2965,26 @@ onCloudflare_ = () => true;
   const accNo = bs('billAccount.save', { record: { bank: 'ธนาคารเลข', accountName: 'ชื่อเลข', accountNo: '3334445556' } }).data;
   const accHid = bs('billAccount.save', { record: { bank: 'ธนาคารซ่อน', accountName: 'ชื่อซ่อน', accountNo: '4445556667', promptpayType: 'เลขบัตร/ผู้เสียภาษี', promptpayId: '1234567890121', hideFromTenant: true } }).data;
 
+  const dd = doc().data;
+  check('บิลร่าง: ไม่มี QR พร้อมเพย์/รูป QR · มีข้อความแทน · เลขบัญชียังโชว์', (p => [p.mode, p.qr, p.qrImage, p.placeholder, p.accountNo])(B('311', dd).pay), ['account', null, '', 'QR ชำระเงินจะแสดงเมื่อออกบิลแล้ว', '1112223334']);
+  const accImgRow = readRows_(SHEETS.BILL_ACCOUNTS).filter(a => a.id === accImg.id)[0];
+  check('บิลร่าง + บัญชีมีรูป QR → ไม่ส่งรูป QR', (p => [p.mode, p.qrImage, p.hint])(billDocPay_(accImgRow, 12300, '312', true)), ['account', '', '']);
+  check('ยอด 0 บาท → ไม่มี QR ทุกชนิด + "ไม่มียอดต้องชำระ"', [accImgRow, readRows_(SHEETS.BILL_ACCOUNTS).filter(a => a.id === accMain.id)[0]].map(a => (p => [p.qr, p.qrImage, p.placeholder])(billDocPay_(a, 0, '311', false))), [[null, '', 'ไม่มียอดต้องชำระ'], [null, '', 'ไม่มียอดต้องชำระ']]);
+  check('ยอดติดลบ → ไม่มี QR', billDocPay_(readRows_(SHEETS.BILL_ACCOUNTS)[0], -5, '311', false).qr, null);
+  const draftRow = bs('billInv.get', { month: MONTH }).data.rooms.filter(r => r.room === '311')[0];
+  // ออกบิลก่อน แล้วค่อยตรวจ QR (บิลร่างไม่มี QR)
+  const iss0 = bs('billInv.issue', { month: MONTH, rooms: ['311', '312', '316'], expect: { '311': B('311', dd).total, '312': B('312', dd).total, '316': B('316', dd).total } }).data;
+  check('ออกบิล 311/312/316 สำเร็จ', iss0.results.map(r => r.ok), [true, true, true]);
   const d1 = doc().data;
   const b311 = B('311', d1);
+
   check('ผลมีเฉพาะห้องที่พร้อมออก/ออกแล้ว (ไม่มีห้องว่าง/ไม่สมบูรณ์)', d1.bills.every(b => ['311', '312', '316'].indexOf(b.room) >= 0 || true) && d1.bills.every(b => b.isDraft || b.status === 'ออกแล้ว'), true);
-  const draftRow = bs('billInv.get', { month: MONTH }).data.rooms.filter(r => r.room === '311')[0];
-  check('บิลร่าง: isDraft + ยอด/บรรทัดตรงผลคำนวณสด + ไม่มีเลขที่', [b311.isDraft, b311.status, b311.docNo, b311.total, b311.subtotal, b311.roundAdjust, b311.lines], [true, 'ร่าง', '', draftRow.total, draftRow.subtotal, draftRow.roundAdjust, draftRow.lines]);
+  check('บิลร่าง: isDraft + ยอด/บรรทัดตรงผลคำนวณสด + ไม่มีเลขที่', (b => [b.isDraft, b.status, b.docNo, b.total, b.subtotal, b.roundAdjust, b.lines])(B('311', dd)), [true, 'ร่าง', '', draftRow.total, draftRow.subtotal, draftRow.roundAdjust, draftRow.lines]);
   check('ยอดเป็นตัวหนังสือตรงยอดรวม', b311.totalText, billBahtText_(b311.total));
   check('311: ค่าไฟมีเลขมิเตอร์ก่อน/หลัง หน่วย วิธีคิด ราคาต่อหน่วย', (l => [l.meter.prev, l.meter.cur, l.meter.units, l.method, l.unitPrice, /6\.55/.test(l.priceText)])(b311.lines.filter(l => l.kind === 'elec')[0]), [5000, 5100, 100, 'คิดตามจริง', '6.55', true]);
   check('หัวบิลมีชื่อ/ผู้วางบิล/ข้อความท้าย/โหมดสำเนา', [d1.header.name, d1.header.signer, d1.header.footer, d1.header.copyMode], ['หอทดสอบ', 'ผู้วางบิลทดสอบ', 'ขอบคุณ', 'ต้นฉบับ+สำเนาใน 1 แผ่น']);
   check('ไม่มีเลขบัตร/เบอร์ผู้เช่าในข้อมูลบิล', /"(idCard|phone|tenantPhone)"/.test(JSON.stringify(d1.bills)), false);
-  check('วันที่บิลร่าง: ออก/ครบกำหนดตามรอบ', [b311.dueDate, /^\d{4}-\d{2}-\d{2}$/.test(b311.issueDate)], ['2031-05-10', true]);
+  check('วันที่บิล: ครบกำหนดตามรอบ', [b311.dueDate, /^\d{4}-\d{2}-\d{2}$/.test(b311.issueDate)], ['2031-05-10', true]);
 
   // บัญชีหลัก + พร้อมเพย์ → QR ถอดได้ payload ตามยอดบิลเป๊ะ
   const decodeM = (m) => { const n = m.length, sc = 4, q = 4, W = (n + 2 * q) * sc, px = new Uint8ClampedArray(W * W * 4).fill(255);
@@ -3003,10 +3013,8 @@ onCloudflare_ = () => true;
   // ยอดไม่ถึง/พร้อมเพย์เสีย → ไม่พัง
   check('พร้อมเพย์ + รูป QR: ใช้พร้อมเพย์ก่อน', (() => { bs('billAccount.save', { record: { id: accMain.id, qrImage: qrFile.id } }); return B('311').pay.mode; })(), 'promptpay');
 
-  // ออกบิล → ใช้สำเนา ไม่คำนวณสด
-  const before = doc().data;
-  const iss = bs('billInv.issue', { month: MONTH, rooms: ['311'], expect: { '311': B('311', before).total } }).data;
-  check('ออกบิล 311 สำเร็จ', iss.results.map(r => r.ok), [true]);
+  // บิลออกแล้ว → ใช้สำเนา ไม่คำนวณสด
+  const before = dd;
   const issued = B('311');
   check('บิลออกแล้ว: isDraft=false มีเลขที่/วันที่/ยอดเท่าตอนออก', [issued.isDraft, issued.status, /^INV203105\d{6}$/.test(issued.docNo), issued.total, issued.issueDate.length], [false, 'ออกแล้ว', true, B('311', before).total, 10]);
   check('บิลออกแล้ว: บรรทัดมีข้อมูลมิเตอร์ที่ถ่ายสำเนาไว้', issued.lines.filter(l => l.kind === 'elec')[0].meter, { prev: 5000, cur: 5100, units: 100, months: 1 });
@@ -3015,13 +3023,48 @@ onCloudflare_ = () => true;
   const after = B('311');
   check('เปลี่ยนค่าเช่า/ราคาไฟภายหลัง → บิลที่ออกแล้วยังเป็นสำเนาเดิมทุกสตางค์', [after.lines, after.subtotal, after.roundAdjust, after.total, after.totalText, after.docNo], [issued.lines, issued.subtotal, issued.roundAdjust, issued.total, issued.totalText, issued.docNo]);
   check('ผลรวมบรรทัด + ปัดเศษ = ยอดรวม (ทุกบิล)', doc().data.bills.every(b => b.lines.reduce((a, l) => a + l.satang, 0) + b.roundAdjust === b.total || b.lines.reduce((a, l) => a + l.satang, 0) === b.total), true);
+  // ป้ายส่งแล้ว
+  const ms1 = (id, sent, as) => (as || bs)('billInv.markSent', { id, sent });
+  check('markSent: นับเป็นคำสั่งเขียน + ต้องเป็นผู้แก้ไข', [WRITE_ACTIONS.test('billInv.markSent'), MUTATING_ACTIONS.test('billInv.markSent'), vs('billInv.markSent', { id: issued.invoiceId, sent: true }).ok], [true, true, false]);
+  check('บิลที่ออกแล้วยังไม่มีป้ายส่งแล้ว', [B('311').sentAt, readRows_(SHEETS.BILL_INVOICES).filter(r => r.id === issued.invoiceId)[0].sentAt || ''], ['', '']);
+  const mk1 = ms1(issued.invoiceId, true);
+  const row1 = () => readRows_(SHEETS.BILL_INVOICES).filter(r => r.id === issued.invoiceId)[0];
+  check('markSent true: บันทึกเวลา+ผู้ส่ง · billInv.doc/get เห็น sentAt', [mk1.ok, !!row1().sentAt, row1().sentBy !== undefined, B('311').sentAt === row1().sentAt, mk1.data.rooms.filter(r => r.room === '311')[0].invoice.sentAt === row1().sentAt], [true, true, true, true, true]);
+  const t1 = row1().sentAt;
+  check('markSent: ยอดและเลขที่ไม่เปลี่ยน', [row1().docNo, row1().total], [issued.docNo, issued.total]);
+  check('markSent ซ้ำ = อัปเดตเวลา + ประวัติ "ส่งบิลซ้ำ"', (() => { ms1(issued.invoiceId, true); const h = JSON.parse(row1().history).map(x => x.action); return [row1().sentAt >= t1, h.slice(-2)]; })(), [true, ['ส่งบิล', 'ส่งบิลซ้ำ']]);
+  check('markSent false: ล้างป้าย + ประวัติ', (() => { ms1(issued.invoiceId, false); return [row1().sentAt, row1().sentBy, JSON.parse(row1().history).pop().action, B('311').sentAt]; })(), ['', '', 'ยกเลิกป้ายส่งแล้ว', '']);
+  check('markSent: ค่า sent ไม่ชัดเจน → ok:false', ms1(issued.invoiceId, 'maybe').ok, false);
+  check('markSent: ไม่พบบิล → ok:false', ms1('nope', true).ok, false);
+  ms1(issued.invoiceId, true);
   // บิลยกเลิกไม่ส่งมา · ห้องว่างไม่ส่งมา
   bs('billInv.cancel', { id: issued.invoiceId, reason: 'ทดสอบยกเลิก' });
   check('บิลยกเลิก → ไม่อยู่ในผล (กลับเป็นร่างคำนวณสด)', (b => [b.isDraft, b.docNo])(B('311')), [true, '']);
-  setStatus('312', 'ว่าง');
-  check('ห้องว่างไม่อยู่ในผล', B('312'), undefined);
-  setStatus('312', 'มีผู้เช่า');
+  check('markSent: บิลที่ยกเลิกแล้วใส่ป้ายไม่ได้', [ms1(issued.invoiceId, true).ok, /ยกเลิกแล้ว/.test(ms1(issued.invoiceId, true).error)], [false, true]);
+  { bs('billInv.saveDraft', { month: MONTH, room: '311', extras: [], note: 'ร่างใหม่' }); const dr = readRows_(SHEETS.BILL_INVOICES).filter(r => r.room === '311' && r.month === MONTH && r.status === 'ร่าง')[0]; check('markSent: บิลร่างใส่ป้ายไม่ได้', dr ? ms1(dr.id, true).ok : 'no-draft', false); }
+  setStatus('314', 'ว่าง');
+  check('ห้องว่างไม่อยู่ในผล', B('314'), undefined);
   bs('billRoom.save', { rooms: ['311'], patch: { rentRoom: 3000, elecRate: 6.55 } });
+}
+onCloudflare_ = _cfHost;
+
+console.log('\n── 1d-4. อัปเกรด: ตารางบิลรุ่นเก่า (ไม่มีคอลัมน์ sentAt/sentBy) ──');
+onCloudflare_ = () => true;
+{
+  const bs = (action, p) => api(action, Object.assign({ _key: adminKey }, p || {}));
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('BillInvoices');
+  const n = SCHEMA['BillInvoices'].length;
+  const oldHdr = SCHEMA['BillInvoices'].slice(0, n - 2).map(c => c.label);
+  insertRow_(SHEETS.BILL_INVOICES, { id: 'BI-old', month: '2031-06', room: '311', tenant: 'ผู้เช่าเก่า', status: 'ออกแล้ว', docNo: 'INV203106000001', issueDate: '2031-05-31', dueDate: '2031-06-10', lines: '[]', extras: '[]', note: 'x', subtotal: 100, roundAdjust: 0, total: 100, issuedBy: 'a', issuedAt: '2031-05-31T00:00:00.000Z', history: '[]', updatedAt: '2031-05-31T00:00:00.000Z' });
+  // ทำให้ชีตเหมือนรุ่นก่อน 1d: หัวตารางเหลือ 22 ช่อง ไม่มีสองคอลัมน์สุดท้าย
+  sh.getRange(1, n - 1, sh.getMaxRows(), 2).clearContent();
+  check('จำลองรุ่นเก่า: หัวตารางไม่มี sentAt/sentBy', sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].indexOf(SCHEMA['BillInvoices'][n - 2].label), -1);
+  const rows = readRows_(SHEETS.BILL_INVOICES).filter(r => r.id === 'BI-old');
+  check('อ่านบิลเก่าได้หลังเพิ่มคอลัมน์ ข้อมูลเดิมไม่เปลี่ยน', [rows.length, rows[0].docNo, rows[0].total, rows[0].tenant, rows[0].sentAt || ''], [1, 'INV203106000001', 100, 'ผู้เช่าเก่า', '']);
+  check('หัวตารางครบรุ่นใหม่', sh.getRange(1, 1, 1, SCHEMA['BillInvoices'].length).getValues()[0].map(String), SCHEMA['BillInvoices'].map(c => c.label));
+  const r2 = bs('billInv.markSent', { id: 'BI-old', sent: true });
+  check('ส่งบิลเก่าได้หลังอัปเกรด', [r2.ok, !!readRows_(SHEETS.BILL_INVOICES).filter(r => r.id === 'BI-old')[0].sentAt], [true, true]);
+  check('billInv.get เดือนนั้นยังทำงาน (บิลเก่ามี sentAt ใหม่)', bs('billInv.get', { month: '2031-06' }).data.rooms.filter(r => r.room === '311')[0].invoice.sentAt !== '', true);
 }
 onCloudflare_ = _cfHost;
 

@@ -1292,6 +1292,12 @@ button.sync-pill:active{transform:translateY(1px)}
 .idoc-sigimg{max-height:56px;max-width:100%}
 .idoc-sigl{font-size:.95em}
 .idoc-wm{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:220px;font-weight:700;color:rgba(192,57,43,.13);transform:rotate(-30deg);pointer-events:none;z-index:2}
+.idoc-hint{padding:6px 12px;font-size:12.5px;color:#7a4a00;background:#fff4e0;border-bottom:1px solid #e8a33a}
+.idoc-sent{color:var(--ok);font-weight:600;font-size:13px}
+.idoc-unsent{color:var(--muted);font-size:13px}
+.iv-sent{display:block;font-size:12px;color:var(--ok);font-weight:600}
+.iv-unsent{display:block;font-size:12px;color:var(--muted)}
+@media (max-width:900px){.idoc-bar .sp{margin-left:0;width:100%}}
 .idoc-pngwrap{width:100%;max-width:560px}
 .idoc-png{display:block;width:100%;height:auto;background:#fff;box-shadow:0 2px 12px rgba(0,0,0,.18)}
 @media print{
@@ -9533,7 +9539,7 @@ function ivHead(d){
       '<span class="iv-sub">ค่าไฟรอบ ' + esc(ivMonthLabel(d.usageMonth)) + ' · ออกบิล ' + esc(ivDateLabel(d.issueDate)) +
         (d.issueDateIfToday && d.issueDateIfToday !== d.issueDate ? ' (ถ้าออกวันนี้ จะลงวันที่ ' + esc(ivDateLabel(d.issueDateIfToday)) + ')' : '') +
         ' · ครบกำหนด ' + esc(ivDateLabel(d.dueDate)) + '</span>' +
-      '<span class="sp">' + (d.canEdit ? '<button type="button" class="btn sm" id="ivDocAll" onclick="ivDocAll()"' + (d.summary.ready + d.summary.issued ? '' : ' disabled') + '>🧾 ดู/พิมพ์บิลทั้งตึก</button> ' : '') + '<button type="button" class="btn sm" id="ivPrint" onclick="ivPrint()">🖨 พิมพ์ใบสรุปทั้งตึก</button></span>' +
+      '<span class="sp">' + (d.canEdit ? '<button type="button" class="btn sm" id="ivSendAll" onclick="ivSendAll()"' + (ivUnsentCount(d) ? '' : ' disabled') + '>📲 ส่งบิลทั้งตึก</button> <button type="button" class="btn sm" id="ivDocAll" onclick="ivDocAll()"' + (d.summary.ready + d.summary.issued ? '' : ' disabled') + '>🧾 ดู/พิมพ์บิลทั้งตึก</button> ' : '') + '<button type="button" class="btn sm" id="ivPrint" onclick="ivPrint()">🖨 พิมพ์ใบสรุปทั้งตึก</button></span>' +
     '</div>' +
     (d.canEdit ? '' : '<div class="bs-note mt12">🔒 บัญชีนี้ดูได้อย่างเดียว — ออกบิลหรือแก้ร่างได้เฉพาะผู้แก้ไขขึ้นไป</div>') +
   '</div>';
@@ -9555,6 +9561,7 @@ function ivSummary(d){
       '<span>พร้อมออก <b>' + s.ready + '</b></span>' +
       '<span>ไม่สมบูรณ์ <b class="' + (s.incomplete ? 'iv-miss' : '') + '">' + s.incomplete + '</b></span>' +
       '<span>ออกแล้ว <b>' + s.issued + '</b></span>' +
+      '<span>ยังไม่ส่ง <b id="ivUnsentN">' + ivUnsentCount(d) + '</b></span>' +
       '<span>ห้องว่าง <b>' + s.vacant + '</b></span>' +
       '<span>ยอดรวม (พร้อมออก + ออกแล้ว) <b>' + ivMoney(s.totalSatang) + '</b> บาท</span>' +
     '</div>' + (allBtn ? '<div class="iv-sum-b">' + allBtn + '</div>' : '') + '</div>';
@@ -9574,9 +9581,17 @@ function ivTable(d){
   '</div>';
 }
 
+/** '2026-12-01T03:04:00.000Z' → '1 ธ.ค. 2569 10:04' */
+function ivSentLabel(iso){ return typeof idocSentLabel === 'function' ? idocSentLabel(iso) : ''; }
+function ivSentHtml(r){
+  if (r.status !== 'ออกแล้ว' || !r.invoice) return '';
+  return r.invoice.sentAt ? '<span class="iv-sent">✓ ส่งแล้ว ' + esc(ivSentLabel(r.invoice.sentAt)) + '</span>' : '<span class="iv-unsent">ยังไม่ส่ง</span>';
+}
+function ivUnsentCount(d){ return d.rooms.filter(function(r){ return r.status === 'ออกแล้ว' && r.invoice && !r.invoice.sentAt; }).length; }
+
 function ivRowNote(r){
   var out = [];
-  if (r.status === 'ออกแล้ว' && r.invoice) out.push('<b>' + esc(r.invoice.docNo) + '</b>');
+  if (r.status === 'ออกแล้ว' && r.invoice) out.push('<b>' + esc(r.invoice.docNo) + '</b>' + ivSentHtml(r));
   (r.reasons || []).forEach(function(x){ out.push('<span class="iv-why">• ' + esc(x) + '</span>'); });
   (r.warnings || []).forEach(function(x){ out.push('<span class="iv-w">⚠ ' + esc(x) + '</span>'); });
   (r.cancelled || []).forEach(function(c){
@@ -9602,6 +9617,7 @@ function ivRow(r){
 /* ---------------- ดูบิล (หน้า InvoiceDoc.html) ---------------- */
 
 function ivDoc(room){ idocOpen(IV.month, [String(room)]).catch(function(e){ toast(e.message || 'เปิดบิลไม่ได้', 'err'); }); }
+function ivSendAll(){ idocOpen(IV.month, null).then(function(){ idocStartQueue(); }).catch(function(e){ toast(e.message || 'เปิดบิลไม่ได้', 'err'); }); }
 function ivDocAll(){ idocOpen(IV.month, null).catch(function(e){ toast(e.message || 'เปิดบิลไม่ได้', 'err'); }); }
 
 /* ---------------- พิมพ์ใบสรุปทั้งตึก ---------------- */
@@ -9610,13 +9626,13 @@ function ivPrintHtml(d){
   return '<div class="iv-print" id="ivPrintSheet">' +
     '<h2>สรุปใบแจ้งหนี้ · บิลเดือน ' + esc(ivMonthLabel(d.month)) + '</h2>' +
     '<div class="iv-pp-sub">ออกบิล ' + esc(ivDateLabel(d.issueDate)) + ' · ครบกำหนด ' + esc(ivDateLabel(d.dueDate)) + '</div>' +
-    '<table class="iv-pt"><thead><tr><th>ห้อง</th><th>ผู้เช่า</th><th>เลขที่เอกสาร</th><th class="r">ยอด (บาท)</th><th>สถานะ</th></tr></thead><tbody>' +
+    '<table class="iv-pt"><thead><tr><th>ห้อง</th><th>ผู้เช่า</th><th>เลขที่เอกสาร</th><th class="r">ยอด (บาท)</th><th>สถานะ</th><th>ส่งบิล</th></tr></thead><tbody>' +
     d.rooms.map(function(r){
       var vac = r.status === 'ห้องว่าง';
       return '<tr><td><b>' + esc(r.room) + '</b></td><td>' + esc(r.tenant || '') + '</td><td>' + esc(r.invoice && r.invoice.docNo ? r.invoice.docNo : '') + '</td>' +
-        '<td class="r">' + (vac ? '' : ivSign(r.total)) + '</td><td>' + esc(r.status) + '</td></tr>';
+        '<td class="r">' + (vac ? '' : ivSign(r.total)) + '</td><td>' + esc(r.status) + '</td><td>' + (r.status === 'ออกแล้ว' && r.invoice ? (r.invoice.sentAt ? 'ส่งแล้ว ' + esc(ivSentLabel(r.invoice.sentAt)) : 'ยังไม่ส่ง') : '') + '</td></tr>';
     }).join('') +
-    '</tbody><tfoot><tr><td colspan="3"><b>รวม (พร้อมออก + ออกแล้ว)</b></td><td class="r"><b>' + ivMoney(d.summary.totalSatang) + '</b></td><td></td></tr></tfoot></table>' +
+    '</tbody><tfoot><tr><td colspan="3"><b>รวม (พร้อมออก + ออกแล้ว)</b></td><td class="r"><b>' + ivMoney(d.summary.totalSatang) + '</b></td><td></td><td></td></tr></tfoot></table>' +
   '</div>';
 }
 function ivPrint(){
@@ -9886,7 +9902,7 @@ function ivReopen(room){ if (room) ivShowModal(); else closeModal(); }
      IDOC.hooks.actions(bill)      จุดต่อปุ่มเพิ่ม (แชร์/คัดลอก/ป้ายส่งแล้ว — ขั้นถัดไป)
    ========================================================= */
 
-var IDOC = { data: null, mode: 'a4', pick: '', imgs: {}, pngs: {}, hooks: { actions: function(b){ return ''; } } };
+var IDOC = { data: null, mode: 'a4', pick: '', imgs: {}, pngs: {}, queue: null, busy: false, hooks: { actions: idocActionsHtml } };
 var IDOC_FONT = 'Sarabun, "IBM Plex Sans Thai", "Noto Sans Thai", sans-serif';
 var IDOC_W = 1080;
 var IDOC_MAX_LINES_HALF = 7;
@@ -9895,7 +9911,7 @@ function idocOpen(month, rooms){
   var payload = { month: month };
   if (rooms) payload.rooms = rooms;
   return callApi('billInv.doc', payload).then(function(d){
-    IDOC.data = d; IDOC.mode = 'a4'; IDOC.pngs = {};
+    IDOC.data = d; IDOC.mode = 'a4'; IDOC.pngs = {}; IDOC.queue = null;
     IDOC.pick = d.bills.length ? d.bills[0].room : '';
     return idocPreload(d);
   }).then(function(){ idocShow(); });
@@ -9963,6 +9979,7 @@ function idocPayHtml(b){
   var info = '<div class="idoc-pay-t">ช่องทางชำระเงิน</div>';
   if (p.mode === 'promptpay') info += '<div class="idoc-pay-s">สแกนเพื่อชำระผ่านพร้อมเพย์ (ยอด ' + idocMoney(b.total) + ' บาท)</div>';
   if (p.hint) info += '<div class="idoc-pay-s">' + esc(p.hint) + '</div>';
+  if (p.placeholder) info += '<div class="idoc-pay-s idoc-pay-ph">' + esc(p.placeholder) + '</div>';
   var rows = [];
   if (p.bank) rows.push('ธนาคาร ' + esc(p.bank) + (p.branch ? ' สาขา' + esc(p.branch) : ''));
   if (p.accountName) rows.push('ชื่อบัญชี ' + esc(p.accountName));
@@ -10055,33 +10072,42 @@ function idocRender(){
   if (!root) { root = document.createElement('div'); root.id = 'idocRoot'; root.className = 'idoc-ov'; document.body.appendChild(root); }
   document.body.classList.add('idoc-open');
   document.body.style.overflow = 'hidden';
+  var q = IDOC.queue;
+  if (q && !q.done) { IDOC.pick = q.rooms[q.i]; IDOC.mode = 'png'; }
   var picker = '';
-  if (d.bills.length > 1) {
+  if (d.bills.length > 1 && !q) {
     picker = '<select class="sel idoc-pick" id="idocPick" aria-label="เลือกห้อง" onchange="idocSetPick(this.value)">' +
       d.bills.map(function(b){ return '<option value="' + esc(b.room) + '"' + (b.room === IDOC.pick ? ' selected' : '') + '>ห้อง ' + esc(b.room) + '</option>'; }).join('') + '</select>';
   }
   var cur = idocBill(IDOC.pick);
   var notes = idocNotes(d);
+  var unsent = idocUnsentRooms().length;
+  var title = q
+    ? (q.done ? 'ส่งทั้งตึกเสร็จแล้ว' : 'ส่งบิล ห้อง ' + esc(IDOC.pick) + ' (' + (q.i + 1) + '/' + q.rooms.length + ')')
+    : 'ใบแจ้งหนี้ บิล ' + esc(ivMonthLabel(d.month)) + ' · ' + d.bills.length + ' ใบ';
   root.innerHTML =
     '<div class="idoc-bar">' +
-      '<b class="idoc-bt">ใบแจ้งหนี้ บิล ' + esc(ivMonthLabel(d.month)) + ' · ' + d.bills.length + ' ใบ</b>' +
-      '<span class="idoc-modes">' +
+      '<b class="idoc-bt" id="idocTitle">' + title + '</b>' +
+      (q ? '' : '<span class="idoc-modes">' +
         '<button type="button" class="btn sm' + (IDOC.mode === 'a4' ? ' pri' : '') + '" id="idocModeA4" onclick="idocSetMode(\'a4\')">A4 พิมพ์</button>' +
         '<button type="button" class="btn sm' + (IDOC.mode === 'png' ? ' pri' : '') + '" id="idocModePng" onclick="idocSetMode(\'png\')">รูปมือถือ</button>' +
-      '</span>' + picker +
-      '<span class="sp">' + (cur ? IDOC.hooks.actions(cur) : '') +
-        '<button type="button" class="btn sm" id="idocPrint" onclick="idocPrint()"' + (d.bills.length ? '' : ' disabled') + '>🖨 พิมพ์ / PDF</button>' +
+      '</span>') + picker +
+      '<span class="sp">' + (cur && !(q && q.done) ? IDOC.hooks.actions(cur) : '') +
+        (q ? '' : '<button type="button" class="btn sm" id="idocQueue" onclick="idocStartQueue()"' + (unsent ? '' : ' disabled') + '>📲 ส่งทีละห้อง (' + unsent + ')</button>') +
+        '<button type="button" class="btn sm" id="idocPrint" onclick="idocPrint()"' + (d.bills.length && !q ? '' : ' disabled') + '>🖨 พิมพ์ / PDF</button>' +
         '<button type="button" class="btn sm" id="idocClose" onclick="idocClose()">ปิด</button></span>' +
     '</div>' +
-    (notes.length ? '<div class="idoc-warns" id="idocWarns">' + notes.map(function(x){ return '<div class="bs-note warn">⚠️ ' + esc(x) + '</div>'; }).join('') + '</div>' : '') +
+    idocHintHtml() +
+    (notes.length && !q ? '<div class="idoc-warns" id="idocWarns">' + notes.map(function(x){ return '<div class="bs-note warn">⚠️ ' + esc(x) + '</div>'; }).join('') + '</div>' : '') +
     '<div class="idoc-body" id="idocBody">' + idocBodyHtml() + '</div>';
   idocFit();
-  if (IDOC.mode === 'png') idocFillPng();
+  if (IDOC.mode === 'png' && !(q && q.done)) idocFillPng();
 }
 
 function idocBodyHtml(){
   var d = IDOC.data;
   if (!d.bills.length) return '<p class="idoc-empty">ไม่มีบิลที่พร้อมดู — ห้องที่ยังไม่สมบูรณ์ต้องแก้ให้ครบก่อน</p>';
+  if (IDOC.queue && IDOC.queue.done) return '<div class="idoc-empty" id="idocQueueDone">ส่งแล้ว ' + IDOC.queue.sent + ' ห้อง · ข้าม ' + IDOC.queue.skipped + ' ห้อง</div>';
   if (IDOC.mode === 'png') return '<div class="idoc-pngwrap" id="idocPngWrap"><p class="muted">กำลังวาดรูป…</p></div>';
   return '<div class="idoc-sheets" id="idocSheets">' + d.bills.map(function(b){ return idocSheetHtml(b); }).join('') + '</div>';
 }
@@ -10099,6 +10125,7 @@ function idocFit(){
 window.addEventListener('resize', function(){ if (document.getElementById('idocRoot')) idocFit(); });
 
 function idocClose(){
+  IDOC.queue = null;
   var root = document.getElementById('idocRoot');
   if (root) root.parentNode.removeChild(root);
   document.body.classList.remove('idoc-open');
@@ -10244,6 +10271,7 @@ function idocPaint(ctx, b, h, imgs, draw){
       y += ih + 8;
     }
     if (p.hint) { setF(700, 28, INK); y += 40; txt(p.hint, W / 2, y, 'center'); }
+    if (p.placeholder) { setF(700, 28, MUTE); y += 44; txt(p.placeholder, W / 2, y, 'center'); }
     var rows = [];
     if (p.bank) rows.push('ธนาคาร ' + p.bank + (p.branch ? ' สาขา' + p.branch : ''));
     if (p.accountName) rows.push('ชื่อบัญชี ' + p.accountName);
@@ -10293,6 +10321,140 @@ function idocFillPng(){
     IDOC.pngs[b.room] = cv;
     w.innerHTML = '<img class="idoc-png" id="idocPngImg" alt="รูปบิลห้อง ' + esc(b.room) + '" src="' + cv.toDataURL('image/png') + '">';
   });
+}
+
+/* ---------------- ส่งบิล (แชร์ / คัดลอก / ดาวน์โหลด) + ป้ายส่งแล้ว ---------------- */
+
+function idocCanShare(){
+  try { return !!(navigator.share && navigator.canShare && navigator.canShare({ files: [new File(['x'], 'a.png', { type: 'image/png' })] })); } catch (e) { return false; }
+}
+function idocCanCopy(){ return !!(window.ClipboardItem && navigator.clipboard && navigator.clipboard.write); }
+function idocIsLine(){ return /\bLine\//i.test(navigator.userAgent || ''); }
+/** ส่ง/คัดลอก/ดาวน์โหลดได้เฉพาะบิลที่ออกแล้ว (ร่างยังไม่มีเลขที่ ห้ามส่งให้ผู้เช่า) */
+function idocCanSend(b){ return !!(b && !b.isDraft && b.invoiceId && b.status === 'ออกแล้ว'); }
+
+function idocSentLabel(iso){
+  var d = new Date(iso);
+  if (!iso || isNaN(d.getTime())) return '';
+  return d.getDate() + ' ' + TH_MON[d.getMonth()] + ' ' + (d.getFullYear() + 543) + ' ' + ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
+}
+
+function idocHintHtml(){
+  if (!idocIsLine() && idocCanShare()) return '';
+  return '<div class="idoc-hint" id="idocHint">ถ้าแชร์ไม่ได้ในเบราว์เซอร์ของ LINE ให้เปิดหน้านี้ด้วย Chrome (หรือ Safari) · หรือกด "ดาวน์โหลดรูป" แล้วส่งรูปใน LINE เอง</div>';
+}
+
+function idocActionsHtml(b){
+  var ok = idocCanSend(b), dis = ok ? '' : ' disabled title="บิลร่างส่งให้ผู้เช่าไม่ได้ — ออกบิลก่อน"';
+  var out = '';
+  if (idocCanShare()) out += '<button type="button" class="btn sm pri" id="idocShare" onclick="idocShare()"' + dis + '>📤 แชร์</button>';
+  if (idocCanCopy()) out += '<button type="button" class="btn sm" id="idocCopy" onclick="idocCopy()"' + dis + '>📋 คัดลอกรูป</button>';
+  out += '<button type="button" class="btn sm" id="idocDownload" onclick="idocDownload()"' + dis + '>⬇ ดาวน์โหลดรูป</button>';
+  if (ok) {
+    out += b.sentAt
+      ? '<span class="idoc-sent" id="idocSent">✓ ส่งแล้ว ' + esc(idocSentLabel(b.sentAt)) + '</span><button type="button" class="btn sm" id="idocUnmark" onclick="idocMark(false)">ยกเลิกป้าย</button>'
+      : '<span class="idoc-unsent" id="idocUnsent">ยังไม่ส่ง</span><button type="button" class="btn sm" id="idocMarkSent" onclick="idocMark(true)">ทำป้ายว่าส่งแล้ว</button>';
+  }
+  if (IDOC.queue && !IDOC.queue.done) {
+    var sentNow = !!(b && b.sentAt && IDOC.queue.marked[b.room]);
+    out += '<button type="button" class="btn sm' + (sentNow ? ' pri' : '') + '" id="idocNext" onclick="idocQueueNext()">' + (sentNow ? 'ถัดไป ›' : 'ข้าม ›') + '</button>';
+  }
+  return out;
+}
+
+function idocBlob(b){
+  return idocPng(b).then(function(cv){
+    return new Promise(function(res, rej){ cv.toBlob(function(bl){ bl ? res(bl) : rej(new Error('สร้างรูปไม่ได้')); }, 'image/png'); });
+  });
+}
+function idocFileName(b){ return (b.docNo || ('บิล-' + b.room)) + '.png'; }
+
+/** รับข้อมูลเดือนที่เซิร์ฟเวอร์ส่งกลับ → อัปเดตป้ายในหน้านี้และหน้าออกบิล */
+function idocApplyMonth(m){
+  (m.rooms || []).forEach(function(r){ var b = idocBill(r.room); if (b && r.invoice) b.sentAt = r.invoice.sentAt || ''; });
+  if (typeof IV !== 'undefined' && IV.data && IV.data.month === m.month) { IV.data = m; if (S.page === 'invoices') ivRerender(); }
+}
+
+function idocMarkApi(b, sent){
+  return callApi('billInv.markSent', { id: b.invoiceId, sent: sent }).then(function(m){ idocApplyMonth(m); return m; });
+}
+
+/** ปุ่มทำป้ายเอง / ยกเลิกป้าย */
+function idocMark(sent){
+  var b = idocBill(IDOC.pick);
+  if (!idocCanSend(b) || IDOC.busy) return;
+  IDOC.busy = true;
+  idocMarkApi(b, sent).then(function(){
+    if (IDOC.queue && sent) IDOC.queue.marked[b.room] = true;
+    IDOC.busy = false; idocRender();
+  }, function(e){ IDOC.busy = false; toast(e.message || 'บันทึกไม่ได้', 'err'); });
+}
+
+/** สำเร็จแล้ว → จดป้ายส่งแล้วให้เอง (ส่งซ้ำ = อัปเดตเวลา) */
+function idocAfterSent(b){
+  if (IDOC.queue) { IDOC.queue.marked[b.room] = true; IDOC.queue.sent++; }
+  return idocMarkApi(b, true).then(function(){ IDOC.busy = false; idocRender(); toast('จดว่าส่งบิลห้อง ' + b.room + ' แล้ว', 'ok'); },
+    function(e){ IDOC.busy = false; toast('ส่งแล้วแต่จดป้ายไม่สำเร็จ: ' + (e.message || ''), 'err'); });
+}
+
+function idocShare(){
+  var b = idocBill(IDOC.pick);
+  if (!idocCanSend(b) || IDOC.busy) return;
+  IDOC.busy = true;
+  idocBlob(b).then(function(bl){
+    var file = new File([bl], idocFileName(b), { type: 'image/png' });
+    return navigator.share({ files: [file], title: 'ใบแจ้งหนี้ ' + (b.docNo || b.room) });
+  }).then(function(){ return idocAfterSent(b); }, function(e){
+    IDOC.busy = false;
+    if (e && e.name === 'AbortError') return;          // ผู้ใช้กดยกเลิกเอง ไม่ใช่ข้อผิดพลาด ไม่จดป้าย
+    toast('แชร์ไม่ได้ในเบราว์เซอร์นี้ — ลองคัดลอกรูปหรือดาวน์โหลดแทน', 'err');
+  });
+}
+
+function idocCopy(){
+  var b = idocBill(IDOC.pick);
+  if (!idocCanSend(b) || IDOC.busy) return;
+  IDOC.busy = true;
+  var p;
+  try { p = navigator.clipboard.write([new ClipboardItem({ 'image/png': idocBlob(b) })]); } catch (e) { p = Promise.reject(e); }
+  p.then(function(){ return idocAfterSent(b); }, function(e){
+    IDOC.busy = false;
+    toast('คัดลอกรูปไม่ได้ในเบราว์เซอร์นี้ — กด "ดาวน์โหลดรูป" แทน', 'err');
+  });
+}
+
+/** ดาวน์โหลดรูป: ไม่จดป้ายอัตโนมัติ (ยังไม่รู้ว่าส่งจริงไหม) — กด "ทำป้ายว่าส่งแล้ว" เอง */
+function idocDownload(){
+  var b = idocBill(IDOC.pick);
+  if (!idocCanSend(b)) return;
+  idocBlob(b).then(function(bl){
+    var url = URL.createObjectURL(bl), a = document.createElement('a');
+    a.href = url; a.download = idocFileName(b);
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    setTimeout(function(){ URL.revokeObjectURL(url); }, 4000);
+  }, function(){ toast('สร้างรูปไม่ได้', 'err'); });
+}
+
+/* ---------------- โหมดส่งทั้งตึก: ไล่ห้องที่ออกแล้วแต่ยังไม่ส่ง ---------------- */
+
+function idocUnsentRooms(){
+  return (IDOC.data ? IDOC.data.bills : []).filter(function(b){ return idocCanSend(b) && !b.sentAt; })
+    .sort(function(a, c){ return (Number(a.floor) - Number(c.floor)) || (String(a.room) < String(c.room) ? -1 : String(a.room) > String(c.room) ? 1 : 0); })
+    .map(function(b){ return b.room; });
+}
+function idocStartQueue(){
+  var rooms = idocUnsentRooms();
+  if (!rooms.length) { toast('ไม่มีห้องที่ออกบิลแล้วและยังไม่ได้ส่ง', 'err'); return; }
+  IDOC.queue = { rooms: rooms, i: 0, sent: 0, skipped: 0, done: false, marked: {} };
+  idocRender();
+}
+/** ถัดไป (ห้องที่ส่งแล้ว) หรือข้าม (ยังไม่ส่ง) */
+function idocQueueNext(){
+  var q = IDOC.queue, b = idocBill(IDOC.pick);
+  if (!q || q.done || IDOC.busy) return;
+  if (!(b && b.sentAt)) q.skipped++;
+  if (q.i + 1 >= q.rooms.length) q.done = true; else q.i++;
+  idocRender();
 }
 </script>
 <script>boot();</script>

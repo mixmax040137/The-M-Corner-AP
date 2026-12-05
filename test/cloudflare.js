@@ -998,6 +998,22 @@ function makeCtx(db) {
     check('ใช้บัญชีผู้ใช้เดียวกับระบบหลัก', [boot.ok, boot.data && boot.data.isAdmin], [true, true]);
     const rooms = await post2('room.list', { _session: ses2 });
     check('เห็นห้องชุดเดียวกับระบบหลัก', JSON.stringify(rooms.data), JSON.stringify((await capi('room.list', { _session: ses2 })).data));
+    // ใบแจ้งหนี้สำหรับพิมพ์ + ป้ายส่งแล้ว ผ่าน Worker และเว็บบิลค่าเช่า (ข้อมูลชุดเดียวกัน)
+    {
+      const g33 = await capi('billInv.get', { _session: ses2, month: '2033-04' });
+      const issued33 = g33.data.rooms.filter(x => x.status === 'ออกแล้ว')[0];
+      check('มีบิลที่ออกแล้วของเดือน 2033-04 ให้ทดสอบ', !!issued33, true);
+      const docW = await capi('billInv.doc', { _session: ses2, month: '2033-04' });
+      const docR = await post2('billInv.doc', { _session: ses2, month: '2033-04' });
+      check('billInv.doc ผ่าน Worker และเว็บบิลค่าเช่า ได้ข้อมูลชุดเดียวกัน', [docW.ok, docR.ok, JSON.stringify(docR.data) === JSON.stringify(docW.data), docW.data.bills.some(b => b.docNo === issued33.invoice.docNo && !b.isDraft)], [true, true, true, true]);
+      const mk = await post2('billInv.markSent', { _session: ses2, id: issued33.invoice.id, sent: true });
+      const afterW = await capi('billInv.doc', { _session: ses2, month: '2033-04' });
+      check('billInv.markSent ผ่านเว็บบิลค่าเช่า → ระบบหลักเห็นป้ายส่งแล้ว (เวลาตรงกัน)', [mk.ok, !!afterW.data.bills.filter(b => b.room === issued33.room)[0].sentAt, afterW.data.bills.filter(b => b.room === issued33.room)[0].sentAt === cf.app.readRows('BillInvoices').filter(r => r.id === issued33.invoice.id)[0].sentAt], [true, true, true]);
+      const un = await capi('billInv.markSent', { _session: ses2, id: issued33.invoice.id, sent: false });
+      check('ยกเลิกป้ายส่งแล้วผ่านระบบหลัก', [un.ok, (await post2('billInv.doc', { _session: ses2, month: '2033-04' })).data.bills.filter(b => b.room === issued33.room)[0].sentAt], [true, '']);
+      const noAuth = await post2('billInv.markSent', { id: issued33.invoice.id, sent: true });
+      check('ไม่ล็อกอินเรียก billInv.markSent / billInv.doc ไม่ได้', [noAuth.ok, (await post2('billInv.doc', { month: '2033-04' })).ok], [false, false]);
+    }
     check('หน้าตั้งค่าการเชื่อมต่อเข้าจากเว็บนี้ไม่ได้', (await rget('/setup')).status, 404);
     check('ช่องทางซิงก์เข้าจากเว็บนี้ไม่ได้', (await rget('/sync/apply', { method: 'POST', body: '{}' })).status, 404);
     check('ระบบหลักมีลิงก์ไปเว็บบิลค่าเช่า', (await (await req('/')).text()).indexOf('var RENT_URL = "' + RENT + '"') > 0, true);
@@ -2232,6 +2248,52 @@ function makeCtx(db) {
         await mp.waitForSelector('#idocRoot .idoc-sheet', { timeout: 15000 }).catch(() => {});
         check(name + ': ดูบิลทั้งตึก — จอไม่ล้น', [(await mp.$$('#idocRoot .idoc-sheet')).length >= docN, await noOverflow(mp)], [true, 0]);
         await mp.click('#idocClose');
+        // บิลร่าง: ไม่มี QR (SVG/รูป) · มีข้อความแทน · ปุ่มส่ง/ดาวน์โหลดปิด
+        const hasDraft = await mp.evaluate(() => IDOC.data.bills.some(b => b.isDraft));
+        // บัญชีพร้อมเพย์สมมติ (เลขปลอม) ให้บิลร่างมีบัญชี — ลบทิ้งท้ายการทดสอบ
+        const accD = await capi('billAccount.save', { _session: ses2, record: { bank: 'ธนาคารทดสอบ', accountName: 'ทดสอบ', accountNo: '1112223334', promptpayType: 'เบอร์โทร', promptpayId: '0812345678', isDefault: true } });
+        const draftAcc = accD.ok ? accD.data.id : '';
+        if (hasDraft) {
+          await mp.evaluate(() => { IDOC.queue = null; return idocOpen(IDOC.data.month, null); });
+          await mp.waitForSelector('#idocRoot .idoc-sheet', { timeout: 15000 }).catch(() => {});
+          await mp.evaluate(() => { IDOC.queue = null; IDOC.mode = 'a4'; IDOC.pick = IDOC.data.bills.filter(b => b.isDraft)[0].room; idocRender(); });
+          const dsh = await mp.evaluate(() => { var rm = IDOC.pick; var sh = document.querySelector('#idocRoot .idoc-sheet[data-room="' + rm + '"]'); var b = idocBill(rm);
+            return { svg: sh.querySelectorAll('svg.idoc-qr').length, img: sh.querySelectorAll('.idoc-qrimg').length, ph: /QR ชำระเงินจะแสดงเมื่อออกบิลแล้ว/.test(sh.innerText), qr: b.pay.qr, qrImage: b.pay.qrImage || '',
+              dl: document.getElementById('idocDownload').disabled, sh: document.getElementById('idocShare') ? document.getElementById('idocShare').disabled : true, cp: document.getElementById('idocCopy') ? document.getElementById('idocCopy').disabled : true }; });
+          check(name + ': บิลร่างไม่มี QR (SVG/รูป) มีข้อความแทน · ปุ่มแชร์/คัดลอก/ดาวน์โหลดปิด', [dsh.svg, dsh.img, dsh.ph, dsh.qr, dsh.qrImage, dsh.dl, dsh.sh, dsh.cp], [0, 0, true, null, '', true, true, true]);
+        }
+        await mp.click('#idocClose');
+        check(name + ': หน้าออกบิลมีป้าย ยังไม่ส่ง/ส่งแล้ว และปุ่มส่งบิลทั้งตึก', [(await mp.$$('#ivSendAll')).length, await mp.evaluate(() => document.querySelectorAll('#view .iv-sent, #view .iv-unsent').length === IV.data.rooms.filter(r => r.status === 'ออกแล้ว').length)], [1, true]);
+        // ออกบิล 1 ห้อง แล้วทดสอบป้ายส่งแล้ว + โหมดส่งทั้งตึก
+        // ใช้เดือนอื่น (2027-03) เพื่อไม่ไปแตะบิลเดือนที่ใช้ทดสอบส่วนอื่น · ท้ายสุดยกเลิกบิลทดสอบ
+        const g27 = await capi('billInv.get', { _session: ses2, month: '2027-03' });
+        const rr27 = g27.data.rooms.filter(r => r.status === 'พร้อมออก')[0];
+        const readyRoom = rr27 ? rr27.room : '';
+        let issuedId = '';
+        if (readyRoom) {
+          const is1 = await capi('billInv.issue', { _session: ses2, month: '2027-03', rooms: [readyRoom], expect: { [readyRoom]: rr27.total } });
+          issuedId = is1.ok && is1.data.results[0].id;
+          check(name + ': ออกบิลทดสอบ (เดือน 2027-03) สำเร็จ', !!issuedId, true);
+          await mp.evaluate(() => { IV.month = '2027-03'; IV.monthPicked = true; go('invoices'); });
+          await mp.waitForSelector('#view .iv-row', { timeout: 15000 }).catch(() => {});
+          await mp.click('#ivSendAll');
+          await mp.waitForSelector('#idocRoot #idocTitle', { timeout: 15000 }).catch(() => {});
+          const qt = await mp.evaluate(() => ({ t: document.getElementById('idocTitle').innerText, n: IDOC.queue ? IDOC.queue.rooms.length : -1, mark: !!document.getElementById('idocMarkSent'), next: !!document.getElementById('idocNext') }));
+          check(name + ': โหมดส่งทั้งตึก แสดง "ห้อง X (n/N)" · มีปุ่มข้าม/ทำป้าย', [/^ส่งบิล ห้อง \S+ \(1\/\d+\)$/.test(qt.t), qt.n >= 1, qt.mark, qt.next], [true, true, true, true]);
+          await mp.click('#idocMarkSent');
+          await mp.waitForFunction(() => document.getElementById('idocSent'), null, { timeout: 10000 }).catch(() => {});
+          check(name + ': ทำป้ายว่าส่งแล้ว → ขึ้น "ส่งแล้ว" + ปุ่มถัดไป · เซิร์ฟเวอร์จดเวลา', [await mp.evaluate(() => !!document.getElementById('idocSent') && document.getElementById('idocNext').innerText), (cf.app.readRows('BillInvoices').filter(r => r.room === readyRoom && r.month === '2027-03' && r.status === 'ออกแล้ว')[0] || {}).sentAt !== ''], ['ถัดไป ›', true]);
+          await mp.click('#idocNext');
+          await mp.waitForTimeout(300);
+          const fin = await mp.evaluate(() => IDOC.queue && IDOC.queue.done ? document.getElementById('idocQueueDone').innerText : (document.getElementById('idocTitle') || {}).innerText);
+          check(name + ': ครบคิว → สรุปส่งแล้ว/ข้าม', /ส่งแล้ว \d+ ห้อง · ข้าม \d+ ห้อง/.test(fin) || /\(\d+\/\d+\)/.test(fin), true);
+          await mp.click('#idocClose');
+          check(name + ': หน้าออกบิลเห็น "ส่งแล้ว" ของห้องที่เพิ่งจด', await mp.evaluate(r => /ส่งแล้ว/.test(document.querySelector('.iv-row[data-room="' + r + '"] .iv-wn').innerText), readyRoom), true);
+          await capi('billInv.cancel', { _session: ses2, id: issuedId, reason: 'ล้างบิลทดสอบ' });
+          await mp.evaluate(() => { IV.month = '2026-12'; IV.monthPicked = true; go('invoices'); });
+          await mp.waitForSelector('#view .iv-row', { timeout: 15000 }).catch(() => {});
+        }
+        if (draftAcc) await capi('billAccount.delete', { _session: ses2, id: draftAcc });
       }
       check(name + ': ระบบหลัก — หน้าออกบิลไม่มี JS error และจอไม่ล้น', [merrs, await noOverflow(mp)], [[], 0]);
       check(name + ': ระบบหลัก — ไม่มี JS error', merrs, []);

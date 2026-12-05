@@ -8,6 +8,8 @@
 
 var BILL_DOC_DIGITS = ['ศูนย์', 'หนึ่ง', 'สอง', 'สาม', 'สี่', 'ห้า', 'หก', 'เจ็ด', 'แปด', 'เก้า'];
 var BILL_DOC_PLACES = ['', 'สิบ', 'ร้อย', 'พัน', 'หมื่น', 'แสน'];
+var BILL_DOC_DRAFT_QR = 'QR ชำระเงินจะแสดงเมื่อออกบิลแล้ว';
+var BILL_DOC_NO_DUE = 'ไม่มียอดต้องชำระ';
 var BILL_DOC_TRANSFER_HINT = 'กรุณาโอนตามยอดในบิล';
 
 /** จำนวนเต็ม 1–999,999 → คำอ่านไทย (hasHigher = มีหลักล้านนำหน้า ให้หลักหน่วย 1 อ่าน "เอ็ด") */
@@ -59,7 +61,7 @@ function billDocPickAccount_(accounts, accountId) {
 /**
  * กล่องชำระเงินของบิลหนึ่งใบ — mode: 'promptpay' (QR จากตาราง) | 'image' (รูป QR ที่อัปโหลด) | 'account' (เลขบัญชีอย่างเดียว) | 'none'
  */
-function billDocPay_(acc, totalSatang, room) {
+function billDocPay_(acc, totalSatang, room, isDraft) {
   var warn = [];
   if (!acc) {
     return { mode: 'none', warning: 'ห้อง ' + room + ': ยังไม่มีบัญชีรับเงิน (ตั้งบัญชีหลักหรือเลือกบัญชีของห้องในตั้งค่าบิล)' };
@@ -71,6 +73,11 @@ function billDocPay_(acc, totalSatang, room) {
     mode: 'account', bank: acc.bank || '', branch: acc.branch || '', accountName: acc.accountName || '', accountNo: acc.accountNo || '',
     qr: null, qrImage: '', hint: '', warning: ''
   };
+  // ไม่มียอดต้องชำระ / บิลร่าง → ไม่ให้มี QR ที่สแกนจ่ายได้จริง (ทั้งพร้อมเพย์และรูป QR ที่อัปโหลด) · เลขบัญชียังโชว์ได้
+  if (!(totalSatang > 0) || isDraft) {
+    pay.placeholder = !(totalSatang > 0) ? BILL_DOC_NO_DUE : BILL_DOC_DRAFT_QR;
+    return pay;
+  }
   var ppType = String(acc.promptpayType || '');
   if (ppType && ppType !== 'ไม่มี' && acc.promptpayId) {
     if (totalSatang > 0) {
@@ -125,7 +132,7 @@ function billInvDoc_(p) {
     if (!issued && r.status !== BILL_INV_READY) { skipped.push({ room: r.room, reason: r.reasons.join(' · ') || r.status }); return; }
     var inv = r.invoice || {};
     var acc = billDocPickAccount_(accounts, billRooms[r.room] ? billRooms[r.room].accountId : '');
-    var pay = billDocPay_(acc, r.total, r.room);
+    var pay = billDocPay_(acc, r.total, r.room, !issued);
     if (pay.warning) warnings.push(pay.warning);
     bills.push({
       room: r.room, floor: r.floor, tenant: r.tenant, month: draft.month, usageMonth: draft.usageMonth,

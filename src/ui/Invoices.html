@@ -124,7 +124,7 @@ function ivHead(d){
       '<span class="iv-sub">ค่าไฟรอบ ' + esc(ivMonthLabel(d.usageMonth)) + ' · ออกบิล ' + esc(ivDateLabel(d.issueDate)) +
         (d.issueDateIfToday && d.issueDateIfToday !== d.issueDate ? ' (ถ้าออกวันนี้ จะลงวันที่ ' + esc(ivDateLabel(d.issueDateIfToday)) + ')' : '') +
         ' · ครบกำหนด ' + esc(ivDateLabel(d.dueDate)) + '</span>' +
-      '<span class="sp">' + (d.canEdit ? '<button type="button" class="btn sm" id="ivDocAll" onclick="ivDocAll()"' + (d.summary.ready + d.summary.issued ? '' : ' disabled') + '>🧾 ดู/พิมพ์บิลทั้งตึก</button> ' : '') + '<button type="button" class="btn sm" id="ivPrint" onclick="ivPrint()">🖨 พิมพ์ใบสรุปทั้งตึก</button></span>' +
+      '<span class="sp">' + (d.canEdit ? '<button type="button" class="btn sm" id="ivSendAll" onclick="ivSendAll()"' + (ivUnsentCount(d) ? '' : ' disabled') + '>📲 ส่งบิลทั้งตึก</button> <button type="button" class="btn sm" id="ivDocAll" onclick="ivDocAll()"' + (d.summary.ready + d.summary.issued ? '' : ' disabled') + '>🧾 ดู/พิมพ์บิลทั้งตึก</button> ' : '') + '<button type="button" class="btn sm" id="ivPrint" onclick="ivPrint()">🖨 พิมพ์ใบสรุปทั้งตึก</button></span>' +
     '</div>' +
     (d.canEdit ? '' : '<div class="bs-note mt12">🔒 บัญชีนี้ดูได้อย่างเดียว — ออกบิลหรือแก้ร่างได้เฉพาะผู้แก้ไขขึ้นไป</div>') +
   '</div>';
@@ -146,6 +146,7 @@ function ivSummary(d){
       '<span>พร้อมออก <b>' + s.ready + '</b></span>' +
       '<span>ไม่สมบูรณ์ <b class="' + (s.incomplete ? 'iv-miss' : '') + '">' + s.incomplete + '</b></span>' +
       '<span>ออกแล้ว <b>' + s.issued + '</b></span>' +
+      '<span>ยังไม่ส่ง <b id="ivUnsentN">' + ivUnsentCount(d) + '</b></span>' +
       '<span>ห้องว่าง <b>' + s.vacant + '</b></span>' +
       '<span>ยอดรวม (พร้อมออก + ออกแล้ว) <b>' + ivMoney(s.totalSatang) + '</b> บาท</span>' +
     '</div>' + (allBtn ? '<div class="iv-sum-b">' + allBtn + '</div>' : '') + '</div>';
@@ -165,9 +166,17 @@ function ivTable(d){
   '</div>';
 }
 
+/** '2026-12-01T03:04:00.000Z' → '1 ธ.ค. 2569 10:04' */
+function ivSentLabel(iso){ return typeof idocSentLabel === 'function' ? idocSentLabel(iso) : ''; }
+function ivSentHtml(r){
+  if (r.status !== 'ออกแล้ว' || !r.invoice) return '';
+  return r.invoice.sentAt ? '<span class="iv-sent">✓ ส่งแล้ว ' + esc(ivSentLabel(r.invoice.sentAt)) + '</span>' : '<span class="iv-unsent">ยังไม่ส่ง</span>';
+}
+function ivUnsentCount(d){ return d.rooms.filter(function(r){ return r.status === 'ออกแล้ว' && r.invoice && !r.invoice.sentAt; }).length; }
+
 function ivRowNote(r){
   var out = [];
-  if (r.status === 'ออกแล้ว' && r.invoice) out.push('<b>' + esc(r.invoice.docNo) + '</b>');
+  if (r.status === 'ออกแล้ว' && r.invoice) out.push('<b>' + esc(r.invoice.docNo) + '</b>' + ivSentHtml(r));
   (r.reasons || []).forEach(function(x){ out.push('<span class="iv-why">• ' + esc(x) + '</span>'); });
   (r.warnings || []).forEach(function(x){ out.push('<span class="iv-w">⚠ ' + esc(x) + '</span>'); });
   (r.cancelled || []).forEach(function(c){
@@ -193,6 +202,7 @@ function ivRow(r){
 /* ---------------- ดูบิล (หน้า InvoiceDoc.html) ---------------- */
 
 function ivDoc(room){ idocOpen(IV.month, [String(room)]).catch(function(e){ toast(e.message || 'เปิดบิลไม่ได้', 'err'); }); }
+function ivSendAll(){ idocOpen(IV.month, null).then(function(){ idocStartQueue(); }).catch(function(e){ toast(e.message || 'เปิดบิลไม่ได้', 'err'); }); }
 function ivDocAll(){ idocOpen(IV.month, null).catch(function(e){ toast(e.message || 'เปิดบิลไม่ได้', 'err'); }); }
 
 /* ---------------- พิมพ์ใบสรุปทั้งตึก ---------------- */
@@ -201,13 +211,13 @@ function ivPrintHtml(d){
   return '<div class="iv-print" id="ivPrintSheet">' +
     '<h2>สรุปใบแจ้งหนี้ · บิลเดือน ' + esc(ivMonthLabel(d.month)) + '</h2>' +
     '<div class="iv-pp-sub">ออกบิล ' + esc(ivDateLabel(d.issueDate)) + ' · ครบกำหนด ' + esc(ivDateLabel(d.dueDate)) + '</div>' +
-    '<table class="iv-pt"><thead><tr><th>ห้อง</th><th>ผู้เช่า</th><th>เลขที่เอกสาร</th><th class="r">ยอด (บาท)</th><th>สถานะ</th></tr></thead><tbody>' +
+    '<table class="iv-pt"><thead><tr><th>ห้อง</th><th>ผู้เช่า</th><th>เลขที่เอกสาร</th><th class="r">ยอด (บาท)</th><th>สถานะ</th><th>ส่งบิล</th></tr></thead><tbody>' +
     d.rooms.map(function(r){
       var vac = r.status === 'ห้องว่าง';
       return '<tr><td><b>' + esc(r.room) + '</b></td><td>' + esc(r.tenant || '') + '</td><td>' + esc(r.invoice && r.invoice.docNo ? r.invoice.docNo : '') + '</td>' +
-        '<td class="r">' + (vac ? '' : ivSign(r.total)) + '</td><td>' + esc(r.status) + '</td></tr>';
+        '<td class="r">' + (vac ? '' : ivSign(r.total)) + '</td><td>' + esc(r.status) + '</td><td>' + (r.status === 'ออกแล้ว' && r.invoice ? (r.invoice.sentAt ? 'ส่งแล้ว ' + esc(ivSentLabel(r.invoice.sentAt)) : 'ยังไม่ส่ง') : '') + '</td></tr>';
     }).join('') +
-    '</tbody><tfoot><tr><td colspan="3"><b>รวม (พร้อมออก + ออกแล้ว)</b></td><td class="r"><b>' + ivMoney(d.summary.totalSatang) + '</b></td><td></td></tr></tfoot></table>' +
+    '</tbody><tfoot><tr><td colspan="3"><b>รวม (พร้อมออก + ออกแล้ว)</b></td><td class="r"><b>' + ivMoney(d.summary.totalSatang) + '</b></td><td></td><td></td></tr></tfoot></table>' +
   '</div>';
 }
 function ivPrint(){

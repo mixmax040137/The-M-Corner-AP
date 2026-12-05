@@ -1,6 +1,6 @@
 /**
  * The M Corner AP — ระบบบริหารหอพัก
- * ไฟล์นี้สร้างอัตโนมัติจากโฟลเดอร์ src/ เมื่อ 2026-12-05 17:48 UTC
+ * ไฟล์นี้สร้างอัตโนมัติจากโฟลเดอร์ src/ เมื่อ 2026-12-05 17:56 UTC
  *
  * ⚠️ อย่าแก้ไฟล์นี้โดยตรง — แก้ที่ src/ แล้วรัน  node build/bundle.js
  *
@@ -414,7 +414,9 @@ SCHEMA[SHEETS.BILL_INVOICES] = [
   { key: 'cancelledAt', label: 'ยกเลิกเมื่อ',         type: 'text' },
   { key: 'replacedBy',  label: 'ถูกแทนที่ด้วยบิล',     type: 'text' },
   { key: 'history',     label: 'ประวัติการแก้ (JSON)', type: 'text' },
-  { key: 'updatedAt',   label: 'แก้ไขล่าสุด',         type: 'text' }
+  { key: 'updatedAt',   label: 'แก้ไขล่าสุด',         type: 'text' },
+  { key: 'sentAt',      label: 'ส่งบิลให้ผู้เช่าเมื่อ',   type: 'text' },
+  { key: 'sentBy',      label: 'ส่งบิลโดย',           type: 'text' }
 ];
 SCHEMA[SHEETS.BILL_FILES] = [
   { key: 'id',        label: 'รหัส',        type: 'text' },
@@ -1921,7 +1923,7 @@ var PUBLIC_ACTIONS = /^auth\.(login|unlock|me|ping)$/;
  * รวม upload/trash ด้วย เพราะเป็นการเขียนและลบไฟล์ใน Google Drive ของเจ้าของ
  * และ ocr.read ที่สร้างไฟล์ชั่วคราวใน Drive ทุกครั้งที่เรียก
  */
-var MUTATING_ACTIONS = /^ocr\.read$|\.(save|delete|savePayment|deletePayment|bulkBook|import|send|rotateToken|backupNow|upload|trash|toggle|setStatus|setCooling|reconcile|saveDraft|issue)$/;
+var MUTATING_ACTIONS = /^ocr\.read$|\.(save|delete|savePayment|deletePayment|bulkBook|import|send|rotateToken|backupNow|upload|trash|toggle|setStatus|setCooling|reconcile|saveDraft|issue|markSent)$/;
 
 /**
  * คำสั่งที่เฉพาะผู้ดูแลเท่านั้น
@@ -8473,7 +8475,7 @@ function billInvSummary_(row) {
   return {
     id: row.id, status: row.status, docNo: row.docNo || '', issueDate: row.issueDate || '', dueDate: row.dueDate || '',
     note: row.note || '', extras: billInvParse_(row.extras, []), issuedBy: row.issuedBy || '', issuedAt: row.issuedAt || '',
-    updatedAt: row.updatedAt || '', sentAt: row.sentAt || ''
+    updatedAt: row.updatedAt || '', sentAt: row.sentAt || '', sentBy: row.sentBy || ''
   };
 }
 
@@ -8879,6 +8881,32 @@ function billInvCancel_(p) {
   return billInvDraft_(String(row.month), p.role);
 }
 
+/* ------------------------------------------------------------------ */
+/*  ป้าย "ส่งแล้ว" (ส่งบิลให้ผู้เช่าผ่าน LINE ฯลฯ — ระบบแค่จดว่าส่งแล้วเมื่อไร)      */
+/* ------------------------------------------------------------------ */
+
+/** p = { id, sent: true|false, by, role } — ผู้แก้ไขขึ้นไป · เฉพาะบิล "ออกแล้ว" · ส่งซ้ำ = อัปเดตเวลา */
+function billInvMarkSent_(p) {
+  requireBillHost_();
+  p = p || {};
+  if (roleRank_(p.role) < roleRank_(ROLE.EDITOR)) throw new Error('บัญชีนี้เปิดดูได้อย่างเดียว จึงแก้ไขข้อมูลไม่ได้');
+  var row = findRow_(SHEETS.BILL_INVOICES, p.id);
+  if (!row) throw new Error('ไม่พบบิลนี้');
+  if (p.sent !== true && p.sent !== false && p.sent !== 'true' && p.sent !== 'false') throw new Error('ต้องระบุว่าส่งแล้วหรือยกเลิกป้ายส่งแล้ว');
+  var sent = p.sent === true || p.sent === 'true';
+  if (row.status === 'ยกเลิก') throw new Error('บิลนี้ยกเลิกแล้ว ใส่ป้ายส่งแล้วไม่ได้');
+  if (row.status !== 'ออกแล้ว') throw new Error('ใส่ป้ายส่งแล้วได้เฉพาะบิลที่ออกแล้ว (ร่างยังไม่ได้ออกเลขที่)');
+  var nowIso = new Date().toISOString(), by = String(p.by || '');
+  var again = sent && !!row.sentAt;
+  var obj = Object.assign({}, row, {
+    sentAt: sent ? nowIso : '', sentBy: sent ? by : '', updatedAt: nowIso,
+    history: billInvPushHist_(row, { at: nowIso, by: by, action: sent ? (again ? 'ส่งบิลซ้ำ' : 'ส่งบิล') : 'ยกเลิกป้ายส่งแล้ว', docNo: row.docNo })
+  });
+  updateRow_(SHEETS.BILL_INVOICES, row._row, obj);
+  logActivity_(sent ? 'ส่งบิล' : 'ยกเลิกป้ายส่งบิล', row.room, row.docNo);
+  return billInvDraft_(String(row.month), p.role);
+}
+
 
 /* ══════════════════════════════════════════════════════════════
    BillPromptPay.gs
@@ -9235,6 +9263,8 @@ function billQrMatrix_(text) {
 
 var BILL_DOC_DIGITS = ['ศูนย์', 'หนึ่ง', 'สอง', 'สาม', 'สี่', 'ห้า', 'หก', 'เจ็ด', 'แปด', 'เก้า'];
 var BILL_DOC_PLACES = ['', 'สิบ', 'ร้อย', 'พัน', 'หมื่น', 'แสน'];
+var BILL_DOC_DRAFT_QR = 'QR ชำระเงินจะแสดงเมื่อออกบิลแล้ว';
+var BILL_DOC_NO_DUE = 'ไม่มียอดต้องชำระ';
 var BILL_DOC_TRANSFER_HINT = 'กรุณาโอนตามยอดในบิล';
 
 /** จำนวนเต็ม 1–999,999 → คำอ่านไทย (hasHigher = มีหลักล้านนำหน้า ให้หลักหน่วย 1 อ่าน "เอ็ด") */
@@ -9286,7 +9316,7 @@ function billDocPickAccount_(accounts, accountId) {
 /**
  * กล่องชำระเงินของบิลหนึ่งใบ — mode: 'promptpay' (QR จากตาราง) | 'image' (รูป QR ที่อัปโหลด) | 'account' (เลขบัญชีอย่างเดียว) | 'none'
  */
-function billDocPay_(acc, totalSatang, room) {
+function billDocPay_(acc, totalSatang, room, isDraft) {
   var warn = [];
   if (!acc) {
     return { mode: 'none', warning: 'ห้อง ' + room + ': ยังไม่มีบัญชีรับเงิน (ตั้งบัญชีหลักหรือเลือกบัญชีของห้องในตั้งค่าบิล)' };
@@ -9298,6 +9328,11 @@ function billDocPay_(acc, totalSatang, room) {
     mode: 'account', bank: acc.bank || '', branch: acc.branch || '', accountName: acc.accountName || '', accountNo: acc.accountNo || '',
     qr: null, qrImage: '', hint: '', warning: ''
   };
+  // ไม่มียอดต้องชำระ / บิลร่าง → ไม่ให้มี QR ที่สแกนจ่ายได้จริง (ทั้งพร้อมเพย์และรูป QR ที่อัปโหลด) · เลขบัญชียังโชว์ได้
+  if (!(totalSatang > 0) || isDraft) {
+    pay.placeholder = !(totalSatang > 0) ? BILL_DOC_NO_DUE : BILL_DOC_DRAFT_QR;
+    return pay;
+  }
   var ppType = String(acc.promptpayType || '');
   if (ppType && ppType !== 'ไม่มี' && acc.promptpayId) {
     if (totalSatang > 0) {
@@ -9352,7 +9387,7 @@ function billInvDoc_(p) {
     if (!issued && r.status !== BILL_INV_READY) { skipped.push({ room: r.room, reason: r.reasons.join(' · ') || r.status }); return; }
     var inv = r.invoice || {};
     var acc = billDocPickAccount_(accounts, billRooms[r.room] ? billRooms[r.room].accountId : '');
-    var pay = billDocPay_(acc, r.total, r.room);
+    var pay = billDocPay_(acc, r.total, r.room, !issued);
     if (pay.warning) warnings.push(pay.warning);
     bills.push({
       room: r.room, floor: r.floor, tenant: r.tenant, month: draft.month, usageMonth: draft.usageMonth,
@@ -9383,7 +9418,7 @@ function billInvDoc_(p) {
  * และการล้างรายการหมดอายุตอนล็อกอินก็ลบแถวเหมือนกัน — ให้รอคิวกันทีละคน
  * (คำสั่งอ่านไม่ต้องรอ หน้าเว็บจึงไม่ช้าลง)
  */
-var WRITE_ACTIONS = /\.(save|delete|savePayment|deletePayment|reconcile|setStatus|bulkBook|toggle|import|backupNow|rotateToken|send|login|unlock|logout|setPin|forgetDevice|forgetAllDevices|changePassword|resetPin|signOutAll|saveDraft|issue|cancel)$/;
+var WRITE_ACTIONS = /\.(save|delete|savePayment|deletePayment|reconcile|setStatus|bulkBook|toggle|import|backupNow|rotateToken|send|login|unlock|logout|setPin|forgetDevice|forgetAllDevices|changePassword|resetPin|signOutAll|saveDraft|issue|cancel|markSent)$/;
 
 function api(action, payload) {
   payload = payload || {};
@@ -9642,6 +9677,7 @@ var API_ROUTES = {
   'billInv.saveDraft': function (p, role) { return billInvSaveDraft_({ month: p.month, room: p.room, extras: p.extras, note: p.note, base: p.base, by: actorUsername_(p), role: role }); },
   'billInv.issue': function (p, role) { return billInvIssue_({ month: p.month, rooms: p.rooms, expect: p.expect, base: p.base, by: actorUsername_(p), role: role }); },
   'billInv.doc': function (p, role) { return billInvDoc_({ month: p.month, rooms: p.rooms, role: role }); },
+  'billInv.markSent': function (p, role) { return billInvMarkSent_({ id: p.id, sent: p.sent, by: actorUsername_(p), role: role }); },
   'billInv.cancel': function (p, role) { return billInvCancel_({ id: p.id, reason: p.reason, by: actorUsername_(p), role: role }); },
 
   /* ---------- อ่านข้อความจากรูป ---------- */

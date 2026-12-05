@@ -91,7 +91,7 @@ function billInvSummary_(row) {
   return {
     id: row.id, status: row.status, docNo: row.docNo || '', issueDate: row.issueDate || '', dueDate: row.dueDate || '',
     note: row.note || '', extras: billInvParse_(row.extras, []), issuedBy: row.issuedBy || '', issuedAt: row.issuedAt || '',
-    updatedAt: row.updatedAt || '', sentAt: row.sentAt || ''
+    updatedAt: row.updatedAt || '', sentAt: row.sentAt || '', sentBy: row.sentBy || ''
   };
 }
 

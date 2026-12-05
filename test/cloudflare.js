@@ -1589,6 +1589,8 @@ function makeCtx(db) {
 
       // บิลน้ำ 350 บาท เทียบกับค่าน้ำที่จะเก็บทั้งตึก 400 บาท → แดง
       const waterBox = () => pg.evaluate(() => { const b = document.getElementById('bsWaterBox'); return b ? { t: b.innerText.replace(/\s+/g, ' '), bad: b.classList.contains('bad') } : null; });
+      // กล่องเทียบค่าน้ำโหลดข้อมูลแยกหลังวาดหน้า (ขึ้น "กำลังเทียบ…" ก่อน) — รอให้โหลดเสร็จก่อนอ่านข้อความ
+      const waterBoxSettled = async () => { await pg.waitForFunction(() => { const b = document.getElementById('bsWaterBox'); return !b || !/กำลังเทียบ/.test(b.innerText); }, null, { timeout: 15000 }).catch(() => {}); return waterBox(); };
       const isRed = () => pg.evaluate(() => {
         const b = document.getElementById('bsWaterBox'); if (!b) return false;
         const p = document.createElement('span'); p.style.color = 'var(--danger)'; document.body.appendChild(p);
@@ -1618,14 +1620,14 @@ function makeCtx(db) {
       await pg.fill('#bsBillMonth', '2026-10');
       await pg.waitForFunction(() => document.querySelectorAll('.bs-bill').length === 0, null, { timeout: 10000 });
       check(name + ': เปลี่ยนไปดูเดือนอื่น → ไม่เห็นบิลของเดือน 2026-11 และกล่องบอกว่ายังไม่ได้ใส่บิลน้ำ',
-        [(await pg.$$('.bs-bill')).length, /ยังไม่ได้ใส่บิลน้ำ/.test((await waterBox() || {}).t || '')], [0, true]);
+        [(await pg.$$('.bs-bill')).length, /ยังไม่ได้ใส่บิลน้ำ/.test((await waterBoxSettled() || {}).t || '')], [0, true]);
       await pg.fill('#bsBillMonth', '2026-11');
       await pg.waitForSelector('.bs-bill[data-kind="น้ำ"]', { timeout: 10000 });
       await pg.click('.bs-bill[data-kind="น้ำ"] [data-bs-bill-del]');
       await pg.click('#cfmBtn');
       await pg.waitForFunction(() => document.querySelectorAll('.bs-bill[data-kind="น้ำ"]').length === 0, null, { timeout: 15000 });
       check(name + ': ลบบิลน้ำ → กล่องเทียบค่าน้ำบอกว่ายังไม่ได้ใส่บิลน้ำ ไม่แดง',
-        [/ยังไม่ได้ใส่บิลน้ำ/.test((await waterBox() || {}).t || ''), (await waterBox() || {}).bad], [true, false]);
+        await (async () => { const wbs = await waterBoxSettled() || {}; return [/ยังไม่ได้ใส่บิลน้ำ/.test(wbs.t || ''), wbs.bad]; })().then(r => r), [true, false]);
       check(name + ': แท็บบิลไฟ-ประปา — จอไม่ล้นด้านข้าง', await noOverflow(pg), 0);
       if (!isPhone) {   // จอกว้าง 1920px: ทุกแท็บไม่ล้น และเนื้อหาอยู่กลางจอไม่เกิน 1320px
         await pg.setViewportSize({ width: 1920, height: 1000 });

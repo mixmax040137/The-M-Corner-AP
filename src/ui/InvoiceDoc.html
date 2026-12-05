@@ -482,7 +482,8 @@ function idocBlob(b){
 function idocBlobFor(b){
   var k = b.room + '|' + b.docNo;
   if (!IDOC.blobs[k]) {
-    IDOC.blobs[k] = idocBlob(b).then(function(bl){ IDOC.blobReady[k] = bl; return bl; }, function(e){ delete IDOC.blobs[k]; throw e; });
+    var blobs = IDOC.blobs, ready = IDOC.blobReady;   // ผูกกับชุดบิลตอนเริ่ม — เปิดชุดใหม่ระหว่างรอ รูปเก่าจะไม่ไปปนชุดใหม่
+    blobs[k] = idocBlob(b).then(function(bl){ ready[k] = bl; return bl; }, function(e){ if (blobs === IDOC.blobs) delete blobs[k]; throw e; });
   }
   return IDOC.blobs[k];
 }

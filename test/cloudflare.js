@@ -2220,7 +2220,7 @@ function makeCtx(db) {
 
       if (!isPhone) {
         /* ---- ผู้ดูอย่างเดียว: ดูได้ แต่ไม่มีปุ่มแก้/แถบเลือกห้อง · เลขผู้เสียภาษีโชว์แค่ 4 ตัวท้าย ---- */
-        await capi('billBuilding.save', { _session: ses2, values: { bill_tax_id: '0000000004321' } });   // เลขทดสอบ ไม่ใช่เลขจริง
+        await capi('billBuilding.save', { _session: ses2, values: { bill_tax_id: '0000000004324' } });   // เลขทดสอบ ไม่ใช่เลขจริง
         const vAcc = (await capi('billAccount.save', { _session: ses2, record: { bank: 'ธนาคารทดสอบ ค', accountName: 'บัญชีทดสอบ ค', accountNo: '0099887766', promptpayType: 'ไม่มี' } })).data;
         const vUtil = (await capi('billUtility.save', { _session: ses2, record: { month: '2026-11', kind: 'น้ำ', total: 100, units: 10 } })).data;
         const vctx = await browser.newContext(opt);
@@ -2237,7 +2237,7 @@ function makeCtx(db) {
         await vp.waitForSelector('#view .bs-tabs', { timeout: 15000 }).catch(() => {});
         const vinfo = await vp.innerText('#view').catch(() => '');
         check('ผู้ดูอย่างเดียว: เปิดตั้งค่าบิลได้ ไม่มีปุ่มแก้ไข และเลขผู้เสียภาษีโชว์แค่ 4 ตัวท้าย',
-          [(await vp.$$('#view [data-bs-edit]')).length, /•••• 4321/.test(vinfo), vinfo.indexOf('0000000004321') >= 0], [0, true, false]);
+          [(await vp.$$('#view [data-bs-edit]')).length, /•••• 4324/.test(vinfo), vinfo.indexOf('0000000004324') >= 0], [0, true, false]);
         await vp.click('.bs-tab[data-bs-tab="rent"]').catch(() => {});
         await vp.waitForSelector('#view .bs-grid .room', { timeout: 10000 }).catch(() => {});
         await roomCard(vp, '111').click({ timeout: 5000 }).catch(() => {});

@@ -6,7 +6,7 @@ const SRC = path.join(__dirname, '..', 'src');
 const order = ['Config.gs','Util.gs','Setup.gs','Users.gs','Auth.gs','Settings.gs','Drive.gs','Ocr.gs',
                'Seed.gs','Finance.gs','Backup.gs','Migrate.gs',
                'Debt.gs','Purchase.gs','Maintenance.gs','Building.gs','Dashboard.gs',
-               'BillCalc.gs','BillSettings.gs','BillMeterCalc.gs','BillMeters.gs','BillInvoices.gs','Api.gs','Sync.gs','Web.gs','Notify.gs'];
+               'BillCalc.gs','BillSettings.gs','BillMeterCalc.gs','BillMeters.gs','BillInvoices.gs','BillPromptPay.gs','Api.gs','Sync.gs','Web.gs','Notify.gs'];
 order.forEach(f => vm.runInThisContext(fs.readFileSync(path.join(SRC, f), 'utf8'), { filename: f }));
 
 let pass = 0, fail = 0;
@@ -2119,14 +2119,14 @@ setSetting_('share_link_enabled', 'เปิด');
   // ผู้ดูอย่างเดียวต้องไม่เห็นรูป QR บัญชี / เลขผู้เสียภาษีเต็ม
   const qrF = bs('billFile.save', { dataUrl: png }).data;
   const accQ = bs('billAccount.save', { record: { bank: 'ธนาคารคิวอาร์', accountName: 'ก', accountNo: '9876543210', qrImage: qrF.id } }).data;
-  bs('billBuilding.save', { values: { bill_tax_id: '1234567890123' } });
+  bs('billBuilding.save', { values: { bill_tax_id: '1234567890121' } });
   check('viewer ดูรูป QR บัญชีไม่ได้', vs('billFile.get', { id: qrF.id }).ok, false);
   check('viewer ดูโลโก้ได้', vs('billFile.get', { id: f1.data.id }).ok, true);
   check('admin ดูรูป QR บัญชีได้', bs('billFile.get', { id: qrF.id }).ok, true);
   const vAll = vs('billset.get').data;
   check('viewer: qrImage ว่างทุกบัญชี', vAll.accounts.every(x => x.qrImage === ''), true);
-  check('viewer: เลขผู้เสียภาษีถูกปิดบัง', vAll.building.bill_tax_id, '•••• 0123');
-  check('admin: เห็นรูป QR และเลขผู้เสียภาษีเต็ม', [bs('billset.get').data.accounts.filter(x => x.id === accQ.id)[0].qrImage, bs('billset.get').data.building.bill_tax_id], [qrF.id, '1234567890123']);
+  check('viewer: เลขผู้เสียภาษีถูกปิดบัง', vAll.building.bill_tax_id, '•••• 0121');
+  check('admin: เห็นรูป QR และเลขผู้เสียภาษีเต็ม', [bs('billset.get').data.accounts.filter(x => x.id === accQ.id)[0].qrImage, bs('billset.get').data.building.bill_tax_id], [qrF.id, '1234567890121']);
   bs('billAccount.delete', { id: accQ.id });
 
   // ค่าทั้งตึก
@@ -2841,6 +2841,89 @@ onCloudflare_ = () => true;
   }
 }
 onCloudflare_ = _cfHost;
+
+console.log('\n── 1d-1. งานเก็บตก 1a: ตัวเลือก / เลขผู้เสียภาษี / อีเมล ──');
+{
+  onCloudflare_ = () => true;
+  const bs = (action, p) => api(action, Object.assign({ _key: adminKey }, p || {}));
+  const all = bs('billset.get').data;
+  check('เซิร์ฟเวอร์ส่งตัวเลือกประเภทผู้ออกบิล', all.businessTypes, ['บุคคลธรรมดา', 'นิติบุคคล']);
+  check('เซิร์ฟเวอร์ส่งตัวเลือกต้นฉบับ/สำเนา', all.copyModes, ['ต้นฉบับ+สำเนาใน 1 แผ่น', 'ต้นฉบับอย่างเดียว', 'ต้นฉบับและสำเนาแยกแผ่น']);
+  check('ค่าเริ่มต้นอยู่ในตัวเลือก', [all.businessTypes.indexOf(all.building.bill_business_type) >= 0, all.copyModes.indexOf(all.building.bill_copy_mode) >= 0], [true, true]);
+  check('ประเภทผู้ออกบิลนอกรายการ → ok:false', bs('billBuilding.save', { values: { bill_business_type: 'บริษัท' } }).ok, false);
+  check('ต้นฉบับ/สำเนานอกรายการ → ok:false', bs('billBuilding.save', { values: { bill_copy_mode: 'xx' } }).ok, false);
+  check('นิติบุคคล → ok', bs('billBuilding.save', { values: { bill_business_type: 'นิติบุคคล' } }).ok, true);
+  bs('billBuilding.save', { values: { bill_business_type: 'บุคคลธรรมดา' } });
+  check('billTaxIdValid_ ถูก', [billTaxIdValid_('1234567890121'), billTaxIdValid_('3100600000005')], [true, true]);
+  check('billTaxIdValid_ ผิด', [billTaxIdValid_('1234567890123'), billTaxIdValid_('123'), billTaxIdValid_('12345678901234'), billTaxIdValid_('abcdefghijklm')], [false, false, false, false]);
+  check('เลขผู้เสียภาษี checksum ผิด → ok:false', bs('billBuilding.save', { values: { bill_tax_id: '1234567890123' } }).ok, false);
+  check('เลขผู้เสียภาษี 12 หลัก → ok:false', bs('billBuilding.save', { values: { bill_tax_id: '123456789012' } }).ok, false);
+  check('เลขผู้เสียภาษีมีขีดและช่องว่าง → ตัดแล้วบันทึก', [bs('billBuilding.save', { values: { bill_tax_id: '1-2345-67890-12-1' } }).ok, bs('billset.get').data.building.bill_tax_id], [true, '1234567890121']);
+  check('เลขผู้เสียภาษีว่างได้', [bs('billBuilding.save', { values: { bill_tax_id: '' } }).ok, bs('billset.get').data.building.bill_tax_id], [true, '']);
+  check('อีเมลผิดรูปแบบ → ok:false', ['abc', 'a@b', 'a b@c.com', '@c.com'].map(e => bs('billBuilding.save', { values: { bill_email: e } }).ok), [false, false, false, false]);
+  check('อีเมลถูกรูปแบบ → ok', [bs('billBuilding.save', { values: { bill_email: 'test@example.com' } }).ok, bs('billset.get').data.building.bill_email], [true, 'test@example.com']);
+  check('อีเมลว่างได้', bs('billBuilding.save', { values: { bill_email: '' } }).ok, true);
+}
+onCloudflare_ = _cfHost;
+
+console.log('\n── 1d-2. QR พร้อมเพย์: CRC / payload / ตัวเข้ารหัส QR ──');
+{
+  const jsQR = require(path.join(__dirname, '..', 'cloudflare', 'node_modules', 'jsqr'));
+  // CRC อ้างอิงแบบบิตต่อบิต เขียนแยกในเทสต์
+  const crcRef = s => { let c = 0xFFFF; for (const ch of s) { c ^= ch.charCodeAt(0) << 8; for (let i = 0; i < 8; i++) c = (c & 0x8000) ? ((c << 1) ^ 0x1021) & 0xFFFF : (c << 1) & 0xFFFF; } return c.toString(16).toUpperCase().padStart(4, '0'); };
+  check('CRC16 "123456789" = 29B1', billCrcHex_('123456789'), '29B1');
+  check('CRC16 ข้อความว่าง = FFFF', billCrcHex_(''), 'FFFF');
+
+  const aid = '0016A000000677010111';
+  const expPhone = '00020101021229370016A000000677010111011300668123456785303764' + '5406100.00' + '5802TH6304';
+  const p1 = billPpPayload_('เบอร์โทร', '081-234-5678', 10000);
+  check('payload มือถือ+ยอด 100 บาท (ตามโครงสร้าง EMVCo)', p1, expPhone + crcRef(expPhone));
+  const expId = '00020101021229370016A0000006770101110213' + '1234567890121' + '5303764' + '54071234.50' + '5802TH6304';
+  const p2 = billPpPayload_('เลขบัตร/ผู้เสียภาษี', '1234567890121', 123450);
+  check('payload เลขบัตร+ยอด 1,234.50', p2, expId + crcRef(expId));
+  const expEw = '00020101021229390016A0000006770101110315123456789012345' + '5303764' + '54041.00' + '5802TH6304';
+  check('payload e-wallet', billPpPayload_('e-wallet', '123456789012345', 100), expEw + crcRef(expEw));
+  check('payload ขึ้นต้น/ลงท้ายถูก', [p1.indexOf('000201010212'), p1.slice(-8, -4), /^[0-9A-F]{4}$/.test(p1.slice(-4)), p1.slice(-4)], [0, '6304', true, crcRef(p1.slice(0, -4))]);
+  check('ยอดรูปแบบสตางค์ 1 / 5 / 99,999.99', [billPpAmount_(1), billPpAmount_(5), billPpAmount_(100), billPpAmount_(9999999)], ['0.01', '0.05', '1.00', '99999.99']);
+  const bad = f => { try { f(); return 'no-throw'; } catch (e) { return /[ก-๙]/.test(e.message); } };
+  check('ยอด 0 / ติดลบ / ทศนิยม / ข้อความ → throw ไทย', [bad(() => billPpPayload_('เบอร์โทร', '0812345678', 0)), bad(() => billPpPayload_('เบอร์โทร', '0812345678', -5)), bad(() => billPpPayload_('เบอร์โทร', '0812345678', 10.5)), bad(() => billPpPayload_('เบอร์โทร', '0812345678', '100'))], [true, true, true, true]);
+  check('หมายเลขผิดรูปแบบ → throw ไทย', [bad(() => billPpPayload_('เบอร์โทร', '12345', 100)), bad(() => billPpPayload_('เลขบัตร/ผู้เสียภาษี', '123', 100)), bad(() => billPpPayload_('e-wallet', '123', 100)), bad(() => billPpPayload_('ไม่มี', '0812345678', 100))], [true, true, true, true]);
+
+  // matrix → รูป → jsqr
+  function decode(text) {
+    const m = billQrMatrix_(text), n = m.length, scale = 4, q = 4, W = (n + 2 * q) * scale;
+    const px = new Uint8ClampedArray(W * W * 4).fill(255);
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (m[y][x]) {
+      for (let dy = 0; dy < scale; dy++) for (let dx = 0; dx < scale; dx++) {
+        const i = (((y + q) * scale + dy) * W + (x + q) * scale + dx) * 4; px[i] = px[i + 1] = px[i + 2] = 0;
+      }
+    }
+    const r = jsQR(px, W, W);
+    return { text: r && r.data, n };
+  }
+  const types = [['เบอร์โทร', '0812345678'], ['เลขบัตร/ผู้เสียภาษี', '1234567890121'], ['e-wallet', '123456789012345']];
+  const amounts = [100, 123450, 9999999, 5, 1000000];
+  let okAll = true, firstBad = '';
+  types.forEach(t => amounts.forEach(a => { const pl = billPpPayload_(t[0], t[1], a); const d = decode(pl); if (d.text !== pl) { okAll = false; firstBad = t[0] + ' ' + a; } }));
+  check('jsqr ถอด QR พร้อมเพย์ได้ข้อความเดิม (3 ชนิด × 5 ยอด)' + (firstBad ? ' ' + firstBad : ''), okAll, true);
+  check('payload ยาวเท่าไร QR ขนาดรุ่น (มือถือ ~ 90 ไบต์ → รุ่น ≤ 6)', (n => (n - 17) / 4 <= 6 && (n - 17) % 4 === 0)(decode(p1).n), true);
+
+  // ทุกรุ่น 1–10 (ความยาวสุดของแต่ละรุ่น + 1) และข้อความไทย (UTF-8)
+  const caps = [14, 26, 42, 62, 84, 106, 122, 152, 180, 213];   // ไบต์สูงสุดของ ECC M รุ่น 1–10 (รุ่น 10 ใช้ตัวนับ 16 บิต)
+  let verOk = true, verBad = '';
+  caps.forEach((cap, i) => {
+    [cap, cap - 3 > 0 ? cap - 3 : 1].forEach(len => {
+      let txt = ''; for (let k = 0; k < len; k++) txt += String.fromCharCode(33 + ((k * 7 + len) % 90));
+      const d = decode(txt);
+      if (d.text !== txt || (d.n - 17) / 4 !== i + 1 && len === cap) { if (d.text !== txt || (d.n - 17) / 4 !== i + 1) { verOk = false; verBad = 'รุ่น ' + (i + 1) + ' len ' + len + ' → ' + (d.n - 17) / 4; } }
+    });
+  });
+  check('QR รุ่น 1–10 ถอดได้ ขนาดรุ่นตรงความจุ ' + verBad, verOk, true);
+  check('ข้อความไทย (UTF-8) ถอดได้', decode('ทดสอบ M Corner บิล 123').text, 'ทดสอบ M Corner บิล 123');
+  check('ยาวเกินรุ่น 10 → throw ไทย', bad(() => billQrMatrix_('x'.repeat(214))), true);
+  check('ตารางเป็นสี่เหลี่ยมจัตุรัสของ 0/1', (m => m.every(r => r.length === m.length && r.every(v => v === 0 || v === 1)))(billQrMatrix_('hello')), true);
+  check('จุดคงที่: finder มุม + จุดดำ + timing', (m => [m[0][0], m[6][6], m[2][2], m[1][1], m[m.length - 8][8], m[6][8], m[8][6]])(billQrMatrix_('hello')), [1, 1, 0 + 1, 0, 1, 1, 1]);
+}
 
 console.log('\n════════════════════════════');
 console.log(`ผ่าน ${pass} · ไม่ผ่าน ${fail}`);

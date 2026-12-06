@@ -76,7 +76,12 @@ function pyPage(d){
     return '<button type="button" class="bs-tab' + (on ? ' on' : '') + '" role="tab" aria-selected="' + on + '" id="pyTab-' + t[0] + '" onclick="pyTab(' + jsq(t[0]) + ')">' + esc(t[1]) + '</button>';
   }).join('') + '</div>';
   var body = PY.tab === 'pend' ? pyPendHtml() : PY.tab === 'due' ? pyDueHtml(d) : PY.tab === 'rcpt' ? pyRcptHtml() : pyPayHtml(d);
-  return '<div class="py-wrap">' + bar + body + '</div>';
+  var bld = (d.set && d.set.building) || {};
+  var miss = [];
+  if (!String(bld.bill_name || '').trim()) miss.push('ชื่อผู้ออกบิล');
+  if (!String(bld.bill_tax_id || '').trim()) miss.push('เลขประจำตัวผู้เสียภาษี');
+  var banner = miss.length ? '<div class="bs-note warn" id="pyHdrWarn">⚠️ ใบเสร็จยังขาด ' + esc(miss.join(' และ ')) + ' — กรอกที่ ตั้งค่าบิล → ข้อมูลหอ ก่อนออกใบเสร็จจริง (กฎหมายกำหนดให้มีบนใบเสร็จ)</div>' : '';
+  return '<div class="py-wrap">' + banner + bar + body + '</div>';
 }
 function pyTab(t){ PY.tab = t; pyRerender(); }
 
@@ -118,9 +123,10 @@ function pyPayHtml(d){
 
 function pyActionsHtml(){
   var f = PY.f, busy = PY.busy ? ' disabled' : '';
+  var pend = '<button type="button" class="btn pri" id="pyPending" onclick="pySubmit(false)"' + busy + '>บันทึกเป็น "รอตรวจ"</button>';
+  if (f.scanned) return pend;                                    // สลิปที่สแกนมา = รอตรวจเสมอ (ไม่ว่าจะสลับช่องทาง)
   if (f.channel === 'เงินสด') return '<button type="button" class="btn pri" id="pyConfirm" onclick="pySubmit(true)"' + busy + '>ยืนยันรับเงิน</button>';
-  return '<button type="button" class="btn pri" id="pyPending" onclick="pySubmit(false)"' + busy + '>บันทึกเป็น "รอตรวจ"</button>' +
-    (f.scanned ? '' : ' <button type="button" class="btn" id="pyConfirm" onclick="pySubmit(true)"' + busy + '>ยืนยันเลย (ตรวจในแอปธนาคารแล้ว)</button>');
+  return pend + (f.slipRef && !f.replacesDocNo ? '' : ' <button type="button" class="btn" id="pyConfirm" onclick="pySubmit(true)"' + busy + '>ยืนยันเลย (ตรวจในแอปธนาคารแล้ว)</button>');
 }
 
 function pySet(k, v){

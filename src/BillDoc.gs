@@ -184,5 +184,8 @@ function billPayDoc_(p) {
   });
   var header = billDocHeader_(vals);
   header.footer = vals.bill_footer_receipt;
-  return { header: header, receipts: receipts, skipped: skipped };
+  var warnings = [];
+  if (!String(vals.bill_name || '').trim()) warnings.push('ยังไม่ได้ตั้ง "ชื่อผู้ออกบิล" ในตั้งค่าบิล — ใบเสร็จต้องมีชื่อผู้ออก (ม.105 ทวิ)');
+  if (!String(vals.bill_tax_id || '').trim()) warnings.push('ยังไม่ได้ตั้ง "เลขประจำตัวผู้เสียภาษี" ในตั้งค่าบิล — ใบเสร็จต้องมีเลขผู้ออก (ม.105 ทวิ)');
+  return { header: header, receipts: receipts, skipped: skipped, warnings: warnings };
 }

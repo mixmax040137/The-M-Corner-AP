@@ -33,7 +33,7 @@ function idocOpenReceipts(ids){
     var bills = (d.receipts || []).map(function(r){
       return Object.assign({}, r, { isRcpt: true, isDraft: false, room: r.id, roomNo: r.room, invoiceId: '', lines: [], note: r.note || '' });
     });
-    IDOC.kind = 'rcpt'; IDOC.data = { month: '', header: d.header, bills: bills, skipped: d.skipped || [], warnings: [] };
+    IDOC.kind = 'rcpt'; IDOC.data = { month: '', header: d.header, bills: bills, skipped: d.skipped || [], warnings: d.warnings || [] };
     IDOC.mode = 'a4'; IDOC.pngs = {}; IDOC.queue = null; IDOC.blobs = {}; IDOC.blobReady = {};
     IDOC.pick = bills.length ? bills[0].room : '';
     return idocPreload(IDOC.data);

@@ -1,6 +1,6 @@
 /**
  * The M Corner AP — ระบบบริหารหอพัก
- * ไฟล์นี้สร้างอัตโนมัติจากโฟลเดอร์ src/ เมื่อ 2026-12-06 03:10 UTC
+ * ไฟล์นี้สร้างอัตโนมัติจากโฟลเดอร์ src/ เมื่อ 2026-12-06 03:20 UTC
  *
  * ⚠️ อย่าแก้ไฟล์นี้โดยตรง — แก้ที่ src/ แล้วรัน  node build/bundle.js
  *
@@ -22,7 +22,7 @@
 var APP = {
   NAME: 'The M Corner AP',
   SUBTITLE: 'ระบบบริหารหอพัก',
-  VERSION: '1.14.0',
+  VERSION: '1.15.0',
   TIMEZONE: 'Asia/Bangkok',
   CURRENCY: 'THB'
 };
@@ -3551,7 +3551,8 @@ function listFinance_(year, kind) {
   }
   if (kind && kind !== 'all') rows = rows.filter(function (r) { return r.kind === kind; });
   rows.sort(function (a, b) { return String(b.date).localeCompare(String(a.date)); });
-  return rows.map(function (r) { r.slipRefs = toFileRefs_(r.slips); return r; });
+  var links = typeof billPayFinanceLinks_ === 'function' ? billPayFinanceLinks_() : {};
+  return rows.map(function (r) { r.slipRefs = toFileRefs_(r.slips); if (links[String(r.id)]) r.rcNo = links[String(r.id)]; return r; });
 }
 
 var TH_MONTH_NAMES = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.',
@@ -4305,6 +4306,8 @@ function importAll_(payload) {
   });
   var billSet = billSettingsRestore_(data.billSettings, mode);
   if (billSet) stat['ค่าตั้งบิล'] = billSet;
+  var orphan = billRestoreOrphanRcs_();
+  if (orphan.length) stat['คำเตือนใบเสร็จ'] = 'รายรับ ' + orphan.length + ' รายการอ้างเลขใบเสร็จที่ไม่มีในข้อมูลที่กู้คืน (' + orphan.slice(0, 5).join(', ') + (orphan.length > 5 ? ' …' : '') + ') — ตรวจที่หน้ารับเงิน';
   logActivity_('นำเข้าข้อมูลสำรอง', mode, stat);
   return stat;
 }
@@ -8734,6 +8737,9 @@ function billInvDraft_(month, role) {
       }
     }
     if (!out.occupied) { out.status = BILL_INV_VACANT; summary.vacant++; return out; }
+    if (out.prevDue.length && out.extras.some(function (x) { return x && x.kind === 'carry'; })) {
+      out.warnings.push('ห้อง ' + room + ': มีรายการ "ยอดค้างยกมา" ที่กรอกเอง แต่ระบบพบบิลเดิมที่ยังค้างอยู่ (' + out.prevDueText + ') — ระวังเก็บเงินซ้ำ');
+    }
 
     var br = billRooms[room] || null;
     var lines = out.lines, reasons = out.reasons;
@@ -9277,6 +9283,7 @@ function billPayView_(r, canEdit) {
   out.slips = canEdit ? (Array.isArray(r.slips) ? r.slips : splitList_(r.slips)) : [];
   if (!canEdit) {
     out.slipRef = ''; out.payer = ''; out.note = ''; out.financeId = '';
+    out.confirmedBy = ''; out.cancelledBy = ''; out.cancelReason = '';
     out.history = out.history.map(function (h) { var c = Object.assign({}, h); c.by = ''; return c; });
   }
   return out;
@@ -9313,6 +9320,7 @@ function billPayRecord_(p) {
   billPaySlipCheck_(slipRef, '', payRows);
   var nowIso = new Date().toISOString(), by = String(p.by || '');
   var confirm = p.confirm === true || p.confirm === 'true';
+  if (confirm && slipRef && channel === 'โอน' && !replaces) throw new Error('สลิปที่มีเลขอ้างอิงต้องบันทึกเป็น "รอตรวจ" ก่อน แล้วกดยืนยันที่แท็บรอตรวจ (ตรวจยอดในแอปธนาคาร)');
   var row = {
     id: uid_('BP'), status: 'รอตรวจ', docNo: '', room: room, payer: String(roomRow.tenant || ''), payDate: payDate, amount: amount,
     channel: channel, accountId: accountId, slipRef: slipRef, slips: slips, allocations: '[]', creditAdded: 0,
@@ -9538,6 +9546,39 @@ function billPayMatch_(p) {
   });
   out.sort(function (a, b) { return a.gap - b.gap || String(a.room).localeCompare(String(b.room), 'th', { numeric: true }) || String(a.month).localeCompare(String(b.month)); });
   return { matches: out, auto: out.length === 1 ? out[0] : null };
+}
+
+/**
+ * รายรับที่ผูกกับใบเสร็จ (BillPayments.financeId ของใบที่ไม่ยกเลิก) แก้/ลบจากหน้ารายรับ-รายจ่ายไม่ได้ — ยกเลิกที่หน้ารับเงิน
+ * ใช้เฉพาะคำสั่ง API บน Cloudflare (ทางซิงก์ไม่ผ่านที่นี่ เพื่อไม่ให้ซิงก์ค้าง)
+ */
+function billPayFinanceGuard_(financeId) {
+  if (!financeId || !onCloudflare_()) return;
+  var hit = null;
+  readRows_(SHEETS.BILL_PAYMENTS).forEach(function (r) {
+    if (r.status !== 'ยกเลิก' && String(r.financeId) === String(financeId) && r.docNo) hit = r;
+  });
+  if (hit) throw new Error('รายการนี้ผูกกับใบเสร็จ ' + hit.docNo + ' — ยกเลิกที่หน้ารับเงิน');
+}
+
+/** รหัสรายรับ (Finance) ที่ผูกกับใบเสร็จ → เลขใบเสร็จ · ใช้แสดงป้าย RC ในหน้ารายรับ-รายจ่าย */
+function billPayFinanceLinks_() {
+  var out = {};
+  if (!onCloudflare_()) return out;
+  readRows_(SHEETS.BILL_PAYMENTS).forEach(function (r) { if (r.status !== 'ยกเลิก' && r.financeId && r.docNo) out[String(r.financeId)] = String(r.docNo); });
+  return out;
+}
+
+/** เลข RC ที่ถูกอ้างในหมายเหตุรายรับ (Finance) แต่ไม่มีใบรับเงินเลขนั้นอยู่ — ใช้เตือนหลังกู้คืนข้อมูล */
+function billRestoreOrphanRcs_() {
+  if (!onCloudflare_() || hostSheets_().indexOf(SHEETS.BILL_PAYMENTS) < 0) return [];
+  var have = {}, out = [];
+  readRows_(SHEETS.BILL_PAYMENTS).forEach(function (r) { if (r.docNo) have[String(r.docNo)] = true; });
+  readRows_(SHEETS.FINANCE).forEach(function (f) {
+    var m = /^(RC\d{12})\b/.exec(String(f.note || ''));
+    if (m && !have[m[1]]) out.push(m[1]);
+  });
+  return out;
 }
 
 
@@ -10072,7 +10113,10 @@ function billPayDoc_(p) {
   });
   var header = billDocHeader_(vals);
   header.footer = vals.bill_footer_receipt;
-  return { header: header, receipts: receipts, skipped: skipped };
+  var warnings = [];
+  if (!String(vals.bill_name || '').trim()) warnings.push('ยังไม่ได้ตั้ง "ชื่อผู้ออกบิล" ในตั้งค่าบิล — ใบเสร็จต้องมีชื่อผู้ออก (ม.105 ทวิ)');
+  if (!String(vals.bill_tax_id || '').trim()) warnings.push('ยังไม่ได้ตั้ง "เลขประจำตัวผู้เสียภาษี" ในตั้งค่าบิล — ใบเสร็จต้องมีเลขผู้ออก (ม.105 ทวิ)');
+  return { header: header, receipts: receipts, skipped: skipped, warnings: warnings };
 }
 
 
@@ -10248,8 +10292,8 @@ var API_ROUTES = {
   /* ---------- รายรับ-รายจ่ายรายเดือน ---------- */
   'finance.summary': function (p) { return financeSummary_(p.year); },
   'finance.list': function (p) { return listFinance_(p.year, p.kind); },
-  'finance.save': function (p) { return saveFinance_(p.record); },
-  'finance.delete': function (p) { return deleteFinance_(p.id); },
+  'finance.save': function (p) { if (typeof billPayFinanceGuard_ === 'function') billPayFinanceGuard_(p.record && p.record.id); return saveFinance_(p.record); },
+  'finance.delete': function (p) { if (typeof billPayFinanceGuard_ === 'function') billPayFinanceGuard_(p.id); return deleteFinance_(p.id); },
 
   /* ---------- รายงาน ---------- */
   'report.costPerRoom': function (p) { return costPerRoom_(p.year); },

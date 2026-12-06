@@ -1080,13 +1080,14 @@ ROUTES.finance = {
             '<td class="nowrap fs12">' + thDate(x.date) + '</td>' +
             '<td><b>' + esc(x.kind) + '</b> ' + (inc ? '<span class="b ok">รายรับ</span>' : '<span class="b mute">รายจ่าย</span>') + '</td>' +
             '<td class="num"><b style="color:' + (inc?'var(--ok)':'var(--ink)') + '">' + (inc?'+':'−') + money(x.amount, 2) + '</b></td>' +
-            '<td class="fs12">' + esc(x.billMonth || '–') + '</td>' +
+            '<td class="fs12">' + esc(financeBillMonthLabel(x.billMonth)) + '</td>' +
             '<td class="fs12">' + esc(x.channel || '–') + '</td>' +
             '<td>' + thumbsHtml(x.slipRefs) + '</td>' +
-            '<td class="fs12 muted clip">' + esc(x.note || '') + '</td>' +
-            '<td><div class="t-actions">' +
-              '<button class="btn sm icon" onclick=\'formFinance(' + attr(x) + ')\'>✏️</button>' +
-              '<button class="btn sm icon dgr" onclick="delFinance(' + jsq(x.id) + ')">🗑</button>' +
+            '<td class="fs12 muted clip">' + (x.rcNo ? '<span class="b info fin-rc" title="ผูกกับใบเสร็จ — แก้/ยกเลิกที่หน้ารับเงิน">' + esc(x.rcNo) + '</span> ' : '') + esc(x.note || '') + '</td>' +
+            '<td><div class="t-actions">' + (x.rcNo
+              ? '<span class="fs12 muted" title="รายการนี้ผูกกับใบเสร็จ ' + esc(x.rcNo) + ' — ยกเลิกที่หน้ารับเงิน">🔒 ใบเสร็จ</span>'
+              : '<button class="btn sm icon" onclick=\'formFinance(' + attr(x) + ')\'>✏️</button>' +
+                '<button class="btn sm icon dgr" onclick="delFinance(' + jsq(x.id) + ')">🗑</button>') +
             '</div></td></tr>';
         }).join('') + '</tbody></table></div>'
       : emptyBox('ยังไม่มีรายการใน' + yearLabel, '<button class="btn pri" onclick="formFinance(null)">+ บันทึกรายการ</button>'),
@@ -1224,7 +1225,6 @@ function card(title, body, actions, flush){
     '<div class="card-b' + (flush ? ' flush' : '') + '">' + body + '</div></div>';
 }
 
-/** วาดผังห้องแบ่งตามชั้น — decorate(room) -> {cls, sub, onclick} */
 /* ---------------- สีบนผังห้อง (ใช้ที่หน้าห้องพัก + ภาพรวมค่าเช่า · เฉพาะ Cloudflare) ---------------- */
 
 /** ดึงสถานะค้างชำระรายห้อง → { ห้อง: 's-ok' | 's-warn' | 's-dgr' } · Apps Script/ดึงไม่ได้ → null (ผังใช้สีเดิม) */
@@ -1239,14 +1239,22 @@ function pyMapLoad(){
     return m;
   }, function(){ return null; });
 }
-/** คลาสสีของห้องบนผัง: ห้องว่าง/ปิดปรับปรุง = เทา · ที่เหลือตามสถานะค้าง (เขียว ไม่ค้าง · เหลือง รอตรวจ/จ่ายบางส่วน · แดง เลยกำหนด) */
+/** คลาสสีของห้องบนผัง: แดง/เหลือง ตามสถานะค้าง (ห้องว่างที่ยังมียอดค้างก็แสดงแดง/เหลือง) · ไม่ค้าง: ห้องมีผู้เช่า = เขียว, ห้องว่าง/ปิดปรับปรุง = เทา */
 function pyMapCls(r, map, fallback){
   if (!map) return fallback;
-  if (r.status !== 'มีผู้เช่า') return 's-mute';
-  return map[r.room] || 's-ok';
+  var c = map[r.room];
+  if (c && c !== 's-ok') return c;
+  return r.status === 'มีผู้เช่า' ? 's-ok' : 's-mute';
 }
 var PY_MAP_LEGEND = ' · <b>สีสถานะค้างชำระ:</b> เขียว = ไม่มีค้าง · เหลือง = รอตรวจ/จ่ายบางส่วน · แดง = เลยกำหนด · เทา = ห้องว่าง';
 
+/** รอบบิลในหน้ารายรับ-รายจ่าย: รายการเก่าเป็นข้อความอิสระ (เช่น "ก.ค. 2569") · รายการจากใบเสร็จเป็น YYYY-MM → แสดงเป็นเดือนไทย */
+function financeBillMonthLabel(v){
+  var m = /^(\d{4})-(\d{2})$/.exec(String(v || ''));
+  return m ? TH_MON[Number(m[2]) - 1] + ' ' + displayYear(Number(m[1])) : (v || '–');
+}
+
+/** วาดผังห้องแบ่งตามชั้น — decorate(room) -> {cls, sub, onclick} */
 function roomFloors(rooms, decorate){
   var byFloor = {};
   rooms.forEach(function(r){

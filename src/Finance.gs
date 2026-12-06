@@ -15,7 +15,8 @@ function listFinance_(year, kind) {
   }
   if (kind && kind !== 'all') rows = rows.filter(function (r) { return r.kind === kind; });
   rows.sort(function (a, b) { return String(b.date).localeCompare(String(a.date)); });
-  return rows.map(function (r) { r.slipRefs = toFileRefs_(r.slips); return r; });
+  var links = typeof billPayFinanceLinks_ === 'function' ? billPayFinanceLinks_() : {};
+  return rows.map(function (r) { r.slipRefs = toFileRefs_(r.slips); if (links[String(r.id)]) r.rcNo = links[String(r.id)]; return r; });
 }
 
 var TH_MONTH_NAMES = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.',

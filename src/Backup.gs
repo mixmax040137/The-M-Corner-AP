@@ -101,6 +101,8 @@ function importAll_(payload) {
   });
   var billSet = billSettingsRestore_(data.billSettings, mode);
   if (billSet) stat['ค่าตั้งบิล'] = billSet;
+  var orphan = billRestoreOrphanRcs_();
+  if (orphan.length) stat['คำเตือนใบเสร็จ'] = 'รายรับ ' + orphan.length + ' รายการอ้างเลขใบเสร็จที่ไม่มีในข้อมูลที่กู้คืน (' + orphan.slice(0, 5).join(', ') + (orphan.length > 5 ? ' …' : '') + ') — ตรวจที่หน้ารับเงิน';
   logActivity_('นำเข้าข้อมูลสำรอง', mode, stat);
   return stat;
 }

@@ -208,6 +208,7 @@ function billPayView_(r, canEdit) {
   out.slips = canEdit ? (Array.isArray(r.slips) ? r.slips : splitList_(r.slips)) : [];
   if (!canEdit) {
     out.slipRef = ''; out.payer = ''; out.note = ''; out.financeId = '';
+    out.confirmedBy = ''; out.cancelledBy = ''; out.cancelReason = '';
     out.history = out.history.map(function (h) { var c = Object.assign({}, h); c.by = ''; return c; });
   }
   return out;
@@ -244,6 +245,7 @@ function billPayRecord_(p) {
   billPaySlipCheck_(slipRef, '', payRows);
   var nowIso = new Date().toISOString(), by = String(p.by || '');
   var confirm = p.confirm === true || p.confirm === 'true';
+  if (confirm && slipRef && channel === 'โอน' && !replaces) throw new Error('สลิปที่มีเลขอ้างอิงต้องบันทึกเป็น "รอตรวจ" ก่อน แล้วกดยืนยันที่แท็บรอตรวจ (ตรวจยอดในแอปธนาคาร)');
   var row = {
     id: uid_('BP'), status: 'รอตรวจ', docNo: '', room: room, payer: String(roomRow.tenant || ''), payDate: payDate, amount: amount,
     channel: channel, accountId: accountId, slipRef: slipRef, slips: slips, allocations: '[]', creditAdded: 0,
@@ -489,5 +491,17 @@ function billPayFinanceLinks_() {
   var out = {};
   if (!onCloudflare_()) return out;
   readRows_(SHEETS.BILL_PAYMENTS).forEach(function (r) { if (r.status !== 'ยกเลิก' && r.financeId && r.docNo) out[String(r.financeId)] = String(r.docNo); });
+  return out;
+}
+
+/** เลข RC ที่ถูกอ้างในหมายเหตุรายรับ (Finance) แต่ไม่มีใบรับเงินเลขนั้นอยู่ — ใช้เตือนหลังกู้คืนข้อมูล */
+function billRestoreOrphanRcs_() {
+  if (!onCloudflare_() || hostSheets_().indexOf(SHEETS.BILL_PAYMENTS) < 0) return [];
+  var have = {}, out = [];
+  readRows_(SHEETS.BILL_PAYMENTS).forEach(function (r) { if (r.docNo) have[String(r.docNo)] = true; });
+  readRows_(SHEETS.FINANCE).forEach(function (f) {
+    var m = /^(RC\d{12})\b/.exec(String(f.note || ''));
+    if (m && !have[m[1]]) out.push(m[1]);
+  });
   return out;
 }

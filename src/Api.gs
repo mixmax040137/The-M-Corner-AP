@@ -166,8 +166,8 @@ var API_ROUTES = {
   /* ---------- รายรับ-รายจ่ายรายเดือน ---------- */
   'finance.summary': function (p) { return financeSummary_(p.year); },
   'finance.list': function (p) { return listFinance_(p.year, p.kind); },
-  'finance.save': function (p) { billPayFinanceGuard_(p.record && p.record.id); return saveFinance_(p.record); },
-  'finance.delete': function (p) { billPayFinanceGuard_(p.id); return deleteFinance_(p.id); },
+  'finance.save': function (p) { if (typeof billPayFinanceGuard_ === 'function') billPayFinanceGuard_(p.record && p.record.id); return saveFinance_(p.record); },
+  'finance.delete': function (p) { if (typeof billPayFinanceGuard_ === 'function') billPayFinanceGuard_(p.id); return deleteFinance_(p.id); },
 
   /* ---------- รายงาน ---------- */
   'report.costPerRoom': function (p) { return costPerRoom_(p.year); },

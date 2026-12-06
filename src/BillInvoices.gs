@@ -318,6 +318,9 @@ function billInvDraft_(month, role) {
       }
     }
     if (!out.occupied) { out.status = BILL_INV_VACANT; summary.vacant++; return out; }
+    if (out.prevDue.length && out.extras.some(function (x) { return x && x.kind === 'carry'; })) {
+      out.warnings.push('ห้อง ' + room + ': มีรายการ "ยอดค้างยกมา" ที่กรอกเอง แต่ระบบพบบิลเดิมที่ยังค้างอยู่ (' + out.prevDueText + ') — ระวังเก็บเงินซ้ำ');
+    }
 
     var br = billRooms[room] || null;
     var lines = out.lines, reasons = out.reasons;

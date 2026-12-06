@@ -483,7 +483,7 @@ function billPayFinanceGuard_(financeId) {
   readRows_(SHEETS.BILL_PAYMENTS).forEach(function (r) {
     if (r.status !== 'ยกเลิก' && String(r.financeId) === String(financeId) && r.docNo) hit = r;
   });
-  if (hit) throw new Error('รายการนี้ผูกกับใบเสร็จ ' + hit.docNo + ' — ยกเลิกที่หน้ารับเงิน');
+  if (hit) throw new Error('รายการนี้ผูกกับใบเสร็จ ' + hit.docNo + ' — ยกเลิกที่หน้าจ่ายบิล');
 }
 
 /** รหัสรายรับ (Finance) ที่ผูกกับใบเสร็จ → เลขใบเสร็จ · ใช้แสดงป้าย RC ในหน้ารายรับ-รายจ่าย */

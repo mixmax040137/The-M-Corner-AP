@@ -25,7 +25,7 @@ var BILL_CFG_NUMBERS = ['rate', 'flat', 'perHead', 'minAmount', 'minUnits', 'min
 
 /** ใช้ได้เฉพาะบนระบบหลัก (Cloudflare) — ฝั่ง Apps Script ไม่สร้างตาราง Bill */
 function requireBillHost_() {
-  if (!onCloudflare_()) throw new Error('ตั้งค่าบิลใช้ได้บนระบบหลัก (Cloudflare) เท่านั้น');
+  if (!onCloudflare_()) throw new Error('ตั้งค่าหอพักใช้ได้บนระบบหลัก (Cloudflare) เท่านั้น');
 }
 
 /* ------------------------------------------------------------------ */
@@ -397,7 +397,7 @@ function billCleanRoomPatch_(patch) {
         out[k] = JSON.stringify(billCleanUtilCfg_(v, label, false)); break;
       case 'accountId':
         out[k] = String(v === null || v === undefined ? '' : v).trim();
-        if (out[k] && !findRow_(SHEETS.BILL_ACCOUNTS, out[k])) throw new Error(label + ': ไม่พบบัญชีรับเงินนี้');
+        if (out[k] && !findRow_(SHEETS.BILL_ACCOUNTS, out[k])) throw new Error(label + ': ไม่พบบัญชีธนาคารนี้');
         break;
       case 'lateFeeMode':
         out[k] = billCleanOption_(v, BILL_LATE_MODES, label, true); break;
@@ -580,7 +580,7 @@ function saveBillAccount_(rec) {
   rec = rec || {};
   var A = SHEETS.BILL_ACCOUNTS;
   var found = rec.id ? findRow_(A, rec.id) : null;
-  if (rec.id && !found) throw new Error('ไม่พบบัญชีรับเงิน: ' + rec.id);
+  if (rec.id && !found) throw new Error('ไม่พบบัญชีธนาคาร: ' + rec.id);
   var types = fieldOptions_(A, 'promptpayType');
   var typeV = billPick_(rec, found, 'promptpayType');
   var noV = billPick_(rec, found, 'accountNo'), ppV = billPick_(rec, found, 'promptpayId');
@@ -628,7 +628,7 @@ function saveBillAccount_(rec) {
 function deleteBillAccount_(id) {
   requireBillHost_();
   var found = findRow_(SHEETS.BILL_ACCOUNTS, id);
-  if (!found) throw new Error('ไม่พบบัญชีรับเงิน: ' + id);
+  if (!found) throw new Error('ไม่พบบัญชีธนาคาร: ' + id);
   var used = readRows_(SHEETS.BILL_ROOMS).filter(function (r) { return String(r.accountId) === String(id); })
     .map(function (r) { return r.room; });
   if (used.length) throw new Error('ลบบัญชีนี้ไม่ได้ ยังผูกกับห้อง ' + used.join(', ') + ' — ย้ายห้องไปบัญชีอื่นก่อน');
@@ -725,7 +725,7 @@ function billFile_(id, role) {
   if (!f) throw new Error('ไม่พบรูปภาพ: ' + id);
   if (roleRank_(role) < roleRank_(ROLE.EDITOR)) {
     var isQr = readRows_(SHEETS.BILL_ACCOUNTS).some(function (a) { return String(a.qrImage) === String(id); });
-    if (isQr) throw new Error('บัญชีนี้เปิดดูได้อย่างเดียว จึงดูรูป QR บัญชีรับเงินไม่ได้');
+    if (isQr) throw new Error('บัญชีนี้เปิดดูได้อย่างเดียว จึงดูรูป QR บัญชีธนาคารไม่ได้');
   }
   return f;
 }

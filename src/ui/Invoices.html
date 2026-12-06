@@ -139,10 +139,10 @@ function ivHead(d){
       '<button type="button" class="btn icon" id="ivPrev" onclick="ivStep(-1)" aria-label="เดือนก่อนหน้า">‹</button>' +
       '<b class="iv-mlabel">บิล ' + esc(ivMonthLabel(d.month)) + '</b>' +
       '<button type="button" class="btn icon" id="ivNext" onclick="ivStep(1)" aria-label="เดือนถัดไป">›</button>' +
-      '<span class="iv-sub">ค่าไฟรอบ ' + esc(ivMonthLabel(d.usageMonth)) + ' · ออกบิล ' + esc(ivDateLabel(d.issueDate)) +
+      '<span class="iv-sub">ค่าไฟรอบ ' + esc(ivMonthLabel(d.usageMonth)) + ' · วันทำบิล ' + esc(ivDateLabel(d.issueDate)) +
         (d.issueDateIfToday && d.issueDateIfToday !== d.issueDate ? ' (ถ้าออกวันนี้ จะลงวันที่ ' + esc(ivDateLabel(d.issueDateIfToday)) + ')' : '') +
-        ' · ครบกำหนด ' + esc(ivDateLabel(d.dueDate)) + '</span>' +
-      '<span class="sp">' + (d.canEdit ? '<button type="button" class="btn sm" id="ivSendAll" onclick="ivSendAll()"' + (ivUnsentCount(d) ? '' : ' disabled') + '>📲 ส่งบิล</button> <button type="button" class="btn sm" id="ivDocAll" onclick="ivDocAll()"' + (d.summary.ready + d.summary.issued ? '' : ' disabled') + '>🧾 ดู/พิมพ์บิลทั้งตึก</button> ' : '') + '<select class="sel sm" id="ivPrintMode" aria-label="รูปแบบใบสรุปบิล" onchange="ivSetPrintMode(this.value)"><option value="total"' + (IV.printTotals ? ' selected' : '') + '>มียอดรวม</option><option value="nototal"' + (IV.printTotals ? '' : ' selected') + '>ไม่มียอดรวม</option></select> <button type="button" class="btn sm" id="ivPrint" onclick="ivPrint()">🖨 พิมพ์ใบสรุปทั้งตึก</button></span>' +
+        ' · วันสิ้นสุดชำระ ' + esc(ivDateLabel(d.dueDate)) + '</span>' +
+      '<span class="sp">' + (d.canEdit ? '<button type="button" class="btn sm" id="ivSendAll" onclick="ivSendAll()"' + (ivUnsentCount(d) ? '' : ' disabled') + '>📲 ส่งบิล</button> <button type="button" class="btn sm" id="ivDocAll" onclick="ivDocAll()"' + (d.summary.ready + d.summary.issued ? '' : ' disabled') + '>🧾 ดู/พิมพ์บิลทั้งตึก</button> ' : '') + '<select class="sel" id="ivPrintMode" aria-label="รูปแบบใบสรุปบิล" onchange="ivSetPrintMode(this.value)"><option value="total"' + (IV.printTotals ? ' selected' : '') + '>มียอดรวม</option><option value="nototal"' + (IV.printTotals ? '' : ' selected') + '>ไม่มียอดรวม</option></select> <button type="button" class="btn sm" id="ivPrint" onclick="ivPrint()">🖨 พิมพ์ใบสรุปทั้งตึก</button></span>' +
     '</div>' +
     (d.canEdit ? '' : '<div class="bs-note mt12">🔒 บัญชีนี้ดูได้อย่างเดียว — ออกบิลหรือแก้ร่างได้เฉพาะผู้แก้ไขขึ้นไป</div>') +
   '</div>';
@@ -158,7 +158,7 @@ function ivWarnings(d){
 function ivSummary(d){
   var s = d.summary, ready = s.ready;
   var allBtn = d.canEdit
-    ? '<button type="button" class="btn pri" id="ivIssueAll" onclick="ivIssueAll()"' + (ready ? '' : ' disabled') + '>ออกทุกห้องที่พร้อม (' + ready + ' ห้อง)</button>'
+    ? '<button type="button" class="btn pri" id="ivIssueAll" onclick="ivIssueAll()"' + (ready ? '' : ' disabled') + '>ออกทุกห้องที่พร้อม (' + ready + ' ห้อง)</button> <div class="iv-hint" id="ivIssueHint" hidden>กำลังกรองอยู่ — ปุ่มนี้ออกบิลทุกห้องที่พร้อมทั้งตึก ไม่ใช่เฉพาะแถวที่เห็น</div>'
     : '';
   return '<div class="iv-sum"><div class="iv-sum-t">' +
       '<span>พร้อมออก <b>' + s.ready + '</b></span>' +
@@ -205,6 +205,8 @@ function ivApplyFilter(){
   Array.prototype.forEach.call(document.querySelectorAll('#view .iv-floor'), function(f){
     f.hidden = !f.querySelector('.iv-row:not([hidden])');
   });
+  var act = !(IV.filter === 'all' && !String(IV.q || '').trim()), hint = document.getElementById('ivIssueHint');
+  if (hint) hint.hidden = !act;
   var c = document.getElementById('ivFilterN');
   if (c) c.textContent = (IV.filter === 'all' && !String(IV.q || '').trim()) ? '' : 'พบ ' + n + ' ห้อง';
 }
@@ -271,14 +273,14 @@ function ivDocAll(){ idocOpen(IV.month, null).catch(function(e){ toast(e.message
 function ivPrintHtml(d){
   return '<div class="iv-print' + (IV.printTotals ? '' : ' nt') + '" id="ivPrintSheet">' +
     '<h2>สรุปใบแจ้งหนี้ · บิลเดือน ' + esc(ivMonthLabel(d.month)) + '</h2>' +
-    '<div class="iv-pp-sub">ออกบิล ' + esc(ivDateLabel(d.issueDate)) + ' · ครบกำหนด ' + esc(ivDateLabel(d.dueDate)) + '</div>' +
-    '<table class="iv-pt"><thead><tr><th>ห้อง</th><th>ผู้เช่า</th><th>เลขที่เอกสาร</th><th class="r iv-amt">ยอด (บาท)</th><th>สถานะ</th><th>ส่งบิล</th></tr></thead><tbody>' +
+    '<div class="iv-pp-sub">วันทำบิล ' + esc(ivDateLabel(d.issueDate)) + ' · วันสิ้นสุดชำระ ' + esc(ivDateLabel(d.dueDate)) + '</div>' +
+    '<table class="iv-pt"><thead><tr><th>ห้อง</th><th>ผู้เช่า</th><th>เลขที่เอกสาร</th><th class="r">ยอด (บาท)</th><th>สถานะ</th><th>ส่งบิล</th></tr></thead><tbody>' +
     d.rooms.map(function(r){
       var vac = r.status === 'ห้องว่าง';
       return '<tr><td><b>' + esc(r.room) + '</b></td><td>' + esc(r.tenant || '') + '</td><td>' + esc(r.invoice && r.invoice.docNo ? r.invoice.docNo : '') + '</td>' +
-        '<td class="r iv-amt">' + (vac ? '' : ivSign(r.total)) + '</td><td>' + esc(r.status) + '</td><td>' + (r.status === 'ออกแล้ว' && r.invoice ? (r.invoice.sentAt ? 'ส่งแล้ว ' + esc(ivSentLabel(r.invoice.sentAt)) : 'ยังไม่ส่ง') : '') + '</td></tr>';
+        '<td class="r">' + (vac ? '' : ivSign(r.total)) + '</td><td>' + esc(r.status) + '</td><td>' + (r.status === 'ออกแล้ว' && r.invoice ? (r.invoice.sentAt ? 'ส่งแล้ว ' + esc(ivSentLabel(r.invoice.sentAt)) : 'ยังไม่ส่ง') : '') + '</td></tr>';
     }).join('') +
-    '</tbody><tfoot class="iv-amt"><tr><td colspan="3"><b>รวม (พร้อมออก + ออกแล้ว)</b></td><td class="r"><b>' + ivMoney(d.summary.totalSatang) + '</b></td><td></td><td></td></tr></tfoot></table>' +
+    '</tbody><tfoot><tr><td colspan="3"><b>รวม (พร้อมออก + ออกแล้ว)</b></td><td class="r"><b>' + ivMoney(d.summary.totalSatang) + '</b></td><td></td><td></td></tr></tfoot></table>' +
   '</div>';
 }
 function ivPrint(){
@@ -353,7 +355,7 @@ function ivEditorHtml(r){
 function ivLateHtml(r){
   var l = r.late;
   if (!l || !(l.computedSatang > 0) || !ivEditable(r)) return '';
-  return '<div class="bs-note mt8 iv-late" id="ivLate"><div>ค่าปรับชำระล่าช้า บิล ' + esc(l.srcDocNo) + ' · เลยกำหนด ' + l.days + ' วัน · คิดได้ <b>' + ivMoney(l.computedSatang) + '</b> บาท' + (l.paidOn ? ' (จ่ายครบเมื่อ ' + esc(l.paidOn) + ')' : ' (ยังไม่จ่ายครบ คิดถึงวันออกบิล)') + '</div>' +
+  return '<div class="bs-note mt8 iv-late" id="ivLate"><div>ค่าปรับชำระล่าช้า บิล ' + esc(l.srcDocNo) + ' · เลยกำหนด ' + l.days + ' วัน · คิดได้ <b>' + ivMoney(l.computedSatang) + '</b> บาท' + (l.paidOn ? ' (จ่ายครบเมื่อ ' + esc(l.paidOn) + ')' : ' (ยังไม่จ่ายครบ คิดถึงวันทำบิล)') + '</div>' +
     '<div class="iv-late-r"><label for="ivLateAmt">เรียกเก็บ (บาท)</label><input type="text" inputmode="decimal" class="inp" id="ivLateAmt" value="' + esc(ivAmtText(l.appliedSatang)) + '">' +
     '<button type="button" class="btn sm" id="ivLateSave" onclick="ivLateSave(' + jsq(r.room) + ')">ใช้ยอดนี้</button>' +
     '<button type="button" class="btn sm" id="ivLateWaive" onclick="ivLateSet(' + jsq(r.room) + ',0)">ยกเว้นทั้งหมด</button>' +
@@ -380,7 +382,7 @@ function ivShowModal(){
   var inv = r.invoice;
   var meta = [];
   if (r.status === 'ออกแล้ว' && inv) {
-    meta.push('เลขที่ <b>' + esc(inv.docNo) + '</b>', 'ออกบิล ' + esc(ivDateLabel(inv.issueDate)), 'ครบกำหนด ' + esc(ivDateLabel(inv.dueDate)));
+    meta.push('เลขที่ <b>' + esc(inv.docNo) + '</b>', 'วันทำบิล ' + esc(ivDateLabel(inv.issueDate)), 'วันสิ้นสุดชำระ ' + esc(ivDateLabel(inv.dueDate)));
     if (inv.issuedBy) meta.push('ออกโดย ' + esc(inv.issuedBy));
   }
   var body = '<div class="iv-modal">' +

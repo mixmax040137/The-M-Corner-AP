@@ -1096,7 +1096,7 @@ function makeCtx(db) {
       await pg.click('#nav-billSettings', { timeout: 5000 }).catch(() => {});
       const opened = await pg.waitForSelector('#view .bs-tabs', { timeout: 15000 }).then(() => true, () => false);
       check(name + ': กดเมนู "ตั้งค่าหอพัก" แล้วเห็นแถบแท็บ', [opened, await pg.innerText('#pageTitle')], [true, 'ตั้งค่าหอพัก']);
-      check(name + ': ตั้งค่าหอพัก — ลำดับแท็บเหมือน Horga', await pg.$$eval('#bsTabs .bs-tab', e => e.map(x => x.innerText.trim())), ['ข้อมูลหอพัก', 'บิล', 'ค่าเช่าห้อง', 'ค่าน้ำ-ค่าไฟ', 'ค่าบริการ-ส่วนลด', 'ค่าปรับ', 'บัญชีธนาคาร', 'บิลไฟ-ประปา']);
+      check(name + ': ตั้งค่าหอพัก — ลำดับแท็บเหมือน Horga', await pg.$$eval('#bsTabs .bs-tab', e => e.map(x => x.innerText.trim())), ['ข้อมูลหอพัก', 'บิล', 'ค่าน้ำ-ค่าไฟ', 'ค่าเช่าห้อง', 'ค่าบริการ-ส่วนลด', 'ค่าปรับ', 'บัญชีธนาคาร', 'บิลไฟ-ประปา']);
       check(name + ': ตั้งค่าหอพัก — "ข้อมูลหอพัก" มีวันทำบิล/วันสิ้นสุดชำระ · แท็บ "บิล" มีผู้ออกบิล/เลข Horga', [await pg.$$eval('#view dt', e => e.map(x => x.innerText)).then(a => a.some(t => /วันทำบิล/.test(t)) && a.some(t => /วันสิ้นสุดชำระ/.test(t))), await (async () => { await pg.click('.bs-tab[data-bs-tab="bill"]'); return pg.$$eval('#view dt', e => e.map(x => x.innerText)).then(a => a.some(t => /ชื่อที่แสดงบนบิล/.test(t)) && a.some(t => /Horga/.test(t))); })()], [true, true]);
       await pg.click('.bs-tab[data-bs-tab="info"]').catch(() => {});
       await pg.click('.bs-tab[data-bs-tab="rent"]').catch(() => {});
@@ -2216,7 +2216,7 @@ function makeCtx(db) {
         await mp.click('#ivFilter .chip[data-iv-f="all"]');
         check(name + ': บิลค่าเช่า — ชิป "ทั้งหมด" กลับมา 24 ห้อง · ตัวเลือกใบสรุป มียอดรวม/ไม่มียอดรวม', [await mp.$$eval('#view .iv-row:not([hidden])', e => e.length), await mp.$$eval('#ivPrintMode option', e => e.map(x => x.innerText.trim()))], [24, ['มียอดรวม', 'ไม่มียอดรวม']]);
         await mp.selectOption('#ivPrintMode', 'nototal');
-        check(name + ': ใบสรุปบิล "ไม่มียอดรวม" ซ่อนคอลัมน์ยอด', await mp.evaluate(() => getComputedStyle(document.querySelector('#ivPrintSheet th.iv-amt, #ivPrintSheet .iv-amt')).display === 'none' || getComputedStyle(document.querySelector('#ivPrintSheet')).display === 'none' && document.querySelector('#ivPrintSheet').classList.contains('nt')), true);
+        check(name + ': ใบสรุปบิล "ไม่มียอดรวม" ซ่อนแถวรวม (ยอดรายห้องยังอยู่)', await mp.evaluate(() => getComputedStyle(document.querySelector('#ivPrintSheet tfoot')).display === 'none' && getComputedStyle(document.querySelector('#ivPrintSheet tbody td.r')).display !== 'none'), true);
         await mp.selectOption('#ivPrintMode', 'total');
         const vpI = mp.viewportSize();
         await mp.setViewportSize({ width: 360, height: 800 });

@@ -55,7 +55,7 @@ function billInvDates_(month, vals) {
   var due = billInvDate_(month, vals.bill_due_day);
   var gap = billInvDayNum_(due.y, due.m, due.d) - billInvDayNum_(issue.y, issue.m, issue.d);
   var warn = gap < BILL_INV_MIN_GAP_DAYS
-    ? 'วันออกบิล ' + issue.iso + ' ห่างวันครบกำหนด ' + due.iso + ' เพียง ' + gap + ' วัน (ควรอย่างน้อย ' + BILL_INV_MIN_GAP_DAYS + ' วัน ตามประกาศ สคบ.) — ปรับได้ที่ ตั้งค่าบิล'
+    ? 'วันทำบิล ' + issue.iso + ' ห่างวันสิ้นสุดชำระ ' + due.iso + ' เพียง ' + gap + ' วัน (ควรอย่างน้อย ' + BILL_INV_MIN_GAP_DAYS + ' วัน ตามประกาศ สคบ.) — ปรับได้ที่ ตั้งค่าหอพัก'
     : '';
   // วันออกบิลจริงตอนกดออก = ไม่ก่อนวันนี้ (ไม่ย้อนวันที่) · ถ้าช้าจนผู้เช่ามีเวลาจ่ายน้อยกว่าเกณฑ์ → เตือน
   var today = todayIso_();
@@ -63,7 +63,7 @@ function billInvDates_(month, vals) {
   var ep = effIso.split('-');
   var effGap = billInvDayNum_(due.y, due.m, due.d) - billInvDayNum_(Number(ep[0]), Number(ep[1]), Number(ep[2]));
   var late = effIso > issue.iso && effGap < BILL_INV_MIN_GAP_DAYS
-    ? 'ออกบิลช้า ผู้เช่ามีเวลาจ่ายไม่ถึง ' + BILL_INV_MIN_GAP_DAYS + ' วัน — ควรเลื่อนวันครบกำหนดในตั้งค่าบิลก่อน'
+    ? 'ออกบิลช้า ผู้เช่ามีเวลาจ่ายไม่ถึง ' + BILL_INV_MIN_GAP_DAYS + ' วัน — ควรเลื่อนวันสิ้นสุดชำระในตั้งค่าหอพักก่อน'
     : '';
   return { issueDate: issue.iso, dueDate: due.iso, gapDays: gap, warning: warn, effIssueDate: effIso, effGapDays: effGap, lateWarning: late };
 }
@@ -131,7 +131,7 @@ function billInvServiceLines_(room, services, allServices, roomServices, lines, 
   roomServices.forEach(function (rs) {
     if (String(rs.room) !== room || services[String(rs.serviceId)]) return;
     var gone = allServices[String(rs.serviceId)];
-    reasons.push('ห้องนี้ผูกค่าบริการ/ส่วนลดที่ถูกปิดหรือลบ: ' + (gone ? gone.name : rs.serviceId) + ' — แก้ที่ตั้งค่าบิลก่อน');
+    reasons.push('ห้องนี้ผูกค่าบริการ/ส่วนลดที่ถูกปิดหรือลบ: ' + (gone ? gone.name : rs.serviceId) + ' — แก้ที่ตั้งค่าหอพักก่อน');
   });
   roomServices.filter(function (rs) { return String(rs.room) === room && services[String(rs.serviceId)]; })
     .sort(function (a, b) { return billNum_(services[String(a.serviceId)].order) - billNum_(services[String(b.serviceId)].order); })
@@ -260,7 +260,7 @@ function billInvDraft_(month, role) {
   var warnings = [];
   var mode = vals.bill_round_total;
   if (BILL_ROUND_MODES.indexOf(mode) < 0) {
-    warnings.push('การปัดเศษยอดบิลในตั้งค่าบิลไม่ถูกต้อง ("' + mode + '") — ระบบไม่ปัดเศษให้ชั่วคราว');
+    warnings.push('การปัดเศษยอดบิลในตั้งค่าหอพักไม่ถูกต้อง ("' + mode + '") — ระบบไม่ปัดเศษให้ชั่วคราว');
     mode = 'ไม่ปัด';
   }
   var dates = billInvDates_(month, vals);
@@ -325,7 +325,7 @@ function billInvDraft_(month, role) {
     var br = billRooms[room] || null;
     var lines = out.lines, reasons = out.reasons;
     if (!br) {
-      reasons.push('ยังไม่ได้ตั้งค่าห้องนี้ในตั้งค่าบิล (ค่าเช่า วิธีคิดค่าน้ำ-ค่าไฟ)');
+      reasons.push('ยังไม่ได้ตั้งค่าห้องนี้ในตั้งค่าหอพัก (ค่าเช่า วิธีคิดค่าน้ำ-ค่าไฟ)');
     } else {
       var rent = bahtToSatang_(br.rentRoom), furn = bahtToSatang_(br.rentFurniture);
       if (!(rent > 0)) reasons.push('ยังไม่ได้ตั้งค่าเช่าห้อง');
@@ -349,7 +349,7 @@ function billInvDraft_(month, role) {
       out.late = { srcInvId: late.srcInvId, srcDocNo: late.srcDocNo, days: late.days, mode: late.mode, computedSatang: late.satang, appliedSatang: applied, paidOn: late.paidOn, reduced: applied < late.satang };
       if (late.satang > 0 && applied > 0) {
         var ll = billInvLine_('late', 'late', 'ค่าปรับชำระล่าช้า บิล ' + late.srcDocNo + ' (' + late.days + ' วัน)',
-          (late.mode) + (late.paidOn ? ' · จ่ายครบเมื่อ ' + late.paidOn : ' · ยังไม่จ่ายครบ คิดถึงวันออกบิล') + (applied < late.satang ? ' · ลดจาก ' + billMoneyText_(late.satang) + ' บาท' : ''), applied);
+          (late.mode) + (late.paidOn ? ' · จ่ายครบเมื่อ ' + late.paidOn : ' · ยังไม่จ่ายครบ คิดถึงวันทำบิล') + (applied < late.satang ? ' · ลดจาก ' + billMoneyText_(late.satang) + ' บาท' : ''), applied);
         lines.push(ll);
       }
       if (late.satang > 0 && payRows.some(function (r) { return r.status === 'รอตรวจ' && String(r.room) === room; })) {

@@ -2014,7 +2014,7 @@ const noBillSheets = () => !BILL_SHEETS.some(n => !!SpreadsheetApp.getActiveSpre
 {
   // ฝั่ง Apps Script (onCloudflare_ จริง = false) ต้องปฏิเสธและไม่สร้างตาราง Bill
   const r = api('billset.get', { _key: adminKey });
-  check('Apps Script: billset.get ถูกปฏิเสธ', [r.ok, r.error], [false, 'ตั้งค่าบิลใช้ได้บนระบบหลัก (Cloudflare) เท่านั้น']);
+  check('Apps Script: billset.get ถูกปฏิเสธ', [r.ok, r.error], [false, 'ตั้งค่าหอพักใช้ได้บนระบบหลัก (Cloudflare) เท่านั้น']);
   check('Apps Script: ไม่สร้างตาราง Bill', noBillSheets(), true);
   check('Apps Script: billRoom.save ถูกปฏิเสธ', api('billRoom.save', { _key: adminKey, rooms: ['111'], patch: { rentRoom: 1 } }).ok, false);
   importAll_({ mode: 'merge', data: { sheets: { BillRooms: [{ room: '111', rentRoom: 1 }], BillFiles: [{ id: 'x', mime: 'image/png', data: 'AA==' }] } } });
@@ -2641,7 +2641,7 @@ onCloudflare_ = () => true;
   const sv = (room, extras, note, base) => bs('billInv.saveDraft', { month: MONTH, room, extras, note, base });
   const svc = readRows_(SHEETS.BILL_SERVICES).filter(s => s.name === 'ค่าส่วนกลาง')[0];
   bs('billService.save', { record: { id: svc.id, active: false } });
-  check('ผูกค่าบริการที่ถูกปิด → ไม่สมบูรณ์ + เหตุผลบอกชื่อ', [R('315').status, R('315').reasons.some(x => /ถูกปิดหรือลบ: ค่าส่วนกลาง — แก้ที่ตั้งค่าบิลก่อน/.test(x))], ['ไม่สมบูรณ์', true]);
+  check('ผูกค่าบริการที่ถูกปิด → ไม่สมบูรณ์ + เหตุผลบอกชื่อ', [R('315').status, R('315').reasons.some(x => /ถูกปิดหรือลบ: ค่าส่วนกลาง — แก้ที่ตั้งค่าหอพักก่อน/.test(x))], ['ไม่สมบูรณ์', true]);
   bs('billService.save', { record: { id: svc.id, active: true } });
   const ghost = insertRow_(SHEETS.BILL_ROOM_SERVICES, { id: '315|SVC-GONE', room: '315', serviceId: 'SVC-GONE', amount: 50 });
   check('ผูกค่าบริการที่ถูกลบ → ไม่สมบูรณ์ + เหตุผลบอกรหัส', [R('315').status, R('315').reasons.some(x => /ถูกปิดหรือลบ: SVC-GONE/.test(x))], ['ไม่สมบูรณ์', true]);
@@ -3492,7 +3492,7 @@ onCloudflare_ = () => true;
   const finRow = findRow_(SHEETS.FINANCE, rc1.financeId);
   const fs = bs('finance.save', { record: Object.assign({}, finRow, { amount: 1 }) });
   const fd = bs('finance.delete', { id: rc1.financeId });
-  check('finance.save/delete ของรายรับที่ผูกใบเสร็จ → ปฏิเสธ พร้อมบอกเลข RC', [fs.ok, fd.ok, (fs.error || '').indexOf(rc1.docNo) > 0, (fd.error || '').indexOf('ยกเลิกที่หน้ารับเงิน') > 0], [false, false, true, true]);
+  check('finance.save/delete ของรายรับที่ผูกใบเสร็จ → ปฏิเสธ พร้อมบอกเลข RC', [fs.ok, fd.ok, (fs.error || '').indexOf(rc1.docNo) > 0, (fd.error || '').indexOf('ยกเลิกที่หน้าจ่ายบิล') > 0], [false, false, true, true]);
   check('รายรับยังอยู่ครบ ยอดไม่เปลี่ยน', Number(findRow_(SHEETS.FINANCE, rc1.financeId).amount), 2000);
   check('finance.list ใส่ rcNo ให้แถวที่ผูกใบเสร็จ', bs('finance.list', { year: 'all' }).data.filter(r => r.id === rc1.financeId)[0].rcNo, rc1.docNo);
   const other = bs('finance.save', { record: { date: '2026-10-06', flow: 'รายจ่าย', kind: 'ค่าไฟฟ้า', amount: 10, channel: 'เงินสด', note: 'ทดสอบรายการทั่วไป' } });
@@ -3556,7 +3556,7 @@ console.log('\n── 1f+. หน้าตาเหมือน Horga: ชื่
   check('หน้าจ่ายบิลเปิดมาที่แท็บค้างชำระ', /var PY = \{ tab: 'due'/.test(pay), true);
   check('หน้าจ่ายบิลเรียงแท็บ ค้างชำระ · รับชำระ · รอตรวจ · ใบเสร็จ', /\['due', 'ค้างชำระ'\], \['pay', 'รับชำระ'\], \['pend', 'รอตรวจ'[^\]]*\], \['rcpt', 'ใบเสร็จ'\]/.test(pay), true);
   const order = [...bs.matchAll(/\{ id:'(\w+)', +label:'([^']+)' \}/g)].map(m => m[2]);
-  check('ตั้งค่าหอพัก: ลำดับแท็บ', order, ['ข้อมูลหอพัก', 'บิล', 'ค่าเช่าห้อง', 'ค่าน้ำ-ค่าไฟ', 'ค่าบริการ-ส่วนลด', 'ค่าปรับ', 'บัญชีธนาคาร', 'บิลไฟ-ประปา']);
+  check('ตั้งค่าหอพัก: ลำดับแท็บ', order, ['ข้อมูลหอพัก', 'บิล', 'ค่าน้ำ-ค่าไฟ', 'ค่าเช่าห้อง', 'ค่าบริการ-ส่วนลด', 'ค่าปรับ', 'บัญชีธนาคาร', 'บิลไฟ-ประปา']);
 }
 
 console.log('\n════════════════════════════');

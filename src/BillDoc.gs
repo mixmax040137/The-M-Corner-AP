@@ -64,7 +64,7 @@ function billDocPickAccount_(accounts, accountId) {
 function billDocPay_(acc, totalSatang, room, isDraft) {
   var warn = [];
   if (!acc) {
-    return { mode: 'none', warning: 'ห้อง ' + room + ': ยังไม่มีบัญชีรับเงิน (ตั้งบัญชีหลักหรือเลือกบัญชีของห้องในตั้งค่าบิล)' };
+    return { mode: 'none', warning: 'ห้อง ' + room + ': ยังไม่มีบัญชีธนาคาร (ตั้งบัญชีหลักหรือเลือกบัญชีของห้องในตั้งค่าหอพัก)' };
   }
   if (acc.hideFromTenant === true) {
     return { mode: 'none', hidden: true, warning: 'ห้อง ' + room + ': บัญชีที่ใช้ตั้งไว้ "ซ่อนจากผู้เช่า" จึงไม่แสดงบัญชี/QR บนบิล' };
@@ -95,7 +95,7 @@ function billDocPay_(acc, totalSatang, room, isDraft) {
     pay.mode = 'image'; pay.qrImage = String(acc.qrImage); pay.hint = BILL_DOC_TRANSFER_HINT;
   } else if (!pay.accountNo) {
     pay.mode = 'none';
-    pay.warning = pay.warning || 'ห้อง ' + room + ': บัญชีรับเงินยังไม่มีเลขบัญชีหรือพร้อมเพย์';
+    pay.warning = pay.warning || 'ห้อง ' + room + ': บัญชีธนาคารยังไม่มีเลขบัญชีหรือพร้อมเพย์';
   }
   return pay;
 }
@@ -185,7 +185,7 @@ function billPayDoc_(p) {
   var header = billDocHeader_(vals);
   header.footer = vals.bill_footer_receipt;
   var warnings = [];
-  if (!String(vals.bill_name || '').trim()) warnings.push('ยังไม่ได้ตั้ง "ชื่อผู้ออกบิล" ในตั้งค่าบิล — ใบเสร็จต้องมีชื่อผู้ออก (ม.105 ทวิ)');
-  if (!String(vals.bill_tax_id || '').trim()) warnings.push('ยังไม่ได้ตั้ง "เลขประจำตัวผู้เสียภาษี" ในตั้งค่าบิล — ใบเสร็จต้องมีเลขผู้ออก (ม.105 ทวิ)');
+  if (!String(vals.bill_name || '').trim()) warnings.push('ยังไม่ได้ตั้ง "ชื่อผู้ออกบิล" ในตั้งค่าหอพัก — ใบเสร็จต้องมีชื่อผู้ออก (ม.105 ทวิ)');
+  if (!String(vals.bill_tax_id || '').trim()) warnings.push('ยังไม่ได้ตั้ง "เลขประจำตัวผู้เสียภาษี" ในตั้งค่าหอพัก — ใบเสร็จต้องมีเลขผู้ออก (ม.105 ทวิ)');
   return { header: header, receipts: receipts, skipped: skipped, warnings: warnings };
 }

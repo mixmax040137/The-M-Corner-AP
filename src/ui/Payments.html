@@ -24,7 +24,9 @@ ROUTES.payments = {
       return PY.data;
     });
   },
-  render: function(d){ return pyPage(d); }
+  render: function(d){ return pyPage(d); },
+  // ออกจากหน้านี้แล้ว เข้าใหม่ต้องเปิดที่ "ค้างชำระ" เสมอ (ไม่จำแท็บเดิม)
+  leave: function(){ PY.tab = 'due'; return true; }
 };
 
 function pyBlank(){

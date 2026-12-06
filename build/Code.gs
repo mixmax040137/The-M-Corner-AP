@@ -1,6 +1,6 @@
 /**
  * The M Corner AP — ระบบบริหารหอพัก
- * ไฟล์นี้สร้างอัตโนมัติจากโฟลเดอร์ src/ เมื่อ 2026-12-06 07:28 UTC
+ * ไฟล์นี้สร้างอัตโนมัติจากโฟลเดอร์ src/ เมื่อ 2026-12-06 07:39 UTC
  *
  * ⚠️ อย่าแก้ไฟล์นี้โดยตรง — แก้ที่ src/ แล้วรัน  node build/bundle.js
  *
@@ -22,7 +22,7 @@
 var APP = {
   NAME: 'The M Corner AP',
   SUBTITLE: 'ระบบบริหารหอพัก',
-  VERSION: '1.15.0',
+  VERSION: '1.15.1',
   TIMEZONE: 'Asia/Bangkok',
   CURRENCY: 'THB'
 };
@@ -6970,7 +6970,7 @@ var BILL_CFG_NUMBERS = ['rate', 'flat', 'perHead', 'minAmount', 'minUnits', 'min
 
 /** ใช้ได้เฉพาะบนระบบหลัก (Cloudflare) — ฝั่ง Apps Script ไม่สร้างตาราง Bill */
 function requireBillHost_() {
-  if (!onCloudflare_()) throw new Error('ตั้งค่าบิลใช้ได้บนระบบหลัก (Cloudflare) เท่านั้น');
+  if (!onCloudflare_()) throw new Error('ตั้งค่าหอพักใช้ได้บนระบบหลัก (Cloudflare) เท่านั้น');
 }
 
 /* ------------------------------------------------------------------ */
@@ -7342,7 +7342,7 @@ function billCleanRoomPatch_(patch) {
         out[k] = JSON.stringify(billCleanUtilCfg_(v, label, false)); break;
       case 'accountId':
         out[k] = String(v === null || v === undefined ? '' : v).trim();
-        if (out[k] && !findRow_(SHEETS.BILL_ACCOUNTS, out[k])) throw new Error(label + ': ไม่พบบัญชีรับเงินนี้');
+        if (out[k] && !findRow_(SHEETS.BILL_ACCOUNTS, out[k])) throw new Error(label + ': ไม่พบบัญชีธนาคารนี้');
         break;
       case 'lateFeeMode':
         out[k] = billCleanOption_(v, BILL_LATE_MODES, label, true); break;
@@ -7525,7 +7525,7 @@ function saveBillAccount_(rec) {
   rec = rec || {};
   var A = SHEETS.BILL_ACCOUNTS;
   var found = rec.id ? findRow_(A, rec.id) : null;
-  if (rec.id && !found) throw new Error('ไม่พบบัญชีรับเงิน: ' + rec.id);
+  if (rec.id && !found) throw new Error('ไม่พบบัญชีธนาคาร: ' + rec.id);
   var types = fieldOptions_(A, 'promptpayType');
   var typeV = billPick_(rec, found, 'promptpayType');
   var noV = billPick_(rec, found, 'accountNo'), ppV = billPick_(rec, found, 'promptpayId');
@@ -7573,7 +7573,7 @@ function saveBillAccount_(rec) {
 function deleteBillAccount_(id) {
   requireBillHost_();
   var found = findRow_(SHEETS.BILL_ACCOUNTS, id);
-  if (!found) throw new Error('ไม่พบบัญชีรับเงิน: ' + id);
+  if (!found) throw new Error('ไม่พบบัญชีธนาคาร: ' + id);
   var used = readRows_(SHEETS.BILL_ROOMS).filter(function (r) { return String(r.accountId) === String(id); })
     .map(function (r) { return r.room; });
   if (used.length) throw new Error('ลบบัญชีนี้ไม่ได้ ยังผูกกับห้อง ' + used.join(', ') + ' — ย้ายห้องไปบัญชีอื่นก่อน');
@@ -7670,7 +7670,7 @@ function billFile_(id, role) {
   if (!f) throw new Error('ไม่พบรูปภาพ: ' + id);
   if (roleRank_(role) < roleRank_(ROLE.EDITOR)) {
     var isQr = readRows_(SHEETS.BILL_ACCOUNTS).some(function (a) { return String(a.qrImage) === String(id); });
-    if (isQr) throw new Error('บัญชีนี้เปิดดูได้อย่างเดียว จึงดูรูป QR บัญชีรับเงินไม่ได้');
+    if (isQr) throw new Error('บัญชีนี้เปิดดูได้อย่างเดียว จึงดูรูป QR บัญชีธนาคารไม่ได้');
   }
   return f;
 }
@@ -8474,7 +8474,7 @@ function billInvDates_(month, vals) {
   var due = billInvDate_(month, vals.bill_due_day);
   var gap = billInvDayNum_(due.y, due.m, due.d) - billInvDayNum_(issue.y, issue.m, issue.d);
   var warn = gap < BILL_INV_MIN_GAP_DAYS
-    ? 'วันออกบิล ' + issue.iso + ' ห่างวันครบกำหนด ' + due.iso + ' เพียง ' + gap + ' วัน (ควรอย่างน้อย ' + BILL_INV_MIN_GAP_DAYS + ' วัน ตามประกาศ สคบ.) — ปรับได้ที่ ตั้งค่าบิล'
+    ? 'วันทำบิล ' + issue.iso + ' ห่างวันสิ้นสุดชำระ ' + due.iso + ' เพียง ' + gap + ' วัน (ควรอย่างน้อย ' + BILL_INV_MIN_GAP_DAYS + ' วัน ตามประกาศ สคบ.) — ปรับได้ที่ ตั้งค่าหอพัก'
     : '';
   // วันออกบิลจริงตอนกดออก = ไม่ก่อนวันนี้ (ไม่ย้อนวันที่) · ถ้าช้าจนผู้เช่ามีเวลาจ่ายน้อยกว่าเกณฑ์ → เตือน
   var today = todayIso_();
@@ -8482,7 +8482,7 @@ function billInvDates_(month, vals) {
   var ep = effIso.split('-');
   var effGap = billInvDayNum_(due.y, due.m, due.d) - billInvDayNum_(Number(ep[0]), Number(ep[1]), Number(ep[2]));
   var late = effIso > issue.iso && effGap < BILL_INV_MIN_GAP_DAYS
-    ? 'ออกบิลช้า ผู้เช่ามีเวลาจ่ายไม่ถึง ' + BILL_INV_MIN_GAP_DAYS + ' วัน — ควรเลื่อนวันครบกำหนดในตั้งค่าบิลก่อน'
+    ? 'ออกบิลช้า ผู้เช่ามีเวลาจ่ายไม่ถึง ' + BILL_INV_MIN_GAP_DAYS + ' วัน — ควรเลื่อนวันสิ้นสุดชำระในตั้งค่าหอพักก่อน'
     : '';
   return { issueDate: issue.iso, dueDate: due.iso, gapDays: gap, warning: warn, effIssueDate: effIso, effGapDays: effGap, lateWarning: late };
 }
@@ -8550,7 +8550,7 @@ function billInvServiceLines_(room, services, allServices, roomServices, lines, 
   roomServices.forEach(function (rs) {
     if (String(rs.room) !== room || services[String(rs.serviceId)]) return;
     var gone = allServices[String(rs.serviceId)];
-    reasons.push('ห้องนี้ผูกค่าบริการ/ส่วนลดที่ถูกปิดหรือลบ: ' + (gone ? gone.name : rs.serviceId) + ' — แก้ที่ตั้งค่าบิลก่อน');
+    reasons.push('ห้องนี้ผูกค่าบริการ/ส่วนลดที่ถูกปิดหรือลบ: ' + (gone ? gone.name : rs.serviceId) + ' — แก้ที่ตั้งค่าหอพักก่อน');
   });
   roomServices.filter(function (rs) { return String(rs.room) === room && services[String(rs.serviceId)]; })
     .sort(function (a, b) { return billNum_(services[String(a.serviceId)].order) - billNum_(services[String(b.serviceId)].order); })
@@ -8679,7 +8679,7 @@ function billInvDraft_(month, role) {
   var warnings = [];
   var mode = vals.bill_round_total;
   if (BILL_ROUND_MODES.indexOf(mode) < 0) {
-    warnings.push('การปัดเศษยอดบิลในตั้งค่าบิลไม่ถูกต้อง ("' + mode + '") — ระบบไม่ปัดเศษให้ชั่วคราว');
+    warnings.push('การปัดเศษยอดบิลในตั้งค่าหอพักไม่ถูกต้อง ("' + mode + '") — ระบบไม่ปัดเศษให้ชั่วคราว');
     mode = 'ไม่ปัด';
   }
   var dates = billInvDates_(month, vals);
@@ -8744,7 +8744,7 @@ function billInvDraft_(month, role) {
     var br = billRooms[room] || null;
     var lines = out.lines, reasons = out.reasons;
     if (!br) {
-      reasons.push('ยังไม่ได้ตั้งค่าห้องนี้ในตั้งค่าบิล (ค่าเช่า วิธีคิดค่าน้ำ-ค่าไฟ)');
+      reasons.push('ยังไม่ได้ตั้งค่าห้องนี้ในตั้งค่าหอพัก (ค่าเช่า วิธีคิดค่าน้ำ-ค่าไฟ)');
     } else {
       var rent = bahtToSatang_(br.rentRoom), furn = bahtToSatang_(br.rentFurniture);
       if (!(rent > 0)) reasons.push('ยังไม่ได้ตั้งค่าเช่าห้อง');
@@ -8768,7 +8768,7 @@ function billInvDraft_(month, role) {
       out.late = { srcInvId: late.srcInvId, srcDocNo: late.srcDocNo, days: late.days, mode: late.mode, computedSatang: late.satang, appliedSatang: applied, paidOn: late.paidOn, reduced: applied < late.satang };
       if (late.satang > 0 && applied > 0) {
         var ll = billInvLine_('late', 'late', 'ค่าปรับชำระล่าช้า บิล ' + late.srcDocNo + ' (' + late.days + ' วัน)',
-          (late.mode) + (late.paidOn ? ' · จ่ายครบเมื่อ ' + late.paidOn : ' · ยังไม่จ่ายครบ คิดถึงวันออกบิล') + (applied < late.satang ? ' · ลดจาก ' + billMoneyText_(late.satang) + ' บาท' : ''), applied);
+          (late.mode) + (late.paidOn ? ' · จ่ายครบเมื่อ ' + late.paidOn : ' · ยังไม่จ่ายครบ คิดถึงวันทำบิล') + (applied < late.satang ? ' · ลดจาก ' + billMoneyText_(late.satang) + ' บาท' : ''), applied);
         lines.push(ll);
       }
       if (late.satang > 0 && payRows.some(function (r) { return r.status === 'รอตรวจ' && String(r.room) === room; })) {
@@ -9558,7 +9558,7 @@ function billPayFinanceGuard_(financeId) {
   readRows_(SHEETS.BILL_PAYMENTS).forEach(function (r) {
     if (r.status !== 'ยกเลิก' && String(r.financeId) === String(financeId) && r.docNo) hit = r;
   });
-  if (hit) throw new Error('รายการนี้ผูกกับใบเสร็จ ' + hit.docNo + ' — ยกเลิกที่หน้ารับเงิน');
+  if (hit) throw new Error('รายการนี้ผูกกับใบเสร็จ ' + hit.docNo + ' — ยกเลิกที่หน้าจ่ายบิล');
 }
 
 /** รหัสรายรับ (Finance) ที่ผูกกับใบเสร็จ → เลขใบเสร็จ · ใช้แสดงป้าย RC ในหน้ารายรับ-รายจ่าย */
@@ -9993,7 +9993,7 @@ function billDocPickAccount_(accounts, accountId) {
 function billDocPay_(acc, totalSatang, room, isDraft) {
   var warn = [];
   if (!acc) {
-    return { mode: 'none', warning: 'ห้อง ' + room + ': ยังไม่มีบัญชีรับเงิน (ตั้งบัญชีหลักหรือเลือกบัญชีของห้องในตั้งค่าบิล)' };
+    return { mode: 'none', warning: 'ห้อง ' + room + ': ยังไม่มีบัญชีธนาคาร (ตั้งบัญชีหลักหรือเลือกบัญชีของห้องในตั้งค่าหอพัก)' };
   }
   if (acc.hideFromTenant === true) {
     return { mode: 'none', hidden: true, warning: 'ห้อง ' + room + ': บัญชีที่ใช้ตั้งไว้ "ซ่อนจากผู้เช่า" จึงไม่แสดงบัญชี/QR บนบิล' };
@@ -10024,7 +10024,7 @@ function billDocPay_(acc, totalSatang, room, isDraft) {
     pay.mode = 'image'; pay.qrImage = String(acc.qrImage); pay.hint = BILL_DOC_TRANSFER_HINT;
   } else if (!pay.accountNo) {
     pay.mode = 'none';
-    pay.warning = pay.warning || 'ห้อง ' + room + ': บัญชีรับเงินยังไม่มีเลขบัญชีหรือพร้อมเพย์';
+    pay.warning = pay.warning || 'ห้อง ' + room + ': บัญชีธนาคารยังไม่มีเลขบัญชีหรือพร้อมเพย์';
   }
   return pay;
 }
@@ -10114,8 +10114,8 @@ function billPayDoc_(p) {
   var header = billDocHeader_(vals);
   header.footer = vals.bill_footer_receipt;
   var warnings = [];
-  if (!String(vals.bill_name || '').trim()) warnings.push('ยังไม่ได้ตั้ง "ชื่อผู้ออกบิล" ในตั้งค่าบิล — ใบเสร็จต้องมีชื่อผู้ออก (ม.105 ทวิ)');
-  if (!String(vals.bill_tax_id || '').trim()) warnings.push('ยังไม่ได้ตั้ง "เลขประจำตัวผู้เสียภาษี" ในตั้งค่าบิล — ใบเสร็จต้องมีเลขผู้ออก (ม.105 ทวิ)');
+  if (!String(vals.bill_name || '').trim()) warnings.push('ยังไม่ได้ตั้ง "ชื่อผู้ออกบิล" ในตั้งค่าหอพัก — ใบเสร็จต้องมีชื่อผู้ออก (ม.105 ทวิ)');
+  if (!String(vals.bill_tax_id || '').trim()) warnings.push('ยังไม่ได้ตั้ง "เลขประจำตัวผู้เสียภาษี" ในตั้งค่าหอพัก — ใบเสร็จต้องมีเลขผู้ออก (ม.105 ทวิ)');
   return { header: header, receipts: receipts, skipped: skipped, warnings: warnings };
 }
 

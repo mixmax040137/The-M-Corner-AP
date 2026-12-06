@@ -88,7 +88,9 @@ function importAll_(payload) {
     if (name === SHEETS.USERS && mode === 'replace' && !incoming.some(function (u) {
       return u.role === ROLE.ADMIN && String(u.status || 'ใช้งาน') === 'ใช้งาน';
     })) { stat[name] = 'ข้าม — ไฟล์ไม่มีผู้ดูแลที่ใช้งานได้'; return; }
+    if (name === SHEETS.HORGA_TENANTS && data.privacy && data.privacy[name] === 'stripped') incoming = horgaRestoreKeepPrivate_(incoming);   // ไฟล์สำรองจาก Drive ไม่มีช่องส่วนบุคคล — ไม่ล้างของที่เก็บไว้
     if (mode === 'replace') {
+      horgaSeqReset_();
       clearSheet_(name);
       stat[name] = bulkInsert_(name, incoming);
       return;
@@ -99,6 +101,7 @@ function importAll_(payload) {
     var fresh = incoming.filter(function (r) { return !existing[String(r[idKey])]; });
     stat[name] = bulkInsert_(name, fresh);
   });
+  horgaSeqReset_();
   var billSet = billSettingsRestore_(data.billSettings, mode);
   if (billSet) stat['ค่าตั้งบิล'] = billSet;
   var orphan = billRestoreOrphanRcs_();
@@ -249,9 +252,11 @@ function billBackupDump_() {
     out.sheets[name] = readRows_(name).map(function (r) {
       var c = {};
       Object.keys(r).forEach(function (key) { if (key !== '_row') c[key] = r[key]; });
-      return c;
+      return name === SHEETS.HORGA_TENANTS ? horgaTenantBackupRow_(c) : c;   // ไฟล์ที่ไปอยู่ Drive: ข้อมูลส่วนบุคคลของผู้เช่าจาก Horga อยู่บน Cloudflare เท่านั้น
     });
   });
+  out.privacy = {};
+  out.privacy[SHEETS.HORGA_TENANTS] = 'stripped';
   readRows_(SHEETS.SETTINGS).forEach(function (r) {
     if (!isBillSettingKey_(r.key) || isSecretRow_(SHEETS.SETTINGS, r)) return;
     var c = {};

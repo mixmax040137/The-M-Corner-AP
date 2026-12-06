@@ -1378,6 +1378,24 @@ button.sync-pill:active{transform:translateY(1px)}
 .rp-warn .rp-meter i{background:var(--warn)}
 .rp-over .rp-meter i{background:var(--danger,#c0392b)}
 .rp-vmsg{color:var(--danger,#c0392b);font-weight:600;margin-bottom:6px}
+/* ---- นำเข้าจาก Horga / บัญชี (Horga) ---- */
+.hgi-drop{border:2px dashed var(--line);border-radius:var(--r);padding:18px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:10px;margin-bottom:12px}
+.hgi-drop.on{border-color:var(--accent,#2f6fed);background:var(--surface-2)}
+.hgi-file{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden}
+.hgi-cards{display:grid;gap:8px;margin-bottom:12px}
+.hgi-card{border:1px solid var(--line);border-radius:var(--r);padding:10px 12px;background:var(--surface);overflow-wrap:anywhere}
+.hgi-card-h{margin-bottom:4px}
+.hgi-act{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+.hgi-h{font-family:var(--font-display);font-size:16px;margin:18px 0 8px}
+.hgi-ul{margin:4px 0 8px 18px;padding:0;font-size:12.5px}
+.hga-range{display:flex;gap:8px 12px;flex-wrap:wrap;align-items:flex-end;margin-bottom:12px}
+.hga-range label{display:flex;flex-direction:column;gap:2px;font-size:12px;color:var(--muted)}
+.hga-f{width:100%;min-width:72px;max-width:180px;font-size:12px;padding:3px 6px}
+.hga-pager{display:flex;gap:8px 12px;flex-wrap:wrap;align-items:center;justify-content:space-between;margin-top:10px}
+.hga-kv{display:grid;grid-template-columns:max-content 1fr;gap:4px 14px;margin-bottom:12px;font-size:13.5px}
+.hga-kv div{color:var(--muted)}
+.hga-badge{padding:2px 8px;border:1px solid currentColor;border-radius:10px}
+.hga-doc{font-variant-numeric:tabular-nums}
 @media print{
   .rp-bar,.bs-tabs{display:none!important}
   .rp-scroll{overflow:visible;border:0;box-shadow:none}
@@ -1478,6 +1496,8 @@ var PAGES = [
   { id:'invoices', ic:'🧾', label:'บิลค่าเช่า', sub:'ตรวจยอดและออกใบแจ้งหนี้ทั้งตึก', cfOnly:true },
   { id:'payments', ic:'💰', label:'จ่ายบิล', sub:'รับเงิน ตรวจสลิป ออกใบเสร็จ ดูบิลค้างชำระ', cfOnly:true },
   { id:'billReports', ic:'📑', label:'รายงานสรุป', sub:'บิลค่าเช่า ค่าน้ำ-ไฟเทียบบิลจริง เงินสดรายวัน ภาษี (เฉพาะผู้ดูแล)', cfOnly:true, adminOnly:true },
+  { id:'horgaAccounts', ic:'🗂️', label:'บัญชี (Horga)', sub:'ประวัติใบแจ้งหนี้และใบเสร็จที่นำเข้าจาก Horga (ดูอย่างเดียว)', cfOnly:true },
+  { id:'horgaImport', ic:'📥', label:'นำเข้าจาก Horga', sub:'นำเข้าไฟล์ Excel จาก Horga · เลขเอกสารต่อจาก Horga · เทียบผู้เช่ากับผังห้อง (เฉพาะผู้ดูแล)', cfOnly:true, adminOnly:true },
   { id:'reports',   ic:'📈', label:'รายงาน & สำรองข้อมูล', sub:'ค่าใช้จ่ายรายห้อง · ปฏิทินงาน · ส่งออกข้อมูล' },
   // cfOnly = มีเฉพาะตอนรันบน Cloudflare (ข้อมูลอยู่บน Cloudflare อย่างเดียว) — เว็บ Apps Script ซ่อนเมนูนี้
   { id:'billSettings', ic:'🧾', label:'ตั้งค่าหอพัก', sub:'ข้อมูลหอพัก ราคา ค่าน้ำ-ไฟ ค่าบริการ ค่าปรับ บัญชีธนาคาร', sec:'ระบบ', cfOnly:true },
@@ -11368,8 +11388,10 @@ function rpCashHtml(d){
 /* ---------------- แท็บ ภาษี ---------------- */
 
 function rpTaxHtml(d){
-  if (d.empty) return '<div class="empty">ยังไม่มีเงินที่รับจากใบเสร็จของระบบนี้ในปีนี้<br><span class="fs12">ประวัติจาก Horga จะเข้ามาหลังนำเข้า (เฟส 1f)</span></div>';
+  if (d.empty) return '<div class="empty">ยังไม่มีเงินที่รับจากใบเสร็จของระบบนี้ในปีนี้<br><span class="fs12">ใบเสร็จ RC ที่นำเข้าจาก Horga จะนับรวมให้อัตโนมัติ</span></div>';
   var v = d.vat, pct = v.thresholdSatang > 0 ? Math.min(100, Math.round(v.pct * 1000) / 10) : 0;
+  var hx = d.horgaExcluded;
+  var exNote = hx && hx.total ? '<div class="bs-note warn mb12" id="rpHorgaEx"><b>ไม่นับ (ตรวจกับนักบัญชี)</b> ใบเสร็จ Horga ประเภทอื่นที่ไม่นับเป็นรายได้: ' + Object.keys(hx.byPrefix).sort().map(function(k){ return esc(k) + ' ' + rpMoney(hx.byPrefix[k]) + ' บาท'; }).join(' · ') + ' (รวม ' + rpMoney(hx.total) + ' บาท)</div>' : '';
   var vat = '<div class="card rp-vat rp-' + esc(v.level) + '"><div class="card-b"><b>ยอดที่นับเข้าเกณฑ์ VAT สะสมปีนี้</b> ' + rpMoney(v.counted) + ' / ' + rpMoney(v.thresholdSatang) + ' บาท' +
     ' <span class="muted">(' + (v.thresholdSatang > 0 ? (Math.round(v.pct * 1000) / 10) + '%' : 'ยังไม่ตั้งเกณฑ์') + ')</span>' +
     '<div class="rp-meter" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + pct + '"><i style="width:' + pct + '%"></i></div>' +
@@ -11382,7 +11404,7 @@ function rpTaxHtml(d){
   };
   var rows = d.months.map(function(m, i){ return '<tr>' + line(TH_MON[i], m, false) + '</tr>'; }).join('');
   var foot = '<tr>' + line('ครึ่งปี ม.ค.–มิ.ย. (ภ.ง.ด.94)', d.half, true) + '</tr><tr>' + line('ทั้งปี (ภ.ง.ด.90)', d.full, true) + '</tr>';
-  return vat + (d.warnings || []).map(function(w){ return '<div class="bs-note warn mb12">⚠️ ' + esc(w) + '</div>'; }).join('') +
+  return vat + exNote + (d.warnings || []).map(function(w){ return '<div class="bs-note warn mb12">⚠️ ' + esc(w) + '</div>'; }).join('') +
     '<div class="bs-note mb12">นับตามวันที่รับเงิน (เกณฑ์เงินสด) · เงินที่จ่ายบางส่วนแบ่งตามสัดส่วนรายการในบิล · <b>' + esc(d.disclaimer || '') + '</b></div>' + rpTable(head, rows, foot) + (d.notes || []).map(function(n){ return '<div class="fs12 muted mt8">• ' + esc(n) + '</div>'; }).join('');
 }
 
@@ -11421,6 +11443,7 @@ function rpCsvRows(){
     var row = function(lbl, x){ return [lbl].concat(d.groups.map(function(g){ return rpBaht(x.groups[g]); }), [rpBaht(x.total), rpBaht(x.vat)]); };
     d.months.forEach(function(m, i){ out.push(row(TH_MON[i], m)); });
     out.push(row('ครึ่งปี ม.ค.–มิ.ย. (ภ.ง.ด.94)', d.half)); out.push(row('ทั้งปี (ภ.ง.ด.90)', d.full));
+    if (d.horgaExcluded && d.horgaExcluded.total) out.push(['ไม่นับ (ตรวจกับนักบัญชี)'].concat(Object.keys(d.horgaExcluded.byPrefix).sort().map(function(k){ return k + ' ' + rpBaht(d.horgaExcluded.byPrefix[k]); })));
     out.push(['เกณฑ์ VAT (บาท)', rpBaht(d.vat.thresholdSatang), 'ยอดสะสมที่นับ', rpBaht(d.vat.counted)]);
     out.push([d.disclaimer || '']);
   }
@@ -11436,6 +11459,708 @@ function rpCsv(){
 }
 function rpPrint(){
   try { window.print(); } catch (e) { toast('เครื่องนี้สั่งพิมพ์ไม่ได้', 'err'); }
+}
+</script>
+<script>
+/* =========================================================
+   HorgaAccounts.html — หน้า "บัญชี (Horga)" (เฟส 1f · เฉพาะ Cloudflare · ทุกบทบาทที่เข้าสู่ระบบ ดูอย่างเดียว)
+
+   ประวัติใบแจ้งหนี้/ใบเสร็จที่นำเข้าจาก Horga (horgaView.docs) · ไม่มี QR ไม่มีปุ่มรับเงิน
+   ตารางเลื่อนในกรอบของมันเอง (.rp-scroll) ไม่ให้หน้าล้นข้าง · ข้อความจากข้อมูลผ่าน esc() ทุกจุด
+
+     HGA = { tab, from, to, rows, size, page }   tab = invoice | receipt · size = 10/25/50/100/0 (0 = ทั้งหมด)
+   ========================================================= */
+
+var HGA = { tab: 'invoice', from: '', to: '', rows: [], size: 25, page: 1, f: { doc: '', room: '', name: '', amt: '' } };
+
+ROUTES.horgaAccounts = {
+  load: function(){
+    return callApi('horgaView.docs', { type: HGA.tab, from: HGA.from, to: HGA.to }).then(function(d){
+      HGA.rows = d.rows; d.years = [];
+      return d;
+    });
+  },
+  render: function(d){ return hgaPage(d); },
+  after: function(){ hgaDraw(); }
+};
+
+function hgaTab(t){ HGA.tab = t; HGA.page = 1; HGA.f = { doc: '', room: '', name: '', amt: '' }; load(); }
+function hgaSearch(){
+  HGA.from = document.getElementById('hgaFrom').value; HGA.to = document.getElementById('hgaTo').value; HGA.page = 1; load();
+}
+
+function hgaPage(d){
+  var tabs = [['invoice', 'ใบแจ้งหนี้'], ['receipt', 'ใบเสร็จรับเงิน']];
+  var bar = '<div class="bs-tabs" id="hgaTabs" role="tablist" aria-label="ประเภทเอกสาร">' + tabs.map(function(t){
+    var on = HGA.tab === t[0];
+    return '<button type="button" class="bs-tab' + (on ? ' on' : '') + '" role="tab" aria-selected="' + on + '" id="hgaTab-' + t[0] + '" onclick="hgaTab(' + jsq(t[0]) + ')">' + esc(t[1]) + '</button>';
+  }).join('') + '</div>';
+  var range = '<div class="hga-range"><label>แสดงตั้งแต่วันที่ <input type="date" id="hgaFrom" value="' + esc(HGA.from) + '"></label>' +
+    '<label>ถึงวันที่ <input type="date" id="hgaTo" value="' + esc(HGA.to) + '"></label>' +
+    '<button type="button" class="btn pri" id="hgaGo" onclick="hgaSearch()">ค้นหา</button></div>';
+  var fi = function(k, ph){ return '<input type="search" class="hga-f" id="hgaF-' + k + '" placeholder="' + ph + '" value="' + esc(HGA.f[k]) + '" oninput="hgaFilter(' + jsq(k) + ', this.value)" aria-label="กรอง ' + ph + '">'; };
+  var head = '<th>วันที่</th><th>เลขที่เอกสาร</th><th>ประเภท</th><th>ห้อง</th><th>ชื่อลูกค้า</th><th class="r">รวม</th><th class="r">ภาษีมูลค่าเพิ่ม</th><th class="r">รวมสุทธิ</th><th>สถานะ</th>';
+  var filt = '<tr class="hga-frow"><th></th><th>' + fi('doc', 'เลขที่เอกสาร') + '</th><th></th><th>' + fi('room', 'ห้อง') + '</th><th>' + fi('name', 'ชื่อลูกค้า') + '</th><th>' + fi('amt', 'ยอด') + '</th><th></th><th></th><th></th></tr>';
+  var sizes = [10, 25, 50, 100, 0].map(function(n){ return '<option value="' + n + '"' + (HGA.size === n ? ' selected' : '') + '>' + (n ? n : 'ทั้งหมด') + '</option>'; }).join('');
+  return '<div class="rp-wrap">' + bar + '<div class="bs-note mb12">ประวัติจาก Horga (ดูอย่างเดียว) — ยังรับเงินและออกบิลใหม่ใน Horga จนกว่าจะเลิกใช้ · นำเข้าไฟล์ที่เมนู "นำเข้าจาก Horga"</div>' + range +
+    '<div class="rp-scroll"><table class="rp-t hga-t" id="hgaTable"><thead><tr>' + head + '</tr>' + filt + '</thead><tbody id="hgaBody"></tbody></table></div>' +
+    '<div class="hga-pager"><label>แสดง <select id="hgaSize" onchange="hgaSize(this.value)">' + sizes + '</select> แถว</label> <span id="hgaInfo" class="muted fs12"></span> ' +
+    '<span class="hga-pg"><button type="button" class="btn sm" id="hgaPrev" onclick="hgaStep(-1)">ก่อนหน้า</button> <button type="button" class="btn sm" id="hgaNext" onclick="hgaStep(1)">ถัดไป</button></span></div></div>';
+}
+
+function hgaFilter(k, v){ HGA.f[k] = v; HGA.page = 1; hgaDraw(); }
+function hgaSize(v){ HGA.size = Number(v) || 0; HGA.page = 1; hgaDraw(); }
+function hgaStep(n){ HGA.page += n; hgaDraw(); }
+
+function hgaFiltered(){
+  var f = HGA.f, amt = f.amt.replace(/[,\s]/g, '');
+  return HGA.rows.filter(function(r){
+    if (f.doc && r.docNo.toLowerCase().indexOf(f.doc.toLowerCase()) < 0) return false;
+    if (f.room && String(r.room).toLowerCase().indexOf(f.room.toLowerCase()) < 0) return false;
+    if (f.name && String(r.customer).toLowerCase().indexOf(f.name.toLowerCase()) < 0) return false;
+    if (amt && ((r.totalSatang / 100).toFixed(2) + ' ' + (r.netSatang / 100).toFixed(2)).indexOf(amt) < 0) return false;
+    return true;
+  });
+}
+
+function hgaDraw(){
+  var body = document.getElementById('hgaBody');
+  if (!body) return;
+  var list = hgaFiltered(), size = HGA.size || list.length || 1, pages = Math.max(1, Math.ceil(list.length / size));
+  if (HGA.page > pages) HGA.page = pages;
+  if (HGA.page < 1) HGA.page = 1;
+  var from = (HGA.page - 1) * size, part = list.slice(from, from + size);
+  body.innerHTML = part.length ? part.map(function(r){
+    var i = HGA.rows.indexOf(r);
+    return '<tr><td>' + esc(rpDayLabel(r.date)) + '</td><td><a href="javascript:void(0)" class="hga-doc" data-doc="' + esc(r.docNo) + '" onclick="hgaOpen(' + i + ')">' + esc(r.docNo) + '</a></td><td>' + esc(r.type) + '</td><td><b>' + esc(r.room) + '</b></td><td>' + esc(r.customer) + '</td>' +
+      '<td class="r">' + rpMoney(r.totalSatang) + '</td><td class="r">' + rpMoney(r.vatSatang) + '</td><td class="r"><b>' + rpMoney(r.netSatang) + '</b></td><td>' + hgaStatusHtml(r.status) + '</td></tr>';
+  }).join('') : '<tr><td colspan="9" class="muted">ไม่มีรายการ</td></tr>';
+  document.getElementById('hgaInfo').textContent = list.length ? 'รายการที่ ' + (from + 1) + '–' + (from + part.length) + ' จาก ' + list.length + (list.length !== HGA.rows.length ? ' (กรองจาก ' + HGA.rows.length + ')' : '') : '';
+  document.getElementById('hgaPrev').disabled = HGA.page <= 1;
+  document.getElementById('hgaNext').disabled = HGA.page >= pages;
+}
+
+function hgaStatusHtml(st){
+  var cls = st === 'ยกเลิก' || st === 'แก้ไขบิล' ? 'muted' : st.indexOf('ค้าง') === 0 ? 'b warn' : 'b ok';
+  return '<span class="' + cls + '">' + esc(st) + '</span>';
+}
+
+function hgaOpen(i){
+  var r = HGA.rows[i];
+  if (!r) return;
+  var lines = (r.lines || []).map(function(l){ return '<tr><td>' + esc(l.label) + '</td><td class="r">' + rpMoney(l.satang) + '</td></tr>'; }).join('') || '<tr><td colspan="2" class="muted">ไม่มีรายการ</td></tr>';
+  var lineSum = (r.lines || []).reduce(function(n, l){ return n + (Number(l.satang) || 0); }, 0), gap = r.totalSatang - lineSum;
+  var gapHtml = gap !== 0 ? '<div class="hga-gap b warn fs12 mb12" id="hgaGap">ผลรวมรายการไม่ตรงกับยอดรวมในไฟล์ Horga — ต่างกัน ' + rpMoney(gap) + ' บาท (รายการรวม ' + rpMoney(lineSum) + ' / ยอดรวม ' + rpMoney(r.totalSatang) + ') · ตรวจกับต้นฉบับใน Horga</div>' : '';
+  var body = '<div class="mb12"><span class="b ok hga-badge">นำเข้า</span> <span class="muted fs12">นำเข้าจาก Horga · ดูอย่างเดียว</span></div>' + gapHtml +
+    '<div class="hga-kv"><div>เลขที่เอกสาร</div><b>' + esc(r.docNo) + '</b><div>วันที่</div><b>' + esc(rpDayLabel(r.date)) + '</b><div>ประเภท</div><b>' + esc(r.type) + '</b>' +
+    '<div>ห้อง</div><b>' + esc(r.room) + '</b><div>ชื่อลูกค้า</div><b>' + esc(r.customer) + '</b><div>สถานะ</div><b>' + esc(r.status) + '</b><div>สถานะใน Horga</div><b>' + esc(r.horgaStatus) + '</b></div>' +
+    '<div class="rp-scroll"><table class="rp-t"><thead><tr><th>รายการ</th><th class="r">จำนวนเงิน</th></tr></thead><tbody>' + lines + '</tbody><tfoot>' +
+    '<tr><td>รวม</td><td class="r">' + rpMoney(r.totalSatang) + '</td></tr><tr><td>ภาษีมูลค่าเพิ่ม</td><td class="r">' + rpMoney(r.vatSatang) + '</td></tr><tr><td><b>รวมสุทธิ</b></td><td class="r"><b>' + rpMoney(r.netSatang) + '</b></td></tr></tfoot></table></div>';
+  openModal('เอกสาร ' + r.docNo, body, '<button type="button" class="btn" onclick="closeModal()">ปิด</button>', true);
+}
+</script>
+<script>
+/* =========================================================
+   HorgaImport.html — หน้า "นำเข้าจาก Horga" (เฟส 1f · เฉพาะ Cloudflare · เฉพาะผู้ดูแล)
+
+   อ่านไฟล์ .xlsx ที่ดาวน์โหลดจาก Horga ในเบราว์เซอร์ (เขียนตัวอ่านเอง ไม่ใช้ไลบรารี: zip + DecompressionStream) แล้วแปลงเป็นแถวปกติ
+   ส่งให้เซิร์ฟเวอร์ (horga.import) ทีละไม่เกิน 300 แถว · เซิร์ฟเวอร์ตรวจซ้ำทุกแถว
+   ข้อมูลในไฟล์ (ชื่อ เบอร์ เลขบัตร) ไม่ถูกพิมพ์ลง console และไม่ถูกเก็บในเบราว์เซอร์ · ข้อความจากข้อมูลผ่าน esc() ทุกจุด
+
+   ส่วน "HGI-PARSER" เป็นฟังก์ชันล้วน ไม่แตะหน้าเว็บ — ทดสอบใน Node ได้ (test/run.js ดึงส่วนนี้ไปรัน)
+   ========================================================= */
+
+/* HGI-PARSER-BEGIN */
+
+var HGI_TH_MONTHS = ['มกราคม','กุมภาพันธ์','มีนาคม','เมษายน','พฤษภาคม','มิถุนายน','กรกฎาคม','สิงหาคม','กันยายน','ตุลาคม','พฤศจิกายน','ธันวาคม'];
+var HGI_TH_MONTHS_SHORT = ['ม.ค.','ก.พ.','มี.ค.','เม.ย.','พ.ค.','มิ.ย.','ก.ค.','ส.ค.','ก.ย.','ต.ค.','พ.ย.','ธ.ค.'];
+var HGI_DOC_RE = /^(INV|R[A-Z])(\d{4})(0[1-9]|1[0-2])(\d{6})$/;
+var HGI_KIND_LABEL = { invoices: 'ใบแจ้งหนี้', receipts: 'ใบเสร็จรับเงิน', tenants: 'ผู้เช่าปัจจุบัน', deposits: 'เงินประกัน', billround: 'บิลค่าเช่ารอบล่าสุด' };
+var HGI_ORDER = ['invoices', 'receipts', 'tenants', 'deposits', 'billround'];
+
+/* ---------- zip ---------- */
+
+function hgiU16(b, i){ return b[i] | (b[i + 1] << 8); }
+function hgiU32(b, i){ return (b[i] | (b[i + 1] << 8) | (b[i + 2] << 16) | (b[i + 3] << 24)) >>> 0; }
+
+function hgiInflateRaw(bytes){
+  if (typeof DecompressionStream === 'undefined') return Promise.reject(new Error('เบราว์เซอร์นี้อ่านไฟล์ .xlsx ไม่ได้ (ไม่มี DecompressionStream) — ใช้ Chrome/Edge/Safari รุ่นใหม่'));
+  var BAD = 'ไฟล์เสียหาย (แตกไฟล์ไม่ได้) — ลองดาวน์โหลดไฟล์จาก Horga ใหม่';
+  try {
+    var ds = new DecompressionStream('deflate-raw');
+    var w = ds.writable.getWriter();
+    // ข้อมูลเสีย: ฝั่งเขียนจะ reject ด้วย — กลืนไว้ที่นี่ แล้วให้ฝั่งอ่านเป็นตัวแจ้ง (ไม่ให้เกิด unhandled rejection)
+    w.write(bytes).catch(function(){});
+    w.close().catch(function(){});
+    return new Response(ds.readable).arrayBuffer().then(function(ab){ return new Uint8Array(ab); }).catch(function(){ throw new Error(BAD); });
+  } catch (e) { return Promise.reject(new Error(BAD)); }
+}
+
+/** อ่านรายการไฟล์ใน zip จาก central directory → Promise<{ ชื่อไฟล์: Uint8Array }> (ชนิด stored/deflate เท่านั้น) */
+function hgiUnzip(buf){
+  var b = buf instanceof Uint8Array ? buf : new Uint8Array(buf), end = -1, i;
+  for (i = b.length - 22; i >= Math.max(0, b.length - 65557); i--) { if (hgiU32(b, i) === 0x06054b50) { end = i; break; } }
+  if (end < 0) return Promise.reject(new Error('ไม่ใช่ไฟล์ .xlsx (หา zip ไม่เจอ)'));
+  var count = hgiU16(b, end + 10), p = hgiU32(b, end + 16), jobs = [], names = [], dec = new TextDecoder('utf-8');
+  for (i = 0; i < count; i++) {
+    if (hgiU32(b, p) !== 0x02014b50) return Promise.reject(new Error('ไฟล์ .xlsx เสีย (central directory)'));
+    var method = hgiU16(b, p + 10), csize = hgiU32(b, p + 20), nlen = hgiU16(b, p + 28), elen = hgiU16(b, p + 30), clen = hgiU16(b, p + 32), off = hgiU32(b, p + 42);
+    var name = dec.decode(b.subarray(p + 46, p + 46 + nlen));
+    p += 46 + nlen + elen + clen;
+    if (hgiU32(b, off) !== 0x04034b50) return Promise.reject(new Error('ไฟล์ .xlsx เสีย (local header)'));
+    var dataAt = off + 30 + hgiU16(b, off + 26) + hgiU16(b, off + 28), data = b.subarray(dataAt, dataAt + csize);
+    names.push(name);
+    if (method === 0) jobs.push(Promise.resolve(data));
+    else if (method === 8) jobs.push(hgiInflateRaw(data));
+    else return Promise.reject(new Error('ไฟล์ .xlsx ใช้การบีบอัดที่ไม่รองรับ'));
+  }
+  return Promise.all(jobs).then(function(list){
+    var out = {};
+    names.forEach(function(n, k){ out[n] = list[k]; });
+    return out;
+  });
+}
+
+/* ---------- xlsx → ตารางข้อความ/ตัวเลข ---------- */
+
+function hgiXmlDecode(s){
+  return String(s).replace(/&(#x[0-9a-fA-F]+|#\d+|lt|gt|amp|quot|apos);/g, function(m, e){
+    if (e === 'lt') return '<'; if (e === 'gt') return '>'; if (e === 'amp') return '&'; if (e === 'quot') return '"'; if (e === 'apos') return "'";
+    var n = e.charAt(1) === 'x' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+    return isFinite(n) ? String.fromCodePoint(n) : m;
+  });
+}
+/** ข้อความทุกท่อน <t>…</t> ในก้อน XML (รองรับ rich text) */
+function hgiTexts(xml){
+  var out = '', re = /<t(?:\s[^>]*)?>([\s\S]*?)<\/t>|<t(?:\s[^>]*)?\/>/g, m;
+  while ((m = re.exec(xml)) !== null) out += m[1] === undefined ? '' : hgiXmlDecode(m[1]);
+  return out;
+}
+function hgiColIndex(ref){
+  var m = /^([A-Z]+)/.exec(ref), n = 0, i;
+  if (!m) return -1;
+  for (i = 0; i < m[1].length; i++) n = n * 26 + (m[1].charCodeAt(i) - 64);
+  return n - 1;
+}
+function hgiAttr(tag, name){
+  var m = new RegExp('(?:^|\\s)' + name + '="([^"]*)"').exec(tag);
+  return m ? hgiXmlDecode(m[1]) : '';
+}
+
+/** ชีตแรกของ .xlsx → { name, rows: [[ค่า…]] } · ค่า = ข้อความ (string) หรือตัวเลข (number) หรือ '' */
+function hgiReadXlsx(buf){
+  var dec = new TextDecoder('utf-8');
+  return hgiUnzip(buf).then(function(z){
+    var txt = function(n){ return z[n] ? dec.decode(z[n]) : ''; };
+    var wb = txt('xl/workbook.xml'), rels = txt('xl/_rels/workbook.xml.rels');
+    var sm = /<sheet\b[^>]*>/.exec(wb), sheetName = '', target = 'worksheets/sheet1.xml';
+    if (sm) {
+      sheetName = hgiAttr(sm[0], 'name');
+      var rid = hgiAttr(sm[0], 'r:id'), rr = new RegExp('<Relationship\\b[^>]*>', 'g'), m;
+      while ((m = rr.exec(rels)) !== null) { if (hgiAttr(m[0], 'Id') === rid && hgiAttr(m[0], 'Target')) target = hgiAttr(m[0], 'Target'); }
+    }
+    target = target.replace(/^\//, '').replace(/^xl\//, '');
+    var sheetXml = txt('xl/' + target) || txt('xl/worksheets/sheet1.xml');
+    if (!sheetXml) throw new Error('ไม่พบชีตข้อมูลในไฟล์ .xlsx');
+    var shared = [], sst = txt('xl/sharedStrings.xml'), sr = /<si\b[^>]*>([\s\S]*?)<\/si>|<si\b[^>]*\/>/g, s;
+    while ((s = sr.exec(sst)) !== null) shared.push(s[1] === undefined ? '' : hgiTexts(s[1]));
+    var rowsMap = {}, maxRow = 0, rre = /<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g, rm;
+    while ((rm = rre.exec(sheetXml)) !== null) {
+      var rn = parseInt(hgiAttr(rm[1], 'r'), 10) || (maxRow + 1), cells = [];
+      if (rm[2]) {
+        var cre = /<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g, cm, auto = 0;
+        while ((cm = cre.exec(rm[2])) !== null) {
+          var ref = hgiAttr(cm[1], 'r'), t = hgiAttr(cm[1], 't'), ci = ref ? hgiColIndex(ref) : auto;
+          auto = ci + 1;
+          var body = cm[2] || '', vm = /<v>([\s\S]*?)<\/v>/.exec(body), v = vm ? hgiXmlDecode(vm[1]) : '', val;
+          if (t === 's') val = shared[parseInt(v, 10)] !== undefined ? shared[parseInt(v, 10)] : '';
+          else if (t === 'inlineStr') val = hgiTexts(body);
+          else if (t === 'str' || t === 'e' || t === 'b') val = v;
+          else if (v === '') val = '';
+          else { var num = Number(v); val = isFinite(num) ? num : v; }
+          if (ci >= 0) cells[ci] = val;
+        }
+      }
+      rowsMap[rn] = cells; if (rn > maxRow) maxRow = rn;
+    }
+    var rows = [], k, c;
+    for (k = 1; k <= maxRow; k++) {
+      var r = rowsMap[k] || [];
+      for (c = 0; c < r.length; c++) if (r[c] === undefined) r[c] = '';
+      rows.push(r);
+    }
+    return { name: sheetName, rows: rows };
+  });
+}
+
+/* ---------- ค่าในเซลล์ ---------- */
+
+function hgiStr(v){
+  if (v === null || v === undefined) return '';
+  return (typeof v === 'number' ? String(v) : String(v)).replace(/\s+/g, ' ').trim();
+}
+
+/** เงินบาท (ตัวเลข หรือข้อความ "1,234.50") → สตางค์จำนวนเต็ม · ไม่ใช่ตัวเลข/ว่าง → null · แยกส่วนจำนวนเต็ม/ทศนิยมเป็นข้อความ ไม่คูณ 100 ด้วยทศนิยมลอย */
+function hgiSatang(v){
+  var s = typeof v === 'number' ? (isFinite(v) ? String(v) : '') : String(v === null || v === undefined ? '' : v).replace(/[,\s฿]/g, '');
+  s = s.replace(/[−‒–—]/g, '-');       // เครื่องหมายลบแบบ unicode → -
+  if (s === '') return null;
+  if (/^-+$/.test(s)) return 0;                              // "-" ล้วน = ไม่มียอด
+  var pm = /^\((.*)\)$/.exec(s);                             // "(150)" = ติดลบ 150
+  if (pm) { var inner = hgiSatang(pm[1]); return inner === null ? null : -Math.abs(inner); }
+  if (/e/i.test(s)) { var n = Number(s); return isFinite(n) ? Math.round(n * 100) : null; }
+  var m = /^([+-]?)(\d*)(?:\.(\d*))?$/.exec(s);
+  if (!m || (m[2] === '' && (m[3] === undefined || m[3] === ''))) return null;
+  var frac = (m[3] || '') + '000', whole = parseInt(m[2] || '0', 10), sat = whole * 100 + parseInt(frac.slice(0, 2), 10);
+  if (frac.charAt(2) >= '5') sat += 1;
+  return m[1] === '-' ? -sat : sat;
+}
+
+/** dd/mm/yyyy (ปี ค.ศ.; ปี ≥ 2400 ถือเป็น พ.ศ.) หรือ yyyy-mm-dd → 'YYYY-MM-DD' · ว่าง → '' · อ่านไม่ได้ → null */
+function hgiDate(v){
+  var s = hgiStr(v);
+  if (s === '') return '';
+  var m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(s), y, mo, d;
+  if (m) { d = +m[1]; mo = +m[2]; y = +m[3]; }
+  else if ((m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(s))) { y = +m[1]; mo = +m[2]; d = +m[3]; }
+  else return null;
+  if (y >= 2400) y -= 543;
+  var t = new Date(Date.UTC(y, mo - 1, d));
+  if (t.getUTCFullYear() !== y || t.getUTCMonth() !== mo - 1 || t.getUTCDate() !== d) return null;
+  return y + '-' + ('0' + mo).slice(-2) + '-' + ('0' + d).slice(-2);
+}
+
+/** แถวหัวตาราง: แถวแรกที่มีทุกชื่อใน need (เทียบข้อความเต็มหลัง trim) */
+function hgiHeaderRow(rows, need){
+  var i, j;
+  for (i = 0; i < rows.length && i < 30; i++) {
+    var cells = rows[i].map(hgiStr), ok = true;
+    for (j = 0; j < need.length; j++) if (cells.indexOf(need[j]) < 0) { ok = false; break; }
+    if (ok) return i;
+  }
+  return -1;
+}
+/** ตำแหน่งคอลัมน์ตามชื่อหัว: ชื่อเต็ม หรือ 'ขึ้นต้นด้วย' (ใส่ prefix:true) · ไม่เจอ → -1 */
+function hgiCol(head, name, prefix){
+  var i;
+  for (i = 0; i < head.length; i++) if (hgiStr(head[i]) === name) return i;
+  if (prefix) for (i = 0; i < head.length; i++) if (hgiStr(head[i]).indexOf(name) === 0) return i;
+  return -1;
+}
+
+/** ระบุชนิดไฟล์จากชื่อชีต + หัวคอลัมน์ → 'invoices' | 'receipts' | 'tenants' | 'deposits' | 'billround' | null */
+function hgiDetect(sheetName, rows){
+  var nm = hgiStr(sheetName), heads = [], i;
+  for (i = 0; i < rows.length && i < 15; i++) heads = heads.concat(rows[i].map(hgiStr));
+  var has = function(t){ return heads.indexOf(t) >= 0; };
+  var starts = function(t){ return heads.some(function(h){ return h.indexOf(t) === 0; }); };
+  if (nm.indexOf('รายงานใบแจ้งหนี้') >= 0) return 'invoices';
+  if (nm.indexOf('รายงานใบเสร็จรับเงิน') >= 0) return 'receipts';
+  if (has('หมายเลขบัตรประชาชน')) return 'tenants';
+  if (starts('คืนเงินประกัน')) return 'deposits';
+  if (has('มิเตอร์ไฟฟ้าหลัง') && has('ชื่อ')) return 'billround';
+  return null;
+}
+
+function hgiNewSummary(){ return { count: 0, minMonth: '', maxMonth: '', maxDocNo: '', byPrefix: {}, gapRows: 0, warnings: [] }; }
+/** maxDocNo = เลขสูงสุดที่ใช้ตั้งเลขต่อ: ใบแจ้งหนี้ = INV · ใบเสร็จ = เฉพาะ RC (RD/RI/RO/RB ไม่ปนกัน) · byPrefix = สูงสุดแยกตามอักษรนำหน้า */
+function hgiNote(sum, month, docNo){
+  if (month) { if (!sum.minMonth || month < sum.minMonth) sum.minMonth = month; if (month > sum.maxMonth) sum.maxMonth = month; }
+  if (!docNo) return;
+  var pre = docNo.charAt(0) === 'I' ? 'INV' : docNo.slice(0, 2);
+  if (!sum.byPrefix[pre] || docNo > sum.byPrefix[pre]) sum.byPrefix[pre] = docNo;
+  if ((pre === 'INV' || pre === 'RC') && docNo > sum.maxDocNo) sum.maxDocNo = docNo;
+}
+
+/* ---------- ใบแจ้งหนี้ / ใบเสร็จ ---------- */
+
+function hgiItemLabel(h){
+  return hgiStr(h).replace(/\s*\((?:non-vat|vat[^)]*)\)\s*$/i, '').trim();
+}
+
+function hgiParseDocs(kind, rows){
+  var hi = hgiHeaderRow(rows, ['วันที่', 'เลขที่เอกสาร', 'ห้อง']);
+  if (hi < 0) throw new Error('ไม่พบหัวตาราง (วันที่ · เลขที่เอกสาร · ห้อง)');
+  var head = rows[hi], cDate = hgiCol(head, 'วันที่'), cNo = hgiCol(head, 'เลขที่เอกสาร'), cRoom = hgiCol(head, 'ห้อง'), cCust = hgiCol(head, 'ชื่อลูกค้า');
+  var cEp = hgiCol(head, 'เลขมิเตอร์ไฟฟ้าก่อนหน้า'), cEc = hgiCol(head, 'เลขมิเตอร์ไฟฟ้าล่าสุด');
+  var cTot = hgiCol(head, 'รวม'), cVat = hgiCol(head, 'ภาษีมูลค่าเพิ่ม', true), cNet = hgiCol(head, 'รวมสุทธิ'), cSt = hgiCol(head, 'สถานะ');
+  if (cTot < 0 || cNet < 0 || cSt < 0) throw new Error('หัวตารางไม่ครบ (รวม · รวมสุทธิ · สถานะ)');
+  var first = cEc >= 0 ? cEc + 1 : Math.max(cNo, cRoom, cCust) + 1;
+  var sum = hgiNewSummary(), out = [], skippedSummary = 0, bad = 0, i, c;
+  for (i = hi + 1; i < rows.length; i++) {
+    var r = rows[i], docNo = hgiStr(r[cNo]), st = hgiStr(r[cSt]), room = hgiStr(r[cRoom]);
+    if (docNo === '' || room === '' || room === 'รวม' || st.indexOf('รวม') === 0) { if (hgiStr(r.join('')) !== '') skippedSummary++; continue; }
+    var date = hgiDate(r[cDate]), tot = hgiSatang(r[cTot]), vat = hgiSatang(r[cVat]), net = hgiSatang(r[cNet]);
+    if (!HGI_DOC_RE.test(docNo) || date === null || date === '' || tot === null || net === null) { bad++; continue; }
+    var lines = [], idx = {}, unread = false;
+    for (c = first; c < cTot; c++) {
+      var amt = hgiSatang(r[c]);
+      if (amt === null && hgiStr(r[c]) !== '' && hgiItemLabel(head[c]) !== '') unread = true;   // มีข้อความที่ไม่ใช่ตัวเลขในช่องยอด
+      if (!amt) continue;
+      var label = hgiItemLabel(head[c]);
+      if (label === '') continue;
+      if (idx[label] === undefined) { idx[label] = lines.length; lines.push({ label: label, satang: 0 }); }
+      lines[idx[label]].satang += amt;
+    }
+    lines = lines.filter(function(l){ return l.satang !== 0; });
+    var lineSum = lines.reduce(function(n, l){ return n + l.satang; }, 0);
+    if (unread || lineSum !== tot) sum.gapRows++;   // ผลรวมรายการไม่ตรงกับยอดรวม — หน้า "บัญชี (Horga)" แสดงส่วนต่างให้ตรวจ
+    var o = { docNo: docNo, date: date, room: room, customer: hgiStr(r[cCust]), lines: lines, totalSatang: tot, vatSatang: vat === null ? 0 : vat, netSatang: net, horgaStatus: st };
+    if (kind === 'invoices') { o.elecPrev = hgiStr(r[cEp]); o.elecCur = hgiStr(r[cEc]); }
+    out.push(o);
+    var dm = docNo.charAt(0) === 'I' ? docNo.slice(3, 7) + '-' + docNo.slice(7, 9) : docNo.slice(2, 6) + '-' + docNo.slice(6, 8);
+    sum.count++; hgiNote(sum, dm, docNo);
+  }
+  if (bad) sum.warnings.push('ข้าม ' + bad + ' แถวที่เลขเอกสาร/วันที่/ยอดอ่านไม่ได้');
+  if (sum.gapRows) sum.warnings.push(sum.gapRows + ' แถวที่ผลรวมรายการไม่ตรงกับยอดรวม (หรือมีช่องยอดที่อ่านเป็นตัวเลขไม่ได้) — นำเข้าตามไฟล์ ดูส่วนต่างได้ที่หน้า "บัญชี (Horga)"');
+  return { kind: kind, rows: out, summary: sum };
+}
+
+/* ---------- ผู้เช่าปัจจุบัน ---------- */
+
+function hgiTextCell(v){ return typeof v === 'number' ? String(v) : String(v === null || v === undefined ? '' : v).replace(/[ \t]+/g, ' ').trim(); }
+
+function hgiParseTenants(rows){
+  var hi = hgiHeaderRow(rows, ['ชื่อห้อง', 'ชื่อ-นามสกุล']);
+  if (hi < 0) throw new Error('ไม่พบหัวตาราง (ชื่อห้อง · ชื่อ-นามสกุล)');
+  var head = rows[hi].map(hgiStr), pairs = {
+    name: ['ชื่อ-นามสกุล'], nickname: ['ชื่อเล่น'], phone: ['เบอร์โทร'], nationality: ['สัญชาติ'], idCard: ['หมายเลขบัตรประชาชน'], address: ['ที่อยู่ตามสำเนา', 1],
+    email: ['Email'], facebook: ['Facebook'], lineId: ['Line ID'], workplace: ['สถาบันการศึกษา', 1], faculty: ['คณะ/แผนก'], department: ['ภาควิชา'], yearPosition: ['ชั้นปี/ตำแหน่ง'],
+    studentId: ['รหัสนักศึกษา', 1], emergencyName: ['บุคคลที่สามารถติดต่อได้', 1], emergencyRelation: ['ความสัมพันธ์'], emergencyPhone: ['เบอร์โทรศัพท์กรณีมีเหตุฉุกเฉิน', 1],
+    keycard: ['รหัสคีย์การ์ด', 1], note: ['หมายเหตุ']
+  }, col = {}, k;
+  for (k in pairs) col[k] = hgiCol(head, pairs[k][0], !!pairs[k][1]);
+  var cRoom = hgiCol(head, 'ชื่อห้อง'), cBirth = hgiCol(head, 'วันเกิด'), cStart = hgiCol(head, 'วันที่เข้าพัก', true), cEnd = hgiCol(head, 'วันสิ้นสุดสัญญา', true), cMonths = hgiCol(head, 'อายุสัญญา', true);
+  var vcols = {}, vkeys = [['ประเภท', 'type'], ['ทะเบียน', 'plate'], ['รายละเอียด', 'detail'], ['หมายเลขสติ๊กเกอร์', 'sticker'], ['รหัสรีโมท', 'remote']];
+  head.forEach(function(h, i){
+    var m = /คันที่\s*([1-3])/.exec(h);
+    if (!m) return;
+    vkeys.forEach(function(p){ if (h.indexOf(p[0]) === 0) { (vcols[m[1]] = vcols[m[1]] || {})[p[1]] = i; } });
+  });
+  var sum = hgiNewSummary(), out = [], i, bad = 0;
+  for (i = hi + 1; i < rows.length; i++) {
+    var r = rows[i], room = hgiTextCell(r[cRoom]);
+    if (room === '' || room === 'รวม') continue;
+    var start = hgiDate(r[cStart]), end = hgiDate(r[cEnd]), birth = hgiDate(r[cBirth]);
+    if (start === null || start === '') { bad++; continue; }
+    var o = { room: room, startDate: start, endDate: end === null ? '' : end, birthDate: birth === null ? '' : birth };
+    for (k in col) o[k] = col[k] < 0 ? '' : hgiTextCell(r[col[k]]);
+    var mo = cMonths < 0 ? null : r[cMonths];
+    o.contractMonths = typeof mo === 'number' && Math.floor(mo) === mo ? mo : (/^\d+$/.test(hgiStr(mo)) ? parseInt(hgiStr(mo), 10) : null);
+    o.vehicles = [1, 2, 3].map(function(n){
+      var vc = vcols[n], v = {}, any = false;
+      if (!vc) return null;
+      Object.keys(vc).forEach(function(key){ var t = hgiTextCell(r[vc[key]]); if (t) { v[key] = t; any = true; } });
+      return any ? v : null;
+    }).filter(Boolean);
+    out.push(o); sum.count++; hgiNote(sum, start.slice(0, 7), '');
+  }
+  if (bad) sum.warnings.push('ข้าม ' + bad + ' แถวที่ไม่มีวันเริ่มสัญญา');
+  return { kind: 'tenants', rows: out, summary: sum };
+}
+
+/* ---------- เงินประกัน ---------- */
+
+function hgiParseDeposits(rows){
+  var hi = hgiHeaderRow(rows, ['ห้อง', 'ผู้เช่า']);
+  if (hi < 0) throw new Error('ไม่พบหัวตาราง (ห้อง · ผู้เช่า)');
+  var head = rows[hi].map(hgiStr), c = {
+    room: hgiCol(head, 'ห้อง'), name: hgiCol(head, 'ผู้เช่า'), start: hgiCol(head, 'วันเริ่มสัญญา'), end: hgiCol(head, 'วันสิ้นสุดสัญญา'), st: hgiCol(head, 'สถานะ'),
+    dep: hgiCol(head, 'เงินประกัน (บาท)', true), depDate: hgiCol(head, 'วันที่รับเงินประกัน'), docNo: hgiCol(head, 'เลขที่ใบเสร็จ'), paid: hgiCol(head, 'ยอดชำระเงินประกัน', true),
+    refund: hgiCol(head, 'คืนเงินประกัน', true), forfeit: hgiCol(head, 'ยึดเงินประกัน', true), out: hgiCol(head, 'วันที่ย้ายออก'), note: hgiCol(head, 'หมายเหตุ')
+  };
+  var sum = hgiNewSummary(), out = [], bad = 0, i;
+  var money = function(r, ci){ return ci < 0 ? null : hgiSatang(r[ci]); };
+  var date = function(r, ci){ if (ci < 0) return ''; var d = hgiDate(r[ci]); return d === null ? '' : d; };
+  for (i = hi + 1; i < rows.length; i++) {
+    var r = rows[i], room = hgiTextCell(r[c.room]);
+    if (room === '' || room === 'รวม') continue;
+    var start = date(r, c.start);
+    if (!start) { bad++; continue; }
+    out.push({ room: room, tenantName: hgiTextCell(r[c.name]), startDate: start, endDate: date(r, c.end), tenancyStatus: hgiTextCell(r[c.st]),
+      depositSatang: money(r, c.dep), depositDate: date(r, c.depDate), depositDocNo: c.docNo < 0 ? '' : hgiTextCell(r[c.docNo]), depositPaidSatang: money(r, c.paid),
+      refundSatang: money(r, c.refund), forfeitSatang: money(r, c.forfeit), moveOutDate: date(r, c.out), note: c.note < 0 ? '' : hgiTextCell(r[c.note]) });
+    sum.count++; hgiNote(sum, start.slice(0, 7), '');
+  }
+  if (bad) sum.warnings.push('ข้าม ' + bad + ' แถวที่ไม่มีวันเริ่มสัญญา');
+  return { kind: 'deposits', rows: out, summary: sum };
+}
+
+/* ---------- บิลค่าเช่ารอบล่าสุด ---------- */
+
+/** เดือนบิล 'YYYY-MM' จากข้อความ "บิลค่าเช่าห้องเดือน <เดือนไทย>/<ปี ค.ศ.>" (แถวบน ๆ) หรือชื่อชีต "…เดือน MM-YYYY" */
+function hgiBillroundMonth(sheetName, rows){
+  var i, m, k;
+  for (i = 0; i < rows.length && i < 6; i++) {
+    var t = rows[i].map(hgiStr).join(' ');
+    m = /เดือน\s*([^\s\/]+)\s*\/\s*(\d{4})/.exec(t);
+    if (m) {
+      k = HGI_TH_MONTHS.indexOf(m[1]);
+      if (k < 0) k = HGI_TH_MONTHS_SHORT.indexOf(m[1]);
+      if (k < 0) k = HGI_TH_MONTHS.map(function(x){ return x.slice(0, 3); }).indexOf(m[1].slice(0, 3));
+      if (k >= 0) { var y = +m[2]; if (y >= 2400) y -= 543; return y + '-' + ('0' + (k + 1)).slice(-2); }
+    }
+  }
+  m = /(\d{2})-(\d{4})/.exec(hgiStr(sheetName));
+  if (m && +m[1] >= 1 && +m[1] <= 12) { var y2 = +m[2]; if (y2 >= 2400) y2 -= 543; return y2 + '-' + m[1]; }
+  return '';
+}
+
+function hgiParseBillround(sheetName, rows){
+  var hi = hgiHeaderRow(rows, ['ห้อง', 'มิเตอร์ไฟฟ้าหลัง']);
+  if (hi < 0) throw new Error('ไม่พบหัวตาราง (ห้อง · มิเตอร์ไฟฟ้าหลัง)');
+  var month = hgiBillroundMonth(sheetName, rows);
+  if (!month) throw new Error('หาเดือนบิลของไฟล์นี้ไม่เจอ (แถว "บิลค่าเช่าห้องเดือน …")');
+  var head = rows[hi].map(hgiStr), cRoom = hgiCol(head, 'ห้อง'), cPrev = hgiCol(head, 'มิเตอร์ไฟฟ้าก่อน'), cCur = hgiCol(head, 'มิเตอร์ไฟฟ้าหลัง'), cTot = hgiCol(head, 'รวม');
+  if (cTot < 0) throw new Error('ไม่พบคอลัมน์ รวม');
+  var sum = hgiNewSummary(), out = [], bad = 0, i;
+  for (i = hi + 1; i < rows.length; i++) {
+    var r = rows[i], room = hgiTextCell(r[cRoom]);
+    if (room === '' || room === 'รวม') continue;
+    var tot = hgiSatang(r[cTot]);
+    if (tot === null) { bad++; continue; }
+    out.push({ room: room, month: month, elecPrev: cPrev < 0 ? '' : hgiStr(r[cPrev]), elecCur: cCur < 0 ? '' : hgiStr(r[cCur]), totalSatang: tot });
+    sum.count++;
+  }
+  hgiNote(sum, month, '');
+  if (bad) sum.warnings.push('ข้าม ' + bad + ' แถวที่ยอดรวมอ่านไม่ได้');
+  return { kind: 'billround', rows: out, summary: sum };
+}
+
+/** ไฟล์ .xlsx (ArrayBuffer) → Promise<{ kind, rows, summary }> · ไม่รู้จักไฟล์ → kind:null */
+function hgiParseFile(buf){
+  return hgiReadXlsx(buf).then(function(x){
+    var kind = hgiDetect(x.name, x.rows);
+    if (kind === 'invoices' || kind === 'receipts') return hgiParseDocs(kind, x.rows);
+    if (kind === 'tenants') return hgiParseTenants(x.rows);
+    if (kind === 'deposits') return hgiParseDeposits(x.rows);
+    if (kind === 'billround') return hgiParseBillround(x.name, x.rows);
+    return { kind: null, rows: [], summary: hgiNewSummary() };
+  });
+}
+
+/* HGI-PARSER-END */
+
+/* =========================================================
+   หน้าเว็บ
+   ========================================================= */
+
+var HGI = { files: [], running: false, summary: null, rooms: null, results: null };
+
+ROUTES.horgaImport = {
+  load: function(){
+    return Promise.all([callApi('horga.summary'), callApi('horga.rooms')]).then(function(res){
+      HGI.summary = res[0]; HGI.rooms = res[1];
+      return { summary: res[0], rooms: res[1], years: [] };
+    });
+  },
+  render: function(d){ return hgiPage(d); },
+  after: function(){ hgiBindDrop(); hgiDrawCards(); }
+};
+
+function hgiMon(m){
+  var p = String(m || '').split('-');
+  return p.length === 2 ? TH_MON[Number(p[1]) - 1] + ' ' + (Number(p[0]) + 543) : '';
+}
+
+function hgiPage(d){
+  return '<div class="rp-wrap hgi-wrap">' +
+    '<div class="bs-note mb12">ดาวน์โหลดไฟล์ Excel จาก Horga แล้วเลือกที่นี่ได้ทีละหลายไฟล์ (ใบแจ้งหนี้ · ใบเสร็จรับเงิน · ผู้เช่าปัจจุบัน · เงินประกัน · บิลค่าเช่ารอบล่าสุด) ระบบดูชนิดไฟล์ให้เอง · ' +
+    'นำเข้าซ้ำได้ ไม่ซ้ำ ไม่ลบของเดิม · ข้อมูลผู้เช่าเก็บเฉพาะบนระบบนี้ ไม่ส่งไปที่อื่น</div>' +
+    '<div class="card"><div class="card-b">' +
+    '<div class="hgi-drop" id="hgiDrop"><div><b>ลากไฟล์ .xlsx มาวางที่นี่</b> หรือ</div>' +
+    '<label class="btn pri" for="hgiFile">เลือกไฟล์…</label><input type="file" id="hgiFile" accept=".xlsx" multiple class="hgi-file" onchange="hgiPick(this.files)"></div>' +
+    '<div id="hgiCards" class="hgi-cards"></div>' +
+    '<div class="hgi-act"><button type="button" class="btn pri" id="hgiGo" onclick="hgiRun()" disabled>นำเข้า</button> <button type="button" class="btn" id="hgiClear" onclick="hgiReset()" disabled>ล้างรายการ</button></div>' +
+    '<div class="hgi-prog" id="hgiProg" hidden><div class="rp-meter" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="hgiBar" style="width:0%"></i></div><div class="fs12 muted" id="hgiProgTxt"></div></div>' +
+    '<div id="hgiResult"></div>' +
+    '</div></div>' +
+    '<h3 class="hgi-h">เลขเอกสารต่อจาก Horga</h3><div id="hgiSeeds">' + hgiSeedsHtml(d.summary) + '</div>' +
+    '<h3 class="hgi-h">ผู้เช่าปัจจุบัน เทียบกับผังห้อง</h3><div id="hgiRooms">' + hgiRoomsHtml(d.rooms) + '</div>' +
+    '</div>';
+}
+
+/* ---------------- เลือกไฟล์ ---------------- */
+
+function hgiBindDrop(){
+  var z = document.getElementById('hgiDrop');
+  if (!z) return;
+  ['dragenter', 'dragover'].forEach(function(ev){ z.addEventListener(ev, function(e){ e.preventDefault(); z.classList.add('on'); }); });
+  ['dragleave', 'drop'].forEach(function(ev){ z.addEventListener(ev, function(e){ e.preventDefault(); z.classList.remove('on'); }); });
+  z.addEventListener('drop', function(e){ if (e.dataTransfer && e.dataTransfer.files) hgiPick(e.dataTransfer.files); });
+}
+
+function hgiPick(list){
+  var files = Array.prototype.slice.call(list || []);
+  files.forEach(function(f){
+    var card = { name: f.name, state: 'reading', kind: null, rows: [], summary: null, error: '', done: false };
+    HGI.files.push(card);
+    f.arrayBuffer().then(function(buf){ return hgiParseFile(buf); }).then(function(p){
+      card.kind = p.kind; card.rows = p.rows; card.summary = p.summary; card.state = p.kind ? 'ready' : 'unknown';
+    }).catch(function(e){ card.state = 'error'; card.error = String((e && e.message) || e); }).then(hgiDrawCards);
+  });
+  var inp = document.getElementById('hgiFile'); if (inp) inp.value = '';
+  hgiDrawCards();
+}
+
+function hgiReset(){ if (HGI.running) return; HGI.files = []; var r = document.getElementById('hgiResult'); if (r) r.innerHTML = ''; hgiDrawCards(); }
+
+function hgiDrawCards(){
+  var box = document.getElementById('hgiCards');
+  if (!box) return;
+  box.innerHTML = HGI.files.map(function(c, i){
+    var s = c.summary, head = '<div class="hgi-card" data-i="' + i + '"><div class="hgi-card-h"><b>' + esc(c.name) + '</b> ';
+    if (c.state === 'reading') return head + '<span class="muted">กำลังอ่าน…</span></div></div>';
+    if (c.state === 'error') return head + '<span class="b dgr">อ่านไม่ได้</span></div><div class="fs12">' + esc(c.error) + '</div></div>';
+    if (c.state === 'unknown') return head + '<span class="b warn">ไม่รู้จักไฟล์นี้</span></div><div class="fs12">ต้องเป็นไฟล์ที่ดาวน์โหลดจาก Horga (ใบแจ้งหนี้ · ใบเสร็จรับเงิน · ผู้เช่าปัจจุบัน · เงินประกัน · บิลค่าเช่ารอบล่าสุด)</div></div>';
+    var info = ['<span class="b ok">' + esc(HGI_KIND_LABEL[c.kind]) + '</span>', s.count + ' แถว'];
+    if (s.minMonth) info.push(s.minMonth === s.maxMonth ? hgiMon(s.minMonth) : hgiMon(s.minMonth) + ' – ' + hgiMon(s.maxMonth));
+    if (s.maxDocNo) info.push('เลขสูงสุด ' + esc(s.maxDocNo));
+    Object.keys(s.byPrefix || {}).sort().forEach(function(pre){ if (pre !== 'INV' && pre !== 'RC') info.push(esc(pre) + ' สูงสุด ' + esc(s.byPrefix[pre])); });
+    return head + (c.done ? '<span class="b ok">นำเข้าแล้ว</span>' : '') + '</div><div class="fs12">' + info.join(' · ') + '</div>' +
+      (c.kind === 'tenants' && s.count > 300 ? '<div class="fs12 dgr">มีผู้เช่ามากกว่า 300 แถว นำเข้าไม่ได้ในครั้งเดียว</div>' : '') +
+      (s.warnings || []).map(function(w){ return '<div class="fs12 warn">⚠️ ' + esc(w) + '</div>'; }).join('') + '</div>';
+  }).join('') || '<div class="muted fs12">ยังไม่ได้เลือกไฟล์</div>';
+  var ready = HGI.files.filter(function(c){ return c.state === 'ready' && !c.done && !(c.kind === 'tenants' && c.rows.length > 300); }).length;
+  var go = document.getElementById('hgiGo'), clr = document.getElementById('hgiClear');
+  if (go) go.disabled = HGI.running || !ready;
+  if (clr) clr.disabled = HGI.running || !HGI.files.length;
+}
+
+/* ---------------- นำเข้า ---------------- */
+
+function hgiNewAgg(){ return { added: 0, updated: 0, unchanged: 0, skipped: [], warnings: [], metersAdded: 0, meterDiffs: [], meterSkipped: [], totalMismatches: [], leftList: 0 }; }
+function hgiMerge(a, r){
+  ['added', 'updated', 'unchanged', 'metersAdded', 'leftList'].forEach(function(k){ a[k] += Number(r[k]) || 0; });
+  ['skipped', 'warnings', 'meterDiffs', 'meterSkipped', 'totalMismatches'].forEach(function(k){ a[k] = a[k].concat(r[k] || []); });
+}
+
+function hgiRun(){
+  if (HGI.running) return;
+  var jobs = HGI.files.filter(function(c){ return c.state === 'ready' && !c.done && !(c.kind === 'tenants' && c.rows.length > 300); })
+    .sort(function(a, b){ return HGI_ORDER.indexOf(a.kind) - HGI_ORDER.indexOf(b.kind); });
+  if (!jobs.length) return;
+  HGI.running = true; hgiDrawCards();
+  var total = jobs.reduce(function(n, c){ return n + c.rows.length; }, 0), doneRows = 0, results = [], left = false, invFailed = false;
+  var prog = document.getElementById('hgiProg'), bar = document.getElementById('hgiBar'), txt = document.getElementById('hgiProgTxt');
+  prog.hidden = false;
+  // ผู้ใช้ออกจากหน้านี้ระหว่างนำเข้า (หน้าถูกวาดใหม่ → ตัวเลื่อนความคืบหน้าเดิมหลุดจากหน้าจอ) → หยุดส่งชุดถัดไปอย่างนุ่มนวล
+  var gone = function(){ return !prog.isConnected || document.getElementById('hgiProg') !== prog; };
+  var step = function(){
+    if (gone()) return;
+    var pct = total ? Math.round(doneRows * 100 / total) : 100;
+    bar.style.width = pct + '%'; bar.parentNode.setAttribute('aria-valuenow', String(pct)); txt.textContent = 'กำลังนำเข้า ' + doneRows + ' / ' + total + ' แถว';
+  };
+  step();
+  var chain = Promise.resolve();
+  jobs.forEach(function(c){
+    var agg = hgiNewAgg(), failed = '';
+    chain = chain.then(function(){
+      if (left) return;
+      var size = c.kind === 'tenants' ? Math.max(1, c.rows.length) : 300, p = Promise.resolve(), n;
+      var one = function(from){
+        return p = p.then(function(){
+          if (gone()) { left = true; return; }
+          return callApi('horga.import', { kind: c.kind, rows: c.rows.slice(from, from + size) }).then(function(r){ hgiMerge(agg, r); doneRows += Math.min(size, c.rows.length - from); step(); });
+        });
+      };
+      for (n = 0; n < c.rows.length; n += size) one(n);
+      return p.then(function(){ if (!left) c.done = true; });
+    }).catch(function(e){ failed = String((e && e.message) || e); if (c.kind === 'invoices') invFailed = true; }).then(function(){
+      if (left && !agg.added && !agg.updated && !agg.unchanged && !agg.skipped.length) return;
+      // เทียบยอดบิลรอบล่าสุดใช้ใบแจ้งหนี้ที่นำเข้าแล้ว — ถ้ารอบนี้ใบแจ้งหนี้นำเข้าไม่ครบ/ไฟล์ใดอ่านไม่ได้ ผลเทียบอาจไม่ครบ
+      if (c.kind === 'billround' && (invFailed || HGI.files.some(function(f){ return f.state === 'error' || (f.kind === 'invoices' && !f.done); }))) {
+        agg.warnings.push({ key: 'เทียบยอดบิลรอบล่าสุด', reason: 'ใบแจ้งหนี้ยังนำเข้าไม่ครบหรือมีไฟล์อ่านไม่ได้ในรอบนี้ — ผลเทียบยอดอาจไม่ครบ' });
+      }
+      results.push({ card: c, agg: agg, failed: failed || (left ? 'หยุดเพราะออกจากหน้านี้' : '') });
+    });
+  });
+  chain.then(function(){
+    HGI.running = false; HGI.results = results;
+    if (left || gone()) {
+      if (typeof toast === 'function') toast('หยุดนำเข้าเพราะออกจากหน้านี้ — ส่วนที่นำเข้าแล้วยังอยู่ กลับมานำเข้าซ้ำได้ ไม่ซ้ำ', 'err', 6000);
+      return;
+    }
+    prog.hidden = true;
+    document.getElementById('hgiResult').innerHTML = hgiResultHtml(results);
+    hgiDrawCards();
+    return hgiRefreshSections();
+  }).catch(function(e){ HGI.running = false; if (typeof toast === 'function') toast(String((e && e.message) || e), 'err'); });
+}
+
+function hgiRefreshSections(){
+  return Promise.all([callApi('horga.summary'), callApi('horga.rooms')]).then(function(res){
+    HGI.summary = res[0]; HGI.rooms = res[1];
+    var a = document.getElementById('hgiSeeds'), b = document.getElementById('hgiRooms');
+    if (a) a.innerHTML = hgiSeedsHtml(res[0]);
+    if (b) b.innerHTML = hgiRoomsHtml(res[1]);
+  }).catch(function(e){ toast(String((e && e.message) || e), 'err'); });
+}
+
+function hgiList(items, render, max){
+  max = max || 20;
+  var rows = items.slice(0, max).map(function(x){ return '<li>' + render(x) + '</li>'; }).join('');
+  return '<ul class="hgi-ul">' + rows + '</ul>' + (items.length > max ? '<div class="fs12 muted">…และอีก ' + (items.length - max) + ' รายการ</div>' : '');
+}
+
+function hgiResultHtml(results){
+  return '<h3 class="hgi-h">ผลการนำเข้า</h3>' + results.map(function(x){
+    var a = x.agg, html = '<div class="hgi-card"><div class="hgi-card-h"><b>' + esc(HGI_KIND_LABEL[x.card.kind]) + '</b> <span class="muted fs12">' + esc(x.card.name) + '</span></div>';
+    if (x.failed) html += '<div class="b dgr">หยุดกลางทาง: ' + esc(x.failed) + '</div>';
+    html += '<div>เพิ่ม <b>' + a.added + '</b> · อัปเดต <b>' + a.updated + '</b> · ไม่เปลี่ยน <b>' + a.unchanged + '</b> · ข้าม <b>' + a.skipped.length + '</b></div>';
+    if (a.leftList) html += '<div class="fs12">ผู้เช่าที่ไม่อยู่ในไฟล์ล่าสุดแล้ว: ' + a.leftList + ' ห้อง (ไม่ลบข้อมูล)</div>';
+    if (x.card.kind === 'invoices' || x.card.kind === 'billround') html += '<div class="fs12">เติมเลขมิเตอร์ไฟ <b>' + a.metersAdded + '</b> รายการ</div>';
+    if (a.skipped.length) html += '<div class="fs12 b warn">ข้ามแถวเหล่านี้</div>' + hgiList(a.skipped, function(s){ return '<b>' + esc(s.key) + '</b> — ' + esc(s.reason); });
+    if (a.warnings.length) html += hgiList(a.warnings, function(s){ return '⚠️ ' + esc(s.key) + ' ' + esc(s.reason); });
+    if (a.meterDiffs.length) html += '<div class="fs12 b warn">เลขมิเตอร์ที่ต่างจากที่จดไว้ในระบบ (ไม่ได้แก้)</div>' + hgiList(a.meterDiffs, function(d){ return 'ห้อง ' + esc(d.room) + ' ' + esc(hgiMon(d.month)) + ' ระบบ ' + esc(d.system) + ' / Horga ' + esc(d.horga); });
+    if (a.meterSkipped.length) html += '<div class="fs12 b warn">มิเตอร์ที่ไม่ได้เติม</div>' + hgiList(a.meterSkipped, function(s){ return '<b>' + esc(s.key) + '</b> — ' + esc(s.reason); });
+    if (a.totalMismatches.length) html += '<div class="fs12 b warn">ยอดรวมไม่ตรงกับใบแจ้งหนี้ใน Horga เดือนเดียวกัน</div>' + hgiList(a.totalMismatches, function(m){
+      return 'ห้อง ' + esc(m.room) + ' บิลรอบล่าสุด ' + rpMoney(m.billround) + ' / ใบแจ้งหนี้ ' + (m.invoice === null ? 'ไม่มี' : rpMoney(m.invoice)); });
+    return html + '</div>';
+  }).join('');
+}
+
+/* ---------------- เลขเอกสารต่อจาก Horga ---------------- */
+
+function hgiSeedsHtml(s){
+  var row = function(label, x, id){
+    return '<tr><td>' + esc(label) + '</td><td>' + (x.current ? esc(x.current) : '<span class="muted">ยังไม่ตั้ง</span>') + '</td><td>' + (x.suggested ? '<b>' + esc(x.suggested) + '</b>' : '<span class="muted">ยังไม่มีข้อมูล</span>') + '</td>' +
+      '<td>' + (x.needsApply ? '<button type="button" class="btn sm pri" id="' + id + '" onclick="hgiApplySeed(' + jsq(id === 'hgiSeedInv' ? 'inv' : 'rc') + ')">ยืนยันใช้ค่านี้</button>' : '<span class="b ok">ตั้งแล้ว</span>') + '</td></tr>';
+  };
+  return '<div class="bs-note mb12">เลขล่าสุดที่ Horga ออกไว้ — ระบบนี้จะออกเลขต่อจากนี้ ไม่ซ้ำกับ Horga (ตั้งจากเลขสูงสุดที่นำเข้า กดยืนยันเอง)</div>' +
+    '<div class="rp-scroll"><table class="rp-t"><thead><tr><th>เอกสาร</th><th>ค่าที่ตั้งอยู่</th><th>ค่าที่เสนอ</th><th></th></tr></thead><tbody>' +
+    row('ใบแจ้งหนี้ (INV) ล่าสุดจาก Horga', s.seeds.inv, 'hgiSeedInv') + row('ใบเสร็จ (RC) ล่าสุดจาก Horga', s.seeds.rc, 'hgiSeedRc') + '</tbody></table></div>' +
+    '<div class="fs12 muted mt8">นำเข้าแล้ว: ใบแจ้งหนี้ ' + s.invoices.count + ' ใบ · ใบเสร็จ ' + s.receipts.count + ' ใบ · ผู้เช่า/สัญญา ' + s.tenants.count + ' แถว</div>';
+}
+
+function hgiApplySeed(which){
+  var s = HGI.summary, seed = s.seeds[which];
+  confirmAction('ตั้งเลขล่าสุดจาก Horga เป็น ' + seed.suggested + ' ?', function(){
+    var p = which === 'inv' ? { inv: seed.suggested } : { rc: seed.suggested };
+    callApi('horga.applyDocSeeds', p).then(function(){ toast('ตั้งเลขแล้ว', 'ok'); return hgiRefreshSections(); }).catch(function(e){ toast(String((e && e.message) || e), 'err'); });
+  });
+}
+
+/* ---------------- ผู้เช่าปัจจุบัน เทียบกับผังห้อง ---------------- */
+
+function hgiRoomsHtml(list){
+  var any = list.some(function(r){ return r.horga; });
+  if (!any) return '<div class="empty">ยังไม่มีข้อมูลผู้เช่าปัจจุบันจาก Horga<br><span class="fs12">นำเข้าไฟล์ "ผู้เช่าปัจจุบัน" ก่อน</span></div>';
+  var st = { same: '<span class="b ok">ตรงกัน</span>', different: '<span class="b warn">ต่างกัน</span>', missing: '<span class="muted">ไม่มีใน Horga</span>' };
+  var rows = list.map(function(r){
+    return '<tr data-room="' + esc(r.room) + '"><td><b>' + esc(r.room) + '</b></td><td>' + esc(r.system.tenant) + '<div class="fs12 muted">' + esc(r.system.phone) + '</div></td>' +
+      '<td>' + (r.horga ? esc(r.horga.name) + '<div class="fs12 muted">' + esc(r.horga.phone) + '</div>' : '<span class="muted">–</span>') + '</td><td>' + st[r.state] + '</td>' +
+      '<td>' + (r.state === 'different' ? '<button type="button" class="btn sm" data-act="apply" onclick="hgiApplyRoom(' + jsq(r.room) + ')">อัปเดตชื่อ/เบอร์</button>' : '') + '</td></tr>';
+  }).join('');
+  return '<div class="bs-note mb12">เทียบชื่อ/เบอร์ในผังห้องกับผู้เช่าปัจจุบันจาก Horga · กดอัปเดตทีละห้อง (เปลี่ยนเฉพาะชื่อกับเบอร์ของห้องนั้น)</div>' +
+    '<div class="rp-scroll"><table class="rp-t"><thead><tr><th>ห้อง</th><th>ในผังห้อง</th><th>จาก Horga</th><th>สถานะ</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+}
+
+function hgiApplyRoom(room){
+  confirmAction('อัปเดตชื่อและเบอร์โทรของห้อง ' + room + ' ตามข้อมูลจาก Horga ?', function(){
+    callApi('horga.applyRoom', { room: room }).then(function(){ toast('อัปเดตห้อง ' + room + ' แล้ว', 'ok'); return hgiRefreshSections(); })
+      .catch(function(e){ toast(String((e && e.message) || e), 'err'); });
+  });
 }
 </script>
 <script>boot();</script>

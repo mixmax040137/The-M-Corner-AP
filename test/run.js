@@ -6,7 +6,7 @@ const SRC = path.join(__dirname, '..', 'src');
 const order = ['Config.gs','Util.gs','Setup.gs','Users.gs','Auth.gs','Settings.gs','Drive.gs','Ocr.gs',
                'Seed.gs','Finance.gs','Backup.gs','Migrate.gs',
                'Debt.gs','Purchase.gs','Maintenance.gs','Building.gs','Dashboard.gs',
-               'BillCalc.gs','BillSettings.gs','BillMeterCalc.gs','BillMeters.gs','BillInvoices.gs','BillPayments.gs','BillReport.gs','BillPromptPay.gs','BillDoc.gs','Api.gs','Sync.gs','Web.gs','Notify.gs'];
+               'BillCalc.gs','BillSettings.gs','BillMeterCalc.gs','BillMeters.gs','BillInvoices.gs','BillPayments.gs','BillReport.gs','BillPromptPay.gs','BillDoc.gs','HorgaImport.gs','Api.gs','Sync.gs','Web.gs','Notify.gs'];
 order.forEach(f => vm.runInThisContext(fs.readFileSync(path.join(SRC, f), 'utf8'), { filename: f }));
 
 let pass = 0, fail = 0;
@@ -40,7 +40,7 @@ check('ทะเบียนห้อง 24 แถว', readRows_(SHEETS.ROOMS).
 check('setupSystem ซ้ำไม่สร้างห้องเกิน', (setupSystem(), readRows_(SHEETS.ROOMS).length), 24);
 
 console.log('\n── 2b. ตาราง Bill เก็บบน Cloudflare อย่างเดียว ──');
-check('BILL_SHEETS มี 9 ตาราง', BILL_SHEETS.length, 9);
+check('BILL_SHEETS มี 12 ตาราง', BILL_SHEETS.length, 12);
 check('ตาราง Bill ไม่ซิงก์', BILL_SHEETS.every(n => !syncable_(n)), true);
 check('Apps Script ไม่สร้างตาราง Bill', BILL_SHEETS.some(n => !!SpreadsheetApp.getActiveSpreadsheet().getSheetByName(n)), false);
 check('ส่งออกให้อีกฝั่งไม่มีตาราง Bill', BILL_SHEETS.some(n => n in syncExport_().sheets), false);
@@ -458,7 +458,7 @@ check('api bootstrap สำเร็จ', boot.ok, true);
 check('bootstrap ส่ง 24 ห้อง', boot.data.rooms.length, 24);
 check('bootstrap ส่งตัวเลือกหมวดหมู่', boot.data.schema.purchaseCategories.length > 5, true);
 check('api คำสั่งผิดคืน error', api('ไม่มีจริง').ok, false);
-check("api ทุก route เรียกได้", Object.keys(API_ROUTES).length, 120);
+check("api ทุก route เรียกได้", Object.keys(API_ROUTES).length, 127);
 
 console.log('\n── 10. รายรับ-รายจ่ายรายเดือน ──');
 check('นำเข้า 32 รายการ', readRows_(SHEETS.FINANCE).length, 32);
@@ -3681,6 +3681,408 @@ onCloudflare_ = () => true;
   const snap = JSON.stringify([readRows_(SHEETS.BILL_INVOICES), readRows_(SHEETS.BILL_PAYMENTS), readRows_(SHEETS.FINANCE)]);
   names.forEach(n => bs(n, { month: '2031-03', year: '2031' }));
   check('รายงาน: อ่านอย่างเดียว ไม่เขียนข้อมูล', JSON.stringify([readRows_(SHEETS.BILL_INVOICES), readRows_(SHEETS.BILL_PAYMENTS), readRows_(SHEETS.FINANCE)]) === snap, true);
+}
+onCloudflare_ = _cfHost;
+
+console.log('\n── 1f-1. นำเข้าประวัติ Horga: ใบแจ้งหนี้/ใบเสร็จ · เลขเอกสารต่อจาก Horga ──');
+onCloudflare_ = () => true;
+{
+  const hs = (action, p) => api(action, Object.assign({ _key: adminKey }, p || {}));
+  const edS = api('auth.login', { username: 'invedit', password: 'TestPass#2026' }).data.session;
+  const he = (action, p) => api(action, Object.assign({ _session: edS }, p || {}));
+  const vwS = api('auth.login', { username: 'rptview', password: 'TestPass#2026' }).data.session;
+  const hv = (action, p) => api(action, Object.assign({ _session: vwS }, p || {}));
+  const inv = (docNo, o) => Object.assign({ docNo, date: '2032-05-03', room: '111', customer: 'ผู้เช่าทดสอบ', lines: [{ label: 'ค่าเช่าห้อง', satang: 350000 }, { label: 'ส่วนลด', satang: -10000 }],
+    totalSatang: 340000, vatSatang: 0, netSatang: 340000, horgaStatus: 'ค้างชำระ', elecPrev: '100.5', elecCur: '120.25' }, o || {});
+  const rec = (docNo, o) => Object.assign({ docNo, date: '2032-05-04', room: '111', customer: 'ผู้เช่าทดสอบ', lines: [{ label: 'รับชำระเงิน', satang: 340000 }],
+    totalSatang: 340000, vatSatang: 0, netSatang: 340000, horgaStatus: 'ชำระเงินแล้ว' }, o || {});
+  setSetting_('bill_inv_horga_last', ''); setSetting_('bill_rc_horga_last', '');
+
+  // ---- นำเข้า + นำเข้าซ้ำ ----
+  const batch = [inv('INV203205000007'), inv('INV202512000003', { horgaStatus: 'ค้างชำระ', date: '2025-12-03' }), inv('INV203205000002', { horgaStatus: 'แก้ไขบิล' })];
+  const r1 = hs('horga.import', { kind: 'invoices', rows: batch });
+  check('นำเข้าใบแจ้งหนี้ครั้งแรก: เพิ่ม 3', [r1.ok, r1.data.added, r1.data.updated, r1.data.unchanged, r1.data.skipped.length], [true, 3, 0, 0, 0]);
+  const stored = readRows_(SHEETS.HORGA_INVOICES).filter(r => r.docNo === 'INV203205000007')[0];
+  check('เก็บถูกต้อง: เดือนจากเลขเอกสาร · สตางค์ · รายการ JSON · เลขมิเตอร์เป็นข้อความ', [stored.month, stored.totalSatang, JSON.parse(stored.lines), stored.elecPrev, stored.elecCur, stored.importedBy], ['2032-05', 340000, batch[0].lines, '100.5', '120.25', '']);
+  const snap1 = JSON.stringify(readRows_(SHEETS.HORGA_INVOICES).map(r => { const c = Object.assign({}, r); delete c._row; return c; }));
+  const r2 = hs('horga.import', { kind: 'invoices', rows: batch });
+  check('นำเข้าซ้ำ: ไม่เปลี่ยน 3 · ไม่เพิ่ม', [r2.data.added, r2.data.updated, r2.data.unchanged], [0, 0, 3]);
+  check('นำเข้าซ้ำ: ข้อมูลในตารางเหมือนเดิมทุกช่อง (รวมเวลานำเข้า)', JSON.stringify(readRows_(SHEETS.HORGA_INVOICES).map(r => { const c = Object.assign({}, r); delete c._row; return c; })), snap1);
+  const r3 = hs('horga.import', { kind: 'invoices', rows: [inv('INV203205000007', { horgaStatus: 'ชำระเงินแล้ว' }), inv('INV203205000009')] });
+  check('นำเข้าซ้ำแต่สถานะเปลี่ยน: อัปเดต 1 · เพิ่ม 1 · ไม่ลบแถวที่ไม่อยู่ในไฟล์', [r3.data.added, r3.data.updated, readRows_(SHEETS.HORGA_INVOICES).filter(r => r.docNo === 'INV203205000007')[0].horgaStatus, readRows_(SHEETS.HORGA_INVOICES).length], [1, 1, 'ชำระเงินแล้ว', 4]);
+
+  // ---- แถวเสีย ข้ามทีละแถว ไม่ล้มทั้งชุด ----
+  const bad = [inv('INV20320500001'), inv('RC203205000010'), inv('INV203213000001'), inv('INV203205000011', { date: '3/5/2032' }), inv('INV203205000012', { date: '2032-02-31' }),
+    inv('INV203205000013', { totalSatang: 100.5 }), inv('INV203205000014', { netSatang: '100' }), inv('INV203205000015', { lines: 'x' }), inv('INV203205000016', { lines: [{ label: 'a', satang: 1.5 }] }),
+    inv('INV203205000017', { lines: [{ label: '', satang: 1 }] }), inv('INV203205000018', { room: '  ' }), null, inv('INV203205000019')];
+  const rb = hs('horga.import', { kind: 'invoices', rows: bad });
+  check('แถวเสียถูกข้ามพร้อมเหตุผล · แถวดีผ่าน', [rb.ok, rb.data.added, rb.data.skipped.length, rb.data.skipped.every(s => s.key && s.reason)], [true, 1, 12, true]);
+  check('แถวที่ข้ามไม่ถูกเขียน', readRows_(SHEETS.HORGA_INVOICES).filter(r => r.docNo === 'INV203205000013').length, 0);
+  check('ใบเสร็จส่งเข้าชนิดใบแจ้งหนี้ ไม่ได้ (คำนำหน้าไม่ตรงชนิด)', hs('horga.import', { kind: 'receipts', rows: [rec('INV203205000030')] }).data.skipped.length, 1);
+  check('เกิน 300 แถว → ปฏิเสธทั้งชุด', hs('horga.import', { kind: 'invoices', rows: new Array(301).fill(inv('INV203205000020')) }).ok, false);
+  check('ชนิดที่ยังไม่รองรับ/ไม่รู้จัก → ปฏิเสธ', [hs('horga.import', { kind: 'tenants', rows: [] }).ok, hs('horga.import', { kind: 'zzz', rows: [] }).ok, hs('horga.import', { kind: 'invoices' }).ok], [false, false, false]);
+
+  // ---- ใบเสร็จ ----
+  const rr = hs('horga.import', { kind: 'receipts', rows: [rec('RC203205000003'), rec('RD203205000009', { lines: [{ label: 'เงินประกัน', satang: 350000 }], totalSatang: 350000, netSatang: 350000 }), rec('RC203205000004', { horgaStatus: 'ยกเลิกการชำระเงิน' }), rec('RB203205000001')] });
+  check('นำเข้าใบเสร็จ: เพิ่ม 4 · prefix ถูก', [rr.data.added, readRows_(SHEETS.HORGA_RECEIPTS).map(r => r.prefix).sort()], [4, ['RB', 'RC', 'RC', 'RD']]);
+  check('นำเข้าใบเสร็จซ้ำ → ไม่เปลี่ยน 4', hs('horga.import', { kind: 'receipts', rows: [rec('RC203205000003'), rec('RB203205000001')] }).data.unchanged, 2);
+
+  // ---- เลขชนกับที่ระบบใหม่ออกแล้ว ----
+  insertRow_(SHEETS.BILL_INVOICES, { id: 'BI-h0001', month: '2032-06', room: '112', tenant: 'x', status: 'ออกแล้ว', docNo: 'INV203206000050', issueDate: '2032-06-01', dueDate: '2032-06-10', lines: '[]', extras: '[]', note: '', subtotal: 0, roundAdjust: 0, total: 0, issuedBy: 'a', issuedAt: '2032-06-01T00:00:00.000Z', history: '[]', updatedAt: '2032-06-01T00:00:00.000Z' });
+  insertRow_(SHEETS.BILL_PAYMENTS, { id: 'BP-h0001', status: 'ยืนยันแล้ว', docNo: 'RC203206000040', room: '112', payer: 'x', payDate: '2032-06-02', amount: 100, channel: 'เงินสด', allocations: '[]', creditAdded: 0, confirmedBy: 'a', confirmedAt: '2032-06-02T00:00:00.000Z', history: '[]', updatedAt: '2032-06-02T00:00:00.000Z' });
+  const cI = hs('horga.import', { kind: 'invoices', rows: [inv('INV203206000050', { date: '2032-06-01' })] }).data;
+  const cR = hs('horga.import', { kind: 'receipts', rows: [rec('RC203206000040', { date: '2032-06-02' }), rec('RD203206000040', { date: '2032-06-02' })] }).data;
+  check('INV ชนกับบิลระบบใหม่ → ข้ามพร้อมเตือน ไม่เขียน', [cI.added, cI.skipped[0].reason, readRows_(SHEETS.HORGA_INVOICES).filter(r => r.docNo === 'INV203206000050').length], [0, 'เลขนี้ระบบใหม่ออกไปแล้ว', 0]);
+  check('RC ชนกับใบเสร็จระบบใหม่ → ข้าม · RD เลขลำดับเดียวกันไม่ชน (คนละคำนำหน้า) → เพิ่ม', [cR.added, cR.skipped.map(s => s.key)], [1, ['RC203206000040']]);
+  check('เลขที่ชนไม่ดัน high-water ของเดือนนั้น', [billInvHwGet_('2032-06'), billRcHwGet_('2032-06')], [0, 0]);
+
+  // ---- เลขถัดไป + high-water ----
+  check('high-water ใบแจ้งหนี้ขึ้นเป็นเลขสูงสุดรายเดือน (ก.ค. 2032-05 = 9 · ธ.ค. 2025 = 3)', [billInvHwGet_('2032-05'), billInvHwGet_('2025-12')], [19, 3]);
+  check('high-water ใบเสร็จนับเฉพาะ RC (RD/RB ไม่ดัน)', [billRcHwGet_('2032-05'), billRcHwGet_('2032-06')], [4, 0]);
+  PropertiesService.getScriptProperties().deleteProperty(billInvHwKey_('2032-05')); PropertiesService.getScriptProperties().deleteProperty(billRcHwKey_('2032-05'));
+  check('เลขใบแจ้งหนี้ถัดไปข้ามเลข Horga (แม้ไม่มี high-water)', [billInvNextNo_('2032-05'), billInvNextNo_('2025-12'), billInvNextNo_('2032-07')], ['INV203205000020', 'INV202512000004', 'INV203207000001']);
+  check('เลขใบเสร็จถัดไปข้ามเลข RC ของ Horga เท่านั้น (RD/RB ไม่นับ)', [billRcNextNo_('2032-05'), billRcNextNo_('2032-07')], ['RC203205000005', 'RC203207000001']);
+
+  // ---- สรุป + ตั้งเลขเอกสารต่อจาก Horga ----
+  const sm = hs('horga.summary').data;
+  check('summary: จำนวน · ช่วงเดือน · เลขสูงสุด', [sm.invoices.count, sm.invoices.minMonth, sm.invoices.maxMonth, sm.invoices.maxDocNo, sm.receipts.maxRcDocNo], [5, '2025-12', '2032-05', 'INV203205000019', 'RC203205000004']);
+  check('summary: ค่าเสนอ = เลขสูงสุด · ค่าปัจจุบันว่าง', [sm.seeds.inv, sm.seeds.rc], [{ current: '', suggested: 'INV203205000019', needsApply: true }, { current: '', suggested: 'RC203205000004', needsApply: true }]);
+  check('applyDocSeeds: ค่าที่ส่งไม่ตรงที่คำนวณใหม่ → ปฏิเสธ ไม่เขียน', [hs('horga.applyDocSeeds', { inv: 'INV203205000018', rc: 'RC203205000004' }).ok, billBuildingValues_().bill_inv_horga_last], [false, '']);
+  check('applyDocSeeds: ไม่ส่งอะไร → ปฏิเสธ', hs('horga.applyDocSeeds', {}).ok, false);
+  const ap = hs('horga.applyDocSeeds', { inv: sm.seeds.inv.suggested, rc: sm.seeds.rc.suggested });
+  check('applyDocSeeds: ตั้งทั้งสองค่าผ่านทางเดียวกับหน้าตั้งค่า', [ap.ok, ap.data.saved, billBuildingValues_().bill_inv_horga_last, billBuildingValues_().bill_rc_horga_last], [true, 2, 'INV203205000019', 'RC203205000004']);
+  check('summary หลังตั้งค่า: ไม่ต้องตั้งซ้ำ', [hs('horga.summary').data.seeds.inv.needsApply, hs('horga.summary').data.seeds.rc.needsApply], [false, false]);
+  setSetting_('bill_inv_horga_last', 'INV203300000001'.replace('00', '12')); 
+  check('ค่าปัจจุบันสูงกว่าที่นำเข้า → ไม่เสนอให้ลดลง', hs('horga.summary').data.seeds.inv, { current: 'INV203312000001', suggested: 'INV203312000001', needsApply: false });
+  setSetting_('bill_inv_horga_last', ''); setSetting_('bill_rc_horga_last', '');
+
+  // ---- สถานะที่แสดง ----
+  const ds = (k, st, m) => horgaDisplayStatus_(k, { horgaStatus: st, month: m });
+  check('สถานะใบแจ้งหนี้', [ds('invoice', 'ชำระเงินแล้ว', '2026-05'), ds('invoice', 'แก้ไขบิล', '2026-05'), ds('invoice', 'ค้างชำระ', '2025-12'), ds('invoice', 'ค้างชำระ', '2024-03'), ds('invoice', 'ค้างชำระ', '2026-01')],
+    ['ชำระแล้ว (Horga)', 'แก้ไขบิล', 'จ่ายแล้ว (นำเข้า)', 'จ่ายแล้ว (นำเข้า)', 'ค้าง (บิล Horga)']);
+  check('สถานะใบเสร็จ', [ds('receipt', 'ชำระเงินแล้ว'), ds('receipt', 'ยกเลิกการชำระเงิน')], ['ชำระแล้ว', 'ยกเลิก']);
+
+  // ---- สิทธิ์ ไม่ซิงก์ สำรอง ----
+  const acts = [['horga.import', { kind: 'invoices', rows: [] }], ['horga.summary', {}], ['horga.applyDocSeeds', { inv: 'INV203205000019' }]];
+  check('สิทธิ์: แก้ไขได้/ดูอย่างเดียวใช้ 3 คำสั่งไม่ได้', acts.map(a => [he(a[0], a[1]).ok, hv(a[0], a[1]).ok]), [[false, false], [false, false], [false, false]]);
+  check('คำสั่งเขียนต่อคิวเดียวกัน (import/applyDocSeeds) · summary เป็นอ่านอย่างเดียว', ['horga.import', 'horga.applyDocSeeds', 'horga.summary'].map(n => [WRITE_ACTIONS.test(n), MUTATING_ACTIONS.test(n)]), [[true, true], [true, true], [false, false]]);
+  check('ไม่ซิงก์: ตาราง Horga อยู่ใน BILL_SHEETS', [SHEETS.HORGA_INVOICES, SHEETS.HORGA_RECEIPTS, SHEETS.HORGA_TENANTS].map(n => BILL_SHEETS.indexOf(n) >= 0), [true, true, true]);
+  const dump = billBackupDump_();
+  check('ไฟล์สำรองบิลมีตาราง Horga พร้อมข้อมูล', [dump.sheets[SHEETS.HORGA_INVOICES].length, dump.sheets[SHEETS.HORGA_RECEIPTS].length, SHEETS.HORGA_TENANTS in dump.sheets], [5, 5, true]);
+  onCloudflare_ = () => false;
+  check('ฝั่ง Apps Script (ไม่ใช่ Cloudflare) → ปฏิเสธ', [hs('horga.import', { kind: 'invoices', rows: [] }).ok, hs('horga.summary').ok], [false, false]);
+  onCloudflare_ = () => true;
+}
+onCloudflare_ = _cfHost;
+
+console.log('\n── 1f-2. นำเข้าประวัติ Horga: เติมมิเตอร์ไฟ (ไม่ทับของเดิม) ──');
+onCloudflare_ = () => true;
+{
+  const hs = (action, p) => api(action, Object.assign({ _key: adminKey }, p || {}));
+  const inv = (docNo, room, o) => Object.assign({ docNo, date: '2036-05-03', room, customer: 'ผู้เช่าทดสอบ', lines: [{ label: 'ค่าเช่าห้อง', satang: 340000 }],
+    totalSatang: 340000, vatSatang: 0, netSatang: 340000, horgaStatus: 'ชำระเงินแล้ว', elecPrev: '1', elecCur: '' }, o || {});
+  readRows_(SHEETS.BILL_METERS).reverse().forEach(m => deleteRow_(SHEETS.BILL_METERS, m._row));   // เริ่มจากตารางมิเตอร์ว่าง (ห้องมีแค่ 24)
+  const meters = room => readRows_(SHEETS.BILL_METERS).filter(m => m.room === room && m.kind === 'ไฟ');
+  const mk = (room, month, type, value, extra) => insertRow_(SHEETS.BILL_METERS, Object.assign({ id: 'MTR-h' + room + type.length, room, kind: 'ไฟ', month, type, value, rolloverAt: null, readAt: month + '-28', status: 'มีผู้เช่า', photo: '', note: 'เดิม', history: '', updatedBy: 'เจ้าของ', updatedAt: '2036-04-28T00:00:00.000Z' }, extra || {}));
+  const roomStatus = r => readRows_(SHEETS.ROOMS).filter(x => x.room === r)[0].status;
+
+  // ---- เติมเดือนที่ว่าง ----
+  const r1 = hs('horga.import', { kind: 'invoices', rows: [inv('INV203605000001', '111', { elecCur: '1200' }), inv('INV203605000002', '112', { elecCur: '800' })] }).data;
+  check('เติมมิเตอร์: 2 ห้อง ไม่มีส่วนต่าง', [r1.added, r1.metersAdded, r1.meterDiffs, r1.meterSkipped], [2, 2, [], []]);
+  const m111 = meters('111')[0];
+  check('แถวที่เติม: เดือนใช้งาน = เดือนบิล − 1 · ประจำเดือน · เลข · ป้าย Horga · สถานะห้อง', [m111.month, m111.type, m111.value, m111.note, m111.updatedBy, m111.readAt, m111.status === roomStatus('111')], ['2036-04', 'ประจำเดือน', 1200, 'นำเข้าจาก Horga INV203605000001', 'Horga', '2036-04-30', true]);
+  const r2 = hs('horga.import', { kind: 'invoices', rows: [inv('INV203605000001', '111', { elecCur: '1200' }), inv('INV203605000002', '112', { elecCur: '800' })] }).data;
+  check('นำเข้าซ้ำ: ไม่เติมเพิ่ม ไม่มีส่วนต่าง · แถวเดิมไม่ถูกแตะ', [r2.metersAdded, r2.meterDiffs, meters('111').length, JSON.stringify(meters('111')[0]) === JSON.stringify(m111)], [0, [], 1, true]);
+
+  // ---- มีเลขเดิมทุกชนิด → ไม่เติม ----
+  mk('114', '2036-04', 'ตั้งต้น', 10); mk('115', '2036-04', 'ถอดมิเตอร์เก่า', 20); mk('211', '2036-04', 'มิเตอร์ใหม่', 30);
+  mk('212', '2036-04', 'ประจำเดือน', 999); mk('214', '2036-04', 'ประจำเดือน', null, { photo: 'IMG-x', id: 'MTR-hphoto' });
+  const before = JSON.stringify(readRows_(SHEETS.BILL_METERS));
+  const r3 = hs('horga.import', { kind: 'invoices', rows: ['114', '115', '211', '212', '214'].map((rm, i) => inv('INV20360500001' + i, rm, { elecCur: '500' })) }).data;
+  check('เลขเดิมทุกชนิด (ตั้งต้น/ถอด/ใหม่/ประจำเดือน/มีแต่รูป) → ไม่เติม ไม่แก้ตาราง', [r3.metersAdded, JSON.stringify(readRows_(SHEETS.BILL_METERS).filter(m => ['114', '115', '211', '212', '214'].indexOf(m.room) < 0 ? false : true)) === JSON.stringify(JSON.parse(before).filter(m => ['114', '115', '211', '212', '214'].indexOf(m.room) >= 0))], [0, true]);
+  check('เลขประจำเดือนที่ต่างจาก Horga → รายงานส่วนต่าง ไม่แก้เลข', [r3.meterDiffs, meters('212')[0].value], [[{ room: '212', month: '2036-04', system: 999, horga: 500 }], 999]);
+  const same = hs('horga.import', { kind: 'invoices', rows: [inv('INV203605000030', '212', { elecCur: '999' })] }).data;
+  check('เลขเท่าเดิม → ไม่รายงานส่วนต่าง', [same.metersAdded, same.meterDiffs], [0, []]);
+
+  // ---- แก้ไขบิล / หลายบิลในเดือนเดียว ----
+  const r4 = hs('horga.import', { kind: 'invoices', rows: [inv('INV203605000040', '216', { elecCur: '100' }), inv('INV203605000041', '216', { elecCur: '900', horgaStatus: 'แก้ไขบิล' }),
+    inv('INV203605000042', '311', { elecCur: '300', horgaStatus: 'ค้างชำระ' }), inv('INV203605000043', '311', { elecCur: '350' }), inv('INV203605000044', '312', { elecCur: '777', horgaStatus: 'แก้ไขบิล' })] }).data;
+  check('แก้ไขบิลไม่ถูกใช้ · หลายบิลใช้ใบไม่ใช่แก้ไขบิลที่เลขสูงสุด · มีแต่แก้ไขบิล → ไม่เติม', [r4.metersAdded, meters('216').map(m => m.value), meters('311').map(m => [m.value, m.note]), meters('312').length], [2, [100], [[350, 'นำเข้าจาก Horga INV203605000043']], 0]);
+  const r4b = hs('horga.import', { kind: 'invoices', rows: [inv('INV203605000045', '311', { elecCur: '360', horgaStatus: 'แก้ไขบิล' })] }).data;
+  check('บิลแก้ไขมาทีหลังคนละชุด ไม่ทำให้เลขที่เติมไว้เปลี่ยน', [r4b.metersAdded, meters('311')[0].value], [0, 350]);
+
+  // ---- ข้ามเลขที่ใช้ไม่ได้ ----
+  const r5 = hs('horga.import', { kind: 'invoices', rows: [inv('INV203605000050', '314', { elecCur: '' }), inv('INV203605000051', '315', { elecCur: '0' }), inv('INV203605000052', '316', { elecCur: 'abc' }),
+    inv('INV203605000053', '411', { elecCur: '12.5' }), inv('INV203605000054', '999', { elecCur: '40' }), inv('INV203605000055', '412', { elecCur: '2,345.0' })] }).data;
+  check('ว่าง/ศูนย์ข้ามเฉย ๆ · ไม่ใช่ตัวเลข/ทศนิยม/ห้องไม่มี ข้ามพร้อมเหตุผล · 2,345.0 = 2345', [r5.added, r5.metersAdded, r5.meterSkipped.map(s => s.key), meters('412').map(m => m.value)],
+    [6, 1, ['INV203605000052', 'INV203605000053', 'INV203605000054'], [2345]]);
+  check('ไม่เพิ่มแถวมิเตอร์ของห้องที่ถูกข้าม', [meters('314').length, meters('315').length, meters('316').length, meters('411').length], [0, 0, 0, 0]);
+
+  // ---- หน่วยที่คิดจากเลขที่นำเข้า ----
+  hs('horga.import', { kind: 'invoices', rows: [inv('INV203605000060', '414', { elecCur: '1000' }), inv('INV203606000060', '414', { elecCur: '1130', date: '2036-06-03' })] });
+  const u = billMeterUnits_(meters('414'), '2036-05');
+  check('คิดหน่วยจากเลขที่นำเข้า 2 เดือน: 1000 → 1130 = 130 หน่วย', [meters('414').map(m => [m.month, m.value]), u.prev, u.cur, u.units, u.negative], [[['2036-04', 1000], ['2036-05', 1130]], 1000, 1130, 130, false]);
+  check('billMeterRound_ อ่านเลขที่นำเข้าได้ (ห้องมีเลขเดือนนี้)', billMeterRound_('ไฟ', '2036-05', 'ผู้ดูแล').rooms.filter(r => r.room === '414')[0].cur, 1130);
+
+  // ---- ไม่เติมถ้าทำให้หน่วยติดลบ/เลขวนผิด เมื่อเทียบกับเลขที่มีอยู่ (ทั้งก่อนและหลัง) ----
+  mk('515', '2036-08', 'ประจำเดือน', 500); mk('516', '2036-08', 'ประจำเดือน', 1000);
+  mk('215', '2036-09', 'ประจำเดือน', 100, { rolloverAt: 9999 });
+  const rn = hs('horga.import', { kind: 'invoices', rows: [inv('INV203608000070', '515', { date: '2036-08-03', elecCur: '900' }), inv('INV203610000071', '516', { date: '2036-10-03', elecCur: '900' }), inv('INV203609000072', '215', { date: '2036-09-03', elecCur: '50' })] }).data;
+  check('เลขที่เติมสูงกว่าเลขเดือนถัดไปที่มี (หน่วยเดือนหลังติดลบ) → ข้าม ไม่เติม', [rn.meterSkipped.filter(x => x.key === 'INV203608000070').length, /ติดลบ/.test((rn.meterSkipped.filter(x => x.key === 'INV203608000070')[0] || {}).reason || ''), meters('515').map(m => m.month)], [1, true, ['2036-08']]);
+  check('เลขที่เติมต่ำกว่าเลขเดือนก่อนหน้าที่มี (หน่วยเดือนนั้นติดลบ) → ข้าม ไม่เติม', [rn.meterSkipped.filter(x => x.key === 'INV203610000071').length, meters('516').map(m => m.month)], [1, ['2036-08']]);
+  check('เลขที่เติมทำให้เลขวนกลับของเดือนถัดไปผิด → ข้าม ไม่เติม', [rn.meterSkipped.filter(x => x.key === 'INV203609000072').length, meters('215').map(m => m.month), rn.metersAdded], [1, ['2036-09'], 0]);
+  const rok = hs('horga.import', { kind: 'invoices', rows: [inv('INV203610000073', '515', { date: '2036-10-03', elecCur: '700' })] }).data;
+  check('เลขที่เติมไม่ขัดกับของเดิม (ใหญ่กว่าเดือนก่อน) → เติมได้', [rok.metersAdded, meters('515').map(m => [m.month, m.value])], [1, [['2036-08', 500], ['2036-09', 700]]]);
+  const brn = hs('horga.import', { kind: 'billround', rows: [{ room: '516', month: '2036-10', elecCur: '800', totalSatang: 1 }] }).data;
+  check('billround ก็ตรวจหน่วยติดลบเช่นกัน', [brn.metersAdded, brn.meterSkipped.length, meters('516').length], [0, 1, 1]);
+
+  // ---- บิลรอบล่าสุด (billround) ----
+  hs('horga.import', { kind: 'invoices', rows: [inv('INV203607000001', '415', { date: '2036-07-03' }), inv('INV203607000002', '416', { date: '2036-07-03' })] });
+  const br = hs('horga.import', { kind: 'billround', rows: [{ room: '415', month: '2036-07', elecPrev: '90', elecCur: '100', totalSatang: 340000 }, { room: '416', month: '2036-07', elecPrev: '1', elecCur: '2.5', totalSatang: 350000 },
+    { room: '511', month: '2036-07', elecPrev: '1', elecCur: '700', totalSatang: 340000 }, { room: '512', month: '2036-13', totalSatang: 1 }, { room: '514', month: '2036-07', totalSatang: 1.5 }, { room: '', month: '2036-07', totalSatang: 1 }] });
+  check('billround: เติมมิเตอร์ (415, 511) · ทศนิยมข้าม (416) · แถวเสีย 3 แถวข้าม', [br.ok, br.data.metersAdded, br.data.meterSkipped.map(s => s.key), br.data.skipped.length], [true, 2, ['416 2036-07'], 3]);
+  const m415 = meters('415')[0];
+  check('billround: แถวมิเตอร์ note เฉพาะ · เดือนใช้งาน = เดือนบิล − 1', [m415.month, m415.value, m415.note, m415.updatedBy], ['2036-06', 100, 'นำเข้าจาก Horga (บิลรอบล่าสุด)', 'Horga']);
+  check('billround: วันที่อ่านเลขอยู่ในเดือนใช้งาน (วันสุดท้าย)', meters('415')[0].readAt, '2036-06-30');
+  check('billround: เทียบยอดกับ HorgaInvoices เดือนเดียวกัน (416 ต่าง · 511 ไม่มีบิล)', br.data.totalMismatches, [{ room: '416', month: '2036-07', billround: 350000, invoice: 340000 }, { room: '511', month: '2036-07', billround: 340000, invoice: null }]);
+  const br2 = hs('horga.import', { kind: 'billround', rows: [{ room: '415', month: '2036-07', elecCur: '100', totalSatang: 340000 }] }).data;
+  check('billround ซ้ำ: ไม่เติม ไม่มีส่วนต่าง · ไม่เขียน HorgaInvoices เพิ่ม', [br2.metersAdded, br2.meterDiffs, br2.totalMismatches, readRows_(SHEETS.HORGA_INVOICES).filter(r => r.month === '2036-07').length], [0, [], [], 2]);
+  const br3 = hs('horga.import', { kind: 'billround', rows: [{ room: '415', month: '2036-07', elecCur: '105', totalSatang: 340000 }] }).data;
+  check('billround: เลขต่างจากที่มี → รายงานส่วนต่าง ไม่แก้', [br3.meterDiffs, meters('415')[0].value], [[{ room: '415', month: '2036-06', system: 100, horga: 105 }], 100]);
+  check('billround: ไม่ใช่ผู้ดูแล → ปฏิเสธ', api('horga.import', { _session: api('auth.login', { username: 'invedit', password: 'TestPass#2026' }).data.session, kind: 'billround', rows: [] }).ok, false);
+}
+onCloudflare_ = _cfHost;
+
+console.log('\n── 1f-3. นำเข้าผู้เช่า/เงินประกัน · เทียบผังห้อง · ปิดข้อมูลส่วนบุคคลตามบทบาท ──');
+onCloudflare_ = () => true;
+{
+  const hs = (action, p) => api(action, Object.assign({ _key: adminKey }, p || {}));
+  const edS = api('auth.login', { username: 'invedit', password: 'TestPass#2026' }).data.session;
+  const vwS = api('auth.login', { username: 'rptview', password: 'TestPass#2026' }).data.session;
+  const he = (action, p) => api(action, Object.assign({ _session: edS }, p || {}));
+  const hv = (action, p) => api(action, Object.assign({ _session: vwS }, p || {}));
+  const tenants = () => readRows_(SHEETS.HORGA_TENANTS);
+  const T = id => tenants().filter(t => t.id === id)[0];
+  const t1 = (o) => Object.assign({ room: '111', startDate: '2036-01-15', endDate: '2037-01-14', contractMonths: 12, name: 'สมชาย ทดสอบดี', nickname: 'ชาย', phone: '089-999 9991', birthDate: '2010-03-04',
+    nationality: 'ไทย', idCard: '1-2345-67890-12-3', address: 'บ้านเลขที่ 99 ถนนสมมติ แขวงทดสอบ', email: 'somchai.test@example.invalid', facebook: 'fb.somchai.test', lineId: 'somchai_test',
+    workplace: 'มหาวิทยาลัยสมมติ', faculty: 'วิทย์', department: 'ฟิสิกส์', yearPosition: 'ปี 2', studentId: 'S9990001', emergencyName: 'สมหญิง ทดสอบดี', emergencyRelation: 'มารดา', emergencyPhone: '081 888 8881',
+    vehicles: [{ type: 'มอเตอร์ไซค์', plate: 'กข 1234' }], keycard: 'KC-0001', note: '' }, o || {});
+  const t2 = (o) => t1(Object.assign({ room: '112', startDate: '2036-02-01', name: 'สมศรี ตัวอย่างดี', nickname: 'ศรี', phone: '0899999992', idCard: '9876543210987', address: 'บ้านเลขที่ 7 ถนนสมมติ', email: '', vehicles: [] }, o || {}));
+  const spy = []; const origNote = syncNote_; syncNote_ = (n, r, k) => { spy.push(n); return origNote(n, r, k); };
+
+  // ---- นำเข้า / ซ้ำ / ช่องว่างไม่ลบ ----
+  const a1 = hs('horga.import', { kind: 'tenants', rows: [t1(), t2()] });
+  check('นำเข้าผู้เช่า: เพิ่ม 2', [a1.ok, a1.data.added, a1.data.skipped, a1.data.warnings], [true, 2, [], []]);
+  const s111 = T('111|2036-01-15');
+  check('เก็บถูกต้อง: บัตร/เบอร์ตัดขีดเว้นวรรค · สถานะ/อยู่ในรายการ · ยานพาหนะ JSON', [s111.idCard, s111.phone, s111.emergencyPhone, s111.tenancyStatus, s111.inCurrentList, s111.contractMonths, JSON.parse(s111.vehicles)[0].plate, s111.room, s111.startDate],
+    ['1234567890123', '0899999991', '0818888881', 'เช่าอยู่', true, 12, 'กข 1234', '111', '2036-01-15']);
+  check('นำเข้าซ้ำ → ไม่เปลี่ยน 2', hs('horga.import', { kind: 'tenants', rows: [t1(), t2()] }).data.unchanged, 2);
+  const a3 = hs('horga.import', { kind: 'tenants', rows: [t1({ phone: '', address: '', nickname: 'ชายใหม่', vehicles: [], endDate: '' }), t2()] }).data;
+  check('ช่องว่างไม่ลบค่าเดิม · ช่องที่มีค่าอัปเดต', [a3.updated, a3.unchanged, T('111|2036-01-15').nickname, T('111|2036-01-15').phone, T('111|2036-01-15').address, T('111|2036-01-15').endDate, JSON.parse(T('111|2036-01-15').vehicles).length], [1, 1, 'ชายใหม่', '0899999991', 'บ้านเลขที่ 99 ถนนสมมติ แขวงทดสอบ', '2037-01-14', 1]);
+  const a4 = hs('horga.import', { kind: 'tenants', rows: [t1({ idCard: '123', phone: 'abc', emergencyPhone: '' }), t2()] }).data;
+  check('บัตร 13 หลักไม่ครบ/เบอร์ผิด → เก็บแถว ไม่ทับค่าเดิม + เตือน', [a4.skipped.length, a4.warnings.map(w => w.reason.split(':')[0]), T('111|2036-01-15').idCard, T('111|2036-01-15').phone], [0, ['phone', 'idCard'], '1234567890123', '0899999991']);
+
+  // ---- เงินประกัน ----
+  const dep = (o) => Object.assign({ room: '111', startDate: '2036-01-15', tenantName: 'ชื่ออื่นในไฟล์ประกัน', endDate: '2037-01-14', tenancyStatus: 'เช่าอยู่', depositSatang: 500000, depositDate: '2036-01-15', depositDocNo: 'RD203601000001', depositPaidSatang: 500000, refundSatang: null, forfeitSatang: null, moveOutDate: '', note: '' }, o || {});
+  const d1 = hs('horga.import', { kind: 'deposits', rows: [dep(), dep({ room: '311', startDate: '2035-01-01', tenantName: 'สมปอง ย้ายออก', tenancyStatus: 'ย้ายออก', moveOutDate: '2035-12-31', refundSatang: 450000, forfeitSatang: 50000 })] });
+  check('เงินประกัน: รวมเข้าแถวเดิม 1 · สร้างแถวใหม่ 1', [d1.ok, d1.data.added, d1.data.updated], [true, 1, 1]);
+  const m111 = T('111|2036-01-15'), m311 = T('311|2035-01-01');
+  check('รวมแล้ว: ชื่อจากไฟล์ผู้เช่าไม่ถูกทับ · ข้อมูลส่วนบุคคลเดิมอยู่ · เงินประกันเป็นสตางค์', [m111.name, m111.idCard, m111.depositSatang, m111.depositDocNo, m111.refundSatang], ['สมชาย ทดสอบดี', '1234567890123', 500000, 'RD203601000001', null]);
+  check('แถวย้ายออกที่สร้างจากไฟล์ประกัน: ชื่อ/สถานะ/คืน/ยึด · ไม่อยู่ในรายการปัจจุบัน', [m311.name, m311.tenancyStatus, m311.moveOutDate, m311.refundSatang, m311.forfeitSatang, m311.inCurrentList], ['สมปอง ย้ายออก', 'ย้ายออก', '2035-12-31', 450000, 50000, false]);
+  check('นำเข้าประกันซ้ำ → ไม่เปลี่ยน · ประกันไม่เปลี่ยน inCurrentList ของ 111', [hs('horga.import', { kind: 'deposits', rows: [dep()] }).data.unchanged, T('111|2036-01-15').inCurrentList], [1, true]);
+
+  // ---- รายการปัจจุบัน พลิกตามไฟล์ล่าสุด ----
+  const f1 = hs('horga.import', { kind: 'tenants', rows: [t2()] }).data;
+  check('ไฟล์ผู้เช่าล่าสุดไม่มีห้อง 111 → inCurrentList เป็นเท็จ (ไม่ลบแถว)', [f1.leftList, T('111|2036-01-15').inCurrentList, T('112|2036-02-01').inCurrentList, tenants().length], [1, false, true, 3]);
+  hs('horga.import', { kind: 'tenants', rows: [t1(), t2()] });
+  check('กลับมาอยู่ในไฟล์ → เป็นจริงอีกครั้ง', T('111|2036-01-15').inCurrentList, true);
+
+  // ---- ตรวจรูปแบบ ----
+  const bad = hs('horga.import', { kind: 'tenants', rows: [t1({ startDate: '' }), t1({ room: { x: 1 } }), t1({ room: '114', startDate: '2036-13-01' }), t1({ room: '115', birthDate: '4/3/2010' }), t1({ room: '211', contractMonths: 1.5 }), t1({ room: '212', vehicles: [1, 2, 3, 4] }), t1({ room: '214', name: { a: 1 } }), t2()] }).data;
+  check('แถวผู้เช่าเสียถูกข้ามทีละแถว (7) · แถวดีผ่าน', [bad.skipped.length, bad.unchanged + bad.updated + bad.added], [7, 1]);
+  check('มีแถวถูกข้าม → ไม่พลิก inCurrentList ของใคร (111 ยังอยู่) + เตือน', [bad.leftList, T('111|2036-01-15').inCurrentList, bad.warnings.some(w => /ไม่อัปเดตรายการผู้เช่าปัจจุบัน/.test(w.reason))], [0, true, true]);
+  const allBad = hs('horga.import', { kind: 'tenants', rows: [t1({ startDate: '' }), t2({ startDate: 'x' })] }).data;
+  check('ทุกแถวเสีย → ไม่มีใครหลุดจากรายการปัจจุบัน', [allBad.skipped.length, allBad.leftList, T('111|2036-01-15').inCurrentList, T('112|2036-02-01').inCurrentList], [2, 0, true, true]);
+  hs('horga.import', { kind: 'tenants', rows: [t1(), t2()] });
+  check('ไฟล์ผู้เช่าว่าง/เกิน 300 → ปฏิเสธ (ไม่แตะรายการปัจจุบัน)', [hs('horga.import', { kind: 'tenants', rows: [] }).ok, hs('horga.import', { kind: 'tenants', rows: new Array(301).fill(t1()) }).ok, T('111|2036-01-15').inCurrentList], [false, false, true]);
+  const badD = hs('horga.import', { kind: 'deposits', rows: [dep({ tenancyStatus: 'อื่น ๆ' }), dep({ depositSatang: 10.5 }), dep({ startDate: '' }), dep({ room: ['1'] })] }).data;
+  check('แถวประกันเสียถูกข้าม 4', badD.skipped.length, 4);
+
+  // ---- เทียบผังห้อง + อัปเดตทีละห้อง ----
+  saveRoom_({ room: '111', tenant: 'ชื่อเดิม ทดสอบ', phone: '0800000000', status: 'มีผู้เช่า', floor: 1, rent: 2750, note: 'โน้ตห้อง' });
+  saveRoom_({ room: '112', tenant: 'สมศรี  ตัวอย่างดี', phone: '089-999-9992', status: 'มีผู้เช่า', floor: 1, rent: 2750 });
+  const rm = hs('horga.rooms');
+  const R = r => rm.data.filter(x => x.room === r)[0];
+  check('horga.rooms: 111 ต่าง · 112 เหมือน (เว้นวรรค/ขีดไม่นับ) · ห้องอื่นไม่มีใน Horga', [rm.ok, rm.data.length, R('111').state, R('112').state, R('114').state, R('111').horga.name], [true, readRows_(SHEETS.ROOMS).length, 'different', 'same', 'missing', 'สมชาย ทดสอบดี']);
+  const before = readRows_(SHEETS.ROOMS).filter(r => r.room === '111')[0];
+  spy.length = 0;
+  const ap = hs('horga.applyRoom', { room: '111' });
+  const after = readRows_(SHEETS.ROOMS).filter(r => r.room === '111')[0];
+  const strip = r => { const c = Object.assign({}, r); delete c.tenant; delete c.phone; delete c.updatedAt; delete c._row; return JSON.stringify(c); };
+  check('applyRoom: เปลี่ยนเฉพาะชื่อ+เบอร์ (ช่องอื่นเหมือนเดิม)', [ap.ok, after.tenant, after.phone, strip(after) === strip(before)], [true, 'สมชาย ทดสอบดี', '0899999991', true]);
+  check('applyRoom: จดคิวซิงก์แถวห้อง (Rooms) · ไม่แตะตาราง Horga ที่ไม่ซิงก์', [spy.indexOf(SHEETS.ROOMS) >= 0, spy.every(n => n === SHEETS.ROOMS || n === SHEETS.LOG), syncable_(SHEETS.ROOMS), [SHEETS.HORGA_TENANTS, SHEETS.HORGA_INVOICES, SHEETS.HORGA_RECEIPTS].some(syncable_)], [true, true, true, false]);
+  check('horga.rooms หลังอัปเดต: 111 เหมือน', hs('horga.rooms').data.filter(x => x.room === '111')[0].state, 'same');
+  check('applyRoom: ห้องไม่มีผู้เช่าจาก Horga / ไม่ส่งห้อง → ปฏิเสธ', [hs('horga.applyRoom', { room: '114' }).ok, hs('horga.applyRoom', {}).ok, hs('horga.applyRoom', { room: { a: 1 } }).ok], [false, false, false]);
+  syncNote_ = origNote;
+
+  // ---- ปิดข้อมูลส่วนบุคคลที่เซิร์ฟเวอร์ ----
+  const full = hs('horgaView.tenants');
+  const fr = full.data.filter(t => t.id === '111|2036-01-15')[0];
+  check('ผู้ดูแลเห็นเต็ม', [full.ok, fr.name, fr.idCard, fr.phone, fr.address, fr.email, fr.emergencyName, fr.keycard, fr.birthDate], [true, 'สมชาย ทดสอบดี', '1234567890123', '0899999991', 'บ้านเลขที่ 99 ถนนสมมติ แขวงทดสอบ', 'somchai.test@example.invalid', 'สมหญิง ทดสอบดี', 'KC-0001', '2010-03-04']);
+  const secrets = ['1234567890123', '9876543210987', '0899999991', '0899999992', '0818888881', 'บ้านเลขที่', 'example.invalid', 'fb.somchai', 'somchai_test', 'สมหญิง', 'KC-0001', '2010-03-04', 'S9990001', 'กข 1234', 'ทดสอบดี', 'ตัวอย่างดี', 'มหาวิทยาลัยสมมติ'];
+  [['ผู้แก้ไข', he], ['ผู้ดูอย่างเดียว', hv]].forEach(([nm, fn]) => {
+    const r = fn('horgaView.tenants');
+    const txt = JSON.stringify(r);
+    const mr = r.data.filter(t => t.id === '111|2036-01-15')[0];
+    check(nm + ': ได้รายการ · ชื่อ/เบอร์/บัตรถูกปิด', [r.ok, mr.name, mr.phone, mr.idCard, mr.emergencyPhone, mr.depositSatang], [true, 'สมชาย ท…', '•••9991', '•••0123', '•••8881', 500000]);
+    check(nm + ': JSON ที่ส่งกลับไม่มีเลขเต็ม/ที่อยู่/อีเมล/โซเชียล/ผู้ติดต่อฉุกเฉิน/คีย์การ์ด/วันเกิด/ทะเบียน/ชื่อเต็ม', secrets.filter(x => txt.indexOf(x) >= 0), []);
+    check(nm + ': ไม่มีช่องที่ต้องไม่ส่ง', ['address', 'email', 'facebook', 'lineId', 'emergencyName', 'emergencyRelation', 'vehicles', 'keycard', 'birthDate', 'studentId'].filter(k => k in mr), []);
+  });
+  check('ชื่อคำเดียว/ว่าง/เลขสั้น', [horgaMaskName_('สมชาย'), horgaMaskName_(''), horgaMaskName_('  สมชาย   ใจดี  มาก '), horgaMaskDigits_('1234'), horgaMaskDigits_('')], ['ส…', '', 'สมชาย ใ…', '•••', '']);
+
+  // ---- ประวัติบัญชี Horga (ทุกบทบาทที่เข้าสู่ระบบ) ----
+  const dv = hv('horgaView.docs', { type: 'invoice', from: '2036-05-01', to: '2036-05-31' });
+  check('horgaView.docs: ผู้ดูอย่างเดียวเรียกได้ · กรองวันที่ · มีสถานะที่แสดง/รายการ/ประเภท', [dv.ok, dv.data.rows.length > 0, dv.data.rows.every(r => r.date >= '2036-05-01' && r.date <= '2036-05-31'), dv.data.rows[0].status, Array.isArray(dv.data.rows[0].lines), dv.data.rows[0].type], [true, true, true, 'ชำระแล้ว (Horga)', true, 'ค่าเช่ารายเดือน']);
+  const dr = he('horgaView.docs', { type: 'receipt', q: 'rd203206' });
+  check('horgaView.docs ใบเสร็จ: ค้นเลขเอกสาร · ประเภท RD = ค่าประกัน', [dr.ok, dr.data.rows.length, dr.data.rows[0].type], [true, 1, 'ค่าประกัน']);
+  check('horgaView.docs: ชนิด/วันที่ผิด → ปฏิเสธ', [hs('horgaView.docs', { type: 'x' }).ok, hs('horgaView.docs', { type: 'invoice', from: '1/1/2036' }).ok], [false, false]);
+
+  // ---- สิทธิ์: ไม่ใช่ผู้ดูแลใช้ horga.* ไม่ได้ ----
+  const acts = [['horga.import', { kind: 'tenants', rows: [t1()] }], ['horga.import', { kind: 'deposits', rows: [dep()] }], ['horga.rooms', {}], ['horga.applyRoom', { room: '111' }], ['horga.summary', {}]];
+  check('สิทธิ์: แก้ไขได้/ดูอย่างเดียว ใช้ horga.* ไม่ได้', acts.map(a => [he(a[0], a[1]).ok, hv(a[0], a[1]).ok]), acts.map(() => [false, false]));
+  check('ขอบเขต regex: horgaView.* ไม่ใช่ ADMIN_ONLY · horga.* เป็น · applyRoom เป็นคำสั่งเขียน', [ADMIN_ONLY_ACTIONS.test('horgaView.tenants'), ADMIN_ONLY_ACTIONS.test('horga.rooms'), WRITE_ACTIONS.test('horga.applyRoom'), MUTATING_ACTIONS.test('horga.applyRoom'), WRITE_ACTIONS.test('horgaView.docs')], [false, true, true, true, false]);
+  check('ไฟล์สำรองบิลมีผู้เช่า Horga (สำรองเฉพาะผู้ดูแล) · backup.* เป็น ADMIN_ONLY', [billBackupDump_().sheets[SHEETS.HORGA_TENANTS].length, ADMIN_ONLY_ACTIONS.test('backup.export'), ADMIN_ONLY_ACTIONS.test('backup.billRun')], [tenants().length, true, true]);
+}
+onCloudflare_ = _cfHost;
+
+console.log('\n── 1f-4. รายงาน 1g รวมประวัติ Horga (ไม่นับซ้ำ) ──');
+onCloudflare_ = () => true;
+{
+  const hs = (action, p) => api(action, Object.assign({ _key: adminKey }, p || {}));
+  const L = (key, kind, label, satang, extra) => Object.assign({ key, kind, label, detail: '', satang }, extra || {});
+  const mkNew = (id, room, month, status, lines) => {
+    const tot = lines.reduce((a, l) => a + l.satang, 0);
+    return insertRow_(SHEETS.BILL_INVOICES, { id, month, room, tenant: 'ผู้เช่าระบบใหม่ ' + room, status, docNo: status === 'ร่าง' ? '' : 'INV' + month.replace('-', '') + '9' + id.slice(-4).padStart(5, '0'),
+      issueDate: month + '-01', dueDate: month + '-10', lines: JSON.stringify(lines), extras: '[]', note: '', subtotal: tot, roundAdjust: 0, total: tot, issuedBy: 'a', issuedAt: month + '-01T00:00:00.000Z', history: '[]', updatedAt: month + '-01T00:00:00.000Z' });
+  };
+  const hinv = (docNo, room, o) => Object.assign({ docNo, date: '2037-03-03', room, customer: 'ลูกค้า Horga ' + room, lines: [{ label: 'ค่าเช่าห้อง', satang: 300000 }, { label: 'ค่าไฟฟ้า', satang: 50000 }, { label: 'ค่าน้ำ', satang: 10000 }],
+    totalSatang: 360000, vatSatang: 0, netSatang: 360000, horgaStatus: 'ค้างชำระ', elecPrev: '100', elecCur: '150' }, o || {});
+  // ระบบใหม่: 111 ออกแล้ว (บังบิล Horga) · 214 ยกเลิก (ไม่บัง) · 215 ร่าง (ไม่บัง)
+  mkNew('BI-k0001', '111', '2037-03', 'ออกแล้ว', [L('rent', 'rent', 'ค่าเช่า', 280000), L('elec', 'elec', 'ค่าไฟ', 20000, { meter: { units: 10 } })]);   // 300000
+  mkNew('BI-k0002', '214', '2037-03', 'ยกเลิก', [L('rent', 'rent', 'ค่าเช่า', 111111)]);
+  mkNew('BI-k0003', '215', '2037-03', 'ร่าง', [L('rent', 'rent', 'ค่าเช่า', 222222)]);
+  const imp = hs('horga.import', { kind: 'invoices', rows: [
+    hinv('INV203703000001', '111', { lines: [{ label: 'ค่าเช่าห้อง', satang: 999900 }, { label: 'ค่าไฟฟ้า', satang: 99900 }], netSatang: 1099800, totalSatang: 1099800 }),       // ถูกบัง
+    hinv('INV203703000002', '112'),                                                                                                                                      // ค้าง
+    hinv('INV203703000003', '114', { horgaStatus: 'ชำระเงินแล้ว', lines: [{ label: 'ค่าเช่าห้อง', satang: 300000 }, { label: 'ส่วนลดโปรโมชั่น', satang: -20000 }, { label: 'ค่าบริการเครื่องซักผ้า', satang: 5000 }], totalSatang: 285000, netSatang: 285000, elecCur: '' }),
+    hinv('INV203703000004', '115', { horgaStatus: 'แก้ไขบิล' }),
+    hinv('INV203703000005', '214', { lines: [{ label: 'ค่าเช่าห้อง', satang: 250000 }], totalSatang: 250000, netSatang: 250000, elecCur: '' }),
+    hinv('INV203703000006', '215', { lines: [{ label: 'ค่าเช่าห้อง', satang: 200000 }], totalSatang: 200000, netSatang: 200000, elecCur: '' }),
+    hinv('INV202503000007', '211', { date: '2025-03-03', horgaStatus: 'ค้างชำระ' }),
+    hinv('INV203703000008', '212', { elecPrev: 'x', elecCur: '' })] }).data;
+  check('เตรียมข้อมูล Horga: เพิ่ม 8', imp.added, 8);
+
+  const iv = hs('billReport.invoices', { month: '2037-03' }).data;
+  const R = room => iv.rows.filter(r => r.room === room)[0];
+  check('แถวในรายงาน: 111 ใช้ของระบบใหม่ · 114 · 112 · 212 · 214(ยกเลิกไม่บัง) · 215(ร่างไม่บัง) · ไม่มี 115 (แก้ไขบิล)', iv.rows.map(r => [r.room, r.docNo, r.source || 'new']),
+    [['111', 'INV203703900001', 'new'], ['112', 'INV203703000002', 'horga'], ['114', 'INV203703000003', 'horga'], ['212', 'INV203703000008', 'horga'], ['214', 'INV203703000005', 'horga'], ['215', 'INV203703000006', 'horga']]);
+  check('ไม่นับซ้ำ: 111 เป็นของระบบใหม่ 300000 (ไม่ใช่ 1099800)', R('111').total, 300000);
+  check('ยอดรวมท้ายตาราง = ระบบใหม่ 300000 + Horga (360000+285000+360000+250000+200000)', [iv.totals.total, iv.rows.reduce((a, r) => a + r.total, 0)], [1755000, 1755000]);
+  check('บรรทัดส่วนลดติดลบรวมถูก: คอลัมน์ทั้งหมดรวม = ยอดรวม (ไม่มีปัดเศษ)', [Object.keys(iv.totals.cells).reduce((a, k) => a + iv.totals.cells[k], 0), iv.columns.some(c => c.key === 'round')], [1755000, false]);
+  check('คอลัมน์: ชื่อ Horga ที่รู้จักเข้าคอลัมน์มาตรฐาน · อื่น ๆ คอลัมน์ของตัวเอง', iv.columns.map(c => c.label).filter(l => ['ค่าเช่าห้อง', 'ค่าไฟฟ้า', 'ค่าน้ำประปา', 'ส่วนลดโปรโมชั่น', 'ค่าบริการเครื่องซักผ้า'].indexOf(l) >= 0), ['ค่าเช่าห้อง', 'ค่าไฟฟ้า', 'ค่าน้ำประปา', 'ส่วนลดโปรโมชั่น', 'ค่าบริการเครื่องซักผ้า']);
+  check('ส่วนลดติดลบของ 114 = -20000', R('114').cells['other:horga:ส่วนลดโปรโมชั่น'], -20000);
+  check('จ่าย/ค้าง: ค้าง (บิล Horga) = ค้างทั้งใบ · ชำระแล้ว (Horga) = จ่ายครบ', [R('112').paid, R('112').due, R('112').status, R('114').paid, R('114').due, R('114').status], [0, 360000, 'ค้าง (บิล Horga)', 285000, 0, 'ชำระแล้ว (Horga)']);
+  check('รวมรับแล้ว/ค้างท้ายตาราง ตรงผลรวมแถว', [iv.totals.paid, iv.totals.due], [285000, 300000 + 360000 + 360000 + 250000 + 200000]);
+  const old = hs('billReport.invoices', { month: '2025-03' }).data;
+  check('ค้างชำระของเดือนก่อน 2026 = จ่ายแล้ว (นำเข้า) → ค้าง 0', [old.rows.map(r => [r.room, r.status, r.paid, r.due])], [[['211', 'จ่ายแล้ว (นำเข้า)', 360000, 0]]]);
+  check('เปลี่ยนสถานะ Horga แล้วรายงานตามทันที (นำเข้าซ้ำ ชำระเงินแล้ว)', (hs('horga.import', { kind: 'invoices', rows: [hinv('INV203703000002', '112', { horgaStatus: 'ชำระเงินแล้ว' })] }), hs('billReport.invoices', { month: '2037-03' }).data.rows.filter(r => r.room === '112')[0].due), 0);
+
+  // ---- ค่าน้ำ-ค่าไฟ: เดือนใช้งาน 2037-02 ----
+  const ut = hs('billReport.utility', { month: '2037-02' }).data;
+  const U = ut.months.filter(m => m.month === '2037-02')[0];
+  check('ค่าน้ำ-ไฟ: ไฟที่เก็บ = ระบบใหม่ 111 (20000) + Horga 112,212 (50000 × 2) · 111 ของ Horga ไม่นับ · หน่วยจากเลขมิเตอร์ (212 เลขเสีย = ไม่มีหน่วย)', [U.elec.collected, U.elec.units, U.water.collected], [20000 + 100000, 10 + 50, 20000]);
+  check('ค่าน้ำ-ไฟ: ไม่มีบิลการไฟฟ้า → nobill · ไม่พัง (เลขมิเตอร์ไม่ครบ 212)', [U.elec.state, U.water.state], ['nobill', 'nobill']);
+  insertRow_(SHEETS.BILL_UTILITIES, { id: 'BU-k1', month: '2037-02', kind: 'ไฟ', total: 1000, units: 60 });
+  check('มีบิลการไฟฟ้า 1,000 บาท เทียบยอดที่เก็บ 1,200 บาท → เก็บเกิน', [hs('billReport.utility', { month: '2037-02' }).data.months.filter(m => m.month === '2037-02')[0].elec].map(e => [e.bill, e.diff, e.state]), [[100000, -20000, 'over']]);
+
+  // ---- ภาษี: อิงใบเสร็จของระบบใหม่เท่านั้น → ประวัติ Horga ไม่เข้า ไม่นับซ้ำ ----
+  const tx = hs('billReport.tax', { year: '2037' }).data;
+  check('ภาษี: บิล Horga (ใบแจ้งหนี้) ไม่ใช่รายได้ — ยังไม่มีใบเสร็จ ปี 2037 ว่าง', [tx.empty, tx.full.total], [true, 0]);
+  const rcp = (docNo, o) => Object.assign({ docNo, date: '2037-03-05', room: '112', customer: 'ลูกค้า Horga', lines: [{ label: 'รับชำระเงิน', satang: 200000 }], totalSatang: 200000, vatSatang: 0, netSatang: 200000, horgaStatus: 'ชำระเงินแล้ว' }, o || {});
+  hs('horga.import', { kind: 'receipts', rows: [rcp('RC203703000001'), rcp('RC203704000002', { date: '2037-04-05', netSatang: 150000, totalSatang: 150000 }), rcp('RC203703000003', { horgaStatus: 'ยกเลิกการชำระเงิน', netSatang: 777700, totalSatang: 777700 }),
+    rcp('RD203703000004', { netSatang: 500000, totalSatang: 500000 }), rcp('RI203703000005', { netSatang: 1000, totalSatang: 1000 }), rcp('RO203703000006', { netSatang: 2000, totalSatang: 2000 }), rcp('RB203703000007', { netSatang: 3000, totalSatang: 3000 }),
+    rcp('RC203603000008', { date: '2036-12-31', netSatang: 999 })] });
+  const tx2 = hs('billReport.tax', { year: '2037' }).data;
+  check('ภาษี: RC ของ Horga นับเป็นรายได้ตามวันที่ในใบ (ไม่นับยกเลิก/RD/ปีอื่น) · กลุ่มแยก "ใบเสร็จจาก Horga"', [tx2.empty, tx2.groups, tx2.months[2].groups['ใบเสร็จจาก Horga'], tx2.months[3].groups['ใบเสร็จจาก Horga'], tx2.full.total], [false, ['ใบเสร็จจาก Horga'], 200000, 150000, 350000]);
+  check('ภาษี: รวมเข้ายอดนับเกณฑ์ VAT', [tx2.vat.counted, tx2.countedGroups.indexOf('ใบเสร็จจาก Horga') >= 0], [350000, true]);
+  check('ภาษี: RI/RO/RB ไม่นับ แต่แสดงยอดแยก (RD ไม่อยู่ในรายการ)', [Object.keys(tx2.horgaExcluded.byPrefix).sort().map(k => k + tx2.horgaExcluded.byPrefix[k]), tx2.horgaExcluded.total, tx2.horgaExcluded.months[2], tx2.full.total], [['RB3000', 'RI1000', 'RO2000'], 6000, 6000, 350000]);
+  check('ภาษี: ใบเสร็จปีก่อน (2036) ไม่เข้าปี 2037 แต่เข้าปี 2036', hs('billReport.tax', { year: '2036' }).data.full.total >= 999, true);
+
+  const cash = hs('billReport.cash', { month: '2037-03' }).data;
+  check('เงินสดรายวัน: Finance เท่านั้น (ไม่มีใบเสร็จ Horga)', cash.empty, true);
+  check('รายงานอ่านอย่างเดียว: ไม่เขียนตาราง Horga/บิล', [readRows_(SHEETS.HORGA_INVOICES).length, readRows_(SHEETS.BILL_INVOICES).filter(r => r.docNo.indexOf('INV2037') === 0).length >= 1], [readRows_(SHEETS.HORGA_INVOICES).length, true]);
+}
+onCloudflare_ = _cfHost;
+
+console.log('\n── 1f-6. รอบตรวจสุดท้าย: ภาษีแยกค่าเช่า · สำรอง Drive ไม่มีข้อมูลส่วนบุคคล · cache เลขสูงสุด ──');
+onCloudflare_ = () => true;
+{
+  const hs = (action, p) => api(action, Object.assign({ _key: adminKey }, p || {}));
+  const RENT = 'ค่าเช่าจาก Horga (ยกเว้น VAT · ไม่นับ)', HG = 'ใบเสร็จจาก Horga';
+  const tagOpts = fieldOptions_(SHEETS.BILL_SERVICES, 'taxTag');
+  const rc = (docNo, lines, o) => { const t = lines.reduce((a, l) => a + l.satang, 0); return Object.assign({ docNo, date: '2038-05-05', room: '112', customer: 'ลูกค้า Horga', lines, totalSatang: t, vatSatang: 0, netSatang: t, horgaStatus: 'ชำระเงินแล้ว' }, o || {}); };
+
+  // ---- 1. ภาษี: ค่าเช่าใน RC ของ Horga ไม่นับเข้าเกณฑ์ ----
+  hs('horga.import', { kind: 'receipts', rows: [
+    rc('RC203805000001', [{ label: 'ค่าเช่าห้อง', satang: 300000 }, { label: 'ค่าไฟฟ้า', satang: 50000 }, { label: 'ค่าน้ำ', satang: 10000 }, { label: 'ค่าเฟอร์นิเจอร์', satang: 40000 }]),
+    rc('RC203805000002', [{ label: 'ค่าเช่าห้อง', satang: 250000 }]),                                                // ค่าเช่าล้วน → ไม่นับ
+    rc('RC203805000003', [{ label: 'รับชำระเงิน', satang: 20000 }]),                                                  // ชื่อรายการที่ไม่รู้จัก → นับไว้ก่อน
+    rc('RC203805000004', [], { netSatang: 70000, totalSatang: 70000 }),                                               // ไม่มีรายการ → นับไว้ก่อน
+    rc('RC203805000005', [{ label: 'ค่าเช่าห้อง', satang: 900000 }], { horgaStatus: 'ยกเลิกการชำระเงิน' })] });      // ยกเลิก → ไม่เข้าเลย
+  const tx = hs('billReport.tax', { year: '2038' }).data, g = tx.months[4].groups;
+  check('ภาษี Horga: ค่าเช่าแยกกลุ่ม "ไม่นับ" = 300000 + 250000 (ยกเลิกไม่เข้า)', [g[RENT], tx.groups.indexOf(RENT) >= 0, tx.countedGroups.indexOf(RENT)], [550000, true, -1]);
+  check('ภาษี Horga: ไฟ+น้ำ (ป้ายสาธารณูปโภค) · เฟอร์ฯ (ค่าบริการ) แบ่งตามป้ายเดียวกับระบบใหม่', [g[tagOpts[1]], g[tagOpts[0]]], [60000, 40000]);
+  check('ภาษี Horga: รายการไม่รู้จัก/ไม่มีรายการ นับไว้ในกลุ่มใบเสร็จจาก Horga', g[HG], 90000);
+  check('ภาษี Horga: ยอดนับเกณฑ์ VAT = เฉพาะที่ไม่ใช่ค่าเช่า (60000+40000+90000) · รวมทั้งหมดรวมค่าเช่า', [tx.vat.counted, tx.full.total], [190000, 740000]);
+  check('ภาษี Horga: เรียงคอลัมน์ ค่าเช่า Horga ต่อท้ายป้ายภาษีก่อนกลุ่ม Horga', tx.groups.indexOf(RENT) < tx.groups.indexOf(HG), true);
+
+  // ---- 2. สำรอง: ข้อมูลส่วนบุคคลของ HorgaTenants อยู่ Cloudflare เท่านั้น ----
+  const priv = ['name', 'nickname', 'phone', 'birthDate', 'nationality', 'idCard', 'address', 'email', 'facebook', 'lineId', 'workplace', 'faculty', 'department', 'yearPosition', 'studentId', 'emergencyName', 'emergencyRelation', 'emergencyPhone', 'vehicles', 'keycard', 'note'];
+  const ten = { room: '513', startDate: '2039-01-01', endDate: '2039-12-31', contractMonths: 12, name: 'ผู้เช่า ทดสอบสำรอง', nickname: 'สำรอง', phone: '0899999993', birthDate: '2012-01-02', nationality: 'ไทย', idCard: '1111111111111', address: 'ที่อยู่สมมติ',
+    email: 'backup.test@example.invalid', facebook: 'fb.bk', lineId: 'bk_line', workplace: 'มหาวิทยาลัยสมมติ', faculty: 'ก', department: 'ข', yearPosition: 'ปี 1', studentId: 'S1', emergencyName: 'ผู้ติดต่อ', emergencyRelation: 'บิดา', emergencyPhone: '0818888883', vehicles: [{ plate: 'ขค 9' }], keycard: 'KC9', note: 'หมายเหตุสมมติ' };
+  hs('horga.import', { kind: 'tenants', rows: [ten] });
+  hs('horga.import', { kind: 'deposits', rows: [{ room: '513', startDate: '2039-01-01', tenantName: 'x', endDate: '2039-12-31', tenancyStatus: 'เช่าอยู่', depositSatang: 600000, depositDate: '2039-01-01', depositDocNo: 'RD203901000009', depositPaidSatang: 600000, refundSatang: null, forfeitSatang: null, moveOutDate: '', note: '' }] });
+  const drive = billBackupDump_(), dt = drive.sheets[SHEETS.HORGA_TENANTS].filter(r => r.id === '513|2039-01-01')[0];
+  check('สำรองลง Drive: แถว HorgaTenants ไม่มีช่องส่วนบุคคลสักช่อง', [!!dt, priv.filter(k => k in dt)], [true, []]);
+  check('สำรองลง Drive: ยังมีห้อง/วันที่สัญญา/เงินประกัน', [dt.room, dt.startDate, dt.endDate, dt.contractMonths, dt.depositSatang, dt.depositDocNo, dt.depositPaidSatang, dt.tenancyStatus], ['513', '2039-01-01', '2039-12-31', 12, 600000, 'RD203901000009', 600000, 'เช่าอยู่']);
+  check('สำรองลง Drive: ไม่มีข้อความส่วนตัวหลุดที่ไหนในไฟล์ (ชื่อ/บัตร/เบอร์/อีเมล)', ['ผู้เช่า ทดสอบสำรอง', '1111111111111', '0899999993', 'backup.test@example.invalid', 'ที่อยู่สมมติ'].map(s => JSON.stringify(drive).indexOf(s) >= 0), [false, false, false, false, false]);
+  check('ไฟล์ Drive ระบุว่าตัดช่องส่วนบุคคล', drive.privacy[SHEETS.HORGA_TENANTS], 'stripped');
+  const local = exportAll_(), lt = local.sheets[SHEETS.HORGA_TENANTS].filter(r => r.id === '513|2039-01-01')[0];
+  check('ไฟล์ดาวน์โหลดของผู้ดูแล (exportAll_) เก็บครบทุกช่อง', [lt.name, lt.idCard, lt.phone, lt.address, lt.note, 'privacy' in local], ['ผู้เช่า ทดสอบสำรอง', '1111111111111', '0899999993', 'ที่อยู่สมมติ', 'หมายเหตุสมมติ', false]);
+  // กู้จากไฟล์ Drive (ตัดช่องแล้ว) แบบแทนที่ → ข้อมูลส่วนบุคคลเดิมต้องไม่หาย · เงินประกันตามไฟล์
+  const before = readRows_(SHEETS.HORGA_TENANTS).filter(r => r.id === '513|2039-01-01')[0];
+  const mini = { sheets: { [SHEETS.HORGA_TENANTS]: drive.sheets[SHEETS.HORGA_TENANTS].map(r => r.id === '513|2039-01-01' ? Object.assign({}, r, { depositPaidSatang: 123400 }) : r) }, privacy: drive.privacy };
+  importAll_({ data: mini, mode: 'replace' });
+  const after = readRows_(SHEETS.HORGA_TENANTS).filter(r => r.id === '513|2039-01-01')[0];
+  check('กู้จากไฟล์ Drive (แทนที่): ข้อมูลส่วนบุคคลไม่หาย · ยอดประกันตามไฟล์', [priv.every(k => String(after[k]) === String(before[k])), after.depositPaidSatang, after.name], [true, 123400, 'ผู้เช่า ทดสอบสำรอง']);
+  // ไฟล์เต็ม (ดาวน์โหลด) กู้แบบแทนที่ = ตามไฟล์ทุกช่อง (ไม่ผ่านตัวรักษา)
+  const full = { sheets: { [SHEETS.HORGA_TENANTS]: local.sheets[SHEETS.HORGA_TENANTS].map(r => r.id === '513|2039-01-01' ? Object.assign({}, r, { nickname: 'จากไฟล์เต็ม' }) : r) } };
+  importAll_({ data: full, mode: 'replace' });
+  check('กู้จากไฟล์ดาวน์โหลดเต็ม (แทนที่): ตามไฟล์', readRows_(SHEETS.HORGA_TENANTS).filter(r => r.id === '513|2039-01-01')[0].nickname, 'จากไฟล์เต็ม');
+
+  // ---- 3. cache เลขสูงสุด: อ่านตารางครั้งเดียวต่อรอบ · ล้างเมื่อมีแถวใหม่/นำเข้า ----
+  horgaSeqReset_();
+  const origRows = readRows_; let reads = 0;
+  readRows_ = (n) => { if (n === SHEETS.HORGA_INVOICES) reads++; return origRows(n); };
+  const m0 = horgaMaxSeq_('invoices', '2040-02');
+  for (let i = 0; i < 24; i++) horgaMaxSeq_('invoices', '2040-02');
+  const readsAfter25 = reads;
+  readRows_ = origRows;
+  check('horgaMaxSeq_: เรียก 25 ครั้ง (ออกบิลทั้งตึก) อ่านตาราง Horga ครั้งเดียว', [m0, readsAfter25], [0, 1]);
+  hs('horga.import', { kind: 'invoices', rows: [{ docNo: 'INV204002000007', date: '2040-02-03', room: '114', customer: 'ก', lines: [{ label: 'ค่าเช่าห้อง', satang: 100 }], totalSatang: 100, vatSatang: 0, netSatang: 100, horgaStatus: 'ค้างชำระ', elecPrev: '', elecCur: '' }] });
+  check('หลังนำเข้าเลขใหม่ ค่าสูงสุดอัปเดตทันที (ไม่ค้างค่าเก่า)', horgaMaxSeq_('invoices', '2040-02'), 7);
+  insertRow_(SHEETS.HORGA_INVOICES, Object.assign({}, readRows_(SHEETS.HORGA_INVOICES).filter(r => r.docNo === 'INV204002000007')[0], { docNo: 'INV204002000012' }));
+  check('แถวใหม่ที่ถูกเพิ่มตรง ๆ (จำนวนแถวเปลี่ยน) → cache ไม่ค้าง', horgaMaxSeq_('invoices', '2040-02'), 12);
 }
 onCloudflare_ = _cfHost;
 

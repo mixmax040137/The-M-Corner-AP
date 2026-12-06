@@ -140,8 +140,10 @@ function rpCashHtml(d){
 /* ---------------- แท็บ ภาษี ---------------- */
 
 function rpTaxHtml(d){
-  if (d.empty) return '<div class="empty">ยังไม่มีเงินที่รับจากใบเสร็จของระบบนี้ในปีนี้<br><span class="fs12">ประวัติจาก Horga จะเข้ามาหลังนำเข้า (เฟส 1f)</span></div>';
+  if (d.empty) return '<div class="empty">ยังไม่มีเงินที่รับจากใบเสร็จของระบบนี้ในปีนี้<br><span class="fs12">ใบเสร็จ RC ที่นำเข้าจาก Horga จะนับรวมให้อัตโนมัติ</span></div>';
   var v = d.vat, pct = v.thresholdSatang > 0 ? Math.min(100, Math.round(v.pct * 1000) / 10) : 0;
+  var hx = d.horgaExcluded;
+  var exNote = hx && hx.total ? '<div class="bs-note warn mb12" id="rpHorgaEx"><b>ไม่นับ (ตรวจกับนักบัญชี)</b> ใบเสร็จ Horga ประเภทอื่นที่ไม่นับเป็นรายได้: ' + Object.keys(hx.byPrefix).sort().map(function(k){ return esc(k) + ' ' + rpMoney(hx.byPrefix[k]) + ' บาท'; }).join(' · ') + ' (รวม ' + rpMoney(hx.total) + ' บาท)</div>' : '';
   var vat = '<div class="card rp-vat rp-' + esc(v.level) + '"><div class="card-b"><b>ยอดที่นับเข้าเกณฑ์ VAT สะสมปีนี้</b> ' + rpMoney(v.counted) + ' / ' + rpMoney(v.thresholdSatang) + ' บาท' +
     ' <span class="muted">(' + (v.thresholdSatang > 0 ? (Math.round(v.pct * 1000) / 10) + '%' : 'ยังไม่ตั้งเกณฑ์') + ')</span>' +
     '<div class="rp-meter" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + pct + '"><i style="width:' + pct + '%"></i></div>' +
@@ -154,7 +156,7 @@ function rpTaxHtml(d){
   };
   var rows = d.months.map(function(m, i){ return '<tr>' + line(TH_MON[i], m, false) + '</tr>'; }).join('');
   var foot = '<tr>' + line('ครึ่งปี ม.ค.–มิ.ย. (ภ.ง.ด.94)', d.half, true) + '</tr><tr>' + line('ทั้งปี (ภ.ง.ด.90)', d.full, true) + '</tr>';
-  return vat + (d.warnings || []).map(function(w){ return '<div class="bs-note warn mb12">⚠️ ' + esc(w) + '</div>'; }).join('') +
+  return vat + exNote + (d.warnings || []).map(function(w){ return '<div class="bs-note warn mb12">⚠️ ' + esc(w) + '</div>'; }).join('') +
     '<div class="bs-note mb12">นับตามวันที่รับเงิน (เกณฑ์เงินสด) · เงินที่จ่ายบางส่วนแบ่งตามสัดส่วนรายการในบิล · <b>' + esc(d.disclaimer || '') + '</b></div>' + rpTable(head, rows, foot) + (d.notes || []).map(function(n){ return '<div class="fs12 muted mt8">• ' + esc(n) + '</div>'; }).join('');
 }
 
@@ -193,6 +195,7 @@ function rpCsvRows(){
     var row = function(lbl, x){ return [lbl].concat(d.groups.map(function(g){ return rpBaht(x.groups[g]); }), [rpBaht(x.total), rpBaht(x.vat)]); };
     d.months.forEach(function(m, i){ out.push(row(TH_MON[i], m)); });
     out.push(row('ครึ่งปี ม.ค.–มิ.ย. (ภ.ง.ด.94)', d.half)); out.push(row('ทั้งปี (ภ.ง.ด.90)', d.full));
+    if (d.horgaExcluded && d.horgaExcluded.total) out.push(['ไม่นับ (ตรวจกับนักบัญชี)'].concat(Object.keys(d.horgaExcluded.byPrefix).sort().map(function(k){ return k + ' ' + rpBaht(d.horgaExcluded.byPrefix[k]); })));
     out.push(['เกณฑ์ VAT (บาท)', rpBaht(d.vat.thresholdSatang), 'ยอดสะสมที่นับ', rpBaht(d.vat.counted)]);
     out.push([d.disclaimer || '']);
   }

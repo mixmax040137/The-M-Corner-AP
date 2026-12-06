@@ -1,0 +1,98 @@
+<script>
+/* =========================================================
+   HorgaAccounts.html — หน้า "บัญชี (Horga)" (เฟส 1f · เฉพาะ Cloudflare · ทุกบทบาทที่เข้าสู่ระบบ ดูอย่างเดียว)
+
+   ประวัติใบแจ้งหนี้/ใบเสร็จที่นำเข้าจาก Horga (horgaView.docs) · ไม่มี QR ไม่มีปุ่มรับเงิน
+   ตารางเลื่อนในกรอบของมันเอง (.rp-scroll) ไม่ให้หน้าล้นข้าง · ข้อความจากข้อมูลผ่าน esc() ทุกจุด
+
+     HGA = { tab, from, to, rows, size, page }   tab = invoice | receipt · size = 10/25/50/100/0 (0 = ทั้งหมด)
+   ========================================================= */
+
+var HGA = { tab: 'invoice', from: '', to: '', rows: [], size: 25, page: 1, f: { doc: '', room: '', name: '', amt: '' } };
+
+ROUTES.horgaAccounts = {
+  load: function(){
+    return callApi('horgaView.docs', { type: HGA.tab, from: HGA.from, to: HGA.to }).then(function(d){
+      HGA.rows = d.rows; d.years = [];
+      return d;
+    });
+  },
+  render: function(d){ return hgaPage(d); },
+  after: function(){ hgaDraw(); }
+};
+
+function hgaTab(t){ HGA.tab = t; HGA.page = 1; HGA.f = { doc: '', room: '', name: '', amt: '' }; load(); }
+function hgaSearch(){
+  HGA.from = document.getElementById('hgaFrom').value; HGA.to = document.getElementById('hgaTo').value; HGA.page = 1; load();
+}
+
+function hgaPage(d){
+  var tabs = [['invoice', 'ใบแจ้งหนี้'], ['receipt', 'ใบเสร็จรับเงิน']];
+  var bar = '<div class="bs-tabs" id="hgaTabs" role="tablist" aria-label="ประเภทเอกสาร">' + tabs.map(function(t){
+    var on = HGA.tab === t[0];
+    return '<button type="button" class="bs-tab' + (on ? ' on' : '') + '" role="tab" aria-selected="' + on + '" id="hgaTab-' + t[0] + '" onclick="hgaTab(' + jsq(t[0]) + ')">' + esc(t[1]) + '</button>';
+  }).join('') + '</div>';
+  var range = '<div class="hga-range"><label>แสดงตั้งแต่วันที่ <input type="date" id="hgaFrom" value="' + esc(HGA.from) + '"></label>' +
+    '<label>ถึงวันที่ <input type="date" id="hgaTo" value="' + esc(HGA.to) + '"></label>' +
+    '<button type="button" class="btn pri" id="hgaGo" onclick="hgaSearch()">ค้นหา</button></div>';
+  var fi = function(k, ph){ return '<input type="search" class="hga-f" id="hgaF-' + k + '" placeholder="' + ph + '" value="' + esc(HGA.f[k]) + '" oninput="hgaFilter(' + jsq(k) + ', this.value)" aria-label="กรอง ' + ph + '">'; };
+  var head = '<th>วันที่</th><th>เลขที่เอกสาร</th><th>ประเภท</th><th>ห้อง</th><th>ชื่อลูกค้า</th><th class="r">รวม</th><th class="r">ภาษีมูลค่าเพิ่ม</th><th class="r">รวมสุทธิ</th><th>สถานะ</th>';
+  var filt = '<tr class="hga-frow"><th></th><th>' + fi('doc', 'เลขที่เอกสาร') + '</th><th></th><th>' + fi('room', 'ห้อง') + '</th><th>' + fi('name', 'ชื่อลูกค้า') + '</th><th>' + fi('amt', 'ยอด') + '</th><th></th><th></th><th></th></tr>';
+  var sizes = [10, 25, 50, 100, 0].map(function(n){ return '<option value="' + n + '"' + (HGA.size === n ? ' selected' : '') + '>' + (n ? n : 'ทั้งหมด') + '</option>'; }).join('');
+  return '<div class="rp-wrap">' + bar + '<div class="bs-note mb12">ประวัติจาก Horga (ดูอย่างเดียว) — ยังรับเงินและออกบิลใหม่ใน Horga จนกว่าจะเลิกใช้ · นำเข้าไฟล์ที่เมนู "นำเข้าจาก Horga"</div>' + range +
+    '<div class="rp-scroll"><table class="rp-t hga-t" id="hgaTable"><thead><tr>' + head + '</tr>' + filt + '</thead><tbody id="hgaBody"></tbody></table></div>' +
+    '<div class="hga-pager"><label>แสดง <select id="hgaSize" onchange="hgaSize(this.value)">' + sizes + '</select> แถว</label> <span id="hgaInfo" class="muted fs12"></span> ' +
+    '<span class="hga-pg"><button type="button" class="btn sm" id="hgaPrev" onclick="hgaStep(-1)">ก่อนหน้า</button> <button type="button" class="btn sm" id="hgaNext" onclick="hgaStep(1)">ถัดไป</button></span></div></div>';
+}
+
+function hgaFilter(k, v){ HGA.f[k] = v; HGA.page = 1; hgaDraw(); }
+function hgaSize(v){ HGA.size = Number(v) || 0; HGA.page = 1; hgaDraw(); }
+function hgaStep(n){ HGA.page += n; hgaDraw(); }
+
+function hgaFiltered(){
+  var f = HGA.f, amt = f.amt.replace(/[,\s]/g, '');
+  return HGA.rows.filter(function(r){
+    if (f.doc && r.docNo.toLowerCase().indexOf(f.doc.toLowerCase()) < 0) return false;
+    if (f.room && String(r.room).toLowerCase().indexOf(f.room.toLowerCase()) < 0) return false;
+    if (f.name && String(r.customer).toLowerCase().indexOf(f.name.toLowerCase()) < 0) return false;
+    if (amt && ((r.totalSatang / 100).toFixed(2) + ' ' + (r.netSatang / 100).toFixed(2)).indexOf(amt) < 0) return false;
+    return true;
+  });
+}
+
+function hgaDraw(){
+  var body = document.getElementById('hgaBody');
+  if (!body) return;
+  var list = hgaFiltered(), size = HGA.size || list.length || 1, pages = Math.max(1, Math.ceil(list.length / size));
+  if (HGA.page > pages) HGA.page = pages;
+  if (HGA.page < 1) HGA.page = 1;
+  var from = (HGA.page - 1) * size, part = list.slice(from, from + size);
+  body.innerHTML = part.length ? part.map(function(r){
+    var i = HGA.rows.indexOf(r);
+    return '<tr><td>' + esc(rpDayLabel(r.date)) + '</td><td><a href="javascript:void(0)" class="hga-doc" data-doc="' + esc(r.docNo) + '" onclick="hgaOpen(' + i + ')">' + esc(r.docNo) + '</a></td><td>' + esc(r.type) + '</td><td><b>' + esc(r.room) + '</b></td><td>' + esc(r.customer) + '</td>' +
+      '<td class="r">' + rpMoney(r.totalSatang) + '</td><td class="r">' + rpMoney(r.vatSatang) + '</td><td class="r"><b>' + rpMoney(r.netSatang) + '</b></td><td>' + hgaStatusHtml(r.status) + '</td></tr>';
+  }).join('') : '<tr><td colspan="9" class="muted">ไม่มีรายการ</td></tr>';
+  document.getElementById('hgaInfo').textContent = list.length ? 'รายการที่ ' + (from + 1) + '–' + (from + part.length) + ' จาก ' + list.length + (list.length !== HGA.rows.length ? ' (กรองจาก ' + HGA.rows.length + ')' : '') : '';
+  document.getElementById('hgaPrev').disabled = HGA.page <= 1;
+  document.getElementById('hgaNext').disabled = HGA.page >= pages;
+}
+
+function hgaStatusHtml(st){
+  var cls = st === 'ยกเลิก' || st === 'แก้ไขบิล' ? 'muted' : st.indexOf('ค้าง') === 0 ? 'b warn' : 'b ok';
+  return '<span class="' + cls + '">' + esc(st) + '</span>';
+}
+
+function hgaOpen(i){
+  var r = HGA.rows[i];
+  if (!r) return;
+  var lines = (r.lines || []).map(function(l){ return '<tr><td>' + esc(l.label) + '</td><td class="r">' + rpMoney(l.satang) + '</td></tr>'; }).join('') || '<tr><td colspan="2" class="muted">ไม่มีรายการ</td></tr>';
+  var lineSum = (r.lines || []).reduce(function(n, l){ return n + (Number(l.satang) || 0); }, 0), gap = r.totalSatang - lineSum;
+  var gapHtml = gap !== 0 ? '<div class="hga-gap b warn fs12 mb12" id="hgaGap">ผลรวมรายการไม่ตรงกับยอดรวมในไฟล์ Horga — ต่างกัน ' + rpMoney(gap) + ' บาท (รายการรวม ' + rpMoney(lineSum) + ' / ยอดรวม ' + rpMoney(r.totalSatang) + ') · ตรวจกับต้นฉบับใน Horga</div>' : '';
+  var body = '<div class="mb12"><span class="b ok hga-badge">นำเข้า</span> <span class="muted fs12">นำเข้าจาก Horga · ดูอย่างเดียว</span></div>' + gapHtml +
+    '<div class="hga-kv"><div>เลขที่เอกสาร</div><b>' + esc(r.docNo) + '</b><div>วันที่</div><b>' + esc(rpDayLabel(r.date)) + '</b><div>ประเภท</div><b>' + esc(r.type) + '</b>' +
+    '<div>ห้อง</div><b>' + esc(r.room) + '</b><div>ชื่อลูกค้า</div><b>' + esc(r.customer) + '</b><div>สถานะ</div><b>' + esc(r.status) + '</b><div>สถานะใน Horga</div><b>' + esc(r.horgaStatus) + '</b></div>' +
+    '<div class="rp-scroll"><table class="rp-t"><thead><tr><th>รายการ</th><th class="r">จำนวนเงิน</th></tr></thead><tbody>' + lines + '</tbody><tfoot>' +
+    '<tr><td>รวม</td><td class="r">' + rpMoney(r.totalSatang) + '</td></tr><tr><td>ภาษีมูลค่าเพิ่ม</td><td class="r">' + rpMoney(r.vatSatang) + '</td></tr><tr><td><b>รวมสุทธิ</b></td><td class="r"><b>' + rpMoney(r.netSatang) + '</b></td></tr></tfoot></table></div>';
+  openModal('เอกสาร ' + r.docNo, body, '<button type="button" class="btn" onclick="closeModal()">ปิด</button>', true);
+}
+</script>

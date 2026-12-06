@@ -707,6 +707,25 @@ function makeCtx(db) {
       check('ยกเลิกแล้วออกใหม่พร้อมกัน: ได้ใบเดียว เลขถัดไป 000003 (ไม่ใช้เลขที่ยกเลิก)', [cx.ok, [d1, d2].map(r => r.data.results[0]).filter(r => r.ok).map(r => r.docNo)], [true, ['INV203304000003']]);
     }
 
+    // นำเข้าประวัติ Horga ผ่าน Worker จริง (1f): เลขเอกสารถัดไปต้องข้ามเลข Horga
+    {
+      const hi = (docNo, st) => ({ docNo, date: '2034-02-03', room: '111', customer: 'ผู้เช่าทดสอบ', lines: [{ label: 'ค่าเช่าห้อง', satang: 275000 }], totalSatang: 275000, vatSatang: 0, netSatang: 275000, horgaStatus: st, elecPrev: '10', elecCur: '' });
+      const ob0 = cf.store.outboxCount();
+      const hr1 = await capi('horga.import', { _session: owner, kind: 'invoices', rows: [hi('INV203402000015', 'ค้างชำระ'), hi('INV203402000016', 'ชำระเงินแล้ว'), { docNo: 'bad' }] });
+      check('horga.import ผ่าน Worker: เพิ่ม 2 ข้าม 1', [hr1.ok, hr1.data.added, hr1.data.skipped.length], [true, 2, 1]);
+      const hr2 = await capi('horga.import', { _session: owner, kind: 'invoices', rows: [hi('INV203402000015', 'ชำระเงินแล้ว'), hi('INV203402000016', 'ชำระเงินแล้ว')] });
+      check('horga.import ซ้ำผ่าน Worker: อัปเดตสถานะ 1 ไม่เปลี่ยน 1', [hr2.data.added, hr2.data.updated, hr2.data.unchanged], [0, 1, 1]);
+      const obDelta = cf.store.outboxCount() - ob0;
+      const hs = await capi('horga.summary', { _session: owner });
+      check('horga.summary ผ่าน Worker: เลขสูงสุด + ค่าเสนอ', [hs.ok, hs.data.invoices.maxDocNo, hs.data.seeds.inv.suggested], [true, 'INV203402000016', 'INV203402000016']);
+      check('horga.* ผู้ดูอย่างเดียวถูกปฏิเสธ', (await capi('horga.summary', { _session: (await capi('auth.login', { username: 'viewer', password: 'Viewer#2026pass' })).data.session })).ok, false);
+      await capi('room.save', { _session: owner, record: { room: '112', floor: 1, status: 'มีผู้เช่า', rent: 2750 } });
+      const hg = await capi('billInv.get', { _session: owner, month: '2034-02' });
+      const hiss = await capi('billInv.issue', { _session: owner, month: '2034-02', rooms: ['112'], expect: { '112': hg.data.rooms.filter(r => r.room === '112')[0].total } });
+      check('ออกบิลจริงหลังนำเข้า: เลขต่อจากเลข Horga สูงสุด', hiss.ok && hiss.data.results[0].docNo, 'INV203402000017');
+      check('ตาราง Horga ไม่เข้าคิวซิงก์ (นำเข้า+ตั้งค่าเลขไม่เพิ่มคิวส่ง)', obDelta, 0);
+    }
+
     // รอบถัดไป: ส่งเฉพาะรูปที่เพิ่มใหม่ ไม่ส่งซ้ำของเดิม
     cf.store.blobPut('IMG-new-1', 'image/jpeg', b64(400), 300);
     cf.store.blobPut('IMG-new-2', 'image/webp', b64(400), 300);
@@ -1076,7 +1095,7 @@ function makeCtx(db) {
       // หลังล็อกอินครั้งแรกระบบถามว่าจะตั้ง PIN ไหม — ตอบ "ไว้ก่อน" แบบผู้ใช้จริง
       await pg.getByText('ไว้ก่อน').click({ timeout: 5000 }).catch(() => {});
       const nav = await pg.$$eval('.nav-item', els => els.map(e => e.innerText.trim()));
-      check(name + ': เมนูเฉพาะงานค่าเช่า 9 หน้า (รวมรายงานสรุป) (มี "ตั้งค่าหอพัก" "จดมิเตอร์" และ "บิลค่าเช่า")', [nav.length, nav.some(t => /ตั้งค่าหอพัก/.test(t)), nav.some(t => /จดมิเตอร์/.test(t))], [9, true, true]);
+      check(name + ': เมนูเฉพาะงานค่าเช่า 11 หน้า (รวมรายงานสรุป) (มี "ตั้งค่าหอพัก" "จดมิเตอร์" และ "บิลค่าเช่า")', [nav.length, nav.some(t => /ตั้งค่าหอพัก/.test(t)), nav.some(t => /จดมิเตอร์/.test(t))], [11, true, true]);
       check(name + ': หัวข้อ "ระบบ" ในเมนูขึ้นครั้งเดียว', await pg.$$eval('.nav-sec', els => els.filter(e => e.textContent.trim() === 'ระบบ').length), 1);
       check(name + ': ชื่อเว็บที่หัวเมนู', /M Corner Rent/.test(await pg.innerText('.brand')), true);
       check(name + ': ผังห้องครบ 24 ห้อง', (await pg.$$('#view .room')).length, 24);
@@ -2455,6 +2474,83 @@ function makeCtx(db) {
         check(name + ': รายงานสรุป — CSV บิลค่าเช่าหัวคอลัมน์ ห้อง,ผู้เช่า,เลขที่เอกสาร', /ห้อง,ผู้เช่า,เลขที่เอกสาร/.test(await mp.evaluate(() => rpCsvText())), true);
         if (vpR) await mp.setViewportSize(vpR);
         await mp.evaluate(() => go('rooms'));
+      }
+      {   /* ---- 1f: นำเข้าจาก Horga + บัญชี (Horga) ---- */
+        const { xlsx } = require('./horga-xlsx-lib.js');
+        const vpH = mp.viewportSize();
+        check(name + ': ระบบหลัก — ผู้ดูแลเห็นเมนู "นำเข้าจาก Horga" และ "บัญชี (Horga)"', [mnav.some(t => /นำเข้าจาก Horga/.test(t)), mnav.some(t => /บัญชี \(Horga\)/.test(t))], [true, true]);
+        await mp.evaluate(() => go('horgaImport'));
+        await mp.waitForSelector('#hgiDrop', { timeout: 15000 }).catch(() => {});
+        const hres = [];
+        for (const w of [360, 1280]) { await mp.setViewportSize({ width: w, height: 800 }); hres.push(await noOverflow(mp)); }
+        check(name + ': หน้านำเข้าจาก Horga — ไม่ล้นด้านข้างที่ 360 และ 1280', hres, [0, 0]);
+        if (vpH) await mp.setViewportSize(vpH);
+        const invHead = ['วันที่', 'เลขที่เอกสาร', 'ห้อง', 'ชื่อลูกค้า', 'เลขมิเตอร์น้ำก่อนหน้า', 'เลขมิเตอร์น้ำล่าสุด', 'เลขมิเตอร์ไฟฟ้าก่อนหน้า', 'เลขมิเตอร์ไฟฟ้าล่าสุด', 'ค่าเช่าห้อง (non-vat)', 'ค่าไฟฟ้า (non-vat)', 'รวม', 'ภาษีมูลค่าเพิ่ม', 'รวมสุทธิ', 'สถานะ', 'หมายเหตุ'];
+        const invFile = xlsx('รายงานใบแจ้งหนี้', [['รายงานใบแจ้งหนี้'], ['หอพักสมมติ'], [''], [''], invHead,
+          ['05/01/2099', 'INV209901000001', { i: '111 ' }, 'ลูกค้าทดสอบ หนึ่ง', 0, 0, 100, 150, 2750, '1,234.50', '3,984.50', 0, '3,984.50', 'ค้างชำระ', ''],
+          ['05/01/2099', 'INV209901000002', '112', 'ลูกค้าทดสอบ สอง', 0, 0, '', '', 2750, 0, 2750, 0, 2750, 'ชำระเงินแล้ว', ''],
+          ['', '', '', '', '', '', '', '', '', '', 9999, 0, 9999, 'รวมค้างชำระ', '']]);
+        const tHead = ['ชื่อห้อง', 'ชื่อ-นามสกุล', 'เบอร์โทร', 'หมายเลขบัตรประชาชน', 'วันที่เข้าพักตามสัญญาเช่า', 'วันสิ้นสุดสัญญาเช่า', 'อายุสัญญา'];
+        const tenFile = xlsx('ข้อมูลผู้เช่า ', [['ข้อมูลผู้เช่า'], [''], tHead, [{ i: '111' }, 'ลูกค้าทดสอบ หนึ่ง', { i: '0899999991' }, '1234567890123', '01/01/2099', '31/12/2099', 12]]);
+        await mp.setInputFiles('#hgiFile', [{ name: 'report-test.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: invFile },
+          { name: 'renters-test.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: tenFile }, { name: 'bad.xlsx', mimeType: 'application/octet-stream', buffer: Buffer.from('not a zip') }]);
+        await mp.waitForFunction(() => HGI.files.length === 3 && HGI.files.every(f => f.state !== 'reading'), null, { timeout: 15000 }).catch(() => {});
+        const cardTxt = await mp.innerText('#hgiCards');
+        check(name + ': นำเข้าจาก Horga — พรีวิว: ใบแจ้งหนี้ 2 แถว เลขสูงสุด · ผู้เช่า 1 แถว · ไฟล์เสียแจ้งว่าอ่านไม่ได้', [/ใบแจ้งหนี้/.test(cardTxt) && /2 แถว/.test(cardTxt), /INV209901000002/.test(cardTxt), /ผู้เช่าปัจจุบัน/.test(cardTxt) && /1 แถว/.test(cardTxt), /อ่านไม่ได้/.test(cardTxt)], [true, true, true, true]);
+        check(name + ': นำเข้าจาก Horga — ปุ่ม "นำเข้า" เปิดใช้ และยังไม่เขียนข้อมูลก่อนกด', [await mp.isEnabled('#hgiGo'), cf.app.readRows('HorgaInvoices').filter(r => r.docNo.indexOf('INV2099') === 0).length], [true, 0]);
+        await mp.click('#hgiGo');
+        await mp.waitForFunction(() => HGI.results && HGI.results.length === 2 && !HGI.running, null, { timeout: 30000 }).catch(() => {});
+        const hr = cf.app.readRows('HorgaInvoices').filter(r => r.docNo.indexOf('INV2099') === 0);
+        check(name + ': นำเข้าจาก Horga — เขียนใบแจ้งหนี้ 2 ใบ (สตางค์ถูก · ข้ามแถวสรุป) และผู้เช่า 1 แถว', [hr.length, hr.filter(r => r.docNo === 'INV209901000001').map(r => [r.room, r.totalSatang, r.month, r.elecCur])[0], cf.app.readRows('HorgaTenants').filter(r => r.id === '111|2099-01-01').length],
+          [2, ['111', 398450, '2099-01', '150'], 1]);
+        const resTxt = await mp.innerText('#hgiResult');
+        check(name + ': นำเข้าจาก Horga — สรุปผล: เพิ่ม 2 · ผู้เช่าเพิ่ม 1 · เติมมิเตอร์', [/เพิ่ม 2 /.test(resTxt), /เพิ่ม 1 /.test(resTxt), /เติมเลขมิเตอร์ไฟ 1 /.test(resTxt)], [true, true, true]);
+        const secTxt = await mp.innerText('#hgiSeeds');
+        check(name + ': นำเข้าจาก Horga — ส่วนเลขเอกสารเสนอ INV209901000002 และปุ่มยืนยัน', [/INV209901000002/.test(secTxt), await mp.$$eval('#hgiSeedInv', e => e.length)], [true, 1]);
+        await mp.click('#hgiSeedInv'); await mp.click('#cfmBtn');
+        await mp.waitForFunction(() => !document.getElementById('hgiSeedInv'), null, { timeout: 15000 }).catch(() => {});
+        check(name + ': นำเข้าจาก Horga — ยืนยันแล้วตั้ง bill_inv_horga_last', (cf.app.readRows('Settings').filter(r => r.key === 'bill_inv_horga_last')[0] || {}).value, 'INV209901000002');
+        await capi('billBuilding.save', { _session: ses2, values: { bill_inv_horga_last: '' } });
+        const roomTxt = await mp.innerText('#hgiRooms');
+        check(name + ': นำเข้าจาก Horga — ส่วนเทียบผู้เช่ากับผังห้องแสดงห้อง 111', [/111/.test(roomTxt), /ลูกค้าทดสอบ หนึ่ง/.test(roomTxt)], [true, true]);
+        check(name + ': นำเข้าจาก Horga — ไม่มี JS error', merrs, []);
+
+        await mp.evaluate(() => go('horgaAccounts'));
+        await mp.waitForSelector('#hgaBody tr', { timeout: 15000 }).catch(() => {});
+        check(name + ': บัญชี (Horga) — แท็บ ใบแจ้งหนี้/ใบเสร็จรับเงิน และคอลัมน์ครบ', [await mp.$$eval('#hgaTabs .bs-tab', e => e.map(x => x.innerText.trim())), await mp.$$eval('#hgaTable thead tr:first-child th', e => e.map(x => x.innerText.trim()))],
+          [['ใบแจ้งหนี้', 'ใบเสร็จรับเงิน'], ['วันที่', 'เลขที่เอกสาร', 'ประเภท', 'ห้อง', 'ชื่อลูกค้า', 'รวม', 'ภาษีมูลค่าเพิ่ม', 'รวมสุทธิ', 'สถานะ']]);
+        await mp.fill('#hgaF-doc', 'INV2099');
+        const gsr = await mp.$$eval('#hgaBody tr', e => e.map(x => x.innerText.replace(/\s+/g, ' ')));
+        check(name + ': บัญชี (Horga) — กรองเลขเอกสารได้ · สถานะแสดงตามที่คำนวณ', [gsr.length, gsr.some(t => /ค้าง \(บิล Horga\)/.test(t)), gsr.some(t => /ชำระแล้ว \(Horga\)/.test(t))], [2, true, true]);
+        await mp.click('#hgaBody a[data-doc="INV209901000001"]');
+        await mp.waitForSelector('.modal', { timeout: 5000 }).catch(() => {});
+        const mt = await mp.innerText('.modal');
+        check(name + ': บัญชี (Horga) — กดเลขเอกสารเห็นรายละเอียด มีป้าย "นำเข้า" ไม่มี QR/ปุ่มรับเงิน', [/นำเข้า/.test(mt), /ค่าไฟฟ้า/.test(mt), /3,984\.50/.test(mt), await mp.locator('.modal canvas, .modal img, .modal [data-act="pay"]').count()], [true, true, true, 0]);
+        await mp.click('.modal .btn');
+        await mp.evaluate(() => { HGA.rows.push({ docNo: 'INV209901999999', date: '2099-01-05', type: 'ค่าเช่ารายเดือน', room: '1', customer: 'c', lines: [{ label: 'ค่าเช่าห้อง', satang: 300000 }], totalSatang: 350000, vatSatang: 0, netSatang: 350000, horgaStatus: 'ค้างชำระ', status: 'ค้าง (บิล Horga)' }); hgaOpen(HGA.rows.length - 1); });
+        const gapTxt = await mp.innerText('#hgaGap').catch(() => '');
+        check(name + ': บัญชี (Horga) — รายการไม่ตรงยอดรวม: ในรายละเอียดแสดงส่วนต่าง 500.00', [/ไม่ตรงกับยอดรวม/.test(gapTxt), /500.00/.test(gapTxt)], [true, true]);
+        await mp.click('.modal .btn');
+        for (const w of [360, 1280]) {
+          await mp.setViewportSize({ width: w, height: 800 });
+          check(name + ' ' + w + 'px: บัญชี (Horga) — ไม่ล้นด้านข้าง', await noOverflow(mp), 0);
+        }
+        await mp.click('#hgaTab-receipt'); await mp.waitForFunction(() => HGA.tab === 'receipt', null, { timeout: 10000 }).catch(() => {});
+        await mp.waitForSelector('#hgaBody', { timeout: 10000 }).catch(() => {});
+        check(name + ': บัญชี (Horga) — แท็บใบเสร็จรับเงินเปิดได้ · ตัวเลือกแบ่งหน้ามี "ทั้งหมด"', [await mp.$$eval('#hgaSize option', e => e.map(x => x.innerText.trim())), await mp.$$eval('#hgaBody', e => e.length)], [['10', '25', '50', '100', 'ทั้งหมด'], 1]);
+        if (vpH) await mp.setViewportSize(vpH);
+        { // เก็บกวาด: ลบแถวมิเตอร์ที่การนำเข้าเติมให้ ไม่ให้กระทบเทสต์ถัดไป
+          cf.store.touchSheet('BillMeters'); const g = cf.store.loadSheet('BillMeters');
+          for (let i = g.length - 1; i >= 0; i--) if (g[i] && String(g[i][1]) === '111' && String(g[i][3]).indexOf('2098-12') === 0) g.splice(i, 1);
+          for (const nm of ['HorgaInvoices', 'HorgaReceipts', 'HorgaTenants']) {
+            cf.store.touchSheet(nm); const hg = cf.store.loadSheet(nm);
+            for (let i = hg.length - 1; i >= 1; i--) if (hg[i] && /INV2099|2099-/.test(hg[i].join('|'))) hg.splice(i, 1);
+            cf.store.touchSheet(nm);
+          }
+          cf.store.touchSheet('BillMeters'); cf.store.flush();
+        }
+        await mp.evaluate(() => { HGA.tab = 'invoice'; go('rooms'); });
+        check(name + ': บัญชี (Horga) — ไม่มี JS error', merrs, []);
       }
       check(name + ': ระบบหลัก — หน้าออกบิลไม่มี JS error และจอไม่ล้น', [merrs, await noOverflow(mp)], [[], 0]);
       check(name + ': ระบบหลัก — ไม่มี JS error', merrs, []);

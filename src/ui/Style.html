@@ -1368,6 +1368,24 @@ button.sync-pill:active{transform:translateY(1px)}
 .rp-warn .rp-meter i{background:var(--warn)}
 .rp-over .rp-meter i{background:var(--danger,#c0392b)}
 .rp-vmsg{color:var(--danger,#c0392b);font-weight:600;margin-bottom:6px}
+/* ---- นำเข้าจาก Horga / บัญชี (Horga) ---- */
+.hgi-drop{border:2px dashed var(--line);border-radius:var(--r);padding:18px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:10px;margin-bottom:12px}
+.hgi-drop.on{border-color:var(--accent,#2f6fed);background:var(--surface-2)}
+.hgi-file{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden}
+.hgi-cards{display:grid;gap:8px;margin-bottom:12px}
+.hgi-card{border:1px solid var(--line);border-radius:var(--r);padding:10px 12px;background:var(--surface);overflow-wrap:anywhere}
+.hgi-card-h{margin-bottom:4px}
+.hgi-act{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+.hgi-h{font-family:var(--font-display);font-size:16px;margin:18px 0 8px}
+.hgi-ul{margin:4px 0 8px 18px;padding:0;font-size:12.5px}
+.hga-range{display:flex;gap:8px 12px;flex-wrap:wrap;align-items:flex-end;margin-bottom:12px}
+.hga-range label{display:flex;flex-direction:column;gap:2px;font-size:12px;color:var(--muted)}
+.hga-f{width:100%;min-width:72px;max-width:180px;font-size:12px;padding:3px 6px}
+.hga-pager{display:flex;gap:8px 12px;flex-wrap:wrap;align-items:center;justify-content:space-between;margin-top:10px}
+.hga-kv{display:grid;grid-template-columns:max-content 1fr;gap:4px 14px;margin-bottom:12px;font-size:13.5px}
+.hga-kv div{color:var(--muted)}
+.hga-badge{padding:2px 8px;border:1px solid currentColor;border-radius:10px}
+.hga-doc{font-variant-numeric:tabular-nums}
 @media print{
   .rp-bar,.bs-tabs{display:none!important}
   .rp-scroll{overflow:visible;border:0;box-shadow:none}

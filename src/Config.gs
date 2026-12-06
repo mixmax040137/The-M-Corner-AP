@@ -8,7 +8,7 @@
 var APP = {
   NAME: 'The M Corner AP',
   SUBTITLE: 'ระบบบริหารหอพัก',
-  VERSION: '1.16.0',
+  VERSION: '1.17.0',
   TIMEZONE: 'Asia/Bangkok',
   CURRENCY: 'THB'
 };
@@ -58,13 +58,17 @@ var SHEETS = {
   BILL_FILES: 'BillFiles',            // รูปภาพ (โลโก้ QR รูปบิล) แยกเก็บ
   BILL_METERS: 'BillMeters',          // เลขมิเตอร์ไฟ/น้ำ แต่ละจุดที่อ่าน (เฟส 1b)
   BILL_INVOICES: 'BillInvoices',      // ใบแจ้งหนี้รายห้องรายเดือน (เฟส 1c)
-  BILL_PAYMENTS: 'BillPayments'       // รับเงิน/ใบเสร็จ RC (เฟส 1e)
+  BILL_PAYMENTS: 'BillPayments',      // รับเงิน/ใบเสร็จ RC (เฟส 1e)
+  HORGA_INVOICES: 'HorgaInvoices',    // ประวัติใบแจ้งหนี้ที่นำเข้าจาก Horga (เฟส 1f)
+  HORGA_RECEIPTS: 'HorgaReceipts',    // ประวัติใบเสร็จที่นำเข้าจาก Horga (เฟส 1f)
+  HORGA_TENANTS: 'HorgaTenants'       // ผู้เช่า/สัญญา/เงินประกันจาก Horga (เฟส 1f · ข้อมูลส่วนบุคคล)
 };
 
 /** ตารางที่อยู่บน Cloudflare อย่างเดียว — ห้ามซิงก์ ห้ามสร้างใน Google Sheet (ประกาศที่เดียว ใช้ทุกจุด) */
 var BILL_SHEETS = [
   SHEETS.BILL_ROOMS, SHEETS.BILL_SERVICES, SHEETS.BILL_ROOM_SERVICES,
-  SHEETS.BILL_ACCOUNTS, SHEETS.BILL_UTILITIES, SHEETS.BILL_FILES, SHEETS.BILL_METERS, SHEETS.BILL_INVOICES, SHEETS.BILL_PAYMENTS
+  SHEETS.BILL_ACCOUNTS, SHEETS.BILL_UTILITIES, SHEETS.BILL_FILES, SHEETS.BILL_METERS, SHEETS.BILL_INVOICES, SHEETS.BILL_PAYMENTS,
+  SHEETS.HORGA_INVOICES, SHEETS.HORGA_RECEIPTS, SHEETS.HORGA_TENANTS
 ];
 
 /** มิเตอร์ที่จด · ชนิดจุดอ่าน (ลำดับ = ลำดับจุดในเดือนเดียวกัน) */
@@ -431,6 +435,76 @@ SCHEMA[SHEETS.BILL_PAYMENTS] = [
   { key: 'cancelledAt',   label: 'ยกเลิก/ปฏิเสธเมื่อ',    type: 'text' },
   { key: 'history',       label: 'ประวัติ (JSON)',       type: 'text' },
   { key: 'updatedAt',     label: 'แก้ไขล่าสุด',          type: 'text' }
+];
+SCHEMA[SHEETS.HORGA_INVOICES] = [
+  { key: 'docNo',       label: 'เลขที่เอกสาร',        type: 'text' },
+  { key: 'date',        label: 'วันที่',              type: 'text' },
+  { key: 'month',       label: 'เดือนบิล',            type: 'text' },
+  { key: 'room',        label: 'ห้อง',               type: 'text' },
+  { key: 'customer',    label: 'ชื่อลูกค้า',           type: 'text' },
+  { key: 'lines',       label: 'รายการ (JSON)',       type: 'text' },
+  { key: 'totalSatang', label: 'รวม (สตางค์)',         type: 'number' },
+  { key: 'vatSatang',   label: 'ภาษีมูลค่าเพิ่ม (สตางค์)', type: 'number' },
+  { key: 'netSatang',   label: 'รวมสุทธิ (สตางค์)',     type: 'number' },
+  { key: 'horgaStatus', label: 'สถานะใน Horga',       type: 'text' },
+  { key: 'elecPrev',    label: 'เลขมิเตอร์ไฟก่อนหน้า',  type: 'text' },
+  { key: 'elecCur',     label: 'เลขมิเตอร์ไฟล่าสุด',    type: 'text' },
+  { key: 'importedAt',  label: 'นำเข้าเมื่อ',          type: 'text' },
+  { key: 'importedBy',  label: 'นำเข้าโดย',           type: 'text' }
+];
+SCHEMA[SHEETS.HORGA_RECEIPTS] = [
+  { key: 'docNo',       label: 'เลขที่เอกสาร',        type: 'text' },
+  { key: 'prefix',      label: 'ประเภท (คำนำหน้า)',    type: 'text' },
+  { key: 'date',        label: 'วันที่',              type: 'text' },
+  { key: 'month',       label: 'เดือน',               type: 'text' },
+  { key: 'room',        label: 'ห้อง',               type: 'text' },
+  { key: 'customer',    label: 'ชื่อลูกค้า',           type: 'text' },
+  { key: 'lines',       label: 'รายการ (JSON)',       type: 'text' },
+  { key: 'totalSatang', label: 'รวม (สตางค์)',         type: 'number' },
+  { key: 'vatSatang',   label: 'ภาษีมูลค่าเพิ่ม (สตางค์)', type: 'number' },
+  { key: 'netSatang',   label: 'รวมสุทธิ (สตางค์)',     type: 'number' },
+  { key: 'horgaStatus', label: 'สถานะใน Horga',       type: 'text' },
+  { key: 'importedAt',  label: 'นำเข้าเมื่อ',          type: 'text' },
+  { key: 'importedBy',  label: 'นำเข้าโดย',           type: 'text' }
+];
+SCHEMA[SHEETS.HORGA_TENANTS] = [
+  { key: 'id',                label: 'รหัส (ห้อง|วันเริ่มสัญญา)', type: 'text' },
+  { key: 'room',              label: 'ห้อง',               type: 'text' },
+  { key: 'startDate',         label: 'วันเริ่มสัญญา',        type: 'text' },
+  { key: 'endDate',           label: 'วันสิ้นสุดสัญญา',      type: 'text' },
+  { key: 'contractMonths',    label: 'อายุสัญญา (เดือน)',    type: 'number' },
+  { key: 'name',              label: 'ชื่อ-นามสกุล',         type: 'text' },
+  { key: 'nickname',          label: 'ชื่อเล่น',            type: 'text' },
+  { key: 'phone',             label: 'เบอร์โทร',            type: 'text' },
+  { key: 'birthDate',         label: 'วันเกิด',             type: 'text' },
+  { key: 'nationality',       label: 'สัญชาติ',             type: 'text' },
+  { key: 'idCard',            label: 'เลขบัตรประชาชน',       type: 'text' },
+  { key: 'address',           label: 'ที่อยู่',             type: 'multiline' },
+  { key: 'email',             label: 'อีเมล',               type: 'text' },
+  { key: 'facebook',          label: 'Facebook',           type: 'text' },
+  { key: 'lineId',            label: 'Line ID',            type: 'text' },
+  { key: 'workplace',         label: 'สถาบัน/ที่ทำงาน',      type: 'text' },
+  { key: 'faculty',           label: 'คณะ/แผนก',            type: 'text' },
+  { key: 'department',        label: 'ภาควิชา',             type: 'text' },
+  { key: 'yearPosition',      label: 'ชั้นปี/ตำแหน่ง',       type: 'text' },
+  { key: 'studentId',         label: 'รหัสนักศึกษา/พนักงาน',  type: 'text' },
+  { key: 'emergencyName',     label: 'ผู้ติดต่อฉุกเฉิน',      type: 'text' },
+  { key: 'emergencyRelation', label: 'ความสัมพันธ์',         type: 'text' },
+  { key: 'emergencyPhone',    label: 'เบอร์ฉุกเฉิน',         type: 'text' },
+  { key: 'vehicles',          label: 'ยานพาหนะ (JSON)',     type: 'text' },
+  { key: 'keycard',           label: 'รหัสคีย์การ์ด',        type: 'text' },
+  { key: 'note',              label: 'หมายเหตุ',            type: 'multiline' },
+  { key: 'depositSatang',     label: 'เงินประกัน (สตางค์)',   type: 'number' },
+  { key: 'depositDate',       label: 'วันที่รับเงินประกัน',   type: 'text' },
+  { key: 'depositDocNo',      label: 'เลขที่ใบเสร็จเงินประกัน', type: 'text' },
+  { key: 'depositPaidSatang', label: 'ยอดชำระเงินประกัน (สตางค์)', type: 'number' },
+  { key: 'refundSatang',      label: 'คืนเงินประกัน (สตางค์)', type: 'number' },
+  { key: 'forfeitSatang',     label: 'ยึดเงินประกัน (สตางค์)', type: 'number' },
+  { key: 'moveOutDate',       label: 'วันที่ย้ายออก',        type: 'text' },
+  { key: 'tenancyStatus',     label: 'สถานะ (เช่าอยู่/ย้ายออก)', type: 'text' },
+  { key: 'inCurrentList',     label: 'อยู่ในไฟล์ผู้เช่าปัจจุบันล่าสุด', type: 'bool' },
+  { key: 'importedAt',        label: 'นำเข้าเมื่อ',          type: 'text' },
+  { key: 'importedBy',        label: 'นำเข้าโดย',           type: 'text' }
 ];
 SCHEMA[SHEETS.BILL_FILES] = [
   { key: 'id',        label: 'รหัส',        type: 'text' },

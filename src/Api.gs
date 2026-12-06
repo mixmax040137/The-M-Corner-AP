@@ -11,7 +11,7 @@
  * และการล้างรายการหมดอายุตอนล็อกอินก็ลบแถวเหมือนกัน — ให้รอคิวกันทีละคน
  * (คำสั่งอ่านไม่ต้องรอ หน้าเว็บจึงไม่ช้าลง)
  */
-var WRITE_ACTIONS = /\.(save|delete|savePayment|deletePayment|reconcile|setStatus|bulkBook|toggle|import|backupNow|rotateToken|send|login|unlock|logout|setPin|forgetDevice|forgetAllDevices|changePassword|resetPin|signOutAll|saveDraft|issue|cancel|markSent|record|confirm|reject|edit|setLate)$/;
+var WRITE_ACTIONS = /\.(save|delete|savePayment|deletePayment|reconcile|setStatus|bulkBook|toggle|import|backupNow|rotateToken|send|login|unlock|logout|setPin|forgetDevice|forgetAllDevices|changePassword|resetPin|signOutAll|saveDraft|issue|cancel|markSent|record|confirm|reject|edit|setLate|applyDocSeeds|applyRoom)$/;
 
 function api(action, payload) {
   payload = payload || {};
@@ -286,6 +286,13 @@ var API_ROUTES = {
   'billPay.outstanding': function (p, role) { return billPayOutstanding_({ role: role }); },
 
   /* ---------- รายงานสรุป (Cloudflare อย่างเดียว · ผู้ดูแลเท่านั้น · อ่านอย่างเดียว) ---------- */
+  'horga.import': function (p) { return horgaImport_({ kind: p.kind, rows: p.rows, by: actorUsername_(p) }); },
+  'horga.summary': function () { return horgaSummary_(); },
+  'horga.rooms': function () { return horgaRooms_(); },
+  'horga.applyRoom': function (p) { return horgaApplyRoom_({ room: p.room }); },
+  'horgaView.tenants': function (p, role) { return horgaViewTenants_(role); },
+  'horgaView.docs': function (p) { return horgaViewDocs_({ type: p.type, from: p.from, to: p.to, q: p.q }); },
+  'horga.applyDocSeeds': function (p) { return horgaApplyDocSeeds_({ inv: p.inv, rc: p.rc }); },
   'billReport.invoices': function (p) { return billReportInvoices_({ month: p.month }); },
   'billReport.utility': function (p) { return billReportUtility_({ month: p.month }); },
   'billReport.cash': function (p) { return billReportCash_({ month: p.month }); },

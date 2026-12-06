@@ -514,6 +514,8 @@ function billInvNextNo_(month, rows) {
     var n = billInvSeqOf_(r.docNo, month);
     if (n !== null && n > max) max = n;
   });
+  var hMax = horgaMaxSeq_('invoices', month);   // เลขที่นำเข้าจาก Horga (เฟส 1f)
+  if (hMax > max) max = hMax;
   var seed = billInvSeqOf_(billBuildingValues_().bill_inv_horga_last, month);
   if (seed !== null && seed > max) max = seed;
   var hw = billInvHwGet_(month);

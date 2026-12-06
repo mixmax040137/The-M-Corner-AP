@@ -4,22 +4,30 @@
  *   billReport.utility  {month}   ค่าน้ำ-ค่าไฟที่เก็บ เทียบบิลการไฟฟ้า/ประปา 12 เดือนย้อนหลัง (month = เดือนใช้งานล่าสุด)
  *   billReport.cash     {month}   เงินสดรับ-จ่ายรายวัน (จากชีต Finance)
  *   billReport.tax      {year}    รายได้ตามวันที่รับเงิน แยกป้ายภาษี 12 เดือน + เกณฑ์ VAT (year = ค.ศ.)
- * เฉพาะผู้ดูแล (ADMIN_ONLY_ACTIONS) · เงินเป็นสตางค์จำนวนเต็มตลอด · แหล่งข้อมูลผ่าน billReportSources_ จุดเดียว (เฟส 1f จะต่อประวัติ Horga ที่นี่)
+ * เฉพาะผู้ดูแล (ADMIN_ONLY_ACTIONS) · เงินเป็นสตางค์จำนวนเต็มตลอด · แหล่งข้อมูลผ่าน billReportSources_ จุดเดียว (ประวัติ Horga ต่อที่นี่แล้ว)
  */
 
 var BILL_RPT_CREDIT_GROUP = 'เครดิต/เงินรับล่วงหน้า';
 var BILL_RPT_LATE_GROUP = 'ค่าปรับชำระล่าช้า';
 var BILL_RPT_UNTAGGED = 'ไม่ระบุป้าย';
+/** ใบเสร็จ RC ที่นำเข้าจาก Horga (เจ้าของยังรับเงินใน Horga ถึงราว มี.ค. 2570) — นับเข้าเกณฑ์ VAT · RD ไม่นับ · RI/RO/RB แสดงแยก (ไม่นับ) */
+var BILL_RPT_HORGA_GROUP = 'ใบเสร็จจาก Horga';
+/** ค่าเช่าห้องในใบเสร็จ Horga = ยกเว้น VAT เหมือนค่าห้องของระบบใหม่ → แสดงแยก ไม่นับเข้าเกณฑ์ VAT */
+var BILL_RPT_HORGA_RENT_GROUP = 'ค่าเช่าจาก Horga (ยกเว้น VAT · ไม่นับ)';
 
 /** แหล่งข้อมูลทั้งหมดของรายงาน (อ่านอย่างเดียว) — จุดเดียวที่เฟส 1f ต่อประวัติที่นำเข้าได้ */
 function billReportSources_() {
   requireBillHost_();
+  var invoices = readRows_(SHEETS.BILL_INVOICES);
+  // ประวัติ Horga (เฟส 1f): แถวบิลรูปเดียวกัน source:'horga' · ห้อง+เดือนที่ระบบใหม่ออกบิลแล้วจะไม่ถูกนับซ้ำ (horgaReportInvoices_)
+  invoices = invoices.concat(horgaReportInvoices_(invoices));
   return {
-    invoices: readRows_(SHEETS.BILL_INVOICES),
+    invoices: invoices,
     payments: readRows_(SHEETS.BILL_PAYMENTS),
     utilities: readRows_(SHEETS.BILL_UTILITIES),
     services: readRows_(SHEETS.BILL_SERVICES),
     finance: readRows_(SHEETS.FINANCE),
+    horgaReceipts: readRows_(SHEETS.HORGA_RECEIPTS),
     rooms: readRows_(SHEETS.ROOMS),
     building: billBuildingValues_()
   };
@@ -112,8 +120,12 @@ function billReportInvoicesCalc_(month, invRows, payRows, services, rooms) {
     });
     var total = Math.round(billNum_(inv.total)), adj = total - sum;
     if (adj !== 0) { if (!colIdx.round) { colIdx.round = { key: 'round', label: 'ปัดเศษ' }; cols.push(colIdx.round); } cells.round = adj; }
-    var p = Math.min(paid[inv.id] || 0, Math.max(total, 0));
-    return { room: String(inv.room), tenant: inv.tenant || tenant[String(inv.room)] || '', docNo: inv.docNo || '', cells: cells, total: total, paid: p, due: Math.max(0, total - (paid[inv.id] || 0)) };
+    var p = Math.min(paid[inv.id] || 0, Math.max(total, 0)), due = Math.max(0, total - (paid[inv.id] || 0));
+    // บิล Horga ไม่มีรายการตัดเงินในระบบนี้ → จ่าย/ค้างตามสถานะที่แสดง (ชำระแล้ว/จ่ายแล้ว (นำเข้า) = จ่ายครบ · ค้าง (บิล Horga) = ค้างทั้งใบ)
+    if (inv.source === 'horga') { p = inv.horgaSettled ? Math.max(total, 0) : 0; due = inv.horgaSettled ? 0 : Math.max(0, total); }
+    var row = { room: String(inv.room), tenant: inv.tenant || tenant[String(inv.room)] || '', docNo: inv.docNo || '', cells: cells, total: total, paid: p, due: due };
+    if (inv.source === 'horga') { row.source = 'horga'; row.status = inv.horgaStatus; }
+    return row;
   });
   // เรียงคอลัมน์: ค่าห้อง เฟอร์ฯ ไฟ น้ำ → ค่าบริการ → เพิ่มเอง → ค่าปรับ เครดิต ปัดเศษ
   var rank = function (c) {
@@ -282,7 +294,7 @@ function billReportTagOf_(line, svcMap, tagOpts) {
 }
 
 /** แบ่งเงินที่รับ (ใบเสร็จที่ยืนยันแล้ว ตามวันที่รับเงิน) เข้ากลุ่มป้ายภาษี · ฟังก์ชันบริสุทธิ์ */
-function billReportTaxCalc_(year, invRows, payRows, services, threshold) {
+function billReportTaxCalc_(year, invRows, payRows, services, threshold, horgaReceipts) {
   var tagOpts = fieldOptions_(SHEETS.BILL_SERVICES, 'taxTag'), exempt = tagOpts[tagOpts.length - 1];
   var svcMap = billReportServiceMap_(services), invById = {}, groups = [], months = [], mi;
   billReportIssued_(invRows).forEach(function (r) { invById[r.id] = r; });
@@ -314,9 +326,33 @@ function billReportTaxCalc_(year, invRows, payRows, services, threshold) {
     var cr = Math.round(billNum_(pay.creditAdded));
     if (cr) put(m, BILL_RPT_CREDIT_GROUP, cr);
   });
-  var rank = function (g) { var i = tagOpts.indexOf(g); return i >= 0 ? i : g === BILL_RPT_LATE_GROUP ? 10 : g === BILL_RPT_CREDIT_GROUP ? 11 : 12; };
+  // ใบเสร็จ Horga ตามวันที่ในใบ: RC ที่ไม่ยกเลิก = รายได้ (กลุ่มแยก นับเข้าเกณฑ์) · RD ไม่นับ · RI/RO/RB ไม่นับ แต่แสดงยอดแยกให้ตรวจ
+  var exc = { total: 0, byPrefix: {}, months: [] };
+  for (mi = 0; mi < 12; mi++) exc.months.push(0);
+  (horgaReceipts || []).forEach(function (h) {
+    if (String(h.date || '').slice(0, 4) !== year || horgaDisplayStatus_('receipt', h) === 'ยกเลิก') return;
+    var m = Number(String(h.date).slice(5, 7)) - 1, amt = Math.round(billNum_(h.netSatang)), pre = String(h.prefix || '');
+    if (!(m >= 0 && m < 12) || !amt || pre === 'RD') return;
+    if (pre === 'RC') {
+      // แบ่งยอดตามรายการในใบ: ค่าเช่าห้อง = ยกเว้น (กลุ่มแยก ไม่นับ) · เฟอร์ฯ/ไฟ/น้ำ = ป้ายเดียวกับระบบใหม่ · รายการอื่นที่ไม่รู้จัก = นับไว้ก่อน (กลุ่ม Horga)
+      var hl = billInvParse_(h.lines, []), hg = {}, ho = [];
+      if (!Array.isArray(hl)) hl = [];
+      hl.forEach(function (l) {
+        if (!l) return;
+        var hk = HORGA_LINE_KEYS[l.label], t = hk === 'rent' ? BILL_RPT_HORGA_RENT_GROUP : hk ? billReportTagOf_({ key: hk }, svcMap, tagOpts) : BILL_RPT_HORGA_GROUP;
+        if (hg[t] === undefined) { hg[t] = 0; ho.push(t); }
+        hg[t] += Math.round(billNum_(l.satang));
+      });
+      var hw = ho.map(function (t) { return hg[t]; }), hs = ho.length ? billReportAllocate_(amt, hw) : null;
+      if (!hs) { put(m, BILL_RPT_HORGA_GROUP, amt); return; }
+      ho.forEach(function (t, k) { put(m, t, hs[k]); });
+      return;
+    }
+    exc.total += amt; exc.months[m] += amt; exc.byPrefix[pre] = (exc.byPrefix[pre] || 0) + amt;
+  });
+  var rank = function (g) { var i = tagOpts.indexOf(g); return i >= 0 ? i : g === BILL_RPT_HORGA_RENT_GROUP ? 8 : g === BILL_RPT_HORGA_GROUP ? 9 : g === BILL_RPT_LATE_GROUP ? 10 : g === BILL_RPT_CREDIT_GROUP ? 11 : 12; };
   groups.sort(function (a, b) { return rank(a) - rank(b); });
-  var counted = function (g) { return (tagOpts.indexOf(g) >= 0 && g !== exempt) || g === BILL_RPT_CREDIT_GROUP; };      // นับเข้าเกณฑ์ VAT = ป้ายที่ไม่ใช่ "ยกเว้น VAT" + เครดิตรับล่วงหน้า (นับไว้ก่อนเพื่อความปลอดภัย)
+  var counted = function (g) { return (tagOpts.indexOf(g) >= 0 && g !== exempt) || g === BILL_RPT_CREDIT_GROUP || g === BILL_RPT_HORGA_GROUP; };      // นับเข้าเกณฑ์ VAT = ป้ายที่ไม่ใช่ "ยกเว้น VAT" + เครดิตรับล่วงหน้า (นับไว้ก่อนเพื่อความปลอดภัย)
   months.forEach(function (mo) { mo.vat = 0; groups.forEach(function (g) { if (counted(g)) mo.vat += mo.groups[g] || 0; }); });
   var sum = function (from, to) {
     var r = { groups: {}, total: 0, vat: 0 };
@@ -333,15 +369,15 @@ function billReportTaxCalc_(year, invRows, payRows, services, threshold) {
     year: year, groups: groups, months: months, half: half, full: full, countedGroups: groups.filter(counted),
     vat: { counted: full.vat, thresholdSatang: thrSatang, pct: pct, level: thrSatang > 0 && pct >= 1 ? 'over' : thrSatang > 0 && pct >= 0.8 ? 'warn' : 'ok',
       message: thrSatang > 0 && pct >= 1 ? 'ยอดนับเข้าเกณฑ์เกินแล้ว — ต้องจด VAT ภายใน 30 วันนับจากวันที่เกิน' : '' },
-    warnings: warnings, empty: full.total === 0
+    horgaExcluded: exc, warnings: warnings, empty: full.total === 0 && exc.total === 0
   };
 }
 
 function billReportTax_(p) {
   var year = billReportYear_(p && p.year), s = billReportSources_();
-  var out = billReportTaxCalc_(year, s.invoices, s.payments, s.services, s.building.bill_vat_threshold);
+  var out = billReportTaxCalc_(year, s.invoices, s.payments, s.services, s.building.bill_vat_threshold, s.horgaReceipts);
   out.head = billReportHead_(s.building);
   out.disclaimer = 'ตัวเลขเพื่อเตรียมให้นักบัญชี ไม่ใช่คำแนะนำภาษี';
-  out.notes = ['เงินรับล่วงหน้า (เครดิต) นับเข้าเกณฑ์ VAT ไว้ก่อนเพื่อความปลอดภัย', 'ค่าปรับชำระล่าช้าไม่นับเข้าเกณฑ์ VAT — ให้นักบัญชียืนยัน'];
+  out.notes = ['ใบเสร็จ RC จากประวัติ Horga นับเป็นรายได้ตามวันที่ในใบ (ใบที่ยกเลิกไม่นับ) แบ่งตามรายการในใบ — ค่าเช่าห้อง (ยกเว้น VAT) แสดงแยกและไม่นับเข้าเกณฑ์ VAT · รายการอื่นนับ · RD (เงินประกัน) ไม่นับ · RI/RO/RB ไม่นับ แสดงยอดแยกไว้ให้ตรวจกับนักบัญชี','เงินรับล่วงหน้า (เครดิต) นับเข้าเกณฑ์ VAT ไว้ก่อนเพื่อความปลอดภัย', 'ค่าปรับชำระล่าช้าไม่นับเข้าเกณฑ์ VAT — ให้นักบัญชียืนยัน'];
   return out;
 }

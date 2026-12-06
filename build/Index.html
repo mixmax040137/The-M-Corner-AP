@@ -1211,7 +1211,12 @@ button.sync-pill:active{transform:translateY(1px)}
 .iv-sum-t{display:flex;gap:6px 18px;flex-wrap:wrap}
 .iv-miss{color:var(--warn)}
 .iv-table{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--sh);overflow-x:auto}
-.iv-hd,.iv-row{display:grid;gap:4px 12px;align-items:center;padding:8px 14px;grid-template-columns:62px minmax(100px,1fr) 128px 96px minmax(0,2fr) 118px}
+.iv-hd,.iv-row{display:grid;gap:4px 12px;align-items:center;padding:8px 14px;grid-template-columns:62px minmax(100px,1fr) minmax(120px,150px) 128px 96px minmax(0,2fr) 118px}
+.iv-row[hidden],.iv-floor[hidden]{display:none}
+.iv-filter{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;margin-bottom:12px}
+.iv-filter .inp{flex:1 1 220px;min-width:0;max-width:360px}
+.iv-print.nt .iv-amt{display:none}
+.iv-dn{font-size:13px}
 .iv-hd{background:var(--surface-2);font-size:12px;font-weight:600;color:var(--muted);border-bottom:1px solid var(--line)}
 .iv-hd .r,.iv-tt{text-align:right}
 .iv-floor-h{padding:7px 14px;font-family:var(--font-display);font-weight:600;font-size:13.5px;background:var(--surface-2);border-top:1px solid var(--line);border-bottom:1px solid var(--line-2)}
@@ -1253,7 +1258,9 @@ button.sync-pill:active{transform:translateY(1px)}
 .iv-pt .r{text-align:right}
 @media (max-width:900px){
   .iv-hd{display:none}
-  .iv-row{grid-template-columns:minmax(0,1fr) auto;padding:10px 12px;grid-template-areas:"no st" "tn tt" "wn wn" "mn mn"}
+  .iv-row{grid-template-columns:minmax(0,1fr) auto;padding:10px 12px;grid-template-areas:"no st" "tn tt" "dn dn" "wn wn" "mn mn"}
+  .iv-dn{grid-area:dn}.iv-dn:has(.muted){display:none}
+  .iv-filter .inp{max-width:none;font-size:16px}
   .iv-no{grid-area:no}.iv-st{grid-area:st;justify-self:end}.iv-tn{grid-area:tn}.iv-tt{grid-area:tt}.iv-wn{grid-area:wn}.iv-mn{grid-area:mn;text-align:left}
   .iv-wn:empty{display:none}
   .iv-ex{grid-template-columns:minmax(0,1fr) 34px;grid-template-areas:"k x" "l l" "a a"}
@@ -1438,11 +1445,11 @@ var PAGES = [
   { id:'building',  ic:'🏢', label:'ซ่อมแซมตึกโดยรวม',    sub:'งานส่วนกลางของอาคาร' },
   { id:'rooms',     ic:'🚪', label:'ห้องพัก',             sub:'ทะเบียนห้องและประวัติรายห้อง',       sec:'ข้อมูล' },
   { id:'meters', ic:'⚡', label:'จดมิเตอร์', sub:'จดเลขมิเตอร์ไฟรายห้อง แนบรูป พิมพ์ใบจด', cfOnly:true },
-  { id:'invoices', ic:'🧾', label:'ออกบิล', sub:'ตรวจยอดและออกใบแจ้งหนี้ทั้งตึก', cfOnly:true },
-  { id:'payments', ic:'💰', label:'รับเงิน', sub:'รับเงิน ตรวจสลิป ออกใบเสร็จ ดูบิลค้างชำระ', cfOnly:true },
+  { id:'invoices', ic:'🧾', label:'บิลค่าเช่า', sub:'ตรวจยอดและออกใบแจ้งหนี้ทั้งตึก', cfOnly:true },
+  { id:'payments', ic:'💰', label:'จ่ายบิล', sub:'รับเงิน ตรวจสลิป ออกใบเสร็จ ดูบิลค้างชำระ', cfOnly:true },
   { id:'reports',   ic:'📈', label:'รายงาน & สำรองข้อมูล', sub:'ค่าใช้จ่ายรายห้อง · ปฏิทินงาน · ส่งออกข้อมูล' },
   // cfOnly = มีเฉพาะตอนรันบน Cloudflare (ข้อมูลอยู่บน Cloudflare อย่างเดียว) — เว็บ Apps Script ซ่อนเมนูนี้
-  { id:'billSettings', ic:'🧾', label:'ตั้งค่าบิล', sub:'ราคา ค่าน้ำ-ไฟ ค่าบริการ ค่าปรับ บัญชีรับเงิน', sec:'ระบบ', cfOnly:true },
+  { id:'billSettings', ic:'🧾', label:'ตั้งค่าหอพัก', sub:'ข้อมูลหอพัก ราคา ค่าน้ำ-ไฟ ค่าบริการ ค่าปรับ บัญชีธนาคาร', sec:'ระบบ', cfOnly:true },
   { id:'settings',  ic:'⚙️', label:'ตั้งค่า',              sub:'บัญชี · ธีม · ผู้ใช้ · ลิงก์เข้าใช้งาน',   sec:'ระบบ' }
 ];
 
@@ -3979,9 +3986,9 @@ ROUTES.finance = {
             '<td class="fs12">' + esc(financeBillMonthLabel(x.billMonth)) + '</td>' +
             '<td class="fs12">' + esc(x.channel || '–') + '</td>' +
             '<td>' + thumbsHtml(x.slipRefs) + '</td>' +
-            '<td class="fs12 muted clip">' + (x.rcNo ? '<span class="b info fin-rc" title="ผูกกับใบเสร็จ — แก้/ยกเลิกที่หน้ารับเงิน">' + esc(x.rcNo) + '</span> ' : '') + esc(x.note || '') + '</td>' +
+            '<td class="fs12 muted clip">' + (x.rcNo ? '<span class="b info fin-rc" title="ผูกกับใบเสร็จ — แก้/ยกเลิกที่หน้าจ่ายบิล">' + esc(x.rcNo) + '</span> ' : '') + esc(x.note || '') + '</td>' +
             '<td><div class="t-actions">' + (x.rcNo
-              ? '<span class="fs12 muted" title="รายการนี้ผูกกับใบเสร็จ ' + esc(x.rcNo) + ' — ยกเลิกที่หน้ารับเงิน">🔒 ใบเสร็จ</span>'
+              ? '<span class="fs12 muted" title="รายการนี้ผูกกับใบเสร็จ ' + esc(x.rcNo) + ' — ยกเลิกที่หน้าจ่ายบิล">🔒 ใบเสร็จ</span>'
               : '<button class="btn sm icon" onclick=\'formFinance(' + attr(x) + ')\'>✏️</button>' +
                 '<button class="btn sm icon dgr" onclick="delFinance(' + jsq(x.id) + ')">🗑</button>') +
             '</div></td></tr>';
@@ -5975,13 +5982,13 @@ function delBuilding(id){
    ฟอร์ม: ข้อมูลห้อง
    ============================================================ */
 function formRoom(rec){
-  // บน Cloudflare ราคาจริงอยู่ที่ "ตั้งค่าบิล › ค่าเช่าห้อง" (ค่าห้อง + เฟอร์ฯ) แล้วค่าเช่าในทะเบียนตามมาเอง
+  // บน Cloudflare ราคาจริงอยู่ที่ "ตั้งค่าหอพัก › ค่าเช่าห้อง" (ค่าห้อง + เฟอร์ฯ) แล้วค่าเช่าในทะเบียนตามมาเอง
   // ช่องนี้จึงเป็นแค่ข้อความ + ลิงก์ไปแก้ที่นั่น (ไม่ส่งค่ากลับ — readForm ข้ามช่อง computed)
   var rent = rec && rec.rent != null && rec.rent !== '' ? Number(rec.rent) : null;
   var rentField = (S.boot && S.boot.billSettings)
     ? { key:'rent', label:'ค่าเช่า/เดือน (บาท)', type:'computed',
         text: rent === null || isNaN(rent) ? '–' : money(rent, rent % 1 ? 2 : 0) + ' บาท',
-        hint: '<a href="javascript:void(0)" onclick="closeModal();bsOpenTab(\'rent\')">แก้ที่ ตั้งค่าบิล › ค่าเช่าห้อง →</a>' }
+        hint: '<a href="javascript:void(0)" onclick="closeModal();bsOpenTab(\'rent\')">แก้ที่ ตั้งค่าหอพัก › ค่าเช่าห้อง →</a>' }
     : { key:'rent', label:'ค่าเช่า/เดือน (บาท)', type:'money' };
   openForm({
     title: 'ข้อมูลห้อง ' + (rec ? rec.room : ''),
@@ -6220,7 +6227,7 @@ function doBackupNow(){
 </script>
 <script>
 /* =========================================================
-   BillSettings.html — หน้า "ตั้งค่าบิล" (มีเฉพาะตอนรันบน Cloudflare)
+   BillSettings.html — หน้า "ตั้งค่าหอพัก" (มีเฉพาะตอนรันบน Cloudflare)
 
    ข้อมูลทั้งหน้ามาจากคำสั่งเดียว billset.get แล้วสลับแท็บในเครื่อง ไม่ต้องโหลดใหม่
    แท็บแบบผังห้อง (แบบหน้าตั้งค่าของ Horga): แตะการ์ดห้องเพื่อเลือก — ทีละห้อง / ทั้งชั้น / ทั้งหมด —
@@ -6241,12 +6248,13 @@ var BS = { tab: 'info', data: null, selected: {}, form: null };
 
 /** แถบแท็บ (ลำดับแบบ Horga) — แท็บที่ยังไม่มีตัววาดใน BS_VIEWS จะไม่ขึ้น */
 var BS_TABS = [
-  { id:'info',    label:'ข้อมูลหอ' },
+  { id:'info',    label:'ข้อมูลหอพัก' },
+  { id:'bill',    label:'บิล' },
   { id:'rent',    label:'ค่าเช่าห้อง' },
   { id:'utility', label:'ค่าน้ำ-ค่าไฟ' },
   { id:'service', label:'ค่าบริการ-ส่วนลด' },
   { id:'late',    label:'ค่าปรับ' },
-  { id:'account', label:'บัญชีรับเงิน' },
+  { id:'account', label:'บัญชีธนาคาร' },
   { id:'bills',   label:'บิลไฟ-ประปา' }
 ];
 
@@ -6278,7 +6286,7 @@ function bsTabList(){
 }
 
 function bsTabStrip(tabs){
-  return '<div class="bs-tabs" id="bsTabs" role="tablist" aria-label="หมวดตั้งค่าบิล">' + tabs.map(function(t){
+  return '<div class="bs-tabs" id="bsTabs" role="tablist" aria-label="หมวดตั้งค่าหอพัก">' + tabs.map(function(t){
     var on = t.id === BS.tab;
     return '<button type="button" class="bs-tab' + (on ? ' on' : '') + '" role="tab" aria-selected="' + on + '" ' +
       'data-bs-tab="' + esc(t.id) + '" onclick="bsTab(' + jsq(t.id) + ')">' + esc(t.label) + '</button>';
@@ -6488,12 +6496,14 @@ function bsInfoGroups(d){
       { key:'bill_signer',        label:'ชื่อผู้วางบิล/ผู้รับเงิน', full:true }
     ] },
     { id:'cycle', title:'🗓️ รอบบิลและการปัดเศษ', fields:[
-      { key:'bill_issue_day', label:'วันออกบิล (วันที่ของเดือน)', type:'number',
+      { key:'bill_issue_day', label:'วันทำบิล (วันที่ของเดือน)', type:'number',
         hint:'1–31 · ออกในเดือนก่อนเดือนบิล (บิลเดือน ธ.ค. ออกวันนี้ของ พ.ย.) · เดือนไหนมีวันน้อยกว่านี้ ใช้วันสุดท้ายของเดือน',
         show: function(v){ return 'วันที่ ' + v + ' ของเดือนก่อนเดือนบิล'; } },
-      { key:'bill_due_day',   label:'วันครบกำหนดชำระ (วันที่ของเดือนบิล)', type:'number', hint:'1–31 · บิลเดือน ธ.ค. ครบกำหนดวันนี้ของ ธ.ค. · ควรห่างวันออกบิลอย่างน้อย 3 วัน (สคบ.)',
+      { key:'bill_due_day',   label:'วันสิ้นสุดชำระ (วันที่ของเดือนบิล)', type:'number', hint:'1–31 · บิลเดือน ธ.ค. ครบกำหนดวันนี้ของ ธ.ค. · ควรห่างวันทำบิลอย่างน้อย 3 วัน (สคบ.)',
         show: function(v){ return 'วันที่ ' + v + ' ของเดือนบิล'; } },
-      { key:'bill_round_total', label:'การปัดเศษยอดบิล', type:'select', options: (d && d.roundModes) || [], blank:false, full:true },
+      { key:'bill_round_total', label:'การปัดเศษยอดบิล', type:'select', options: (d && d.roundModes) || [], blank:false, full:true }
+    ] },
+    { id:'horga', title:'🔢 เลขเอกสารล่าสุดจาก Horga', fields:[
       { key:'bill_inv_horga_last', label:'เลขใบแจ้งหนี้ล่าสุดจาก Horga', full:true,
         hint:'กรอกเฉพาะตอนย้ายมาออกบิลกลางเดือน เพื่อให้เลขต่อจากที่ Horga ออกไปแล้ว เช่น INV202612000005 (ใช้กับเดือนนั้นเท่านั้น) · ถ้าเริ่มใช้ตั้งแต่ต้นเดือนหรือไม่เคยออกที่ Horga เว้นว่างไว้' },
       { key:'bill_rc_horga_last', label:'เลขใบเสร็จล่าสุดจาก Horga', full:true,
@@ -6519,8 +6529,23 @@ BS_VIEWS.info = function(d){
     }).join('') + '</dl>',
     d.canEdit ? '<button type="button" class="btn sm" data-bs-edit="' + esc(g.id) + '" onclick="bsFormInfo(' + jsq(g.id) + ')">✏️ แก้ไข</button>' : '');
   };
-  return '<div class="grid g2 mb12">' + bsBillHeadPreview(b) + cardOf(groups[1]) + '</div>' +
-         '<div class="grid g2 mb12">' + cardOf(groups[0]) + cardOf(groups[2]) + '</div>' +
+  return '<div class="grid g2 mb12">' + bsBillHeadPreview(b) + cardOf(groups[1]) + '</div>';
+};
+
+/** แท็บ "บิล": ผู้ออกบิล · ข้อความท้ายบิล · เลขล่าสุดจาก Horga · โลโก้/ลายเซ็น (การ์ดเดิม ย้ายมาจากแท็บข้อมูลหอ) */
+BS_VIEWS.bill = function(d){
+  var b = d.building || {};
+  var groups = bsInfoGroups(d);
+  var cardOf = function(g){
+    return card(g.title, '<dl class="bs-kv">' + g.fields.map(function(f){
+      var v = b[f.key];
+      var txt = (v == null || String(v).trim() === '') ? '<span class="faint">–</span>' : esc(f.show ? f.show(v) : v);
+      return '<dt>' + esc(f.label) + '</dt><dd data-bs-k="' + esc(f.key) + '">' + txt + '</dd>';
+    }).join('') + '</dl>',
+    d.canEdit ? '<button type="button" class="btn sm" data-bs-edit="' + esc(g.id) + '" onclick="bsFormInfo(' + jsq(g.id) + ')">✏️ แก้ไข</button>' : '');
+  };
+  return '<div class="grid g2 mb12">' + cardOf(groups[0]) + cardOf(groups[3]) + '</div>' +
+         '<div class="grid g2 mb12">' + cardOf(groups[2]) + '</div>' +
          '<div class="grid g2">' + bsInfoImages(d) + '</div>';
 };
 
@@ -6536,7 +6561,7 @@ function bsBillHeadPreview(b){
       (b.bill_tax_id ? '<div>เลขประจำตัวผู้เสียภาษี ' + esc(b.bill_tax_id) + '</div>' : '') +
       line(contact) +
     '</div>' +
-    '<div class="fs12 muted mt8">ย่อจากหัวใบแจ้งหนี้/ใบเสร็จ — แก้ข้อมูลได้ที่การ์ด "ผู้ออกบิล"</div>');
+    '<div class="fs12 muted mt8">ย่อจากหัวใบแจ้งหนี้/ใบเสร็จ — แก้ข้อมูลได้ที่แท็บ "บิล" › การ์ด "ผู้ออกบิล"</div>');
 }
 
 /** ฟอร์มแก้ค่าทั้งตึกทีละกลุ่ม */
@@ -7566,13 +7591,13 @@ BS_VIEWS.account = function(d){
   var accs = d.accounts || [];
   var list = accs.length
     ? accs.map(function(a){ return bsAccCardHtml(a, d.canEdit); }).join('')
-    : '<div class="bs-note">ยังไม่มีบัญชีรับเงิน' + (d.canEdit ? ' — กด "เพิ่มบัญชี" ด้านบน' : '') + '</div>';
+    : '<div class="bs-note">ยังไม่มีบัญชีธนาคาร' + (d.canEdit ? ' — กด "เพิ่มบัญชี" ด้านบน' : '') + '</div>';
   var legend = accs.length
     ? '<div class="bs-legend">' + accs.map(function(a){
         return '<span class="bs-lg ' + bsAccCls(a.id) + '"><i></i>' + esc(a.accountName) + '</span>';
       }).join('') + '<span class="bs-lg bs-a-none"><i></i>ยังไม่ผูกบัญชี</span></div>'
     : '';
-  return card('🏦 บัญชีรับเงิน', list,
+  return card('🏦 บัญชีธนาคาร', list,
       d.canEdit ? '<button type="button" class="btn sm pri" id="bsAccAdd" onclick="bsFormAccount(\'\')">➕ เพิ่มบัญชี</button>' : '') +
     '<div class="mt12"></div>' +
     card('🚪 บัญชีของแต่ละห้อง', legend + bsRoomGrid(bsAccDeco),
@@ -7603,7 +7628,7 @@ function bsFormAccount(id){
   var types = d.promptpayTypes || [], none = bsAccNone();
   var type = a.promptpayType || none;
   BS.form = { kind: 'acc', id: id || '', qrId: a.qrImage || '', qrData: '', qrKind: a.qrKind || '' };
-  openModal(id ? '✏️ แก้ไขบัญชีรับเงิน' : '➕ เพิ่มบัญชีรับเงิน',
+  openModal(id ? '✏️ แก้ไขบัญชีธนาคาร' : '➕ เพิ่มบัญชีธนาคาร',
     '<div class="fgrid">' +
       bsInp('bsa_bank', 'ธนาคาร', 'text', a.bank, { req: true, ph: 'เช่น ธนาคารกสิกรไทย' }) +
       bsInp('bsa_branch', 'สาขา', 'text', a.branch) +
@@ -7732,7 +7757,7 @@ function bsFormBind(){
   openModal('🏦 ผูกบัญชี · ' + rooms.length + ' ห้อง',
     bsPickedHtml(rooms) +
     (same ? '' : '<div class="bs-note warn mb12">ห้องที่เลือกผูกบัญชีไม่เหมือนกัน — เลือกแล้วบันทึก จะใช้บัญชีเดียวกันทั้งหมด</div>') +
-    '<div class="fgrid"><div class="f full"><label for="bsa_pick">บัญชีรับเงิน</label><select class="sel" id="bsa_pick">' +
+    '<div class="fgrid"><div class="f full"><label for="bsa_pick">บัญชีธนาคาร</label><select class="sel" id="bsa_pick">' +
       (same ? '' : '<option value="__" selected>— เลือกบัญชี —</option>') +
       '<option value=""' + (cur === '' ? ' selected' : '') + '>ไม่ผูกบัญชี (เอาห้องออกจากบัญชี)</option>' +
       accs.map(function(a){
@@ -8298,7 +8323,7 @@ function mtCard(r, canEdit){
       '<div class="mt-c mt-pc" data-l="เลขเดือนก่อน">' + prevCell + '</div>' +
       '<div class="mt-c mt-cc" data-l="เลขเดือนนี้">' + curCell + '</div>' +
     '</div>' +
-    '<div class="mt-card-u"><span class="mt-c mt-un" data-l="หน่วย">' + mtUnitCell(r, e, dirty) + '</span> <span class="muted">หน่วย</span>' +
+    '<div class="mt-card-u"><span class="mt-c mt-un" data-l="หน่วยที่ใช้">' + mtUnitCell(r, e, dirty) + '</span> <span class="muted">หน่วย</span>' +
       ' · <span class="mt-c mt-ch" data-l="' + mtKindWord() + '">' + mtChargeCell(r, dirty) + '</span></div>' +
     (warn ? '<div class="mt-wn">' + warn + '</div>' : '') +
     qHtml +
@@ -8367,7 +8392,7 @@ function mtSummary(d){
     (s.billUnits !== null ? ' · บิลการไฟฟ้าหรือประปารอบนี้ <b>' + money(s.billUnits) + '</b> หน่วย' : '') + '</div>';
   var note;
   if (s.billUnits === null) {
-    note = '<div class="mt-sum-n muted">ยังไม่ได้ใส่บิล' + (MT.kind === 'น้ำ' ? 'ประปา' : 'การไฟฟ้า') + 'ของเดือนนี้ (ใส่ได้ที่ ตั้งค่าบิล › บิลไฟ-ประปา) จึงยังเทียบหน่วยไม่ได้</div>';
+    note = '<div class="mt-sum-n muted">ยังไม่ได้ใส่บิล' + (MT.kind === 'น้ำ' ? 'ประปา' : 'การไฟฟ้า') + 'ของเดือนนี้ (ใส่ได้ที่ ตั้งค่าหอพัก › บิลไฟ-ประปา) จึงยังเทียบหน่วยไม่ได้</div>';
   } else if (s.overBill) {
     note = '<div class="bs-note warn mt8">⚠️ หน่วยรวมทุกห้องเกินหน่วยในบิล ' + money(s.unitsTotal - s.billUnits) +
       ' หน่วย — รอบอ่านของ' + (MT.kind === 'น้ำ' ? 'การประปา' : 'การไฟฟ้า') + 'อาจไม่ตรงกับวันที่จด ใช้เป็นตัวช่วยดูเท่านั้น</div>';
@@ -8393,7 +8418,7 @@ function mtTable(d){
   });
   return '<div class="mt-table">' +
     '<div class="mt-hd" aria-hidden="true"><div>ห้อง</div><div>สถานะ</div><div>เลขเดือนก่อน</div><div>เลขเดือนนี้</div>' +
-      '<div>หน่วย</div><div>' + mtKindWord() + '</div><div>รูป</div><div>ข้อสังเกต</div><div></div></div>' +
+      '<div>หน่วยที่ใช้</div><div>' + mtKindWord() + '</div><div>รูป</div><div>ข้อสังเกต</div><div></div></div>' +
     floors.map(function(f){
       return '<div class="mt-floor"><div class="mt-floor-h">ชั้น ' + esc(f) + '</div>' +
         by[f].map(function(r){ return mtRow(r, d.canEdit); }).join('') + '</div>';
@@ -8446,7 +8471,7 @@ function mtRow(r, canEdit){
     '<div class="mt-c mt-st">' + mtStatusBadge(r.status) + '</div>' +
     '<div class="mt-c mt-pc" data-l="เลขเดือนก่อน">' + prevCell + '</div>' +
     '<div class="mt-c mt-cc" data-l="เลขเดือนนี้">' + curCell + '</div>' +
-    '<div class="mt-c mt-un" data-l="หน่วย">' + unitCell + '</div>' +
+    '<div class="mt-c mt-un" data-l="หน่วยที่ใช้">' + unitCell + '</div>' +
     '<div class="mt-c mt-ch" data-l="' + mtKindWord() + '">' + chargeCell + '</div>' +
     '<div class="mt-c mt-pt">' + photo + '</div>' +
     '<div class="mt-c mt-wn">' + warn + '</div>' +
@@ -8463,8 +8488,8 @@ function mtErrHtml(r, x){
     btns = '<button type="button" class="btn sm" onclick="mtUseServer(' + jsq(room) + ')">ใช้เลขที่บันทึกไว้ (' + mtNum(x.conflict.value) + ')</button>' +
       '<button type="button" class="btn sm" onclick="mtUseMine(' + jsq(room) + ')">ใช้เลขของฉัน</button>';
   } else {
-    btns = (neg ? '<button type="button" class="btn sm" onclick="mtFormRoll(' + jsq(room) + ')">มิเตอร์วน</button>' +
-                  '<button type="button" class="btn sm" onclick="mtFormChange(' + jsq(room) + ')">เปลี่ยนมิเตอร์</button>' : '') +
+    btns = (neg ? '<button type="button" class="btn sm" onclick="mtFormChange(' + jsq(room) + ')">เปลี่ยนมิเตอร์</button>' +
+                  '<button type="button" class="btn sm" onclick="mtFormRoll(' + jsq(room) + ')">มิเตอร์เต็ม</button>' : '') +
       '<button type="button" class="btn sm" onclick="mtFixNumber(' + jsq(room) + ')">แก้เลข</button>';
   }
   return '<div class="mt-err" role="alert"><span class="mt-err-t">' + esc(x.error || 'บันทึกไม่ได้') + '</span><span class="mt-err-b">' + btns + '</span></div>';
@@ -9274,8 +9299,8 @@ function mtOpenMenu(room){
   var can = mtCanEdit();
   var items = [];
   if (can) {
-    items.push(['mtFormRoll', '🔄', 'มิเตอร์หมุนครบรอบ', 'เลขวนกลับไปเริ่มที่ 0 เช่น 9,950 → 30']);
     items.push(['mtFormChange', '🔧', 'เปลี่ยนมิเตอร์', 'ถอดเครื่องเก่า ใส่เครื่องใหม่กลางเดือน']);
+    items.push(['mtFormRoll', '🔄', 'มิเตอร์เต็ม', 'เลขวนกลับไปเริ่มที่ 0 เช่น 9,950 → 30']);
     if (r.prev !== null && r.prev !== undefined) items.push(['mtFormStart', '🏁', 'ตั้งเลขตั้งต้นใหม่', 'ใช้เลขนี้เป็นเลขเดือนก่อนของรอบนี้ (ต้องใส่เหตุผล)']);
     items.push(['mtFormNote', '📝', 'หมายเหตุ / วันที่จด', 'เขียนบันทึกช่วยจำ หรือแก้วันที่อ่านเลข']);
     items.push(['mtPickPhotoFile', '📎', 'แนบ/เปลี่ยนรูป', 'เลือกรูปมิเตอร์จากเครื่อง (รูปเก่าจะถูกแทนที่)']);
@@ -9505,7 +9530,8 @@ function mtFormDelete(room){
    ปุ่มที่แก้ข้อมูลตั้งชื่อขึ้นต้น ivForm… หรือซ่อนเองตาม d.canEdit — ผู้ดูอย่างเดียวไม่เห็น
    ========================================================= */
 
-var IV = { month: '', monthPicked: false, data: null, edit: null, msg: '', pay: {} };
+var IV = { month: '', monthPicked: false, data: null, edit: null, msg: '', pay: {}, filter: 'all', q: '', printTotals: true };
+var IV_FILTERS = [['all', 'ทั้งหมด'], ['paid', 'จ่ายแล้ว'], ['due', 'ค้าง'], ['unsent', 'ยังไม่ส่ง']];
 var IV_KINDS = [['extra', 'ค่าใช้จ่ายเพิ่ม'], ['discount', 'ส่วนลด'], ['carry', 'ยอดค้างยกมา']];
 
 ROUTES.invoices = {
@@ -9523,6 +9549,7 @@ ROUTES.invoices = {
     });
   },
   render: function(d){ return ivPage(d); },
+  after: function(){ ivApplyFilter(); },
   leave: function(next){
     if (!ivDirty()) return true;
     confirmAction('มีการแก้ร่างบิลที่ยังไม่ได้บันทึก ถ้าออกจากหน้านี้ ที่พิมพ์ไว้จะหายไป · ออกเลยไหม?', function(){
@@ -9610,7 +9637,7 @@ function ivRerender(){
   if (S.page !== 'invoices' || !IV.data) return;
   var view = document.getElementById('view'), y = window.scrollY || 0;
   view.innerHTML = ROUTES.invoices.render(IV.data);
-  labelCells(view); applyReadOnly(view);
+  labelCells(view); applyReadOnly(view); ivApplyFilter();
   window.scrollTo(0, y);
 }
 
@@ -9618,7 +9645,7 @@ function ivRerender(){
 
 function ivPage(d){
   return '<div class="iv-wrap"><div class="iv-screen">' +
-    ivHead(d) + ivWarnings(d) + ivSummary(d) + ivTable(d) +
+    ivHead(d) + ivWarnings(d) + ivSummary(d) + ivFilterBar() + ivTable(d) +
   '</div>' + ivPrintHtml(d) + '</div>';
 }
 
@@ -9630,7 +9657,7 @@ function ivHead(d){
       '<span class="iv-sub">ค่าไฟรอบ ' + esc(ivMonthLabel(d.usageMonth)) + ' · ออกบิล ' + esc(ivDateLabel(d.issueDate)) +
         (d.issueDateIfToday && d.issueDateIfToday !== d.issueDate ? ' (ถ้าออกวันนี้ จะลงวันที่ ' + esc(ivDateLabel(d.issueDateIfToday)) + ')' : '') +
         ' · ครบกำหนด ' + esc(ivDateLabel(d.dueDate)) + '</span>' +
-      '<span class="sp">' + (d.canEdit ? '<button type="button" class="btn sm" id="ivSendAll" onclick="ivSendAll()"' + (ivUnsentCount(d) ? '' : ' disabled') + '>📲 ส่งบิลทั้งตึก</button> <button type="button" class="btn sm" id="ivDocAll" onclick="ivDocAll()"' + (d.summary.ready + d.summary.issued ? '' : ' disabled') + '>🧾 ดู/พิมพ์บิลทั้งตึก</button> ' : '') + '<button type="button" class="btn sm" id="ivPrint" onclick="ivPrint()">🖨 พิมพ์ใบสรุปทั้งตึก</button></span>' +
+      '<span class="sp">' + (d.canEdit ? '<button type="button" class="btn sm" id="ivSendAll" onclick="ivSendAll()"' + (ivUnsentCount(d) ? '' : ' disabled') + '>📲 ส่งบิล</button> <button type="button" class="btn sm" id="ivDocAll" onclick="ivDocAll()"' + (d.summary.ready + d.summary.issued ? '' : ' disabled') + '>🧾 ดู/พิมพ์บิลทั้งตึก</button> ' : '') + '<select class="sel sm" id="ivPrintMode" aria-label="รูปแบบใบสรุปบิล" onchange="ivSetPrintMode(this.value)"><option value="total"' + (IV.printTotals ? ' selected' : '') + '>มียอดรวม</option><option value="nototal"' + (IV.printTotals ? '' : ' selected') + '>ไม่มียอดรวม</option></select> <button type="button" class="btn sm" id="ivPrint" onclick="ivPrint()">🖨 พิมพ์ใบสรุปทั้งตึก</button></span>' +
     '</div>' +
     (d.canEdit ? '' : '<div class="bs-note mt12">🔒 บัญชีนี้ดูได้อย่างเดียว — ออกบิลหรือแก้ร่างได้เฉพาะผู้แก้ไขขึ้นไป</div>') +
   '</div>';
@@ -9658,6 +9685,45 @@ function ivSummary(d){
     '</div>' + (allBtn ? '<div class="iv-sum-b">' + allBtn + '</div>' : '') + '</div>';
 }
 
+/** ชิปกรอง + ช่องค้นหา (กรองฝั่งหน้าจอ ไม่เรียกเซิร์ฟเวอร์) */
+function ivFilterBar(){
+  return '<div class="iv-filter" id="ivFilter"><div class="chips" role="group" aria-label="กรองบิล">' + IV_FILTERS.map(function(f){
+    return '<button type="button" class="chip' + (IV.filter === f[0] ? ' on' : '') + '" data-iv-f="' + f[0] + '" onclick="ivSetFilter(' + jsq(f[0]) + ')">' + f[1] + '</button>';
+  }).join('') + '</div>' +
+  '<input class="inp iv-q" id="ivQ" type="search" placeholder="ค้นหา เลขห้อง / เลขเอกสาร / ยอดเงิน" aria-label="ค้นหาบิล" value="' + esc(IV.q) + '" oninput="ivSetQuery(this.value)">' +
+  '<span class="muted fs12" id="ivFilterN"></span></div>';
+}
+function ivSetFilter(f){ IV.filter = f; Array.prototype.forEach.call(document.querySelectorAll('#ivFilter .chip'), function(c){ c.classList.toggle('on', c.getAttribute('data-iv-f') === f); }); ivApplyFilter(); }
+function ivSetQuery(q){ IV.q = String(q || ''); ivApplyFilter(); }
+function ivSetPrintMode(v){ IV.printTotals = v !== 'nototal'; var sh = document.getElementById('ivPrintSheet'); if (sh) sh.classList.toggle('nt', !IV.printTotals); }
+/** แถวนี้ผ่านตัวกรอง + คำค้นไหม (สถานะจ่ายใช้ IV.pay จาก billPay.outstanding) */
+function ivRowMatch(r){
+  var inv = r.status === 'ออกแล้ว' ? r.invoice : null, ps = inv && IV.pay ? IV.pay[inv.id] : '';
+  if (IV.filter === 'paid' && ps !== 'paid') return false;
+  if (IV.filter === 'due' && !(inv && ps && ps !== 'paid')) return false;
+  if (IV.filter === 'unsent' && !(inv && !inv.sentAt)) return false;
+  var q = String(IV.q || '').trim().toLowerCase();
+  if (!q) return true;
+  var qn = q.replace(/,/g, '');
+  var hay = [String(r.room), inv && inv.docNo ? String(inv.docNo).toLowerCase() : '', r.tenant ? String(r.tenant).toLowerCase() : '', r.status === 'ห้องว่าง' ? '' : ivMoney(r.total).replace(/,/g, ''), r.status === 'ห้องว่าง' ? '' : ivAmtText(r.total)];
+  return hay.some(function(h){ return h && String(h).toLowerCase().indexOf(qn) >= 0; });
+}
+function ivApplyFilter(){
+  if (!IV.data) return;
+  var n = 0, byRoom = {};
+  IV.data.rooms.forEach(function(r){ byRoom[String(r.room)] = ivRowMatch(r); });
+  Array.prototype.forEach.call(document.querySelectorAll('#view .iv-row'), function(el){
+    var ok = !!byRoom[el.getAttribute('data-room')];
+    el.hidden = !ok;
+    if (ok) n++;
+  });
+  Array.prototype.forEach.call(document.querySelectorAll('#view .iv-floor'), function(f){
+    f.hidden = !f.querySelector('.iv-row:not([hidden])');
+  });
+  var c = document.getElementById('ivFilterN');
+  if (c) c.textContent = (IV.filter === 'all' && !String(IV.q || '').trim()) ? '' : 'พบ ' + n + ' ห้อง';
+}
+
 function ivTable(d){
   var floors = [], by = {};
   d.rooms.forEach(function(r){
@@ -9665,7 +9731,7 @@ function ivTable(d){
     by[r.floor].push(r);
   });
   return '<div class="iv-table">' +
-    '<div class="iv-hd" aria-hidden="true"><div>ห้อง</div><div>ผู้เช่า</div><div class="r">ยอดรวม (บาท)</div><div>สถานะ</div><div>หมายเหตุ / เหตุผล</div></div>' +
+    '<div class="iv-hd" aria-hidden="true"><div>ห้อง</div><div>ผู้เช่า</div><div>เลขที่เอกสาร</div><div class="r">ยอดรวม (บาท)</div><div>สถานะ</div><div>หมายเหตุ / เหตุผล</div></div>' +
     floors.map(function(f){
       return '<div class="iv-floor"><div class="iv-floor-h">ชั้น ' + esc(f) + '</div>' + by[f].map(ivRow).join('') + '</div>';
     }).join('') +
@@ -9682,7 +9748,7 @@ function ivUnsentCount(d){ return d.rooms.filter(function(r){ return r.status ==
 
 function ivRowNote(r){
   var out = [];
-  if (r.status === 'ออกแล้ว' && r.invoice) out.push('<b>' + esc(r.invoice.docNo) + '</b>' + ivSentHtml(r));
+  if (r.status === 'ออกแล้ว' && r.invoice) out.push(ivSentHtml(r));
   (r.reasons || []).forEach(function(x){ out.push('<span class="iv-why">• ' + esc(x) + '</span>'); });
   (r.warnings || []).forEach(function(x){ out.push('<span class="iv-w">⚠ ' + esc(x) + '</span>'); });
   (r.cancelled || []).forEach(function(c){
@@ -9701,6 +9767,7 @@ function ivRow(r){
   return '<div class="iv-row' + (vac ? ' vac' : '') + ' st-' + (r.status === 'พร้อมออก' ? 'ready' : r.status === 'ไม่สมบูรณ์' ? 'bad' : r.status === 'ออกแล้ว' ? 'done' : 'vac') + '" data-room="' + esc(room) + '">' +
     '<div class="iv-c iv-no"><b>' + esc(room) + '</b></div>' +
     '<div class="iv-c iv-tn">' + (r.tenant ? esc(r.tenant) : '<span class="muted">–</span>') + '</div>' +
+    '<div class="iv-c iv-dn" data-l="เลขที่เอกสาร">' + (r.status === 'ออกแล้ว' && r.invoice && r.invoice.docNo ? '<b>' + esc(r.invoice.docNo) + '</b>' : '<span class="muted">–</span>') + '</div>' +
     '<div class="iv-c iv-tt r" data-l="ยอดรวม (บาท)"><b>' + total + '</b></div>' +
     '<div class="iv-c iv-st">' + ivBadge(r) + '</div>' +
     '<div class="iv-c iv-wn">' + ivRowNote(r) + '</div>' +
@@ -9717,16 +9784,16 @@ function ivDocAll(){ idocOpen(IV.month, null).catch(function(e){ toast(e.message
 /* ---------------- พิมพ์ใบสรุปทั้งตึก ---------------- */
 
 function ivPrintHtml(d){
-  return '<div class="iv-print" id="ivPrintSheet">' +
+  return '<div class="iv-print' + (IV.printTotals ? '' : ' nt') + '" id="ivPrintSheet">' +
     '<h2>สรุปใบแจ้งหนี้ · บิลเดือน ' + esc(ivMonthLabel(d.month)) + '</h2>' +
     '<div class="iv-pp-sub">ออกบิล ' + esc(ivDateLabel(d.issueDate)) + ' · ครบกำหนด ' + esc(ivDateLabel(d.dueDate)) + '</div>' +
-    '<table class="iv-pt"><thead><tr><th>ห้อง</th><th>ผู้เช่า</th><th>เลขที่เอกสาร</th><th class="r">ยอด (บาท)</th><th>สถานะ</th><th>ส่งบิล</th></tr></thead><tbody>' +
+    '<table class="iv-pt"><thead><tr><th>ห้อง</th><th>ผู้เช่า</th><th>เลขที่เอกสาร</th><th class="r iv-amt">ยอด (บาท)</th><th>สถานะ</th><th>ส่งบิล</th></tr></thead><tbody>' +
     d.rooms.map(function(r){
       var vac = r.status === 'ห้องว่าง';
       return '<tr><td><b>' + esc(r.room) + '</b></td><td>' + esc(r.tenant || '') + '</td><td>' + esc(r.invoice && r.invoice.docNo ? r.invoice.docNo : '') + '</td>' +
-        '<td class="r">' + (vac ? '' : ivSign(r.total)) + '</td><td>' + esc(r.status) + '</td><td>' + (r.status === 'ออกแล้ว' && r.invoice ? (r.invoice.sentAt ? 'ส่งแล้ว ' + esc(ivSentLabel(r.invoice.sentAt)) : 'ยังไม่ส่ง') : '') + '</td></tr>';
+        '<td class="r iv-amt">' + (vac ? '' : ivSign(r.total)) + '</td><td>' + esc(r.status) + '</td><td>' + (r.status === 'ออกแล้ว' && r.invoice ? (r.invoice.sentAt ? 'ส่งแล้ว ' + esc(ivSentLabel(r.invoice.sentAt)) : 'ยังไม่ส่ง') : '') + '</td></tr>';
     }).join('') +
-    '</tbody><tfoot><tr><td colspan="3"><b>รวม (พร้อมออก + ออกแล้ว)</b></td><td class="r"><b>' + ivMoney(d.summary.totalSatang) + '</b></td><td></td><td></td></tr></tfoot></table>' +
+    '</tbody><tfoot class="iv-amt"><tr><td colspan="3"><b>รวม (พร้อมออก + ออกแล้ว)</b></td><td class="r"><b>' + ivMoney(d.summary.totalSatang) + '</b></td><td></td><td></td></tr></tfoot></table>' +
   '</div>';
 }
 function ivPrint(){
@@ -10728,17 +10795,17 @@ function idocPaintRcpt(ctx, b, h, imgs, draw){
 </script>
 <script>
 /* =========================================================
-   Payments.html — หน้า "รับเงิน" (เฟส 1e ขั้น 2 · มีเฉพาะตอนรันบน Cloudflare)
+   Payments.html — หน้า "จ่ายบิล" (เฟส 1e ขั้น 2 · มีเฉพาะตอนรันบน Cloudflare)
 
    ข้อมูลมาจาก billPay.outstanding / billPay.list / billPay.match / billset.get — หน้านี้ไม่ตัดสินใจเรื่องเงินเอง
    (ตัวอย่างการตัดบิลที่เห็นก่อนกดเป็นแค่ภาพคร่าว ๆ · ตอนกดยืนยัน เซิร์ฟเวอร์คำนวณใหม่ทั้งหมด)
    ยอดที่คุยกับเซิร์ฟเวอร์เป็นสตางค์จำนวนเต็ม · ช่องกรอกบนจอเป็นบาท · ข้อความจากข้อมูลผ่าน esc() ทุกจุด
 
      PY = { tab, data:{out, pend, set}, f:{ room, amount, payDate, channel, accountId, slipRef, note, file, scanned }, scan:{ html, matches } }
-     แท็บ: pay (รับเงิน) · pend (รอตรวจ n) · due (ค้างชำระ) · rcpt (ใบเสร็จ)
+     แท็บ (เรียงตาม Horga): due (ค้างชำระ · เปิดมาที่แท็บนี้) · pay (รับชำระ) · pend (รอตรวจ n) · rcpt (ใบเสร็จ)
    ========================================================= */
 
-var PY = { tab: 'pay', data: null, f: null, scanHtml: '', matches: null, busy: false, rcMonth: '' };
+var PY = { tab: 'due', data: null, f: null, scanHtml: '', matches: null, busy: false, rcMonth: '' };
 
 ROUTES.payments = {
   load: function(){
@@ -10798,8 +10865,8 @@ function pyReload(){ PY.busy = false; return load({ quiet: true }); }
 
 function pyPage(d){
   var n = pyPending().length;
-  var tabs = [['pay', 'รับเงิน'], ['pend', 'รอตรวจ' + (n ? ' (' + n + ')' : '')], ['due', 'ค้างชำระ'], ['rcpt', 'ใบเสร็จ']];
-  var bar = '<div class="bs-tabs" role="tablist" aria-label="หมวดรับเงิน">' + tabs.map(function(t){
+  var tabs = [['due', 'ค้างชำระ'], ['pay', 'รับชำระ'], ['pend', 'รอตรวจ' + (n ? ' (' + n + ')' : '')], ['rcpt', 'ใบเสร็จ']];
+  var bar = '<div class="bs-tabs" role="tablist" aria-label="หมวดจ่ายบิล">' + tabs.map(function(t){
     var on = PY.tab === t[0];
     return '<button type="button" class="bs-tab' + (on ? ' on' : '') + '" role="tab" aria-selected="' + on + '" id="pyTab-' + t[0] + '" onclick="pyTab(' + jsq(t[0]) + ')">' + esc(t[1]) + '</button>';
   }).join('') + '</div>';
@@ -10808,7 +10875,7 @@ function pyPage(d){
   var miss = [];
   if (!String(bld.bill_name || '').trim()) miss.push('ชื่อผู้ออกบิล');
   if (!String(bld.bill_tax_id || '').trim()) miss.push('เลขประจำตัวผู้เสียภาษี');
-  var banner = miss.length ? '<div class="bs-note warn" id="pyHdrWarn">⚠️ ใบเสร็จยังขาด ' + esc(miss.join(' และ ')) + ' — กรอกที่ ตั้งค่าบิล → ข้อมูลหอ ก่อนออกใบเสร็จจริง (กฎหมายกำหนดให้มีบนใบเสร็จ)</div>' : '';
+  var banner = miss.length ? '<div class="bs-note warn" id="pyHdrWarn">⚠️ ใบเสร็จยังขาด ' + esc(miss.join(' และ ')) + ' — กรอกที่ ตั้งค่าหอพัก → บิล ก่อนออกใบเสร็จจริง (กฎหมายกำหนดให้มีบนใบเสร็จ)</div>' : '';
   return '<div class="py-wrap">' + banner + bar + body + '</div>';
 }
 function pyTab(t){ PY.tab = t; pyRerender(); }
@@ -10839,14 +10906,14 @@ function pyPayHtml(d){
       '<label class="py-f"><span>วันที่รับเงิน</span><input class="inp" type="date" id="pyDate" value="' + esc(f.payDate) + '" max="' + esc(pyToday()) + '" oninput="pySet(\'payDate\', this.value)"></label>' +
       '<label class="py-f"><span>ช่องทาง</span><select class="sel" id="pyChan" onchange="pyChannel(this.value)"><option' + (f.channel === 'เงินสด' ? ' selected' : '') + '>เงินสด</option><option' + (f.channel === 'โอน' ? ' selected' : '') + '>โอน</option></select></label>' +
       '<label class="py-f"><span>บัญชีที่รับ</span>' + accSel + '</label>' +
-      '<label class="py-f"><span>ยอดที่รับ (บาท)</span><div class="py-amt"><input class="inp" inputmode="decimal" id="pyAmt" value="' + esc(f.amount) + '" oninput="pySet(\'amount\', this.value)" placeholder="0.00"><button type="button" class="btn sm" id="pyFull" onclick="pyFull()">เต็มยอดค้าง</button></div></label>' +
+      '<label class="py-f"><span>ยอดที่รับ (บาท)</span><div class="py-amt"><input class="inp" inputmode="decimal" id="pyAmt" value="' + esc(f.amount) + '" oninput="pySet(\'amount\', this.value)" placeholder="0.00"><button type="button" class="btn sm" id="pyFull" onclick="pyFull()">จ่ายเต็ม</button></div></label>' +
       '<label class="py-f"><span>เลขอ้างอิงสลิป (ถ้ามี)</span><input class="inp" id="pyRef" value="' + esc(f.slipRef) + '" oninput="pySet(\'slipRef\', this.value)" maxlength="40" autocomplete="off"></label>' +
       '<label class="py-f"><span>รูปสลิป</span><input type="file" id="pySlip" accept="image/*" onchange="pySlipPicked(this)">' + (f.file ? '<small class="py-fn">📎 ' + esc(f.file.name.slice(0, 40)) + '</small>' : '') + '</label>' +
       '<label class="py-f"><span>หมายเหตุ</span><input class="inp" id="pyNote" value="' + esc(f.note) + '" oninput="pySet(\'note\', this.value)" maxlength="200"></label>' +
     '</div>' +
     '<div id="pyPrev">' + pyPreviewHtml() + '</div>' +
     '<div class="py-act" id="pyAct">' + pyActionsHtml() + '</div>';
-  return card('💰 รับเงิน', form);
+  return card('💰 รับชำระ', form);
 }
 
 function pyActionsHtml(){
@@ -11062,7 +11129,7 @@ function pyDueHtml(d){
   if (!rows.length) return '<div class="empty">ไม่มีห้องค้างชำระ</div>';
   return card('ค้างชำระ', '<div class="py-lines">' + rows.map(function(r){
     return '<div class="py-ln' + (r.overdue ? ' od' : '') + '"><span><b>' + esc(r.room) + '</b> ' + esc(r.tenant) + (r.lateFeeEst ? ' <span class="b warn" title="ค่าปรับโดยประมาณถึงวันนี้ (ยังไม่รวมในยอดค้าง)">ค่าปรับโดยประมาณ ' + pySat(r.lateFeeEst) + ' ฿</span>' : '') + ' · ' + r.invoices.map(function(i){ return esc(i.month) + (i.daysOverdue ? ' (เลย ' + i.daysOverdue + ' วัน)' : ''); }).join(', ') + '</span>' +
-      '<span>' + pySat(r.outstanding) + ' ฿' + (canEdit() ? ' <button type="button" class="btn sm" onclick="pyPayRoom(' + jsq(r.room) + ')">รับเงิน</button>' : '') + '</span></div>';
+      '<span>' + pySat(r.outstanding) + ' ฿' + (canEdit() ? ' <button type="button" class="btn sm" onclick="pyPayRoom(' + jsq(r.room) + ')">รับชำระ</button>' : '') + '</span></div>';
   }).join('') + '</div>');
 }
 function pyPayRoom(room){ PY.tab = 'pay'; PY.f.room = room; PY.f.accountId = pyDefaultAccount(room); pyRerender(); }
@@ -11095,7 +11162,7 @@ function pyRcptHtml(){
     var cx = p.status === 'ยกเลิก';
     var btns = '<button type="button" class="btn sm" data-act="open" onclick="pyOpenReceipt(' + jsq(p.id) + ')">เปิด/พิมพ์/แชร์</button>';
     if (cx) { if (canEdit()) btns += ' <button type="button" class="btn sm" data-act="repl" onclick="pyReplace(' + jsq(p.id) + ')">ออกใหม่แทน</button>'; }
-    else if (isAdminNow()) btns += ' <button type="button" class="btn sm dgr" data-act="cancel" onclick="pyCancelRc(' + jsq(p.id) + ')">ยกเลิก</button>';
+    else if (isAdminNow()) btns += ' <button type="button" class="btn sm dgr" data-act="cancel" onclick="pyCancelRc(' + jsq(p.id) + ')">ยกเลิกการชำระ</button>';
     return '<div class="py-ln' + (cx ? ' od' : '') + '" data-rc="' + esc(p.docNo) + '"><span><b>' + esc(p.docNo) + '</b> · ห้อง ' + esc(p.room) + ' · ' + esc(thDate(p.payDate)) +
       (p.replacesDocNo ? ' · แทน ' + esc(p.replacesDocNo) : '') + (cx ? ' · ยกเลิก' + (p.cancelReason ? ' (' + esc(p.cancelReason) + ')' : '') : '') + '</span>' +
       '<span>' + pySat(p.amount) + ' ฿ ' + btns + '</span></div>';
@@ -11105,9 +11172,9 @@ function pyRcptHtml(){
 function pyRcById(id){ return (PY.data.list || []).filter(function(p){ return p.id === id; })[0] || null; }
 function pyCancelRc(id){
   var p = pyRcById(id); if (!p) return;
-  openModal('ยกเลิกใบเสร็จ ' + p.docNo, '<p>ห้อง ' + esc(p.room) + ' · ' + pySat(p.amount) + ' ฿ — ยกเลิกแล้วยอดบิลที่ตัดไว้จะกลับมาค้าง และรายการรับเงินในบัญชีรายรับถูกลบ (เลขที่ใบเสร็จไม่ถูกใช้ซ้ำ)</p>' +
+  openModal('ยกเลิกการชำระ ' + p.docNo, '<p>ห้อง ' + esc(p.room) + ' · ' + pySat(p.amount) + ' ฿ — ยกเลิกแล้วยอดบิลที่ตัดไว้จะกลับมาค้าง และรายการรับเงินในบัญชีรายรับถูกลบ (เลขที่ใบเสร็จไม่ถูกใช้ซ้ำ)</p>' +
     '<label class="py-f"><span>เหตุผล (อย่างน้อย 3 ตัวอักษร)</span><input class="inp" id="pyCxWhy" maxlength="200"></label>',
-    '<button class="btn" onclick="closeModal()">ไม่ยกเลิก</button> <button class="btn dgr" id="pyCxGo" onclick="pyCancelGo(' + jsq(id) + ')">ยืนยันยกเลิกใบเสร็จ</button>');
+    '<button class="btn" onclick="closeModal()">ไม่ยกเลิก</button> <button class="btn dgr" id="pyCxGo" onclick="pyCancelGo(' + jsq(id) + ')">ยืนยันยกเลิกการชำระ</button>');
 }
 function pyCancelGo(id){
   var why = (document.getElementById('pyCxWhy').value || '').trim();

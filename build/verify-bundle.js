@@ -218,7 +218,7 @@ console.log('\n── build/AllInOne.gs ──');
     await pg.waitForTimeout(300);
     const at = await pg.evaluate(() => ({ page: S.page, title: document.getElementById('pageTitle').textContent }));
     check('เปิดหน้าตั้งค่าบิลบน Apps Script ไม่ได้ (พาไปหน้าแรกแทน)', at.page !== 'billSettings' && at.title !== 'ตั้งค่าบิล', JSON.stringify(at));
-    check('เว็บ Apps Script ไม่มีเมนู "ออกบิล" และเข้าทาง #invoices ไม่ได้', await (async () => { const nav2 = await pg.$$eval('.nav-item', e => e.map(x => x.innerText).join(' | ')); await pg.evaluate(() => go('invoices')); await pg.waitForTimeout(300); return !/ออกบิล/.test(nav2) && (await pg.evaluate(() => S.page)) !== 'invoices'; })());
+    check('เว็บ Apps Script ไม่มีเมนู "บิลค่าเช่า" และเข้าทาง #invoices ไม่ได้', await (async () => { const nav2 = await pg.$$eval('.nav-item', e => e.map(x => x.innerText).join(' | ')); await pg.evaluate(() => go('invoices')); await pg.waitForTimeout(300); return !/บิลค่าเช่า/.test(nav2) && (await pg.evaluate(() => S.page)) !== 'invoices'; })());
   }
 
   for (const p of ['dashboard','calendar','debtMain','debtSub','purchases','finance','ac','repairs','building','rooms','reports','settings']) {

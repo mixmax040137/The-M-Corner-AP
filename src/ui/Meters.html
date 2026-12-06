@@ -328,7 +328,7 @@ function mtCard(r, canEdit){
       '<div class="mt-c mt-pc" data-l="เลขเดือนก่อน">' + prevCell + '</div>' +
       '<div class="mt-c mt-cc" data-l="เลขเดือนนี้">' + curCell + '</div>' +
     '</div>' +
-    '<div class="mt-card-u"><span class="mt-c mt-un" data-l="หน่วย">' + mtUnitCell(r, e, dirty) + '</span> <span class="muted">หน่วย</span>' +
+    '<div class="mt-card-u"><span class="mt-c mt-un" data-l="หน่วยที่ใช้">' + mtUnitCell(r, e, dirty) + '</span> <span class="muted">หน่วย</span>' +
       ' · <span class="mt-c mt-ch" data-l="' + mtKindWord() + '">' + mtChargeCell(r, dirty) + '</span></div>' +
     (warn ? '<div class="mt-wn">' + warn + '</div>' : '') +
     qHtml +
@@ -397,7 +397,7 @@ function mtSummary(d){
     (s.billUnits !== null ? ' · บิลการไฟฟ้าหรือประปารอบนี้ <b>' + money(s.billUnits) + '</b> หน่วย' : '') + '</div>';
   var note;
   if (s.billUnits === null) {
-    note = '<div class="mt-sum-n muted">ยังไม่ได้ใส่บิล' + (MT.kind === 'น้ำ' ? 'ประปา' : 'การไฟฟ้า') + 'ของเดือนนี้ (ใส่ได้ที่ ตั้งค่าบิล › บิลไฟ-ประปา) จึงยังเทียบหน่วยไม่ได้</div>';
+    note = '<div class="mt-sum-n muted">ยังไม่ได้ใส่บิล' + (MT.kind === 'น้ำ' ? 'ประปา' : 'การไฟฟ้า') + 'ของเดือนนี้ (ใส่ได้ที่ ตั้งค่าหอพัก › บิลไฟ-ประปา) จึงยังเทียบหน่วยไม่ได้</div>';
   } else if (s.overBill) {
     note = '<div class="bs-note warn mt8">⚠️ หน่วยรวมทุกห้องเกินหน่วยในบิล ' + money(s.unitsTotal - s.billUnits) +
       ' หน่วย — รอบอ่านของ' + (MT.kind === 'น้ำ' ? 'การประปา' : 'การไฟฟ้า') + 'อาจไม่ตรงกับวันที่จด ใช้เป็นตัวช่วยดูเท่านั้น</div>';
@@ -423,7 +423,7 @@ function mtTable(d){
   });
   return '<div class="mt-table">' +
     '<div class="mt-hd" aria-hidden="true"><div>ห้อง</div><div>สถานะ</div><div>เลขเดือนก่อน</div><div>เลขเดือนนี้</div>' +
-      '<div>หน่วย</div><div>' + mtKindWord() + '</div><div>รูป</div><div>ข้อสังเกต</div><div></div></div>' +
+      '<div>หน่วยที่ใช้</div><div>' + mtKindWord() + '</div><div>รูป</div><div>ข้อสังเกต</div><div></div></div>' +
     floors.map(function(f){
       return '<div class="mt-floor"><div class="mt-floor-h">ชั้น ' + esc(f) + '</div>' +
         by[f].map(function(r){ return mtRow(r, d.canEdit); }).join('') + '</div>';
@@ -476,7 +476,7 @@ function mtRow(r, canEdit){
     '<div class="mt-c mt-st">' + mtStatusBadge(r.status) + '</div>' +
     '<div class="mt-c mt-pc" data-l="เลขเดือนก่อน">' + prevCell + '</div>' +
     '<div class="mt-c mt-cc" data-l="เลขเดือนนี้">' + curCell + '</div>' +
-    '<div class="mt-c mt-un" data-l="หน่วย">' + unitCell + '</div>' +
+    '<div class="mt-c mt-un" data-l="หน่วยที่ใช้">' + unitCell + '</div>' +
     '<div class="mt-c mt-ch" data-l="' + mtKindWord() + '">' + chargeCell + '</div>' +
     '<div class="mt-c mt-pt">' + photo + '</div>' +
     '<div class="mt-c mt-wn">' + warn + '</div>' +
@@ -493,8 +493,8 @@ function mtErrHtml(r, x){
     btns = '<button type="button" class="btn sm" onclick="mtUseServer(' + jsq(room) + ')">ใช้เลขที่บันทึกไว้ (' + mtNum(x.conflict.value) + ')</button>' +
       '<button type="button" class="btn sm" onclick="mtUseMine(' + jsq(room) + ')">ใช้เลขของฉัน</button>';
   } else {
-    btns = (neg ? '<button type="button" class="btn sm" onclick="mtFormRoll(' + jsq(room) + ')">มิเตอร์วน</button>' +
-                  '<button type="button" class="btn sm" onclick="mtFormChange(' + jsq(room) + ')">เปลี่ยนมิเตอร์</button>' : '') +
+    btns = (neg ? '<button type="button" class="btn sm" onclick="mtFormChange(' + jsq(room) + ')">เปลี่ยนมิเตอร์</button>' +
+                  '<button type="button" class="btn sm" onclick="mtFormRoll(' + jsq(room) + ')">มิเตอร์เต็ม</button>' : '') +
       '<button type="button" class="btn sm" onclick="mtFixNumber(' + jsq(room) + ')">แก้เลข</button>';
   }
   return '<div class="mt-err" role="alert"><span class="mt-err-t">' + esc(x.error || 'บันทึกไม่ได้') + '</span><span class="mt-err-b">' + btns + '</span></div>';
@@ -1304,8 +1304,8 @@ function mtOpenMenu(room){
   var can = mtCanEdit();
   var items = [];
   if (can) {
-    items.push(['mtFormRoll', '🔄', 'มิเตอร์หมุนครบรอบ', 'เลขวนกลับไปเริ่มที่ 0 เช่น 9,950 → 30']);
     items.push(['mtFormChange', '🔧', 'เปลี่ยนมิเตอร์', 'ถอดเครื่องเก่า ใส่เครื่องใหม่กลางเดือน']);
+    items.push(['mtFormRoll', '🔄', 'มิเตอร์เต็ม', 'เลขวนกลับไปเริ่มที่ 0 เช่น 9,950 → 30']);
     if (r.prev !== null && r.prev !== undefined) items.push(['mtFormStart', '🏁', 'ตั้งเลขตั้งต้นใหม่', 'ใช้เลขนี้เป็นเลขเดือนก่อนของรอบนี้ (ต้องใส่เหตุผล)']);
     items.push(['mtFormNote', '📝', 'หมายเหตุ / วันที่จด', 'เขียนบันทึกช่วยจำ หรือแก้วันที่อ่านเลข']);
     items.push(['mtPickPhotoFile', '📎', 'แนบ/เปลี่ยนรูป', 'เลือกรูปมิเตอร์จากเครื่อง (รูปเก่าจะถูกแทนที่)']);

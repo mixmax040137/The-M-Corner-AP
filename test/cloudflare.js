@@ -1076,7 +1076,7 @@ function makeCtx(db) {
       // หลังล็อกอินครั้งแรกระบบถามว่าจะตั้ง PIN ไหม — ตอบ "ไว้ก่อน" แบบผู้ใช้จริง
       await pg.getByText('ไว้ก่อน').click({ timeout: 5000 }).catch(() => {});
       const nav = await pg.$$eval('.nav-item', els => els.map(e => e.innerText.trim()));
-      check(name + ': เมนูเฉพาะงานค่าเช่า 8 หน้า (มี "ตั้งค่าบิล" "จดมิเตอร์" และ "ออกบิล")', [nav.length, nav.some(t => /ตั้งค่าบิล/.test(t)), nav.some(t => /จดมิเตอร์/.test(t))], [8, true, true]);
+      check(name + ': เมนูเฉพาะงานค่าเช่า 8 หน้า (มี "ตั้งค่าหอพัก" "จดมิเตอร์" และ "บิลค่าเช่า")', [nav.length, nav.some(t => /ตั้งค่าหอพัก/.test(t)), nav.some(t => /จดมิเตอร์/.test(t))], [8, true, true]);
       check(name + ': หัวข้อ "ระบบ" ในเมนูขึ้นครั้งเดียว', await pg.$$eval('.nav-sec', els => els.filter(e => e.textContent.trim() === 'ระบบ').length), 1);
       check(name + ': ชื่อเว็บที่หัวเมนู', /M Corner Rent/.test(await pg.innerText('.brand')), true);
       check(name + ': ผังห้องครบ 24 ห้อง', (await pg.$$('#view .room')).length, 24);
@@ -1095,7 +1095,10 @@ function makeCtx(db) {
       if (isPhone) await pg.click('#tab-more');            // มือถือ: เมนูอยู่ในลิ้นชัก "เพิ่มเติม"
       await pg.click('#nav-billSettings', { timeout: 5000 }).catch(() => {});
       const opened = await pg.waitForSelector('#view .bs-tabs', { timeout: 15000 }).then(() => true, () => false);
-      check(name + ': กดเมนู "ตั้งค่าบิล" แล้วเห็นแถบแท็บ', [opened, await pg.innerText('#pageTitle')], [true, 'ตั้งค่าบิล']);
+      check(name + ': กดเมนู "ตั้งค่าหอพัก" แล้วเห็นแถบแท็บ', [opened, await pg.innerText('#pageTitle')], [true, 'ตั้งค่าหอพัก']);
+      check(name + ': ตั้งค่าหอพัก — ลำดับแท็บเหมือน Horga', await pg.$$eval('#bsTabs .bs-tab', e => e.map(x => x.innerText.trim())), ['ข้อมูลหอพัก', 'บิล', 'ค่าเช่าห้อง', 'ค่าน้ำ-ค่าไฟ', 'ค่าบริการ-ส่วนลด', 'ค่าปรับ', 'บัญชีธนาคาร', 'บิลไฟ-ประปา']);
+      check(name + ': ตั้งค่าหอพัก — "ข้อมูลหอพัก" มีวันทำบิล/วันสิ้นสุดชำระ · แท็บ "บิล" มีผู้ออกบิล/เลข Horga', [await pg.$$eval('#view dt', e => e.map(x => x.innerText)).then(a => a.some(t => /วันทำบิล/.test(t)) && a.some(t => /วันสิ้นสุดชำระ/.test(t))), await (async () => { await pg.click('.bs-tab[data-bs-tab="bill"]'); return pg.$$eval('#view dt', e => e.map(x => x.innerText)).then(a => a.some(t => /ชื่อที่แสดงบนบิล/.test(t)) && a.some(t => /Horga/.test(t))); })()], [true, true]);
+      await pg.click('.bs-tab[data-bs-tab="info"]').catch(() => {});
       await pg.click('.bs-tab[data-bs-tab="rent"]').catch(() => {});
       await pg.waitForSelector('#view .bs-grid .room', { timeout: 10000 }).catch(() => {});
       check(name + ': แท็บค่าเช่าห้องเห็นการ์ด 24 ห้อง', (await pg.$$('#view .bs-grid .room')).length, 24);
@@ -1404,7 +1407,7 @@ function makeCtx(db) {
       }
 
       // --- ข้อมูลหอ: โลโก้ + ลายเซ็น ---
-      await pg.click('.bs-tab[data-bs-tab="info"]', { timeout: 5000 });
+      await pg.click('.bs-tab[data-bs-tab="bill"]', { timeout: 5000 });
       await pg.waitForSelector('#bsImgIn_bill_logo', { state: 'attached', timeout: 10000 });
       await pg.setInputFiles('#bsImgIn_bill_logo', { name: 'logo.png', mimeType: 'image/png', buffer: BIG_PNG });
       const logoId = await until(async () => (await setupNow()).building.bill_logo);
@@ -1416,7 +1419,7 @@ function makeCtx(db) {
       check(name + ': แท็บข้อมูลหอ (มีรูป) — จอไม่ล้นด้านข้าง', await noOverflow(pg), 0);
       await pg.reload();
       await pg.waitForSelector('#view .bs-tabs', { timeout: 20000 });
-      await pg.click('.bs-tab[data-bs-tab="info"]');
+      await pg.click('.bs-tab[data-bs-tab="bill"]');
       const picsOk = await pg.waitForFunction(() => {
         const i = [...document.querySelectorAll('#view img.bs-pic')];
         return i.length >= 2 && i.every(x => x.complete && x.naturalWidth > 0);
@@ -1634,12 +1637,12 @@ function makeCtx(db) {
       if (!isPhone) {   // จอกว้าง 1920px: ทุกแท็บไม่ล้น และเนื้อหาอยู่กลางจอไม่เกิน 1320px
         await pg.setViewportSize({ width: 1920, height: 1000 });
         const wide = [];
-        for (const t of ['info', 'rent', 'utility', 'service', 'late', 'account', 'bills']) {
+        for (const t of ['info', 'bill', 'rent', 'utility', 'service', 'late', 'account', 'bills']) {
           await pg.click('.bs-tab[data-bs-tab="' + t + '"]', { timeout: 5000 });
           await pg.waitForTimeout(200);
           wide.push([t, await noOverflow(pg)]);
         }
-        check(name + ': จอ 1920px — ทุกแท็บของตั้งค่าบิลไม่ล้นด้านข้าง', wide, ['info', 'rent', 'utility', 'service', 'late', 'account', 'bills'].map(t => [t, 0]));
+        check(name + ': จอ 1920px — ทุกแท็บของตั้งค่าบิลไม่ล้นด้านข้าง', wide, ['info', 'bill', 'rent', 'utility', 'service', 'late', 'account', 'bills'].map(t => [t, 0]));
         const wBox = await pg.evaluate(() => { const r = document.querySelector('#view').getBoundingClientRect(); return { w: Math.round(r.width), l: Math.round(r.left) }; });
         check(name + ': จอ 1920px — เนื้อหาไม่กว้างเกิน 1320px', wBox.w <= 1320, true);
         await pg.setViewportSize({ width: 1366, height: 900 });
@@ -1683,7 +1686,7 @@ function makeCtx(db) {
       await pg.evaluate(() => formRoom({ room: '111', floor: 1, status: 'มีผู้เช่า', rent: 3800 }));
       const rentBox = await pg.evaluate(() => { const el = document.getElementById('f_rent'); return el ? [el.tagName, el.textContent.trim()] : null; });
       check(name + ': ฟอร์มห้อง — ช่องค่าเช่าเป็นข้อความ ไม่ใช่ช่องกรอก', rentBox, ['DIV', '3,800 บาท']);
-      check(name + ': ลิงก์ในฟอร์มห้องเขียนว่า "แก้ที่ ตั้งค่าบิล › ค่าเช่าห้อง"', await pg.locator('#modalRoot a', { hasText: 'แก้ที่ ตั้งค่าบิล › ค่าเช่าห้อง' }).count(), 1);
+      check(name + ': ลิงก์ในฟอร์มห้องเขียนว่า "แก้ที่ ตั้งค่าหอพัก › ค่าเช่าห้อง"', await pg.locator('#modalRoot a', { hasText: 'แก้ที่ ตั้งค่าหอพัก › ค่าเช่าห้อง' }).count(), 1);
       await pg.click('#modalRoot >> text=ค่าเช่าห้อง →', { timeout: 5000 }).catch(() => {});
       await pg.waitForSelector('.bs-tab.on[data-bs-tab="rent"]', { timeout: 10000 }).catch(() => {});
       check(name + ': ลิงก์ในฟอร์มห้องพาไปแท็บค่าเช่าห้อง',
@@ -1768,11 +1771,11 @@ function makeCtx(db) {
         const r111 = await mrow('111');
         check(name + ': ห้อง 111 บันทึกแล้ว หน่วย 118 ค่าไฟ 767.00 · ห้อง 112 ไม่ถูกเก็บ (ล้มทั้งห้อง)', [r111.cur, r111.units, r111.charge.satang, (await mrow('112')).cur], [4630, 118, 76700, null]);
         const errBtns = await pg.$$eval('.mt-row[data-room="112"] .mt-err button', els => els.map(e => e.textContent.trim()));
-        check(name + ': แถว 112 ที่ผิดมีข้อความสีแดงและปุ่ม "มิเตอร์วน" "เปลี่ยนมิเตอร์" "แก้เลข"',
-          [['มิเตอร์วน', 'เปลี่ยนมิเตอร์', 'แก้เลข'].every(t => errBtns.indexOf(t) >= 0), /เลขน้อยกว่าเลขก่อน/.test(await pg.innerText('.mt-row[data-room="112"] .mt-err'))], [true, true]);
+        check(name + ': แถว 112 ที่ผิดมีข้อความสีแดงและปุ่ม "มิเตอร์เต็ม" "เปลี่ยนมิเตอร์" "แก้เลข"',
+          [['มิเตอร์เต็ม', 'เปลี่ยนมิเตอร์', 'แก้เลข'].every(t => errBtns.indexOf(t) >= 0), /เลขน้อยกว่าเลขก่อน/.test(await pg.innerText('.mt-row[data-room="112"] .mt-err'))], [true, true]);
         check(name + ': แถว 111 ที่บันทึกแล้วไม่ค้างข้อความผิด · แถบล่างเหลือ "บันทึก (1 ห้อง)" (112)', [(await pg.$$('.mt-row[data-room="111"] .mt-err')).length, /บันทึก \(1 ห้อง\)/.test(await pg.innerText('.mt-bar'))], [0, true]);
 
-        await pg.click('.mt-row[data-room="112"] .mt-err button:text-is("มิเตอร์วน")');
+        await pg.click('.mt-row[data-room="112"] .mt-err button:text-is("มิเตอร์เต็ม")');
         await pg.waitForSelector('#mt_roll', { timeout: 5000 });
         check(name + ': หน้าต่างมิเตอร์วน เสนอเลขที่วนกลับเป็น 10,000 (9,950 → 10 ยกกำลัง 4)', await pg.inputValue('#mt_roll'), '10000');
         await pg.fill('#mt_roll', '10000');
@@ -1798,9 +1801,9 @@ function makeCtx(db) {
         // มิเตอร์หมุนครบรอบใช้ได้เฉพาะเลขที่น้อยกว่าเลขก่อน: 111 (4,512 → 4,630) เปิดหน้าต่างไม่ได้
         await pg.click('.mt-more[data-room="111"]');
         await clearToasts();
-        await pg.click('#modalRoot >> text=มิเตอร์หมุนครบรอบ');
+        await pg.click('#modalRoot >> text=มิเตอร์เต็ม');
         await pg.waitForSelector('.toast.err', { timeout: 5000 }).catch(() => {});
-        check(name + ': เลข 4,630 มากกว่าเลขก่อน → กด "มิเตอร์หมุนครบรอบ" ไม่เปิดหน้าต่าง มีข้อความไทยบอก', [await pg.locator('#mt_roll').count(), /น้อยกว่าเลขก่อน/.test(await toastText())], [0, true]);
+        check(name + ': เลข 4,630 มากกว่าเลขก่อน → กด "มิเตอร์เต็ม" ไม่เปิดหน้าต่าง มีข้อความไทยบอก', [await pg.locator('#mt_roll').count(), /น้อยกว่าเลขก่อน/.test(await toastText())], [0, true]);
         await pg.evaluate(() => closeModal());
 
         if (process.env.SHOTS) await pg.screenshot({ path: path.join(process.env.SHOTS, 'meters-' + (isPhone ? 'phone' : 'desk') + '.png'), fullPage: isPhone });
@@ -2178,7 +2181,7 @@ function makeCtx(db) {
       await mp.waitForFunction(() => /หนี้/.test(document.getElementById('view')?.innerText), null, { timeout: 30000 }).catch(() => {});
       await mp.getByText('ไว้ก่อน').click({ timeout: 5000 }).catch(() => {});
       const mnav = await mp.$$eval('.nav-item', els => els.map(e => e.innerText.trim()));
-      check(name + ': ระบบหลักบน Cloudflare มีเมนู "ตั้งค่าบิล"', mnav.some(t => /ตั้งค่าบิล/.test(t)), true);
+      check(name + ': ระบบหลักบน Cloudflare มีเมนู "ตั้งค่าบิล"', mnav.some(t => /ตั้งค่าหอพัก/.test(t)), true);
       check(name + ': ระบบหลัก — หัวข้อ "ระบบ" ในเมนูขึ้นครั้งเดียว', await mp.$$eval('.nav-sec', els => els.filter(e => e.textContent.trim() === 'ระบบ').length), 1);
       if (isPhone) await mp.click('#tab-more');
       await mp.click('#nav-billSettings', { timeout: 5000 }).catch(() => {});
@@ -2199,7 +2202,27 @@ function makeCtx(db) {
       check(name + ': ระบบหลัก — หน้าออกบิลเปิดได้ มีหัว "บิล ธ.ค. 2569" และตาราง 24 ห้อง · จอไม่ล้น',
         [/บิล ธ\.ค\. 2569/.test(await mp.innerText('#view .iv-head').catch(() => '')), (await mp.$$('#view .iv-row')).length, await noOverflow(mp)], [true, 24, 0]);
       check(name + ': ระบบหลัก — ออกบิลมีเมนู · ปุ่มออกทุกห้องที่พร้อม · ใบสรุปพิมพ์ 24 แถว',
-        [mnav.some(t => /ออกบิล/.test(t)), (await mp.$$('#ivIssueAll')).length, (await mp.$$('#ivPrintSheet tbody tr')).length], [true, 1, 24]);
+        [mnav.some(t => /บิลค่าเช่า/.test(t)), (await mp.$$('#ivIssueAll')).length, (await mp.$$('#ivPrintSheet tbody tr')).length], [true, 1, 24]);
+      {   /* ---- 1f+: คอลัมน์ ชิปกรอง ค้นหา ตัวเลือกใบสรุป ---- */
+        let ivRoomNo0;
+        check(name + ': บิลค่าเช่า — หัวคอลัมน์ ห้อง · ผู้เช่า · เลขที่เอกสาร · ยอดรวม · สถานะ', (await mp.$$eval('.iv-hd > div', e => e.slice(0, 5).map(x => x.innerText.trim().replace(/ \(บาท\)/, '')))), ['ห้อง', 'ผู้เช่า', 'เลขที่เอกสาร', 'ยอดรวม', 'สถานะ']);
+        check(name + ': บิลค่าเช่า — ชิปกรอง ทั้งหมด · จ่ายแล้ว · ค้าง · ยังไม่ส่ง + ช่องค้นหา + ปุ่ม "ส่งบิล"', [await mp.$$eval('#ivFilter .chip', e => e.map(x => x.innerText.trim())), (await mp.$$('#ivQ')).length, (await mp.innerText('#ivSendAll')).replace(/^\S+\s*/, '')], [['ทั้งหมด', 'จ่ายแล้ว', 'ค้าง', 'ยังไม่ส่ง'], 1, 'ส่งบิล']);
+        ivRoomNo0 = await mp.evaluate(() => IV.data.rooms[0].room);
+        await mp.fill('#ivQ', String(ivRoomNo0));
+        check(name + ': บิลค่าเช่า — ค้นหาเลขห้อง กรองเหลือห้องนั้น', await mp.$$eval('#view .iv-row:not([hidden])', e => e.map(x => x.getAttribute('data-room'))), [String(ivRoomNo0)]);
+        await mp.fill('#ivQ', '');
+        await mp.click('#ivFilter .chip[data-iv-f="paid"]');
+        check(name + ': บิลค่าเช่า — ชิป "จ่ายแล้ว" ยังไม่ออกบิล → ไม่มีแถว', await mp.$$eval('#view .iv-row:not([hidden])', e => e.length), 0);
+        await mp.click('#ivFilter .chip[data-iv-f="all"]');
+        check(name + ': บิลค่าเช่า — ชิป "ทั้งหมด" กลับมา 24 ห้อง · ตัวเลือกใบสรุป มียอดรวม/ไม่มียอดรวม', [await mp.$$eval('#view .iv-row:not([hidden])', e => e.length), await mp.$$eval('#ivPrintMode option', e => e.map(x => x.innerText.trim()))], [24, ['มียอดรวม', 'ไม่มียอดรวม']]);
+        await mp.selectOption('#ivPrintMode', 'nototal');
+        check(name + ': ใบสรุปบิล "ไม่มียอดรวม" ซ่อนคอลัมน์ยอด', await mp.evaluate(() => getComputedStyle(document.querySelector('#ivPrintSheet th.iv-amt, #ivPrintSheet .iv-amt')).display === 'none' || getComputedStyle(document.querySelector('#ivPrintSheet')).display === 'none' && document.querySelector('#ivPrintSheet').classList.contains('nt')), true);
+        await mp.selectOption('#ivPrintMode', 'total');
+        const vpI = mp.viewportSize();
+        await mp.setViewportSize({ width: 360, height: 800 });
+        check(name + ': บิลค่าเช่า 360px — ไม่ล้นจอ', await noOverflow(mp), 0);
+        if (vpI) await mp.setViewportSize(vpI);
+      }
       const ivRoomNo = await mp.evaluate(() => (IV.data.rooms.filter(r => r.status !== 'ห้องว่าง')[0] || {}).room);
       await mp.click('.iv-open[data-room="' + ivRoomNo + '"]');
       await mp.waitForSelector('#modalRoot .iv-modal', { timeout: 5000 }).catch(() => {});
@@ -2348,7 +2371,7 @@ function makeCtx(db) {
             await mp.setViewportSize({ width: w, height: 800 });
             await mp.evaluate(() => { PY.f = null; PY.tab = 'pay'; go('payments'); });
             await mp.waitForSelector('#view .py-wrap', { timeout: 15000 }).catch(() => {});
-            check(name + ' ' + w + 'px: หน้ารับเงิน — 4 แท็บ · แท็บรอตรวจมีจำนวน · ฟอร์มครบ · ไม่ล้นจอ', [await mp.$$eval('.py-wrap .bs-tab', e => e.map(x => x.innerText.trim())), (await mp.$$('#pyRoom, #pyAmt, #pyFull, #pyDate, #pyChan, #pyAcc, #pySlip, #pyConfirm')).length, await noOverflow(mp)], [['รับเงิน', 'รอตรวจ (1)', 'ค้างชำระ', 'ใบเสร็จ'], 8, 0]);
+            check(name + ' ' + w + 'px: หน้ารับเงิน — 4 แท็บ · แท็บรอตรวจมีจำนวน · ฟอร์มครบ · ไม่ล้นจอ', [await mp.$$eval('.py-wrap .bs-tab', e => e.map(x => x.innerText.trim())), (await mp.$$('#pyRoom, #pyAmt, #pyFull, #pyDate, #pyChan, #pyAcc, #pySlip, #pyConfirm')).length, await noOverflow(mp)], [['ค้างชำระ', 'รับชำระ', 'รอตรวจ (1)', 'ใบเสร็จ'], 8, 0]);
             await mp.click('#pyTab-pend');
             await mp.waitForSelector('.py-card', { timeout: 5000 }).catch(() => {});
             check(name + ' ' + w + 'px: แท็บรอตรวจ — การ์ด 1 ใบ มีปุ่มยืนยัน/แก้/ปฏิเสธ · ไม่ล้นจอ', [(await mp.$$('.py-card')).length, (await mp.$$('.py-card .btn')).length, await noOverflow(mp)], [1, 3, 0]);
@@ -2430,6 +2453,7 @@ function makeCtx(db) {
         await vp.getByText('ไว้ก่อน').click({ timeout: 5000 }).catch(() => {});
         await vp.click('#nav-billSettings', { timeout: 5000 }).catch(() => {});
         await vp.waitForSelector('#view .bs-tabs', { timeout: 15000 }).catch(() => {});
+        await vp.click('.bs-tab[data-bs-tab="bill"]', { timeout: 5000 }).catch(() => {});
         const vinfo = await vp.innerText('#view').catch(() => '');
         check('ผู้ดูอย่างเดียว: เปิดตั้งค่าบิลได้ ไม่มีปุ่มแก้ไข และเลขผู้เสียภาษีโชว์แค่ 4 ตัวท้าย',
           [(await vp.$$('#view [data-bs-edit]')).length, /•••• 4324/.test(vinfo), vinfo.indexOf('0000000004324') >= 0], [0, true, false]);
@@ -2462,7 +2486,7 @@ function makeCtx(db) {
         await vp.waitForSelector('.bs-bill', { timeout: 10000 }).catch(() => {});
         check('ผู้ดูอย่างเดียว: แท็บบิลไฟ-ประปาดูบิลได้ ไม่มีปุ่มเพิ่ม/แก้/ลบ',
           [(await vp.$$('.bs-bill')).length > 0, await vp.locator('[data-bs-add], [data-bs-bill-edit], [data-bs-bill-del]').count()], [true, 0]);
-        await vp.click('.bs-tab[data-bs-tab="info"]', { timeout: 5000 });
+        await vp.click('.bs-tab[data-bs-tab="bill"]', { timeout: 5000 });
         check('ผู้ดูอย่างเดียว: แท็บข้อมูลหอไม่มีปุ่มอัปโหลดรูป', await vp.locator('#view [data-bs-up], #view input[type=file]').count(), 0);
         await capi('billUtility.delete', { _session: ses2, id: vUtil.id });
         await capi('billAccount.delete', { _session: ses2, id: vAcc.id });

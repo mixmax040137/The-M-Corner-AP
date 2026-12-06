@@ -1083,9 +1083,9 @@ ROUTES.finance = {
             '<td class="fs12">' + esc(financeBillMonthLabel(x.billMonth)) + '</td>' +
             '<td class="fs12">' + esc(x.channel || '–') + '</td>' +
             '<td>' + thumbsHtml(x.slipRefs) + '</td>' +
-            '<td class="fs12 muted clip">' + (x.rcNo ? '<span class="b info fin-rc" title="ผูกกับใบเสร็จ — แก้/ยกเลิกที่หน้ารับเงิน">' + esc(x.rcNo) + '</span> ' : '') + esc(x.note || '') + '</td>' +
+            '<td class="fs12 muted clip">' + (x.rcNo ? '<span class="b info fin-rc" title="ผูกกับใบเสร็จ — แก้/ยกเลิกที่หน้าจ่ายบิล">' + esc(x.rcNo) + '</span> ' : '') + esc(x.note || '') + '</td>' +
             '<td><div class="t-actions">' + (x.rcNo
-              ? '<span class="fs12 muted" title="รายการนี้ผูกกับใบเสร็จ ' + esc(x.rcNo) + ' — ยกเลิกที่หน้ารับเงิน">🔒 ใบเสร็จ</span>'
+              ? '<span class="fs12 muted" title="รายการนี้ผูกกับใบเสร็จ ' + esc(x.rcNo) + ' — ยกเลิกที่หน้าจ่ายบิล">🔒 ใบเสร็จ</span>'
               : '<button class="btn sm icon" onclick=\'formFinance(' + attr(x) + ')\'>✏️</button>' +
                 '<button class="btn sm icon dgr" onclick="delFinance(' + jsq(x.id) + ')">🗑</button>') +
             '</div></td></tr>';

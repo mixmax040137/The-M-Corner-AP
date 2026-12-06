@@ -55,8 +55,8 @@ const check = (n, ok, extra) => { if (ok) { pass++; console.log('  ✓ ' + n); }
   // หน้า cfOnly (ตั้งค่าบิล) มีเฉพาะบน Cloudflare — เว็บแอปหน้าเดียวไม่มีเมนูนี้
   const pageCount = await g1.pg.evaluate(() => PAGES.filter(p => !p.cfOnly).length);
   check('เมนูขึ้นครบทุกหน้า (' + pageCount + ')', navCount === pageCount, navCount + '/' + pageCount);
-  check('ไม่มีเมนู "ตั้งค่าบิล" (มีเฉพาะบน Cloudflare)',
-    !(await g1.pg.$$eval('.nav-item', e => e.map(x => x.innerText).join('|'))).includes('ตั้งค่าบิล'));
+  check('ไม่มีเมนู "ตั้งค่าหอพัก" (มีเฉพาะบน Cloudflare)',
+    !(await g1.pg.$$eval('.nav-item', e => e.map(x => x.innerText).join('|'))).includes('ตั้งค่าหอพัก'));
   check('สถานะ = พร้อมบันทึก (ไม่ใช่อ่านอย่างเดียว)',
     !(await g1.pg.$eval('#saveState', e => e.textContent)).includes('ดูอย่างเดียว'));
 

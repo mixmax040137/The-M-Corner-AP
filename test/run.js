@@ -3547,6 +3547,18 @@ onCloudflare_ = () => true;
 }
 onCloudflare_ = _cfHost;
 
+console.log('\n── 1f+. หน้าตาเหมือน Horga: ชื่อเมนู/แท็บ ──');
+{
+  const ui = n => fs.readFileSync(path.join(SRC, 'ui', n), 'utf8');
+  const app = ui('App.html'), rent = ui('Rent.html'), pay = ui('Payments.html'), bs = ui('BillSettings.html');
+  check('เมนูหลัก: บิลค่าเช่า · จ่ายบิล · ตั้งค่าหอพัก', ['บิลค่าเช่า', 'จ่ายบิล', 'ตั้งค่าหอพัก'].map(t => app.indexOf("label:'" + t + "'") >= 0), [true, true, true]);
+  check('เมนูเว็บบิลค่าเช่าเรียง ผังห้อง · จดมิเตอร์ · บิลค่าเช่า · จ่ายบิล · ตั้งค่าหอพัก', ['rooms', 'meters', 'invoices', 'payments', 'billSettings'].map(id => rent.indexOf("id:'" + id + "'")).every((x, i, a) => x >= 0 && (i === 0 || x > a[i - 1])), true);
+  check('หน้าจ่ายบิลเปิดมาที่แท็บค้างชำระ', /var PY = \{ tab: 'due'/.test(pay), true);
+  check('หน้าจ่ายบิลเรียงแท็บ ค้างชำระ · รับชำระ · รอตรวจ · ใบเสร็จ', /\['due', 'ค้างชำระ'\], \['pay', 'รับชำระ'\], \['pend', 'รอตรวจ'[^\]]*\], \['rcpt', 'ใบเสร็จ'\]/.test(pay), true);
+  const order = [...bs.matchAll(/\{ id:'(\w+)', +label:'([^']+)' \}/g)].map(m => m[2]);
+  check('ตั้งค่าหอพัก: ลำดับแท็บ', order, ['ข้อมูลหอพัก', 'บิล', 'ค่าเช่าห้อง', 'ค่าน้ำ-ค่าไฟ', 'ค่าบริการ-ส่วนลด', 'ค่าปรับ', 'บัญชีธนาคาร', 'บิลไฟ-ประปา']);
+}
+
 console.log('\n════════════════════════════');
 console.log(`ผ่าน ${pass} · ไม่ผ่าน ${fail}`);
 process.exit(fail ? 1 : 0);

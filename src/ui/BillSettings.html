@@ -1,6 +1,6 @@
 <script>
 /* =========================================================
-   BillSettings.html — หน้า "ตั้งค่าบิล" (มีเฉพาะตอนรันบน Cloudflare)
+   BillSettings.html — หน้า "ตั้งค่าหอพัก" (มีเฉพาะตอนรันบน Cloudflare)
 
    ข้อมูลทั้งหน้ามาจากคำสั่งเดียว billset.get แล้วสลับแท็บในเครื่อง ไม่ต้องโหลดใหม่
    แท็บแบบผังห้อง (แบบหน้าตั้งค่าของ Horga): แตะการ์ดห้องเพื่อเลือก — ทีละห้อง / ทั้งชั้น / ทั้งหมด —
@@ -21,12 +21,13 @@ var BS = { tab: 'info', data: null, selected: {}, form: null };
 
 /** แถบแท็บ (ลำดับแบบ Horga) — แท็บที่ยังไม่มีตัววาดใน BS_VIEWS จะไม่ขึ้น */
 var BS_TABS = [
-  { id:'info',    label:'ข้อมูลหอ' },
+  { id:'info',    label:'ข้อมูลหอพัก' },
+  { id:'bill',    label:'บิล' },
   { id:'rent',    label:'ค่าเช่าห้อง' },
   { id:'utility', label:'ค่าน้ำ-ค่าไฟ' },
   { id:'service', label:'ค่าบริการ-ส่วนลด' },
   { id:'late',    label:'ค่าปรับ' },
-  { id:'account', label:'บัญชีรับเงิน' },
+  { id:'account', label:'บัญชีธนาคาร' },
   { id:'bills',   label:'บิลไฟ-ประปา' }
 ];
 
@@ -58,7 +59,7 @@ function bsTabList(){
 }
 
 function bsTabStrip(tabs){
-  return '<div class="bs-tabs" id="bsTabs" role="tablist" aria-label="หมวดตั้งค่าบิล">' + tabs.map(function(t){
+  return '<div class="bs-tabs" id="bsTabs" role="tablist" aria-label="หมวดตั้งค่าหอพัก">' + tabs.map(function(t){
     var on = t.id === BS.tab;
     return '<button type="button" class="bs-tab' + (on ? ' on' : '') + '" role="tab" aria-selected="' + on + '" ' +
       'data-bs-tab="' + esc(t.id) + '" onclick="bsTab(' + jsq(t.id) + ')">' + esc(t.label) + '</button>';
@@ -268,12 +269,14 @@ function bsInfoGroups(d){
       { key:'bill_signer',        label:'ชื่อผู้วางบิล/ผู้รับเงิน', full:true }
     ] },
     { id:'cycle', title:'🗓️ รอบบิลและการปัดเศษ', fields:[
-      { key:'bill_issue_day', label:'วันออกบิล (วันที่ของเดือน)', type:'number',
+      { key:'bill_issue_day', label:'วันทำบิล (วันที่ของเดือน)', type:'number',
         hint:'1–31 · ออกในเดือนก่อนเดือนบิล (บิลเดือน ธ.ค. ออกวันนี้ของ พ.ย.) · เดือนไหนมีวันน้อยกว่านี้ ใช้วันสุดท้ายของเดือน',
         show: function(v){ return 'วันที่ ' + v + ' ของเดือนก่อนเดือนบิล'; } },
-      { key:'bill_due_day',   label:'วันครบกำหนดชำระ (วันที่ของเดือนบิล)', type:'number', hint:'1–31 · บิลเดือน ธ.ค. ครบกำหนดวันนี้ของ ธ.ค. · ควรห่างวันออกบิลอย่างน้อย 3 วัน (สคบ.)',
+      { key:'bill_due_day',   label:'วันสิ้นสุดชำระ (วันที่ของเดือนบิล)', type:'number', hint:'1–31 · บิลเดือน ธ.ค. ครบกำหนดวันนี้ของ ธ.ค. · ควรห่างวันทำบิลอย่างน้อย 3 วัน (สคบ.)',
         show: function(v){ return 'วันที่ ' + v + ' ของเดือนบิล'; } },
-      { key:'bill_round_total', label:'การปัดเศษยอดบิล', type:'select', options: (d && d.roundModes) || [], blank:false, full:true },
+      { key:'bill_round_total', label:'การปัดเศษยอดบิล', type:'select', options: (d && d.roundModes) || [], blank:false, full:true }
+    ] },
+    { id:'horga', title:'🔢 เลขเอกสารล่าสุดจาก Horga', fields:[
       { key:'bill_inv_horga_last', label:'เลขใบแจ้งหนี้ล่าสุดจาก Horga', full:true,
         hint:'กรอกเฉพาะตอนย้ายมาออกบิลกลางเดือน เพื่อให้เลขต่อจากที่ Horga ออกไปแล้ว เช่น INV202612000005 (ใช้กับเดือนนั้นเท่านั้น) · ถ้าเริ่มใช้ตั้งแต่ต้นเดือนหรือไม่เคยออกที่ Horga เว้นว่างไว้' },
       { key:'bill_rc_horga_last', label:'เลขใบเสร็จล่าสุดจาก Horga', full:true,
@@ -299,8 +302,23 @@ BS_VIEWS.info = function(d){
     }).join('') + '</dl>',
     d.canEdit ? '<button type="button" class="btn sm" data-bs-edit="' + esc(g.id) + '" onclick="bsFormInfo(' + jsq(g.id) + ')">✏️ แก้ไข</button>' : '');
   };
-  return '<div class="grid g2 mb12">' + bsBillHeadPreview(b) + cardOf(groups[1]) + '</div>' +
-         '<div class="grid g2 mb12">' + cardOf(groups[0]) + cardOf(groups[2]) + '</div>' +
+  return '<div class="grid g2 mb12">' + bsBillHeadPreview(b) + cardOf(groups[1]) + '</div>';
+};
+
+/** แท็บ "บิล": ผู้ออกบิล · ข้อความท้ายบิล · เลขล่าสุดจาก Horga · โลโก้/ลายเซ็น (การ์ดเดิม ย้ายมาจากแท็บข้อมูลหอ) */
+BS_VIEWS.bill = function(d){
+  var b = d.building || {};
+  var groups = bsInfoGroups(d);
+  var cardOf = function(g){
+    return card(g.title, '<dl class="bs-kv">' + g.fields.map(function(f){
+      var v = b[f.key];
+      var txt = (v == null || String(v).trim() === '') ? '<span class="faint">–</span>' : esc(f.show ? f.show(v) : v);
+      return '<dt>' + esc(f.label) + '</dt><dd data-bs-k="' + esc(f.key) + '">' + txt + '</dd>';
+    }).join('') + '</dl>',
+    d.canEdit ? '<button type="button" class="btn sm" data-bs-edit="' + esc(g.id) + '" onclick="bsFormInfo(' + jsq(g.id) + ')">✏️ แก้ไข</button>' : '');
+  };
+  return '<div class="grid g2 mb12">' + cardOf(groups[0]) + cardOf(groups[3]) + '</div>' +
+         '<div class="grid g2 mb12">' + cardOf(groups[2]) + '</div>' +
          '<div class="grid g2">' + bsInfoImages(d) + '</div>';
 };
 
@@ -316,7 +334,7 @@ function bsBillHeadPreview(b){
       (b.bill_tax_id ? '<div>เลขประจำตัวผู้เสียภาษี ' + esc(b.bill_tax_id) + '</div>' : '') +
       line(contact) +
     '</div>' +
-    '<div class="fs12 muted mt8">ย่อจากหัวใบแจ้งหนี้/ใบเสร็จ — แก้ข้อมูลได้ที่การ์ด "ผู้ออกบิล"</div>');
+    '<div class="fs12 muted mt8">ย่อจากหัวใบแจ้งหนี้/ใบเสร็จ — แก้ข้อมูลได้ที่แท็บ "บิล" › การ์ด "ผู้ออกบิล"</div>');
 }
 
 /** ฟอร์มแก้ค่าทั้งตึกทีละกลุ่ม */
@@ -1346,13 +1364,13 @@ BS_VIEWS.account = function(d){
   var accs = d.accounts || [];
   var list = accs.length
     ? accs.map(function(a){ return bsAccCardHtml(a, d.canEdit); }).join('')
-    : '<div class="bs-note">ยังไม่มีบัญชีรับเงิน' + (d.canEdit ? ' — กด "เพิ่มบัญชี" ด้านบน' : '') + '</div>';
+    : '<div class="bs-note">ยังไม่มีบัญชีธนาคาร' + (d.canEdit ? ' — กด "เพิ่มบัญชี" ด้านบน' : '') + '</div>';
   var legend = accs.length
     ? '<div class="bs-legend">' + accs.map(function(a){
         return '<span class="bs-lg ' + bsAccCls(a.id) + '"><i></i>' + esc(a.accountName) + '</span>';
       }).join('') + '<span class="bs-lg bs-a-none"><i></i>ยังไม่ผูกบัญชี</span></div>'
     : '';
-  return card('🏦 บัญชีรับเงิน', list,
+  return card('🏦 บัญชีธนาคาร', list,
       d.canEdit ? '<button type="button" class="btn sm pri" id="bsAccAdd" onclick="bsFormAccount(\'\')">➕ เพิ่มบัญชี</button>' : '') +
     '<div class="mt12"></div>' +
     card('🚪 บัญชีของแต่ละห้อง', legend + bsRoomGrid(bsAccDeco),
@@ -1383,7 +1401,7 @@ function bsFormAccount(id){
   var types = d.promptpayTypes || [], none = bsAccNone();
   var type = a.promptpayType || none;
   BS.form = { kind: 'acc', id: id || '', qrId: a.qrImage || '', qrData: '', qrKind: a.qrKind || '' };
-  openModal(id ? '✏️ แก้ไขบัญชีรับเงิน' : '➕ เพิ่มบัญชีรับเงิน',
+  openModal(id ? '✏️ แก้ไขบัญชีธนาคาร' : '➕ เพิ่มบัญชีธนาคาร',
     '<div class="fgrid">' +
       bsInp('bsa_bank', 'ธนาคาร', 'text', a.bank, { req: true, ph: 'เช่น ธนาคารกสิกรไทย' }) +
       bsInp('bsa_branch', 'สาขา', 'text', a.branch) +
@@ -1512,7 +1530,7 @@ function bsFormBind(){
   openModal('🏦 ผูกบัญชี · ' + rooms.length + ' ห้อง',
     bsPickedHtml(rooms) +
     (same ? '' : '<div class="bs-note warn mb12">ห้องที่เลือกผูกบัญชีไม่เหมือนกัน — เลือกแล้วบันทึก จะใช้บัญชีเดียวกันทั้งหมด</div>') +
-    '<div class="fgrid"><div class="f full"><label for="bsa_pick">บัญชีรับเงิน</label><select class="sel" id="bsa_pick">' +
+    '<div class="fgrid"><div class="f full"><label for="bsa_pick">บัญชีธนาคาร</label><select class="sel" id="bsa_pick">' +
       (same ? '' : '<option value="__" selected>— เลือกบัญชี —</option>') +
       '<option value=""' + (cur === '' ? ' selected' : '') + '>ไม่ผูกบัญชี (เอาห้องออกจากบัญชี)</option>' +
       accs.map(function(a){

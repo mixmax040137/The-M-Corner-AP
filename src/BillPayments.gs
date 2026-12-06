@@ -470,3 +470,24 @@ function billPayMatch_(p) {
   out.sort(function (a, b) { return a.gap - b.gap || String(a.room).localeCompare(String(b.room), 'th', { numeric: true }) || String(a.month).localeCompare(String(b.month)); });
   return { matches: out, auto: out.length === 1 ? out[0] : null };
 }
+
+/**
+ * รายรับที่ผูกกับใบเสร็จ (BillPayments.financeId ของใบที่ไม่ยกเลิก) แก้/ลบจากหน้ารายรับ-รายจ่ายไม่ได้ — ยกเลิกที่หน้ารับเงิน
+ * ใช้เฉพาะคำสั่ง API บน Cloudflare (ทางซิงก์ไม่ผ่านที่นี่ เพื่อไม่ให้ซิงก์ค้าง)
+ */
+function billPayFinanceGuard_(financeId) {
+  if (!financeId || !onCloudflare_()) return;
+  var hit = null;
+  readRows_(SHEETS.BILL_PAYMENTS).forEach(function (r) {
+    if (r.status !== 'ยกเลิก' && String(r.financeId) === String(financeId) && r.docNo) hit = r;
+  });
+  if (hit) throw new Error('รายการนี้ผูกกับใบเสร็จ ' + hit.docNo + ' — ยกเลิกที่หน้ารับเงิน');
+}
+
+/** รหัสรายรับ (Finance) ที่ผูกกับใบเสร็จ → เลขใบเสร็จ · ใช้แสดงป้าย RC ในหน้ารายรับ-รายจ่าย */
+function billPayFinanceLinks_() {
+  var out = {};
+  if (!onCloudflare_()) return out;
+  readRows_(SHEETS.BILL_PAYMENTS).forEach(function (r) { if (r.status !== 'ยกเลิก' && r.financeId && r.docNo) out[String(r.financeId)] = String(r.docNo); });
+  return out;
+}

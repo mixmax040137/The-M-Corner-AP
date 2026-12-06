@@ -487,6 +487,8 @@ function billInvCancel_(p) {
   if (reason.length < 3) throw new Error('เหตุผลที่ยกเลิก: ต้องยาวอย่างน้อย 3 ตัวอักษร');
   if (row.status === 'ยกเลิก') throw new Error('บิลนี้ยกเลิกไปแล้ว');
   if (row.status !== 'ออกแล้ว') throw new Error('ยกเลิกได้เฉพาะบิลที่ออกแล้ว (ร่างไม่ต้องยกเลิก)');
+  var lockNo = billPayLockOf_(row.id);
+  if (lockNo) throw new Error('ยกเลิกบิลไม่ได้: มีการรับเงินตัดบิลนี้แล้ว — ยกเลิกใบเสร็จ ' + lockNo + ' ก่อน');
   var nowIso = new Date().toISOString(), by = String(p.by || '');
   var obj = Object.assign({}, row, {
     status: 'ยกเลิก', cancelReason: reason, cancelledBy: by, cancelledAt: nowIso, updatedAt: nowIso,

@@ -318,6 +318,9 @@ function billCleanBuildingValue_(key, raw) {
     case 'bill_inv_horga_last':
       if (v && !BILL_INV_NO_RE.test(v)) throw new Error(label + ': ต้องเป็นรูปแบบ INV + ปี 4 หลัก + เดือน 01–12 + ลำดับ 6 หลัก เช่น INV202612000005');
       return v;
+    case 'bill_rc_horga_last':
+      if (v && !BILL_RC_NO_RE.test(v)) throw new Error(label + ': ต้องเป็นรูปแบบ RC + ปี 4 หลัก + เดือน 01–12 + ลำดับ 6 หลัก เช่น RC202612000005');
+      return v;
     case 'bill_round_total':
       return billCleanOption_(v, BILL_ROUND_MODES, label, false);
     case 'bill_late_mode':

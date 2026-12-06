@@ -57,13 +57,14 @@ var SHEETS = {
   BILL_UTILITIES: 'BillUtilities',    // บิลการไฟฟ้า/การประปา
   BILL_FILES: 'BillFiles',            // รูปภาพ (โลโก้ QR รูปบิล) แยกเก็บ
   BILL_METERS: 'BillMeters',          // เลขมิเตอร์ไฟ/น้ำ แต่ละจุดที่อ่าน (เฟส 1b)
-  BILL_INVOICES: 'BillInvoices'       // ใบแจ้งหนี้รายห้องรายเดือน (เฟส 1c)
+  BILL_INVOICES: 'BillInvoices',      // ใบแจ้งหนี้รายห้องรายเดือน (เฟส 1c)
+  BILL_PAYMENTS: 'BillPayments'       // รับเงิน/ใบเสร็จ RC (เฟส 1e)
 };
 
 /** ตารางที่อยู่บน Cloudflare อย่างเดียว — ห้ามซิงก์ ห้ามสร้างใน Google Sheet (ประกาศที่เดียว ใช้ทุกจุด) */
 var BILL_SHEETS = [
   SHEETS.BILL_ROOMS, SHEETS.BILL_SERVICES, SHEETS.BILL_ROOM_SERVICES,
-  SHEETS.BILL_ACCOUNTS, SHEETS.BILL_UTILITIES, SHEETS.BILL_FILES, SHEETS.BILL_METERS, SHEETS.BILL_INVOICES
+  SHEETS.BILL_ACCOUNTS, SHEETS.BILL_UTILITIES, SHEETS.BILL_FILES, SHEETS.BILL_METERS, SHEETS.BILL_INVOICES, SHEETS.BILL_PAYMENTS
 ];
 
 /** มิเตอร์ที่จด · ชนิดจุดอ่าน (ลำดับ = ลำดับจุดในเดือนเดียวกัน) */
@@ -72,6 +73,8 @@ var BILL_METER_TYPES = ['ตั้งต้น', 'ถอดมิเตอร์
 
 /** สถานะใบแจ้งหนี้ (เฟส 1c) */
 var BILL_INV_STATUSES = ['ร่าง', 'ออกแล้ว', 'ยกเลิก'];
+/** สถานะการรับเงิน (เฟส 1e) */
+var BILL_PAY_STATUSES = ['รอตรวจ', 'ยืนยันแล้ว', 'ปฏิเสธ', 'ยกเลิก'];
 
 /**
  * โครงสร้างคอลัมน์ของแต่ละชีต
@@ -404,6 +407,31 @@ SCHEMA[SHEETS.BILL_INVOICES] = [
   { key: 'sentAt',      label: 'ส่งบิลให้ผู้เช่าเมื่อ',   type: 'text' },
   { key: 'sentBy',      label: 'ส่งบิลโดย',           type: 'text' }
 ];
+SCHEMA[SHEETS.BILL_PAYMENTS] = [
+  { key: 'id',            label: 'รหัส',               type: 'text' },
+  { key: 'status',        label: 'สถานะ',              type: 'select', options: BILL_PAY_STATUSES },
+  { key: 'docNo',         label: 'เลขที่ใบเสร็จ',        type: 'text' },
+  { key: 'room',          label: 'ห้อง',               type: 'text' },
+  { key: 'payer',         label: 'ผู้จ่าย (ตอนรับเงิน)',  type: 'text' },
+  { key: 'payDate',       label: 'วันที่รับเงิน',        type: 'text' },
+  { key: 'amount',        label: 'ยอดรับ (สตางค์)',      type: 'number' },
+  { key: 'channel',       label: 'ช่องทาง',             type: 'text' },
+  { key: 'accountId',     label: 'บัญชีที่รับ',          type: 'text' },
+  { key: 'slipRef',       label: 'เลขอ้างอิงสลิป',       type: 'text' },
+  { key: 'slips',         label: 'รูปสลิป',             type: 'files' },
+  { key: 'allocations',   label: 'การตัดบิล (JSON)',     type: 'text' },
+  { key: 'creditAdded',   label: 'เครดิตที่เพิ่ม (สตางค์)', type: 'number' },
+  { key: 'replacesDocNo', label: 'ออกแทนใบเลขที่',       type: 'text' },
+  { key: 'financeId',     label: 'รหัสรายรับ',          type: 'text' },
+  { key: 'note',          label: 'หมายเหตุ',            type: 'multiline' },
+  { key: 'confirmedBy',   label: 'ยืนยันโดย',           type: 'text' },
+  { key: 'confirmedAt',   label: 'ยืนยันเมื่อ',          type: 'text' },
+  { key: 'cancelReason',  label: 'เหตุผลที่ยกเลิก/ปฏิเสธ', type: 'text' },
+  { key: 'cancelledBy',   label: 'ยกเลิก/ปฏิเสธโดย',     type: 'text' },
+  { key: 'cancelledAt',   label: 'ยกเลิก/ปฏิเสธเมื่อ',    type: 'text' },
+  { key: 'history',       label: 'ประวัติ (JSON)',       type: 'text' },
+  { key: 'updatedAt',     label: 'แก้ไขล่าสุด',          type: 'text' }
+];
 SCHEMA[SHEETS.BILL_FILES] = [
   { key: 'id',        label: 'รหัส',        type: 'text' },
   { key: 'mime',      label: 'ชนิดไฟล์',     type: 'text' },
@@ -471,6 +499,7 @@ var DEFAULT_SETTINGS = [
   { key: 'bill_meter_spike_min', label: 'เตือนใช้ไฟพุ่ง: เกินค่าเฉลี่ยอย่างน้อย (หน่วย)', value: '30', note: '' },
   { key: 'bill_meter_vacant_max', label: 'ห้องว่างใช้เกินกี่หน่วยจึงเตือน', value: '5', note: '' },
   { key: 'bill_inv_horga_last', label: 'เลขที่ใบแจ้งหนี้ล่าสุดจาก Horga', value: '', note: 'เช่น INV202612000005 · ใช้นับต่อจากเดือนนั้น ว่างได้' },
+  { key: 'bill_rc_horga_last', label: 'เลขที่ใบเสร็จล่าสุดจาก Horga', value: '', note: 'เช่น RC202612000005 · ใช้นับต่อจากเดือนนั้น ว่างได้' },
   { key: 'bill_round_total',   label: 'การปัดเศษยอดบิล',          value: 'ปัดยอดรวมขึ้นเป็นบาทเต็ม', note: 'ปัดยอดรวมขึ้นเป็นบาทเต็ม · ไม่ปัด · ปัดทุกรายการขึ้น' },
   { key: 'bill_late_mode',     label: 'วิธีคิดค่าปรับชำระล่าช้า',    value: 'ดอกเบี้ยผิดนัด', note: 'ดอกเบี้ยผิดนัด · รายวัน · ขั้นบันได · ปิด' },
   { key: 'bill_late_interest', label: 'ดอกเบี้ยผิดนัด (% ต่อปี)',   value: '5', note: '' },

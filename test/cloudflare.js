@@ -610,6 +610,7 @@ function makeCtx(db) {
     check('ผู้ดูอย่างเดียวยังเปิดรูปทั่วไปได้', (await capi('billFile.get', { _session: vs, id: ids[1] })).ok, true);
 
     cf.store.setProp('BILL_INV_HW_209901', '7');
+    cf.store.setProp('BILL_RC_HW_209901', '5');
     r = await post('/setup/pair', { gasUrl: GAS_URL, adminKey });
     check('เชื่อมต่อใหม่สำเร็จ (14c)', r.ok, true);
     const ses5 = (await capi('auth.login', { username: 'owner', password: 'Owner#2026pass' })).data.session;
@@ -619,6 +620,7 @@ function makeCtx(db) {
     for (const id of ids) after.push(((await capi('billFile.get', { _session: ses5, id })).data || {}).data);
     check('หลังจับคู่ใหม่ เปิดรูปทั้ง 3 ได้ครบ', after, [1, 2, 3].map(i => png(i).split(',')[1]));
     check('หลังจับคู่ใหม่ ระดับเลขใบแจ้งหนี้สูงสุดไม่ถูกล้าง', cf.store.getProp('BILL_INV_HW_209901'), '7');
+    check('หลังจับคู่ใหม่ ระดับเลขใบเสร็จสูงสุดไม่ถูกล้าง', cf.store.getProp('BILL_RC_HW_209901'), '5');
     check('หลังจับคู่ใหม่ แถว BillMeters ยังอยู่', cf.app.readRows('BillMeters').map(x => x.id), ['MTR-c1']);
     check('หลังจับคู่ใหม่ รูปเก่า 1a ยังอยู่', ((await capi('billFile.get', { _session: ses5, id: 'IMGold1a' })).data || {}).data, oldB64);
   }

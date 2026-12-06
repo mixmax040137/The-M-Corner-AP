@@ -30,7 +30,7 @@ ROUTES.payments = {
 };
 
 function pyBlank(){
-  return { room: '', amount: '', payDate: pyToday(), channel: 'เงินสด', accountId: '', slipRef: '', note: '', file: null, scanned: false, replacesDocNo: '' };
+  return { room: '', amount: '', payDate: pyToday(), channel: 'เงินสด', accountId: '', slipRef: '', note: '', file: null, scanned: false, replacesDocNo: '', payer: '' };
 }
 function pyToday(){
   var d = new Date();
@@ -83,7 +83,15 @@ function pyPage(d){
   if (!String(bld.bill_name || '').trim()) miss.push('ชื่อผู้ออกบิล');
   if (!String(bld.bill_tax_id || '').trim()) miss.push('เลขประจำตัวผู้เสียภาษี');
   var banner = miss.length ? '<div class="bs-note warn" id="pyHdrWarn">⚠️ ใบเสร็จยังขาด ' + esc(miss.join(' และ ')) + ' — กรอกที่ ตั้งค่าหอพัก → บิล ก่อนออกใบเสร็จจริง (กฎหมายกำหนดให้มีบนใบเสร็จ)</div>' : '';
+  var fd = (d.out && d.out.financeDrift) || [];
+  if (fd.length) banner += '<div class="bs-note warn" id="pyFinWarn">⚠️ รายรับของใบเสร็จ <b>' + esc(fd.join(', ')) + '</b> ถูกแก้หรือลบนอกหน้านี้ (อาจมาจาก Apps Script รุ่นเก่า) — ตรวจที่หน้ารายรับ-รายจ่าย ยอดรายงานเงินสดอาจคลาดเคลื่อน</div>';
   return '<div class="py-wrap">' + banner + bar + body + '</div>';
+}
+/** ป้ายเตือนห้องเปลี่ยนผู้เช่า + บิลค้างของผู้เช่าเดิม (ไม่นับในยอดค้าง/การตัดบิล) */
+function pyTenantNote(r){
+  if (!r || !r.tenantChanged) return '';
+  var list = (r.otherTenant || []).map(function(o){ return esc(o.docNo) + ' ' + pySat(o.remaining) + ' ฿'; }).join(', ');
+  return '<div class="bs-note warn py-tchg">⚠️ ห้อง ' + esc(r.room) + ': ' + esc(r.tenantWarning) + (list ? ' (บิลค้างของผู้เช่าเดิม: ' + list + ')' : '') + (r.otherCredit ? ' (เครดิตของผู้เช่าเดิม ' + pySat(r.otherCredit) + ' ฿)' : '') + '</div>';
 }
 function pyTab(t){ PY.tab = t; pyRerender(); }
 
@@ -133,10 +141,10 @@ function pyActionsHtml(){
 
 function pySet(k, v){
   PY.f[k] = v;
-  if (k === 'amount' || k === 'payDate') { var el = document.getElementById('pyPrev'); if (el) el.innerHTML = pyPreviewHtml(); }
+  if (k === 'amount' || k === 'payDate' || k === 'payer') { var el = document.getElementById('pyPrev'); if (el) el.innerHTML = pyPreviewHtml(); }
 }
 function pyPickRoom(room){
-  PY.f.room = room;
+  PY.f.room = room; PY.f.payer = '';
   PY.f.accountId = room ? pyDefaultAccount(room) : '';
   pyRerender();
 }
@@ -166,7 +174,12 @@ function pyPreviewHtml(){
   if (!r) return '<div class="hint">เลือกห้องเพื่อดูบิลค้างและเครดิต</div>';
   var head = '<div class="py-sum"><b>ห้อง ' + esc(r.room) + '</b>' + (r.tenant ? ' · ' + esc(r.tenant) : '') +
     ' · ค้างรวม <b>' + pySat(r.outstanding) + '</b> ฿' + (r.credit ? ' · เครดิต <b>' + pySat(r.credit) + '</b> ฿' : '') +
-    (r.pending ? ' · <span class="b warn">รอตรวจ ' + r.pending + '</span>' : '') + '</div>';
+    (r.pending ? ' · <span class="b warn">รอตรวจ ' + r.pending + '</span>' : '') + '</div>' + pyTenantNote(r);
+  var opts = r.payerOptions || [], other = !!f.payer && f.payer !== r.tenant;
+  if (opts.length > 1) head += '<label class="py-f" id="pyPayerBox"><span>ชำระในนามผู้เช่า</span><select class="sel" id="pyPayer" onchange="pySet(' + jsq('payer') + ', this.value)">' + opts.map(function(n){
+      return '<option value="' + esc(n) + '"' + ((f.payer || r.tenant) === n ? ' selected' : '') + '>' + esc(n) + (n === r.tenant ? ' (ผู้เช่าปัจจุบัน)' : '') + '</option>'; }).join('') + '</select>' +
+    '<span class="hint">เลือกชื่อเดิมเมื่อผู้เช่าเก่าย้ายออกแล้วมาจ่ายบิลค้าง หรือชื่อบนบิลเก่าสะกดไม่ตรงกับปัจจุบัน — ระบบจะตัดบิลของชื่อที่เลือก</span></label>';
+  if (other) return head + '<div class="hint">รับในนาม ' + esc(f.payer) + ' — ระบบตัดบิลค้างของชื่อนี้ตอนบันทึก (เก่าสุดก่อน) ส่วนเกินเป็นเครดิตของชื่อนี้</div>';
   var sat = pyBahtToSat(f.amount), rows = '', left = sat;
   if (sat === null || sat <= 0) return head + (f.amount ? '<div class="bs-note warn">ยอดที่รับ: ใส่เป็นตัวเลขบาท ทศนิยมไม่เกิน 2 ตำแหน่ง</div>' : '');
   r.invoices.forEach(function(i){
@@ -193,7 +206,7 @@ function pySubmit(confirm){
   up.then(function(refs){
     return callApi('billPay.record', {
       room: f.room, payDate: f.payDate, amount: sat, channel: f.channel, accountId: f.channel === 'โอน' ? f.accountId : '',
-      slipRef: f.slipRef, slips: refs.map(function(r){ return r.url; }), note: f.note, confirm: confirm, replacesDocNo: f.replacesDocNo || ''
+      slipRef: f.slipRef, slips: refs.map(function(r){ return r.url; }), note: f.note, confirm: confirm, replacesDocNo: f.replacesDocNo || '', payer: f.payer || ''
     });
   }).then(function(res){
     var p = res.payment;
@@ -284,6 +297,8 @@ function pyPendCard(p){
     '<div class="py-meta">' + esc(thDate(p.payDate)) + ' · ' + esc(p.channel) + (p.slipRef ? ' · อ้างอิง ' + esc(p.slipRef) : '') + (p.note ? ' · ' + esc(p.note) : '') + '</div>' +
     (hit ? '<div class="py-meta ok">✅ ยอดตรงกับบิล ' + esc(hit.docNo) + ' (' + esc(hit.month) + ')</div>' : '<div class="py-meta warn">ยอดไม่ตรงกับบิลค้างใบใดเต็มใบ — จะตัดบิลเก่าสุดก่อน ส่วนเกินเป็นเครดิต</div>') +
     (slip ? '<div class="py-slip">' + (th ? '<a href="' + esc(safeUrl(slip)) + '" target="_blank" rel="noopener"><img src="' + esc(th) + '" alt="สลิป" loading="lazy"></a>' : '<a href="' + esc(safeUrl(slip)) + '" target="_blank" rel="noopener">📎 เปิดรูปสลิป ↗</a>') + '</div>' : '<div class="py-meta muted">ไม่มีรูปสลิปแนบ</div>') +
+    ((r && (r.payerOptions || []).length > 1 && canEdit()) ? '<label class="py-f"><span>ชำระในนามผู้เช่า</span><select class="sel" id="pyPp-' + esc(p.id) + '">' + r.payerOptions.map(function(n){
+      return '<option value="' + esc(n) + '"' + ((p.payer || r.tenant) === n ? ' selected' : '') + '>' + esc(n) + '</option>'; }).join('') + '</select></label>' : '') +
     (canEdit() ? '<div class="py-act"><button type="button" class="btn pri sm" onclick="pyConfirmPend(' + jsq(p.id) + ')">ยืนยัน</button> ' +
       '<button type="button" class="btn sm" onclick="pyEditPend(' + jsq(p.id) + ')">แก้ห้อง/ยอด</button> ' +
       '<button type="button" class="btn dgr sm" onclick="pyRejectPend(' + jsq(p.id) + ')">ปฏิเสธ</button></div>' : '') +
@@ -294,7 +309,7 @@ function pyPendById(id){ return pyPending().filter(function(p){ return p.id === 
 function pyConfirmPend(id){
   var p = pyPendById(id); if (!p) return;
   confirmAction('ยืนยันรับเงิน ' + pySat(p.amount) + ' บาท ของห้อง ' + p.room + ' แล้วใช่ไหม? (ตรวจยอดในแอปธนาคารแล้ว)', function(){
-    callApi('billPay.confirm', { id: id }).then(function(res){
+    callApi('billPay.confirm', { id: id, payer: (document.getElementById('pyPp-' + id) || {}).value || '' }).then(function(res){
       toast('ออกใบเสร็จ ' + res.payment.docNo + ' แล้ว', 'ok');
       pyOpenReceipt(res.payment.id);
       return pyReload();
@@ -333,8 +348,9 @@ function pyEditGo(id){
 
 function pyDueHtml(d){
   var rows = d.out.rooms.filter(function(r){ return r.outstanding > 0; });
-  if (!rows.length) return '<div class="empty">ไม่มีห้องค้างชำระ</div>';
-  return card('ค้างชำระ', '<div class="py-lines">' + rows.map(function(r){
+  var notes = d.out.rooms.map(pyTenantNote).join('');
+  if (!rows.length) return notes + '<div class="empty">ไม่มีห้องค้างชำระ</div>';
+  return notes + card('ค้างชำระ', '<div class="py-lines">' + rows.map(function(r){
     return '<div class="py-ln' + (r.overdue ? ' od' : '') + '"><span><b>' + esc(r.room) + '</b> ' + esc(r.tenant) + (r.lateFeeEst ? ' <span class="b warn" title="ค่าปรับโดยประมาณถึงวันนี้ (ยังไม่รวมในยอดค้าง)">ค่าปรับโดยประมาณ ' + pySat(r.lateFeeEst) + ' ฿</span>' : '') + ' · ' + r.invoices.map(function(i){ return esc(i.month) + (i.daysOverdue ? ' (เลย ' + i.daysOverdue + ' วัน)' : ''); }).join(', ') + '</span>' +
       '<span>' + pySat(r.outstanding) + ' ฿' + (canEdit() ? ' <button type="button" class="btn sm" onclick="pyPayRoom(' + jsq(r.room) + ')">รับชำระ</button>' : '') + '</span></div>';
   }).join('') + '</div>');

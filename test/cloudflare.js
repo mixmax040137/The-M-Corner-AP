@@ -2447,6 +2447,54 @@ function makeCtx(db) {
           await mp.evaluate(() => go('rooms'));
           await mp.waitForSelector('#view .room', { timeout: 15000 }).catch(() => {});
           check(name + ': ผังห้องมีสีสถานะค้างชำระ (เขียว/เหลือง/แดง/เทา) ตามข้อมูลรับเงิน · ไม่ล้นจอ', [await mp.$$eval('#view .room', e => e.length > 0 && e.every(x => /s-(ok|warn|dgr|mute)/.test(x.className))), /สีสถานะค้างชำระ/.test(await mp.innerText('#view')), await noOverflow(mp)], [true, true, 0]);
+          /* ---- เลือก "ชำระในนามผู้เช่า" (ผู้เช่าเดิมมีบิลค้างหลังเปลี่ยนผู้เช่า) ---- */
+          {
+            const gP = await capi('billInv.get', { _session: ses2, month: '2027-03' });
+            const rP = gP.ok && gP.data.rooms.filter(r => r.status === 'พร้อมออก' && r.total > 0)[0];
+            check(name + ': มีห้องพร้อมออกบิลให้ทดสอบตัวเลือกผู้จ่าย', !!rP, true);
+            if (rP) {
+              const R = rP.room, roomRec = () => { const x = Object.assign({}, cf.app.readRows('Rooms').filter(q => q.room === R)[0]); delete x._row; return x; };
+              const rec0 = roomRec(), T1 = 'ผู้เช่าเดิมทดสอบหน้าจอ', T2 = 'ผู้เช่าใหม่ทดสอบหน้าจอ';
+              await capi('room.save', { _session: ses2, record: Object.assign({}, rec0, { tenant: T1 }) });
+              const isP = await capi('billInv.issue', { _session: ses2, month: '2027-03', rooms: [R], expect: { [R]: rP.total } });
+              const invP = isP.ok && isP.data.results[0].id;
+              const sv = await capi('room.save', { _session: ses2, record: Object.assign({}, rec0, { tenant: T2 }) });
+              check(name + ': เตรียมห้องทดสอบ (ออกบิล + เปลี่ยนผู้เช่า)', [!!invP, sv.ok], [true, true]);
+              if (invP && sv.ok) {
+                const vpP = mp.viewportSize();
+                await mp.evaluate(() => { PY.f = null; PY.tab = 'pay'; go('payments'); });
+                await mp.waitForSelector('#view .py-wrap', { timeout: 15000 }).catch(() => {});
+                await mp.selectOption('#pyRoom', R);
+                await mp.waitForSelector('#pyPayer', { timeout: 8000 }).catch(() => {});
+                check(name + ': ห้องที่มีบิลค้างของผู้เช่าเดิม → ช่อง "ชำระในนามผู้เช่า" แสดง · 2 ชื่อ (ปัจจุบันก่อน)', [(await mp.$$('#pyPayer')).length, await mp.$$eval('#pyPayer option', e => e.map(x => x.value))], [1, [T2, T1]]);
+                await mp.setViewportSize({ width: 360, height: 800 });
+                check(name + ' 360px: ช่องเลือกผู้จ่าย + คำอธิบาย ไม่ล้นจอ', await noOverflow(mp), 0);
+                await mp.setViewportSize(vpP || { width: 1280, height: 800 });
+                await mp.selectOption('#pyPayer', T1);
+                await mp.fill('#pyAmt', (rP.total / 100).toFixed(2));
+                await mp.click('#pyConfirm');
+                await mp.waitForSelector('#idocRoot .idoc-sheet', { timeout: 15000 }).catch(() => {});
+                const rowP = cf.app.readRows('BillPayments').filter(r => r.room === R && r.status === 'ยืนยันแล้ว' && r.payDate >= '2026-01-01').sort((a, b) => String(a.docNo) < String(b.docNo) ? 1 : -1)[0];
+                const alP = rowP ? JSON.parse(rowP.allocations).map(a => a.invId) : [];
+                const oP = (await capi('billPay.outstanding', { _session: ses2 })).data.rooms.filter(r => r.room === R)[0];
+                check(name + ': เลือกชื่อผู้เช่าเดิมแล้วรับเงิน → ตัดบิลเดิม · ผู้จ่ายเป็นชื่อเดิม · ผู้เช่าใหม่ไม่ได้เครดิต', [rowP && rowP.payer, alP, rowP && rowP.creditAdded, oP.credit, oP.otherTenant.length], [T1, [invP], 0, 0, 0]);
+                await mp.click('#idocClose').catch(() => {});
+                // ห้องที่ไม่มีผู้เช่าเดิม → ไม่แสดงช่อง
+                const plain = await mp.evaluate(R0 => { const x = PY.data.out.rooms.filter(r => r.room !== R0 && r.roomStatus !== 'ว่าง' && (r.payerOptions || []).length <= 1)[0]; return x ? x.room : ''; }, R);
+                await mp.evaluate(() => { PY.f = null; PY.tab = 'pay'; go('payments'); });
+                await mp.waitForSelector('#pyRoom', { timeout: 10000 }).catch(() => {});
+                if (plain) await mp.selectOption('#pyRoom', plain);
+                await mp.waitForTimeout(200);
+                check(name + ': ห้องที่ไม่มีผู้เช่าเดิม → ไม่แสดงช่อง "ชำระในนามผู้เช่า"', [!!plain, (await mp.$$('#pyPayer')).length], [true, 0]);
+                // ล้างข้อมูลทดสอบ: ยกเลิกใบเสร็จ → ยกเลิกบิล → คืนชื่อผู้เช่า
+                if (rowP) await capi('billPay.cancel', { _session: ses2, id: rowP.id, reason: 'ล้างรายการทดสอบหน้าจอ' });
+              }
+              if (invP) await capi('billInv.cancel', { _session: ses2, id: invP, reason: 'ล้างบิลทดสอบ' });
+              await capi('room.save', { _session: ses2, record: rec0 });
+              await mp.evaluate(() => { PY.f = null; PY.tab = 'pay'; go('payments'); });
+              await mp.waitForSelector('#view .py-wrap', { timeout: 15000 }).catch(() => {});
+            }
+          }
           await capi('billPay.reject', { _session: ses2, id: pr.data.payment.id, reason: 'ล้างรายการทดสอบ' });
         }
         if (draftAcc) await capi('billAccount.delete', { _session: ses2, id: draftAcc });

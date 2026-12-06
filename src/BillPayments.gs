@@ -70,11 +70,26 @@ function billPayPaidMap_(payRows) {
   return map;
 }
 
-/** บิลที่ออกแล้วของห้อง ยังเหลือยอด เรียงเดือนเก่าสุดก่อน (เดือนเท่ากันเรียง issuedAt) → [{inv, paid, remaining}] */
-function billPayOpenInvoices_(room, invRows, payRows) {
+/** ข้อความเตือนเมื่อห้องเปลี่ยนผู้เช่า (ยอดค้าง/เครดิต/ค่าปรับผูกกับผู้เช่า ไม่ใช่ห้อง) */
+var BILL_TENANT_CHANGED_WARN = 'ห้องนี้เปลี่ยนผู้เช่า — ยอดค้าง/เครดิตของผู้เช่าเดิมไม่ถูกนำมาคิด';
+
+function billTenantNorm_(t) { return String(t === null || t === undefined ? '' : t).replace(/\s+/g, ' ').trim(); }
+
+/** ผู้เช่าคนเดียวกัน (ตัดช่องว่างซ้ำ) · ฝั่งใดว่าง = ไม่รู้ผู้เช่า นับเป็นคนเดียวกัน (ไม่ซ่อนยอดค้าง) */
+function billTenantSame_(a, b) {
+  var x = billTenantNorm_(a), y = billTenantNorm_(b);
+  return !x || !y || x === y;
+}
+
+/**
+ * บิลที่ออกแล้วของห้อง ยังเหลือยอด เรียงเดือนเก่าสุดก่อน (เดือนเท่ากันเรียง issuedAt) → [{inv, paid, remaining}]
+ * tenant ระบุ → นับเฉพาะบิลที่ผู้เช่าตอนออกบิลเป็นคนเดียวกัน · otherOnly → กลับกัน (เฉพาะบิลของผู้เช่าคนอื่น) · ไม่ระบุ = ทั้งห้อง
+ */
+function billPayOpenInvoices_(room, invRows, payRows, tenant, otherOnly) {
   var paid = billPayPaidMap_(payRows), out = [];
   invRows.forEach(function (r) {
     if (r.status !== 'ออกแล้ว' || String(r.room) !== String(room)) return;
+    if (tenant !== undefined && billTenantSame_(r.tenant, tenant) === !!otherOnly) return;
     var p = paid[r.id] || 0, remaining = Math.round(billNum_(r.total)) - p;
     if (remaining > 0) out.push({ inv: r, paid: p, remaining: remaining });
   });
@@ -85,19 +100,54 @@ function billPayOpenInvoices_(room, invRows, payRows) {
   return out;
 }
 
-/** เครดิตของห้อง = Σ creditAdded (ยืนยันแล้ว) − Σ บรรทัด "เครดิตยกมา" (key 'credit') ในบิลที่ออกแล้วไม่ยกเลิก */
-function billPayCredit_(room, invRows, payRows, exceptPayId) {
+/**
+ * เครดิตของห้อง = Σ creditAdded (ยืนยันแล้ว) − Σ บรรทัด "เครดิตยกมา" (key 'credit') ในบิลที่ออกแล้วไม่ยกเลิก
+ * tenant ระบุ → นับเฉพาะใบเสร็จที่ผู้จ่าย (payer) และบิลที่ผู้เช่าเป็นคนเดียวกัน · otherOnly → เฉพาะของผู้เช่าคนอื่น · ไม่ระบุ = ทั้งห้อง
+ */
+function billPayCredit_(room, invRows, payRows, exceptPayId, tenant, otherOnly) {
   var added = 0, used = 0;
+  var pick = function (who) { return tenant === undefined || billTenantSame_(who, tenant) !== !!otherOnly; };
   payRows.forEach(function (r) {
-    if (r.status === 'ยืนยันแล้ว' && String(r.room) === String(room) && r.id !== exceptPayId) added += Math.round(billNum_(r.creditAdded));
+    if (r.status === 'ยืนยันแล้ว' && String(r.room) === String(room) && r.id !== exceptPayId && pick(r.payer)) added += Math.round(billNum_(r.creditAdded));
   });
   invRows.forEach(function (r) {
-    if (r.status !== 'ออกแล้ว' || String(r.room) !== String(room)) return;
+    if (r.status !== 'ออกแล้ว' || String(r.room) !== String(room) || !pick(r.tenant)) return;
     var lines = billInvParse_(r.lines, []);
     if (!Array.isArray(lines)) return;
     lines.forEach(function (l) { if (l && l.key === BILL_CREDIT_LINE_KEY) used += -Math.round(billNum_(l.satang)); });
   });
   return added - used;      // ค่าดิบ (ติดลบได้ = ข้อมูลผิดปกติ) · ตอนแสดงใช้ max(0, …)
+}
+
+/**
+ * ชื่อที่เลือก "ชำระในนามผู้เช่า" ได้ของห้อง = ผู้เช่าปัจจุบัน + ชื่อบนบิลที่ยังค้างอยู่ + ผู้ที่มีเครดิตเหลือ (ตัดช่องว่างซ้ำ ไม่ซ้ำกัน)
+ * ผู้เช่าเดิมย้ายออกแล้วมาจ่ายค้าง / เจ้าของแก้การสะกดชื่อ → เลือกชื่อเดิมเพื่อตัดบิลเดิมได้ · ตัวแรก = ผู้เช่าปัจจุบัน (ถ้ามี)
+ */
+function billPayerOptions_(room, current, invRows, payRows) {
+  var seen = {}, out = [];
+  var add = function (n) { var k = billTenantNorm_(n); if (k && !seen[k]) { seen[k] = true; out.push(k); } };
+  add(current);
+  billPayOpenInvoices_(room, invRows, payRows).forEach(function (o) { add(o.inv.tenant); });
+  var cands = [];
+  payRows.forEach(function (r) { if (r.status === 'ยืนยันแล้ว' && String(r.room) === String(room) && Math.round(billNum_(r.creditAdded)) > 0) cands.push(r.payer); });
+  cands.forEach(function (n) { if (!seen[billTenantNorm_(n)] && billTenantNorm_(n) && billPayCredit_(room, invRows, payRows, '', n) > 0) add(n); });
+  return out;
+}
+
+/** ตรวจ "ชำระในนาม": ไม่ระบุ = ผู้เช่าปัจจุบัน · ต้องอยู่ในตัวเลือกของห้อง (billPayerOptions_) → คืนชื่อที่เก็บ */
+function billPayCheckPayer_(room, current, requested, invRows, payRows) {
+  var req = billTenantNorm_(requested);
+  if (!req) return String(current || '');
+  if (req === billTenantNorm_(current)) return String(current || '');
+  if (billPayerOptions_(room, current, invRows, payRows).indexOf(req) < 0) throw new Error('ชำระในนามผู้เช่า: ต้องเป็นผู้เช่าปัจจุบันของห้อง ' + room + ' หรือผู้เช่าที่ยังมีบิลค้าง/เครดิตในห้องนี้');
+  return req;
+}
+
+/** ห้องนี้เปลี่ยนผู้เช่าหรือไม่ = ยังมีบิลค้าง/เครดิตของผู้เช่าคนอื่น (ไม่ถูกนำมาคิดให้ผู้เช่าปัจจุบัน) → { changed, otherInvoices, otherCredit } */
+function billPayTenantChange_(room, tenant, invRows, payRows) {
+  var others = billPayOpenInvoices_(room, invRows, payRows, tenant, true);
+  var oc = Math.max(0, billPayCredit_(room, invRows, payRows, '', tenant, true));
+  return { changed: others.length > 0 || oc > 0, otherInvoices: others, otherCredit: oc };
 }
 
 /** เลขใบเสร็จของการรับเงินที่ยืนยันแล้วและตัดบิลนี้อยู่ · ไม่มี → '' (ใช้ล็อกการยกเลิกบิล) */
@@ -174,14 +224,13 @@ function billPayPush_(row, entry) { return billInvPushHist_(row, entry); }
 function billPayConfirmObj_(row, payRows, invRows, nowIso, by, action) {
   var month = String(row.payDate).slice(0, 7);
   var remainingAmt = Math.round(billNum_(row.amount)), allocs = [];
-  billPayOpenInvoices_(row.room, invRows, payRows.filter(function (r) { return r.id !== row.id; })).forEach(function (o) {
+  billPayOpenInvoices_(row.room, invRows, payRows.filter(function (r) { return r.id !== row.id; }), String(row.payer || '')).forEach(function (o) {   // ตัดเฉพาะบิลของผู้เช่าคนที่จ่าย
     if (remainingAmt <= 0) return;
     var take = Math.min(remainingAmt, o.remaining);
     allocs.push({ invId: o.inv.id, docNo: String(o.inv.docNo), month: String(o.inv.month), satang: take });
     remainingAmt -= take;
   });
-  var docNo = billRcNextNo_(month, payRows);
-  billRcHwSet_(month, billRcSeqOf_(docNo, month));      // เขียนระดับเลขก่อนเขียนแถว — พลาดแล้วไม่ออกเลข (ไม่กลืน error)
+  var docNo = billRcNextNo_(month, payRows);        // ยังไม่ขยับระดับเลขสูงสุด — ผู้เรียกเรียก billRcHwCommit_ หลังเขียนแถวสำเร็จ (พลาดแล้วเลขไม่ขาด)
   var channelFin = row.channel === 'เงินสด' ? 'เงินสด' : 'โอน QR';
   var fin = saveFinance_({
     date: row.payDate, flow: 'รายรับ', kind: 'รายรับค่าเช่า', amount: Math.round(billNum_(row.amount)) / 100,
@@ -196,6 +245,11 @@ function billPayConfirmObj_(row, payRows, invRows, nowIso, by, action) {
     }),
     docNo: docNo, month: month
   };
+}
+
+/** ขยับระดับเลขสูงสุดหลังเขียนแถวใบเสร็จสำเร็จ · เลขอยู่ในแถวแล้ว (billRcNextNo_ อ่านจากแถวด้วย) จึงไม่ให้ความผิดพลาดตรงนี้ทำให้รับเงินล้ม */
+function billRcHwCommit_(done) {
+  try { billRcHwSet_(done.month, billRcSeqOf_(done.docNo, done.month)); } catch (e) { console.error('billRcHw commit -> ' + e); }
 }
 
 /* ------------------------------------------------------------------ */
@@ -237,6 +291,7 @@ function billPayRecord_(p) {
   var slips = billPayCleanSlips_(p.slips);
   var note = billCleanText_(p.note, 'หมายเหตุ', BILL_INV_NOTE_MAX, false);
   var payRows = readRows_(SHEETS.BILL_PAYMENTS);
+  var payer = billPayCheckPayer_(room, roomRow.tenant, p.payer, readRows_(SHEETS.BILL_INVOICES), payRows);
   var replaces = String(p.replacesDocNo || '').trim();
   if (replaces) {
     var okRep = payRows.some(function (r) { return r.docNo === replaces && r.status === 'ยกเลิก' && String(r.room) === room; });
@@ -249,7 +304,7 @@ function billPayRecord_(p) {
   var confirm = p.confirm === true || p.confirm === 'true';
   if (confirm && slipRef && channel === 'โอน' && !replaces) throw new Error('สลิปที่มีเลขอ้างอิงต้องบันทึกเป็น "รอตรวจ" ก่อน แล้วกดยืนยันที่แท็บรอตรวจ (ตรวจยอดในแอปธนาคาร)');
   var row = {
-    id: uid_('BP'), status: 'รอตรวจ', docNo: '', room: room, payer: String(roomRow.tenant || ''), payDate: payDate, amount: amount,
+    id: uid_('BP'), status: 'รอตรวจ', docNo: '', room: room, payer: payer, payDate: payDate, amount: amount,
     channel: channel, accountId: accountId, slipRef: slipRef, slips: slips, allocations: '[]', creditAdded: 0,
     replacesDocNo: replaces, financeId: '', note: note, confirmedBy: '', confirmedAt: '', cancelReason: '', cancelledBy: '', cancelledAt: '',
     history: '[]', updatedAt: nowIso
@@ -267,6 +322,7 @@ function billPayRecord_(p) {
     try { deleteFinance_(done.obj.financeId); } catch (e2) { console.error('billPay rollback -> ' + e2); }
     throw e;
   }
+  billRcHwCommit_(done);
   docNo = done.docNo; month = done.month;
   try { logActivity_('รับเงิน', room, docNo + ' · ' + amount); } catch (e3) { console.error('billPay log -> ' + e3); }
   return { payment: billPayView_(saved, true) };
@@ -280,15 +336,18 @@ function billPayConfirm_(p) {
   if (!row) throw new Error('ไม่พบรายการรับเงินนี้');
   if (row.status !== 'รอตรวจ') throw new Error('ยืนยันได้เฉพาะรายการ "รอตรวจ" (รายการนี้' + row.status + 'แล้ว)');
   if (!findRow_(SHEETS.ROOMS, row.room, 'room')) throw new Error('ห้อง ' + row.room + ': ไม่พบห้องนี้ในทะเบียนห้อง');
-  var payRows = readRows_(SHEETS.BILL_PAYMENTS);
+  var payRows = readRows_(SHEETS.BILL_PAYMENTS), invRows = readRows_(SHEETS.BILL_INVOICES);
   billPaySlipCheck_(String(row.slipRef || ''), row.id, payRows);
   var nowIso = new Date().toISOString(), by = String(p.by || '');
-  var done = billPayConfirmObj_(row, payRows, readRows_(SHEETS.BILL_INVOICES), nowIso, by, 'ยืนยัน');
+  var roomNow = findRow_(SHEETS.ROOMS, row.room, 'room');
+  if (p.payer !== undefined && p.payer !== null && billTenantNorm_(p.payer)) row = Object.assign({}, row, { payer: billPayCheckPayer_(row.room, roomNow ? roomNow.tenant : '', p.payer, invRows, payRows) });
+  var done = billPayConfirmObj_(row, payRows, invRows, nowIso, by, 'ยืนยัน');
   var saved;
   try { saved = updateRow_(SHEETS.BILL_PAYMENTS, row._row, done.obj); } catch (e) {
     try { deleteFinance_(done.obj.financeId); } catch (e2) { console.error('billPay rollback -> ' + e2); }
     throw e;
   }
+  billRcHwCommit_(done);
   try { logActivity_('ยืนยันรับเงิน', row.room, done.docNo + ' · ' + row.amount); } catch (e3) { console.error('billPay log -> ' + e3); }
   return { payment: billPayView_(saved, true) };
 }
@@ -301,13 +360,17 @@ function billPayEdit_(p) {
   if (!row) throw new Error('ไม่พบรายการรับเงินนี้');
   if (row.status !== 'รอตรวจ') throw new Error('แก้ได้เฉพาะรายการ "รอตรวจ" — ใบเสร็จที่ออกแล้วให้ยกเลิกแล้วบันทึกใหม่');
   var has = function (k) { return p[k] !== undefined && p[k] !== null; };
-  var keys = ['room', 'amount', 'payDate', 'channel', 'accountId', 'note'].filter(has);
+  var keys = ['room', 'amount', 'payDate', 'channel', 'accountId', 'note', 'payer'].filter(has);
   if (!keys.length) throw new Error('ไม่มีช่องที่จะแก้');
   var obj = Object.assign({}, row), changes = [];
   if (has('room')) {
     var room = cleanRoom_(p.room, true), roomRow = findRow_(SHEETS.ROOMS, room, 'room');
     if (!roomRow) throw new Error('ห้อง ' + room + ': ไม่พบห้องนี้ในทะเบียนห้อง');
     obj.room = room; obj.payer = String(roomRow.tenant || '');
+  }
+  if (has('payer') || has('room')) {
+    var rr2 = findRow_(SHEETS.ROOMS, obj.room, 'room');
+    obj.payer = billPayCheckPayer_(obj.room, rr2 ? rr2.tenant : '', has('payer') ? p.payer : '', readRows_(SHEETS.BILL_INVOICES), readRows_(SHEETS.BILL_PAYMENTS));
   }
   if (has('amount')) obj.amount = billPayCleanAmount_(p.amount);
   if (has('payDate')) {
@@ -358,7 +421,7 @@ function billPayCancel_(p) {
   if (row.status === 'ยกเลิก' || row.status === 'ปฏิเสธ') throw new Error('รายการนี้' + row.status + 'ไปแล้ว');
   if (row.status !== 'ยืนยันแล้ว') throw new Error('ยกเลิกได้เฉพาะใบเสร็จที่ยืนยันแล้ว (รายการรอตรวจให้ใช้ ปฏิเสธ)');
   var payRows = readRows_(SHEETS.BILL_PAYMENTS), invRows = readRows_(SHEETS.BILL_INVOICES);
-  if (Math.round(billNum_(row.creditAdded)) > 0 && billPayCredit_(row.room, invRows, payRows, row.id) < 0) {
+  if (Math.round(billNum_(row.creditAdded)) > 0 && billPayCredit_(row.room, invRows, payRows, row.id, String(row.payer || '')) < 0) {
     throw new Error('ยกเลิกไม่ได้: เครดิตจากใบเสร็จนี้ถูกนำไปหักในบิลของห้อง ' + row.room + ' แล้ว — ยกเลิกบิลที่ใช้เครดิตก่อน');
   }
   var nowIso = new Date().toISOString(), by = String(p.by || '');
@@ -408,8 +471,9 @@ function billPayOutstanding_(p) {
   readRows_(SHEETS.BILL_ROOMS).forEach(function (r) { billRooms[String(r.room)] = r; });
   var rooms = readRows_(SHEETS.ROOMS).map(function (rr) {
     var room = String(rr.room), outTotal = 0, lateTotal = 0;
-    var lateMode = billInvLateMode_(billRooms[room], vals);
-    var invoices = billPayOpenInvoices_(room, invRows, payRows).map(function (o) {
+    var lateMode = billInvLateMode_(billRooms[room], vals), tenantNow = String(rr.tenant || '');
+    var tch = billPayTenantChange_(room, tenantNow, invRows, payRows);
+    var invoices = billPayOpenInvoices_(room, invRows, payRows, tenantNow).map(function (o) {
       var days = 0, d = String(o.inv.dueDate || '').split('-');
       if (d.length === 3) days = Math.max(0, todayNum - billInvDayNum_(Number(d[0]), Number(d[1]), Number(d[2])));
       outTotal += o.remaining;
@@ -420,11 +484,13 @@ function billPayOutstanding_(p) {
     });
     return {
       room: room, floor: rr.floor, roomStatus: rr.status, tenant: rr.tenant || '', invoices: invoices, outstanding: outTotal, lateFeeEst: lateTotal,
-      credit: Math.max(0, billPayCredit_(room, invRows, payRows, '')), pending: pending[room] || 0,
+      credit: Math.max(0, billPayCredit_(room, invRows, payRows, '', tenantNow)), pending: pending[room] || 0,
+      payerOptions: billPayerOptions_(room, tenantNow, invRows, payRows), tenantChanged: tch.changed, tenantWarning: tch.changed ? BILL_TENANT_CHANGED_WARN : '',
+      otherTenant: tch.otherInvoices.map(function (o) { return { docNo: o.inv.docNo, month: o.inv.month, remaining: o.remaining }; }), otherCredit: tch.otherCredit,
       overdue: invoices.some(function (i) { return i.daysOverdue > 0; })
     };
   });
-  return { today: today, rooms: rooms };
+  return { today: today, rooms: rooms, financeDrift: billPayFinanceDriftCalc_(payRows, readRows_(SHEETS.FINANCE)).map(function (d) { return d.docNo; }) };
 }
 
 /* ------------------------------------------------------------------ */
@@ -462,6 +528,7 @@ function billPayMatch_(p) {
     var from = billPayDayNum_(inv.issueDate), to = billPayDayNum_(inv.dueDate);
     if (from === null || to === null || pay < from - 7 || pay > to + 60) return;
     var room = String(inv.room);
+    if (!billTenantSame_(inv.tenant, tenants[room])) return;       // บิลของผู้เช่าเดิม — ใบเสร็จของผู้เช่าปัจจุบันจะไม่ตัดบิลนี้ จึงไม่เสนอให้จับคู่
     var acc = billDocPickAccount_(accounts, cfg[room] ? cfg[room].accountId : '');
     var accId = acc ? String(acc.id) : '';
     if (accountId && accId !== accountId) return;
@@ -486,6 +553,32 @@ function billPayFinanceGuard_(financeId) {
     if (r.status !== 'ยกเลิก' && String(r.financeId) === String(financeId) && r.docNo) hit = r;
   });
   if (hit) throw new Error('รายการนี้ผูกกับใบเสร็จ ' + hit.docNo + ' — ยกเลิกที่หน้าจ่ายบิล');
+}
+
+/**
+ * ใบเสร็จที่ยืนยันแล้วแต่แถวรายรับ (Finance) หาย หรือยอด/วันที่ไม่ตรงกับใบเสร็จ — เกิดได้เมื่อ Apps Script รุ่นเก่าซิงก์การแก้/ลบแถวมาทับ
+ * (ซิงก์ไม่ผ่าน billPayFinanceGuard_ จึงไม่ปฏิเสธ แต่เตือนให้ตรวจ) → [{ docNo, payDate, issue: 'missing'|'changed' }] · ฟังก์ชันบริสุทธิ์
+ */
+function billPayFinanceDriftCalc_(payRows, finRows) {
+  var fin = {}, out = [];
+  finRows.forEach(function (f) { fin[String(f.id)] = f; });
+  payRows.forEach(function (r) {
+    if (r.status !== 'ยืนยันแล้ว' || !r.docNo || !r.financeId) return;
+    var f = fin[String(r.financeId)];
+    if (!f) { out.push({ docNo: String(r.docNo), payDate: String(r.payDate).slice(0, 10), issue: 'missing' }); return; }
+    if (bahtToSatang_(f.amount) !== Math.round(billNum_(r.amount)) || String(f.date || '').slice(0, 10) !== String(r.payDate).slice(0, 10)) {
+      out.push({ docNo: String(r.docNo), payDate: String(r.payDate).slice(0, 10), issue: 'changed' });
+    }
+  });
+  out.sort(function (a, b) { return a.docNo < b.docNo ? -1 : a.docNo > b.docNo ? 1 : 0; });
+  return out;
+}
+
+/** ข้อความเตือนจากผลของ billPayFinanceDriftCalc_ (ว่าง = ไม่มีความผิดปกติ) */
+function billPayFinanceDriftText_(list) {
+  if (!list.length) return '';
+  var nos = list.map(function (d) { return d.docNo + (d.issue === 'missing' ? ' (แถวรายรับหาย)' : ' (ยอด/วันที่ไม่ตรง)'); }).join(', ');
+  return 'รายรับของใบเสร็จต่อไปนี้ถูกแก้หรือลบนอกหน้าจ่ายบิล (อาจมาจาก Apps Script รุ่นเก่า): ' + nos + ' — ตรวจที่หน้ารายรับ-รายจ่าย ยอดรายงานเงินสดอาจคลาดเคลื่อน';
 }
 
 /** รหัสรายรับ (Finance) ที่ผูกกับใบเสร็จ → เลขใบเสร็จ · ใช้แสดงป้าย RC ในหน้ารายรับ-รายจ่าย */

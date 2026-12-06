@@ -106,7 +106,9 @@ function idocPayHtml(b){
   var p = b.pay || {};
   if (p.mode === 'none' || !p.mode) return '';
   var info = '<div class="idoc-pay-t">ช่องทางชำระเงิน</div>';
-  if (p.mode === 'promptpay') info += '<div class="idoc-pay-s">สแกนเพื่อชำระผ่านพร้อมเพย์ (ยอด ' + idocMoney(b.total) + ' บาท)</div>';
+  var due = b.remainingSatang != null ? b.remainingSatang : b.total;      // ยอดที่ยังต้องชำระ (หักที่รับชำระแล้ว)
+  if (b.paidSatang > 0 && !b.isRcpt) info += '<div class="idoc-pay-s">ยอดบิล ' + idocMoney(b.total) + ' · ชำระแล้ว ' + idocMoney(b.paidSatang) + ' · คงเหลือ ' + idocMoney(due) + ' บาท</div>';
+  if (p.mode === 'promptpay') info += '<div class="idoc-pay-s">สแกนเพื่อชำระผ่านพร้อมเพย์ (ยอด ' + idocMoney(due) + ' บาท)</div>';
   if (p.hint) info += '<div class="idoc-pay-s">' + esc(p.hint) + '</div>';
   if (p.placeholder) info += '<div class="idoc-pay-s idoc-pay-ph">' + esc(p.placeholder) + '</div>';
   var rows = [];
@@ -145,6 +147,8 @@ function idocBillHtml(b, label){
   if (b.roundAdjust) sums += '<tr><td colspan="2" class="r">รวมก่อนปัดเศษ</td><td class="r">' + idocSign(b.subtotal) + '</td></tr>' +
     '<tr><td colspan="2" class="r">ปัดเศษ</td><td class="r">' + idocSign(b.roundAdjust) + '</td></tr>';
   sums += '<tr class="idoc-tot"><td colspan="2" class="r">ยอดรวมทั้งสิ้น (บาท)</td><td class="r">' + idocSign(b.total) + '</td></tr>';
+  if (b.paidSatang > 0) sums += '<tr><td colspan="2" class="r">ชำระแล้ว</td><td class="r neg">' + idocSign(-b.paidSatang) + '</td></tr>' +
+    '<tr class="idoc-tot"><td colspan="2" class="r">คงเหลือที่ต้องชำระ (บาท)</td><td class="r">' + idocSign(b.remainingSatang) + '</td></tr>';
   return '<div class="idoc-bill">' +
     '<div class="idoc-top">' + (logo ? '<img class="idoc-logo" alt="โลโก้" src="' + esc(logo) + '">' : '') + issuer + meta + '</div>' +
     '<div class="idoc-cust"><span>ลูกค้า</span> <b>' + esc(b.tenant || '-') + '</b> · ห้อง ' + esc(b.room) + '</div>' +
@@ -377,6 +381,7 @@ function idocPaint(ctx, b, h, imgs, draw){
   }
   if (b.roundAdjust) { sumRow('รวมก่อนปัดเศษ', idocSign(b.subtotal)); sumRow('ปัดเศษ', idocSign(b.roundAdjust)); }
   sumRow('ยอดรวมทั้งสิ้น', idocSign(b.total) + ' บาท', true);
+  if (b.paidSatang > 0) { sumRow('ชำระแล้ว', idocSign(-b.paidSatang) + ' บาท'); sumRow('คงเหลือที่ต้องชำระ', idocSign(b.remainingSatang) + ' บาท', true); }
   y += 8;
   block('(' + b.totalText + ')', M, R - M, 400, 26, MUTE, 36);
   y += 28;

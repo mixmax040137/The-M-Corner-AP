@@ -125,7 +125,8 @@ function rpUtilityHtml(d){
 /* ---------------- แท็บ เงินสดรับ-จ่ายรายวัน ---------------- */
 
 function rpCashHtml(d){
-  if (d.empty) return '<div class="empty">ไม่มีรายการรับ-จ่ายในเดือนนี้<br><span class="fs12">บันทึกที่หน้ารายรับ-รายจ่าย หรือรับเงินที่หน้าจ่ายบิล</span></div>';
+  var wn = (d.warnings || []).map(function(w){ return '<div class="bs-note warn mb12" id="rpFinWarn">⚠️ ' + esc(w) + '</div>'; }).join('');
+  if (d.empty) return wn + '<div class="empty">ไม่มีรายการรับ-จ่ายในเดือนนี้<br><span class="fs12">บันทึกที่หน้ารายรับ-รายจ่าย หรือรับเงินที่หน้าจ่ายบิล</span></div>';
   var head = '<th>วันที่</th><th>รายการ</th><th class="r">รับ</th><th class="r">จ่าย</th><th class="r">คงเหลือสะสม</th>';
   var rows = '';
   d.days.forEach(function(day){
@@ -134,7 +135,7 @@ function rpCashHtml(d){
     });
   });
   var foot = '<tr><td colspan="2"><b>รวมทั้งเดือน</b></td><td class="r"><b>' + rpMoney(d.totalIn) + '</b></td><td class="r"><b>' + rpMoney(d.totalOut) + '</b></td><td class="r"><b>' + rpMoney(d.balance) + '</b></td></tr>';
-  return rpTable(head, rows, foot) + '<div class="fs12 muted mt8">' + esc(d.keepNote || '') + ' · เริ่มนับคงเหลือจาก 0 ทุกต้นเดือน</div>';
+  return wn + rpTable(head, rows, foot) + '<div class="fs12 muted mt8">' + esc(d.keepNote || '') + ' · เริ่มนับคงเหลือจาก 0 ทุกต้นเดือน</div>';
 }
 
 /* ---------------- แท็บ ภาษี ---------------- */

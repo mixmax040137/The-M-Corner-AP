@@ -252,6 +252,10 @@ function billReportCashCalc_(month, finRows, payRows) {
 function billReportCash_(p) {
   var month = billReportMonth_(p && p.month), s = billReportSources_();
   var out = billReportCashCalc_(month, s.finance, s.payments);
+  // ใบเสร็จของเดือนนี้ที่แถวรายรับถูกแก้/ลบนอกระบบ (ซิงก์จาก Apps Script รุ่นเก่า) → เตือน ไม่ปฏิเสธ
+  var drift = billPayFinanceDriftCalc_(s.payments, s.finance).filter(function (d) { return d.payDate.slice(0, 7) === month; });
+  out.financeDrift = drift;
+  out.warnings = drift.length ? [billPayFinanceDriftText_(drift)] : [];
   out.head = billReportHead_(s.building);
   out.keepNote = 'เก็บเอกสารไว้ 5 ปี';
   return out;

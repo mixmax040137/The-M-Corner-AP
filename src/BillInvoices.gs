@@ -187,12 +187,22 @@ function billInvLateCfg_(vals) {
 }
 
 /**
+ * ฐานคิดค่าปรับของบิลต้นทาง = ยอดบิล − บรรทัดค่าปรับ (key 'late') ที่บิลนั้นเก็บไว้ — กันดอกเบี้ยทบต้น (ค่าปรับเดือนก่อนไม่ถูกนำมาคิดค่าปรับซ้ำ)
+ * บรรทัดเครดิตยกมา (ติดลบ) ยังนับ: ฐาน = ยอดที่ผู้เช่าค้างจริงของบิลนั้น ไม่ใช่ยอดก่อนหักเครดิต
+ */
+function billInvLateBase_(src) {
+  var total = Math.round(billNum_(src.total)), lines = billInvParse_(src.lines, []);
+  if (Array.isArray(lines)) lines.forEach(function (l) { if (l && l.key === 'late') total -= Math.round(billNum_(l.satang)); });
+  return total;
+}
+
+/**
  * ค่าปรับของบิลต้นทางหนึ่งใบ (ออกแล้ว) คิดถึงวัน endIso (ถ้าจ่ายครบแล้ว คิดถึงวันที่จ่ายครบ)
  * วันเลยกำหนด = dueDate+1 ถึงวันสิ้นสุด · ดอกเบี้ยผิดนัดคิดเป็นช่วงตามยอดคงเหลือจริง (แบ่งจ่ายแล้วยอดลด) · แบบอื่นคิดตามจำนวนวันรวม
  * @return {{srcInvId, srcDocNo, days, satang, mode, remaining, paidOn}|null}  null = ไม่มีค่าปรับให้คิด (ไม่มีบิล/ยอด ≤ 0/ปิด)
  */
 function billInvLateFor_(src, mode, cfg, payRows, endIso) {
-  var total = Math.round(billNum_(src.total));
+  var total = billInvLateBase_(src);
   if (!(total > 0) || BILL_LATE_MODES.indexOf(mode) < 0 || mode === 'ปิด') return null;
   var dueN = billPayDayNum_(src.dueDate), endN = billPayDayNum_(endIso);
   if (dueN === null || endN === null) return null;
@@ -232,15 +242,17 @@ function billInvLateMode_(br, vals) {
 }
 
 /** บิลเดือน month ของห้อง → ค่าปรับจากบิลเดือนก่อนหน้า (ออกแล้ว ไม่ยกเลิก) ของห้องเดียวกันเท่านั้น */
-function billInvLate_(room, month, br, vals, invRows, payRows, endIso) {
+function billInvLate_(room, month, br, vals, invRows, payRows, endIso, tenant) {
   var prevMonth = billMonthAdd_(month, -1), src = null;
-  invRows.forEach(function (r) { if (r.status === 'ออกแล้ว' && String(r.room) === room && String(r.month) === prevMonth) src = r; });
+  invRows.forEach(function (r) {
+    if (r.status === 'ออกแล้ว' && String(r.room) === room && String(r.month) === prevMonth && (tenant === undefined || billTenantSame_(r.tenant, tenant))) src = r;   // บิลของผู้เช่าเดิมไม่คิดค่าปรับให้ผู้เช่าใหม่
+  });
   return src ? billInvLateFor_(src, billInvLateMode_(br, vals), billInvLateCfg_(vals), payRows, endIso) : null;
 }
 
 /** บิลอื่นของห้องที่ยังค้าง (เดือนก่อนหน้าเดือนนี้) — แสดงเป็นข้อความ ไม่รวมในยอดบิล */
-function billInvPrevDue_(room, month, invRows, payRows) {
-  var list = billPayOpenInvoices_(room, invRows, payRows).filter(function (o) { return String(o.inv.month) < month; })
+function billInvPrevDue_(room, month, invRows, payRows, tenant) {
+  var list = billPayOpenInvoices_(room, invRows, payRows, tenant).filter(function (o) { return String(o.inv.month) < month; })
     .map(function (o) { return { invId: o.inv.id, docNo: o.inv.docNo, month: o.inv.month, remaining: o.remaining }; });
   var sum = 0;
   list.forEach(function (x) { sum += x.remaining; });
@@ -294,8 +306,9 @@ function billInvDraft_(month, role) {
     var row = billInvActive_(invRows, month, room);
     if (row) out.invoice = billInvSummary_(row);
     var lateOv = null;
+    var tenantNow = String((row && row.status === 'ออกแล้ว' ? row.tenant : rr.tenant) || '');       // ยอดค้าง/ค่าปรับ/เครดิตคิดเฉพาะของผู้เช่าคนนี้
     if (rr.status === BILL_OCCUPIED || (row && row.status === 'ออกแล้ว')) {
-      var pd = billInvPrevDue_(room, month, invRows, payRows);
+      var pd = billInvPrevDue_(room, month, invRows, payRows, tenantNow);
       out.prevDue = pd.list; out.prevDueText = pd.text;
     }
 
@@ -341,7 +354,7 @@ function billInvDraft_(month, role) {
     billInvServiceLines_(room, services, allServices, roomServices, lines, reasons);
     billInvExtraLines_(out.extras, lines);
     // ค่าปรับชำระล่าช้าจากบิลเดือนก่อน (คำนวณสด · เจ้าของลด/ยกเว้นได้ด้วย billInv.setLate)
-    var late = billInvLate_(room, month, br, vals, invRows, payRows, dates.effIssueDate);
+    var late = billInvLate_(room, month, br, vals, invRows, payRows, dates.effIssueDate, tenantNow);
     if (late) {
       var applied = late.satang;
       if (lateOv && lateOv.srcInvId !== late.srcInvId) out.warnings.push('ห้อง ' + room + ': ค่าปรับที่เคยลด/ยกเว้นถูกล้างเพราะบิลต้นทางออกใหม่');
@@ -360,7 +373,11 @@ function billInvDraft_(month, role) {
 
     var t = billInvTotals_(lines, mode);
     // เครดิตยกมา: หักหลังปัดเศษ · ไม่เกินยอดบิล · โหมดปัดเป็นบาทเต็ม → หักเป็นบาทเต็ม (เศษสตางค์ค้างเป็นเครดิตต่อ) · ใส่เมื่อบิลสมบูรณ์เท่านั้น
-    out.credit = Math.max(0, billPayCredit_(room, invRows, payRows, ''));
+    out.credit = Math.max(0, billPayCredit_(room, invRows, payRows, '', tenantNow));
+    if (billPayTenantChange_(room, tenantNow, invRows, payRows).changed) {
+      out.tenantChanged = true;
+      out.warnings.push('ห้อง ' + room + ': ' + BILL_TENANT_CHANGED_WARN);
+    }
     if (!reasons.length && t.total > 0 && out.credit > 0) {
       var cr = Math.min(out.credit, t.total);
       if (mode !== 'ไม่ปัด' && cr < t.total) cr = Math.floor(cr / 100) * 100;

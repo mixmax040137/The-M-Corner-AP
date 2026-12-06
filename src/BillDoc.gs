@@ -10,6 +10,7 @@ var BILL_DOC_DIGITS = ['ศูนย์', 'หนึ่ง', 'สอง', 'ส�
 var BILL_DOC_PLACES = ['', 'สิบ', 'ร้อย', 'พัน', 'หมื่น', 'แสน'];
 var BILL_DOC_DRAFT_QR = 'QR ชำระเงินจะแสดงเมื่อออกบิลแล้ว';
 var BILL_DOC_NO_DUE = 'ไม่มียอดต้องชำระ';
+var BILL_DOC_PAID = 'ชำระแล้ว';
 var BILL_DOC_TRANSFER_HINT = 'กรุณาโอนตามยอดในบิล';
 
 /** จำนวนเต็ม 1–999,999 → คำอ่านไทย (hasHigher = มีหลักล้านนำหน้า ให้หลักหน่วย 1 อ่าน "เอ็ด") */
@@ -59,9 +60,9 @@ function billDocPickAccount_(accounts, accountId) {
 }
 
 /**
- * กล่องชำระเงินของบิลหนึ่งใบ — mode: 'promptpay' (QR จากตาราง) | 'image' (รูป QR ที่อัปโหลด) | 'account' (เลขบัญชีอย่างเดียว) | 'none'
+ * กล่องชำระเงินของบิลหนึ่งใบ — totalSatang = ยอดที่ยังต้องชำระ (บิลที่ออกแล้ว = ยอดบิล − ที่ชำระแล้ว) · paidInFull = ชำระครบแล้ว (ไม่มี QR ขึ้น "ชำระแล้ว") · mode: 'promptpay' (QR จากตาราง) | 'image' (รูป QR ที่อัปโหลด) | 'account' (เลขบัญชีอย่างเดียว) | 'none'
  */
-function billDocPay_(acc, totalSatang, room, isDraft) {
+function billDocPay_(acc, totalSatang, room, isDraft, paidInFull) {
   var warn = [];
   if (!acc) {
     return { mode: 'none', warning: 'ห้อง ' + room + ': ยังไม่มีบัญชีธนาคาร (ตั้งบัญชีหลักหรือเลือกบัญชีของห้องในตั้งค่าหอพัก)' };
@@ -75,7 +76,7 @@ function billDocPay_(acc, totalSatang, room, isDraft) {
   };
   // ไม่มียอดต้องชำระ / บิลร่าง → ไม่ให้มี QR ที่สแกนจ่ายได้จริง (ทั้งพร้อมเพย์และรูป QR ที่อัปโหลด) · เลขบัญชียังโชว์ได้
   if (!(totalSatang > 0) || isDraft) {
-    pay.placeholder = !(totalSatang > 0) ? BILL_DOC_NO_DUE : BILL_DOC_DRAFT_QR;
+    pay.placeholder = !(totalSatang > 0) ? (paidInFull ? BILL_DOC_PAID : BILL_DOC_NO_DUE) : BILL_DOC_DRAFT_QR;
     return pay;
   }
   var ppType = String(acc.promptpayType || '');
@@ -124,6 +125,7 @@ function billInvDoc_(p) {
   var billRooms = {};
   readRows_(SHEETS.BILL_ROOMS).forEach(function (r) { billRooms[String(r.room)] = r; });
   var accounts = readRows_(SHEETS.BILL_ACCOUNTS);
+  var paidMap = billPayPaidMap_(readRows_(SHEETS.BILL_PAYMENTS));
   var bills = [], skipped = [], warnings = [];
   draft.rooms.forEach(function (r) {
     if (want && !want[r.room]) return;
@@ -132,13 +134,17 @@ function billInvDoc_(p) {
     if (!issued && r.status !== BILL_INV_READY) { skipped.push({ room: r.room, reason: r.reasons.join(' · ') || r.status }); return; }
     var inv = r.invoice || {};
     var acc = billDocPickAccount_(accounts, billRooms[r.room] ? billRooms[r.room].accountId : '');
-    var pay = billDocPay_(acc, r.total, r.room, !issued);
+    // บิลที่ออกแล้ว: QR/ยอดชำระ = ยอดบิล − ที่รับชำระแล้ว (ใบเสร็จที่ยืนยัน) · ชำระครบ → ไม่มี QR
+    var paid = issued ? Math.min(Math.max(0, paidMap[inv.id] || 0), Math.max(0, r.total)) : 0;
+    var remaining = issued ? Math.max(0, r.total - paid) : r.total;
+    var pay = billDocPay_(acc, remaining, r.room, !issued, issued && r.total > 0 && remaining <= 0);
     if (pay.warning) warnings.push(pay.warning);
     bills.push({
       room: r.room, floor: r.floor, tenant: r.tenant, month: draft.month, usageMonth: draft.usageMonth,
       isDraft: !issued, status: issued ? 'ออกแล้ว' : 'ร่าง', invoiceId: inv.id || '',
       docNo: issued ? inv.docNo : '', issueDate: issued ? inv.issueDate : draft.issueDateIfToday, dueDate: issued ? inv.dueDate : draft.dueDate,
       lines: r.lines, subtotal: r.subtotal, roundAdjust: r.roundAdjust, total: r.total, totalText: billBahtText_(r.total),
+      paidSatang: paid, remainingSatang: remaining, remainingText: billBahtText_(remaining),
       note: r.note || '', prevDue: r.prevDueText || '', sentAt: inv.sentAt || '', pay: pay
     });
   });

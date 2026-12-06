@@ -23,12 +23,12 @@ vm.runInThisContext(fs.readFileSync(path.join(ROOT, 'build', 'Code.gs'), 'utf8')
 setupSystem();
 seedHistoricalData();
 
-check('นิยามชีตครบ 21 (13 เดิม + 8 ตาราง Bill ของ Cloudflare)', Object.keys(SHEETS).length === 21);
+check('นิยามชีตครบ 22 (13 เดิม + 9 ตาราง Bill ของ Cloudflare)', Object.keys(SHEETS).length === 22);
 check('Apps Script เห็นเพียง 13 ชีต ไม่มีชื่อขึ้นต้น Bill', hostSheets_().length === 13 && !hostSheets_().some(n => /^bill/i.test(n)));
 check('รายการซื้อ 94 รายการ', readRows_(SHEETS.PURCHASES).length === 94);
 check('ยอดชำระหนี้ 5,049,654', Math.round(debtSummary_('หนี้หลัก', 'all').paid) === 5049654);
 check('รายรับ-รายจ่าย 32 รายการ', readRows_(SHEETS.FINANCE).length === 32);
-check('มีคำสั่ง API ครบ 106 คำสั่ง', Object.keys(API_ROUTES).length === 106);
+check('มีคำสั่ง API ครบ 113 คำสั่ง', Object.keys(API_ROUTES).length === 113);
 check('มีบัญชีผู้ดูแลคนแรกให้ล็อกอิน', !!findUser_('admin'), true);
 const adminKey = getSetting_('admin_token', ''), viewKey = getSetting_('view_token', '');
 check('มีกุญแจผู้ดูแลและกุญแจแชร์', !!(adminKey && viewKey && adminKey !== viewKey), true);

@@ -1155,6 +1155,37 @@ button.sync-pill:active{transform:translateY(1px)}
   body,.content{background:#fff!important;color:#000!important}
 }
 
+/* ============ รับเงิน (Payments.html) ============ ---------------------
+   ฟอร์มเป็นกริดที่หดเหลือคอลัมน์เดียวบนมือถือ · ไม่มีความกว้างตายตัว จึงไม่ล้นจอ 360px
+-------------------------------------------------------------------- */
+.py-wrap{min-width:0}
+.py-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:12px 14px;margin:12px 0}
+.py-f{display:grid;gap:5px;font-size:13px;color:var(--ink-2);min-width:0}
+.py-f .inp,.py-f .sel{width:100%;min-width:0}
+.py-fn{color:var(--muted);overflow-wrap:anywhere}
+.py-amt{display:flex;gap:8px;align-items:center}
+.py-amt .inp{flex:1;min-width:0;text-align:right;font-variant-numeric:tabular-nums}
+.py-sum{margin:8px 0;font-size:14px;overflow-wrap:anywhere}
+.py-lines{border:1px solid var(--line);border-radius:var(--r-sm);overflow:hidden;background:var(--surface)}
+.py-ln{display:flex;justify-content:space-between;align-items:center;gap:8px 12px;flex-wrap:wrap;padding:8px 12px;border-bottom:1px solid var(--line-2);font-size:13.5px;font-variant-numeric:tabular-nums}
+.py-ln:last-child{border-bottom:0}
+.py-ln>span{min-width:0;overflow-wrap:anywhere}
+.py-ln.cr{background:var(--brand-soft)}
+.py-ln.od{color:var(--danger)}
+.py-act{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.py-cand{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.py-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:12px}
+.py-card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--sh);padding:12px 14px;display:grid;gap:6px;min-width:0}
+.py-card-h{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.py-card-h .sp{margin-left:auto}
+.py-amt-b{font-weight:700;font-variant-numeric:tabular-nums}
+.py-meta{font-size:13px;color:var(--ink-2);overflow-wrap:anywhere}
+.py-meta.ok{color:var(--ok)}
+.py-meta.warn{color:var(--warn)}
+.py-slip img{max-width:100%;max-height:220px;border-radius:var(--r-sm);border:1px solid var(--line)}
+.py-done{text-align:center}
+.py-done .big{font-size:22px;font-weight:700;margin-bottom:6px}
+
 /* ============ ออกบิล (Invoices.html) ============ -----------------------
    ตารางรายชั้นแบบเดียวกับจดมิเตอร์ (div + grid) · ใบสรุปทั้งตึก (.iv-print) ซ่อนบนจอ โชว์เฉพาะตอนพิมพ์
 -------------------------------------------------------------------- */

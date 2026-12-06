@@ -39,7 +39,7 @@ GS_ORDER.forEach(f => {
 let html = read(path.join(SRC, 'ui', 'Index.html'));
 [['Style','ui/Style.html'], ['App','ui/App.html'], ['Auth','ui/Auth.html'],
  ['Views','ui/Views.html'], ['Settings','ui/Settings.html'], ['Forms','ui/Forms.html'],
- ['BillSettings','ui/BillSettings.html'], ['Meters','ui/Meters.html'], ['Invoices','ui/Invoices.html'], ['InvoiceDoc','ui/InvoiceDoc.html']]
+ ['BillSettings','ui/BillSettings.html'], ['Meters','ui/Meters.html'], ['Invoices','ui/Invoices.html'], ['InvoiceDoc','ui/InvoiceDoc.html'], ['Payments','ui/Payments.html']]
   .forEach(([name, rel]) => {
     const tag = new RegExp(`<\\?!=\\s*include\\('ui/${name}'\\);?\\s*\\?>`);
     if (!tag.test(html)) throw new Error('ไม่พบจุดแทรก ui/' + name + ' ใน Index.html');
@@ -55,7 +55,7 @@ if (/include\(/.test(html)) throw new Error('ยังมี include() ตกค
 ----------------------------------------------------- */
 {
   const seen = {}, dup = [];
-  ['App', 'Auth', 'Views', 'Settings', 'Forms', 'BillSettings', 'Meters', 'Invoices', 'InvoiceDoc'].forEach(name => {
+  ['App', 'Auth', 'Views', 'Settings', 'Forms', 'BillSettings', 'Meters', 'Invoices', 'InvoiceDoc', 'Payments'].forEach(name => {
     const src = read(path.join(SRC, 'ui', name + '.html'));
     const re = /^function\s+([A-Za-z_$][\w$]*)\s*\(/gm;
     let m;

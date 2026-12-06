@@ -3196,6 +3196,8 @@ onCloudflare_ = () => true;
   check('replacesDocNo ของห้องอื่น → ปฏิเสธ', rep.ok, false);
   const rep2 = rec({ room: '312', amount: 100, replacesDocNo: lpRow.docNo });
   check('ออกใหม่แทนใบที่ยกเลิก (ห้องเดียวกัน) บันทึก replacesDocNo', [rep2.ok, pays(x => x.id === rep2.data.payment.id)[0].replacesDocNo], [true, lpRow.docNo]);
+  check('ออกแทนใบเดิมซ้ำอีกใบ → ปฏิเสธ (หนึ่งใบยกเลิก แทนได้ใบเดียว)', (r => [r.ok, /มีใบที่ออกแทนอยู่แล้ว/.test(r.error)])(rec({ room: '312', amount: 100, replacesDocNo: lpRow.docNo })), [false, true]);
+  check('ผู้ดู: list ไม่เห็นผู้จ่าย/หมายเหตุ/รหัสรายรับ/ผู้ทำใน history', vs('billPay.list', {}).data.payments.every(x => x.payer === '' && x.note === '' && x.financeId === '' && x.history.every(h => h.by === '')), true);
   // กันยกเลิกเมื่อเครดิตถูกใช้ไปแล้ว
   const big = rec({ room: '316', amount: 50000, payDate: '2026-03-12' });
   mkInv('BI-e0301', '316', '2026-04', 30000, { lines: JSON.stringify([{ key: 'credit', kind: 'credit', label: 'เครดิตยกมา', detail: '', satang: -30000 }]) });

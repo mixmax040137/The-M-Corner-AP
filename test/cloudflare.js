@@ -1076,7 +1076,7 @@ function makeCtx(db) {
       // หลังล็อกอินครั้งแรกระบบถามว่าจะตั้ง PIN ไหม — ตอบ "ไว้ก่อน" แบบผู้ใช้จริง
       await pg.getByText('ไว้ก่อน').click({ timeout: 5000 }).catch(() => {});
       const nav = await pg.$$eval('.nav-item', els => els.map(e => e.innerText.trim()));
-      check(name + ': เมนูเฉพาะงานค่าเช่า 7 หน้า (มี "ตั้งค่าบิล" "จดมิเตอร์" และ "ออกบิล")', [nav.length, nav.some(t => /ตั้งค่าบิล/.test(t)), nav.some(t => /จดมิเตอร์/.test(t))], [7, true, true]);
+      check(name + ': เมนูเฉพาะงานค่าเช่า 8 หน้า (มี "ตั้งค่าบิล" "จดมิเตอร์" และ "ออกบิล")', [nav.length, nav.some(t => /ตั้งค่าบิล/.test(t)), nav.some(t => /จดมิเตอร์/.test(t))], [8, true, true]);
       check(name + ': หัวข้อ "ระบบ" ในเมนูขึ้นครั้งเดียว', await pg.$$eval('.nav-sec', els => els.filter(e => e.textContent.trim() === 'ระบบ').length), 1);
       check(name + ': ชื่อเว็บที่หัวเมนู', /M Corner Rent/.test(await pg.innerText('.brand')), true);
       check(name + ': ผังห้องครบ 24 ห้อง', (await pg.$$('#view .room')).length, 24);
@@ -2296,6 +2296,33 @@ function makeCtx(db) {
           await capi('billInv.cancel', { _session: ses2, id: issuedId, reason: 'ล้างบิลทดสอบ' });
           await mp.evaluate(() => { IV.month = '2026-12'; IV.monthPicked = true; go('invoices'); });
           await mp.waitForSelector('#view .iv-row', { timeout: 15000 }).catch(() => {});
+        }
+        /* ---- หน้า รับเงิน (เฟส 1e ขั้น 2) ---- */
+        if (draftAcc && ivRoomNo) {
+          const pr = await capi('billPay.record', { _session: ses2, room: ivRoomNo, payDate: '2026-12-01', amount: 12345, channel: 'โอน', accountId: draftAcc, slipRef: 'PYUI1234567890', confirm: false });
+          const vp0 = mp.viewportSize();
+          for (const w of [360, 1280]) {
+            await mp.setViewportSize({ width: w, height: 800 });
+            await mp.evaluate(() => { PY.f = null; PY.tab = 'pay'; go('payments'); });
+            await mp.waitForSelector('#view .py-wrap', { timeout: 15000 }).catch(() => {});
+            check(name + ' ' + w + 'px: หน้ารับเงิน — 4 แท็บ · แท็บรอตรวจมีจำนวน · ฟอร์มครบ · ไม่ล้นจอ', [await mp.$$eval('.py-wrap .bs-tab', e => e.map(x => x.innerText.trim())), (await mp.$$('#pyRoom, #pyAmt, #pyFull, #pyDate, #pyChan, #pyAcc, #pySlip, #pyConfirm')).length, await noOverflow(mp)], [['รับเงิน', 'รอตรวจ (1)', 'ค้างชำระ', 'ใบเสร็จ'], 8, 0]);
+            await mp.click('#pyTab-pend');
+            await mp.waitForSelector('.py-card', { timeout: 5000 }).catch(() => {});
+            check(name + ' ' + w + 'px: แท็บรอตรวจ — การ์ด 1 ใบ มีปุ่มยืนยัน/แก้/ปฏิเสธ · ไม่ล้นจอ', [(await mp.$$('.py-card')).length, (await mp.$$('.py-card .btn')).length, await noOverflow(mp)], [1, 3, 0]);
+          }
+          if (vp0) await mp.setViewportSize(vp0);
+          await mp.evaluate(() => { PY.tab = 'pay'; pyRerender(); });
+          await mp.selectOption('#pyRoom', ivRoomNo);
+          await mp.fill('#pyAmt', '1.50');
+          check(name + ': ตัวอย่างการตัดบิลขึ้นก่อนกด', await mp.evaluate(() => document.getElementById('pyPrev').innerText.length > 10), true);
+          await mp.click('#pyConfirm');
+          await mp.waitForSelector('#modalRoot .py-done', { timeout: 15000 }).catch(() => {});
+          const done = await mp.evaluate(() => (document.querySelector('#modalRoot .py-done .big') || {}).innerText);
+          check(name + ': รับเงินสดจากหน้าจอ → ออกใบเสร็จเลข RC', /^RC\d{12}$/.test(done || ''), true);
+          await mp.evaluate(() => closeModal());
+          const rcRow = cf.app.readRows('BillPayments').filter(r => r.docNo === done)[0];
+          if (rcRow) await capi('billPay.cancel', { _session: ses2, id: rcRow.id, reason: 'ล้างรายการทดสอบหน้าจอ' });
+          await capi('billPay.reject', { _session: ses2, id: pr.data.payment.id, reason: 'ล้างรายการทดสอบ' });
         }
         if (draftAcc) await capi('billAccount.delete', { _session: ses2, id: draftAcc });
       }

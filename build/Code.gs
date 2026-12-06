@@ -1,6 +1,6 @@
 /**
  * The M Corner AP — ระบบบริหารหอพัก
- * ไฟล์นี้สร้างอัตโนมัติจากโฟลเดอร์ src/ เมื่อ 2026-12-06 02:32 UTC
+ * ไฟล์นี้สร้างอัตโนมัติจากโฟลเดอร์ src/ เมื่อ 2026-12-06 02:34 UTC
  *
  * ⚠️ อย่าแก้ไฟล์นี้โดยตรง — แก้ที่ src/ แล้วรัน  node build/bundle.js
  *
@@ -8959,6 +8959,8 @@ var BILL_PAY_SLIPS_MAX = 5;
 var BILL_PAY_REF_RE = /^[A-Za-z0-9]{8,40}$/;
 var BILL_RC_NO_RE = /^RC(\d{4})(0[1-9]|1[0-2])(\d{6})$/;
 var BILL_RC_SEQ_MAX = 999999;
+/** บรรทัด "เครดิตยกมา" ในบิล (ค่าตั้งเป็นสตางค์ติดลบ) — ตัวเดียวที่ขั้น 3 ต้องใช้ตอนหักเครดิต และที่นี่ใช้นับเครดิตที่ถูกใช้ไป */
+var BILL_CREDIT_LINE_KEY = 'credit';
 
 /* ------------------------------------------------------------------ */
 /*  เลขใบเสร็จ (แบบเดียวกับ billInvNextNo_ — ใช้เดือนของวันที่รับเงิน)          */
@@ -9040,7 +9042,7 @@ function billPayCredit_(room, invRows, payRows, exceptPayId) {
     if (r.status !== 'ออกแล้ว' || String(r.room) !== String(room)) return;
     var lines = billInvParse_(r.lines, []);
     if (!Array.isArray(lines)) return;
-    lines.forEach(function (l) { if (l && l.key === 'credit') used += -Math.round(billNum_(l.satang)); });
+    lines.forEach(function (l) { if (l && l.key === BILL_CREDIT_LINE_KEY) used += -Math.round(billNum_(l.satang)); });
   });
   return added - used;      // ค่าดิบ (ติดลบได้ = ข้อมูลผิดปกติ) · ตอนแสดงใช้ max(0, …)
 }
@@ -9117,6 +9119,7 @@ function billPayConfirmObj_(row, payRows, invRows, nowIso, by, action) {
     remainingAmt -= take;
   });
   var docNo = billRcNextNo_(month, payRows);
+  billRcHwSet_(month, billRcSeqOf_(docNo, month));      // เขียนระดับเลขก่อนเขียนแถว — พลาดแล้วไม่ออกเลข (ไม่กลืน error)
   var channelFin = row.channel === 'เงินสด' ? 'เงินสด' : 'โอน QR';
   var fin = saveFinance_({
     date: row.payDate, flow: 'รายรับ', kind: 'รายรับค่าเช่า', amount: Math.round(billNum_(row.amount)) / 100,
@@ -9133,10 +9136,6 @@ function billPayConfirmObj_(row, payRows, invRows, nowIso, by, action) {
   };
 }
 
-function billPayFinish_(docNo, month) {
-  try { billRcHwSet_(month, billRcSeqOf_(docNo, month)); } catch (e) { console.error('billPay hw -> ' + e); }
-}
-
 /* ------------------------------------------------------------------ */
 /*  มุมมองที่ส่งให้หน้าเว็บ                                               */
 /* ------------------------------------------------------------------ */
@@ -9147,7 +9146,10 @@ function billPayView_(r, canEdit) {
   out.allocations = billPayAllocs_(r);
   out.history = billInvParse_(r.history, []);
   out.slips = canEdit ? (Array.isArray(r.slips) ? r.slips : splitList_(r.slips)) : [];
-  if (!canEdit) out.slipRef = '';
+  if (!canEdit) {
+    out.slipRef = ''; out.payer = ''; out.note = ''; out.financeId = '';
+    out.history = out.history.map(function (h) { var c = Object.assign({}, h); c.by = ''; return c; });
+  }
   return out;
 }
 
@@ -9181,6 +9183,8 @@ function billPayRecord_(p) {
   if (replaces) {
     var okRep = payRows.some(function (r) { return r.docNo === replaces && r.status === 'ยกเลิก' && String(r.room) === room; });
     if (!okRep) throw new Error('ออกแทนใบเลขที่ ' + replaces + ': ต้องเป็นใบเสร็จที่ยกเลิกแล้วของห้อง ' + room);
+    var dupRep = payRows.filter(function (r) { return r.replacesDocNo === replaces && r.status !== 'ปฏิเสธ' && r.status !== 'ยกเลิก'; })[0];
+    if (dupRep) throw new Error('ใบเลขที่ ' + replaces + ' มีใบที่ออกแทนอยู่แล้ว (' + (dupRep.docNo || 'รายการรอตรวจ ' + dupRep.id) + ')');
   }
   billPaySlipCheck_(slipRef, '', payRows);
   var nowIso = new Date().toISOString(), by = String(p.by || '');
@@ -9205,7 +9209,6 @@ function billPayRecord_(p) {
     throw e;
   }
   docNo = done.docNo; month = done.month;
-  billPayFinish_(docNo, month);
   try { logActivity_('รับเงิน', room, docNo + ' · ' + amount); } catch (e3) { console.error('billPay log -> ' + e3); }
   return { payment: billPayView_(saved, true) };
 }
@@ -9227,7 +9230,6 @@ function billPayConfirm_(p) {
     try { deleteFinance_(done.obj.financeId); } catch (e2) { console.error('billPay rollback -> ' + e2); }
     throw e;
   }
-  billPayFinish_(done.docNo, done.month);
   try { logActivity_('ยืนยันรับเงิน', row.room, done.docNo + ' · ' + row.amount); } catch (e3) { console.error('billPay log -> ' + e3); }
   return { payment: billPayView_(saved, true) };
 }
@@ -9264,12 +9266,20 @@ function billPayCancel_(p) {
     throw new Error('ยกเลิกไม่ได้: เครดิตจากใบเสร็จนี้ถูกนำไปหักในบิลของห้อง ' + row.room + ' แล้ว — ยกเลิกบิลที่ใช้เครดิตก่อน');
   }
   var nowIso = new Date().toISOString(), by = String(p.by || '');
-  var saved = updateRow_(SHEETS.BILL_PAYMENTS, row._row, Object.assign({}, row, {
-    status: 'ยกเลิก', cancelReason: reason, cancelledBy: by, cancelledAt: nowIso, updatedAt: nowIso,
-    history: billPayPush_(row, { at: nowIso, by: by, action: 'ยกเลิกใบเสร็จ', docNo: row.docNo, reason: reason })   // เลขคงอยู่ ไม่ลบแถว
-  }));
-  if (row.financeId) {
-    try { if (findRow_(SHEETS.FINANCE, row.financeId)) deleteFinance_(row.financeId); } catch (e) { console.error('billPay finance -> ' + e); }
+  var finRow = row.financeId ? findRow_(SHEETS.FINANCE, row.financeId) : null;
+  if (finRow) deleteFinance_(row.financeId);          // ลบรายรับก่อน — พลาดตรงนี้ = ไม่แตะใบเสร็จ (error ถึงผู้เรียก)
+  var saved;
+  try {
+    saved = updateRow_(SHEETS.BILL_PAYMENTS, row._row, Object.assign({}, row, {
+      status: 'ยกเลิก', cancelReason: reason, cancelledBy: by, cancelledAt: nowIso, updatedAt: nowIso,
+      history: billPayPush_(row, { at: nowIso, by: by, action: 'ยกเลิกใบเสร็จ', docNo: row.docNo, reason: reason })   // เลขคงอยู่ ไม่ลบแถว
+    }));
+  } catch (e) {
+    if (finRow) {                                               // เขียนใบเสร็จไม่สำเร็จ → คืนรายรับที่ลบไป
+      var back = Object.assign({}, finRow); delete back._row;
+      try { insertRow_(SHEETS.FINANCE, back); } catch (e2) { console.error('billPay finance restore -> ' + e2); }
+    }
+    throw e;
   }
   logActivity_('ยกเลิกใบเสร็จ', row.room, row.docNo + ' · ' + reason);
   return { payment: billPayView_(saved, true) };

@@ -1346,4 +1346,32 @@ button.sync-pill:active{transform:translateY(1px)}
   .idoc-pngwrap{display:none}
   @page{size:A4;margin:0}
 }
+
+/* ============ รายงานสรุป (Reports.html) ============ -----------------------
+   ตารางกว้างเลื่อนในกรอบ (.rp-scroll) ไม่ให้หน้าล้น · ตอนพิมพ์ซ่อนแถบเครื่องมือ
+------------------------------------------------------------------ */
+.rp-bar{display:flex;align-items:center;justify-content:space-between;gap:8px 12px;flex-wrap:wrap;margin-bottom:12px}
+.rp-pick{display:flex;align-items:center;gap:8px}
+.rp-lbl{font-family:var(--font-display);font-size:17px;min-width:130px;text-align:center}
+.rp-act{display:flex;gap:8px;flex-wrap:wrap}
+.rp-head{margin-bottom:10px;font-size:13.5px}
+.rp-title{font-family:var(--font-display);font-size:16px;margin-top:2px}
+.rp-scroll{overflow-x:auto;max-width:100%;background:var(--surface);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--sh)}
+.rp-t{border-collapse:collapse;width:100%;font-size:13px;font-variant-numeric:tabular-nums}
+.rp-t th,.rp-t td{padding:7px 10px;border-bottom:1px solid var(--line-2);text-align:left;white-space:nowrap;vertical-align:top}
+.rp-t th{background:var(--surface-2);font-size:12px;font-weight:600;color:var(--muted)}
+.rp-t .r{text-align:right}
+.rp-t tfoot td{background:var(--surface-2);border-top:2px solid var(--line)}
+.rp-vat{margin-bottom:12px}
+.rp-meter{height:12px;border-radius:6px;background:var(--surface-2);border:1px solid var(--line);overflow:hidden;margin:8px 0}
+.rp-meter i{display:block;height:100%;background:var(--ok)}
+.rp-warn .rp-meter i{background:var(--warn)}
+.rp-over .rp-meter i{background:var(--danger,#c0392b)}
+.rp-vmsg{color:var(--danger,#c0392b);font-weight:600;margin-bottom:6px}
+@media print{
+  .rp-bar,.bs-tabs{display:none!important}
+  .rp-scroll{overflow:visible;border:0;box-shadow:none}
+  .rp-t th,.rp-t td{white-space:normal;font-size:11px;padding:3px 5px;border:1px solid #888}
+  @page{size:A4 landscape;margin:10mm}
+}
 </style>

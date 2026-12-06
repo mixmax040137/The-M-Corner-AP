@@ -274,7 +274,8 @@ function bsInfoGroups(d){
         show: function(v){ return 'วันที่ ' + v + ' ของเดือนก่อนเดือนบิล'; } },
       { key:'bill_due_day',   label:'วันสิ้นสุดชำระ (วันที่ของเดือนบิล)', type:'number', hint:'1–31 · บิลเดือน ธ.ค. ครบกำหนดวันนี้ของ ธ.ค. · ควรห่างวันทำบิลอย่างน้อย 3 วัน (สคบ.)',
         show: function(v){ return 'วันที่ ' + v + ' ของเดือนบิล'; } },
-      { key:'bill_round_total', label:'การปัดเศษยอดบิล', type:'select', options: (d && d.roundModes) || [], blank:false, full:true }
+      { key:'bill_round_total', label:'การปัดเศษยอดบิล', type:'select', options: (d && d.roundModes) || [], blank:false, full:true },
+      { key:'bill_vat_threshold', label:'เกณฑ์รายได้ที่ต้องจด VAT (บาท/ปี)', type:'number', full:true, hint:'ใช้เทียบยอดสะสมในรายงานสรุป › ภาษี · ค่าเริ่ม 1,800,000' }
     ] },
     { id:'horga', title:'🔢 เลขเอกสารล่าสุดจาก Horga', fields:[
       { key:'bill_inv_horga_last', label:'เลขใบแจ้งหนี้ล่าสุดจาก Horga', full:true,

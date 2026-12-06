@@ -1,0 +1,347 @@
+/**
+ * BillReport.gs — รายงานสรุป (เฟส 1g) · อ่านอย่างเดียว ไม่เขียนข้อมูลใด ๆ
+ *   billReport.invoices {month}   บิลค่าเช่ารายเดือนบิล
+ *   billReport.utility  {month}   ค่าน้ำ-ค่าไฟที่เก็บ เทียบบิลการไฟฟ้า/ประปา 12 เดือนย้อนหลัง (month = เดือนใช้งานล่าสุด)
+ *   billReport.cash     {month}   เงินสดรับ-จ่ายรายวัน (จากชีต Finance)
+ *   billReport.tax      {year}    รายได้ตามวันที่รับเงิน แยกป้ายภาษี 12 เดือน + เกณฑ์ VAT (year = ค.ศ.)
+ * เฉพาะผู้ดูแล (ADMIN_ONLY_ACTIONS) · เงินเป็นสตางค์จำนวนเต็มตลอด · แหล่งข้อมูลผ่าน billReportSources_ จุดเดียว (เฟส 1f จะต่อประวัติ Horga ที่นี่)
+ */
+
+var BILL_RPT_CREDIT_GROUP = 'เครดิต/เงินรับล่วงหน้า';
+var BILL_RPT_LATE_GROUP = 'ค่าปรับชำระล่าช้า';
+var BILL_RPT_UNTAGGED = 'ไม่ระบุป้าย';
+
+/** แหล่งข้อมูลทั้งหมดของรายงาน (อ่านอย่างเดียว) — จุดเดียวที่เฟส 1f ต่อประวัติที่นำเข้าได้ */
+function billReportSources_() {
+  requireBillHost_();
+  return {
+    invoices: readRows_(SHEETS.BILL_INVOICES),
+    payments: readRows_(SHEETS.BILL_PAYMENTS),
+    utilities: readRows_(SHEETS.BILL_UTILITIES),
+    services: readRows_(SHEETS.BILL_SERVICES),
+    finance: readRows_(SHEETS.FINANCE),
+    rooms: readRows_(SHEETS.ROOMS),
+    building: billBuildingValues_()
+  };
+}
+
+function billReportMonth_(m) {
+  m = String(m || '').trim();
+  if (!BILL_MONTH_RE.test(m)) throw new Error('เดือน: ต้องเป็นรูปแบบ YYYY-MM เช่น 2026-11');
+  return m;
+}
+function billReportYear_(y) {
+  y = String(y || '').trim();
+  if (!/^\d{4}$/.test(y) || Number(y) < 2000 || Number(y) > 2200) throw new Error('ปี: ต้องเป็นปี ค.ศ. 4 หลัก เช่น 2026');
+  return y;
+}
+
+/** ผู้ประกอบการสำหรับหัวรายงาน */
+function billReportHead_(b) {
+  return { name: b.bill_name || '', taxId: b.bill_tax_id || '', address: b.bill_address || '' };
+}
+
+/** บิลที่ "ออกแล้ว" เท่านั้น (ร่าง/ยกเลิกไม่นับ) */
+function billReportIssued_(invRows) {
+  return invRows.filter(function (r) { return r.status === 'ออกแล้ว'; });
+}
+
+/* ------------------------------------------------------------------ */
+/*  ตัวช่วยแปลงบรรทัดบิล                                                 */
+/* ------------------------------------------------------------------ */
+
+function billReportServiceMap_(services) {
+  var map = {};
+  services.forEach(function (s) { map[String(s.id)] = s; });
+  return map;
+}
+
+/** key ของบรรทัด svc-<id>-<i> → {service, partIndex} (id อาจมีขีด จึงจับจากท้าย) */
+function billReportSvcOf_(key, svcMap) {
+  var k = String(key || '');
+  if (k.indexOf('svc-') !== 0) return null;
+  var rest = k.slice(4), m = /^(.*)-(\d+)$/.exec(rest);
+  if (m && svcMap[m[1]]) return { service: svcMap[m[1]], part: Number(m[2]) };
+  if (svcMap[rest]) return { service: svcMap[rest], part: -1 };
+  return { service: null, part: -1 };
+}
+
+var BILL_RPT_FIXED_LABELS = { rent: 'ค่าเช่าห้อง', furniture: 'ค่าเฟอร์นิเจอร์', elec: 'ค่าไฟฟ้า', water: 'ค่าน้ำประปา', late: BILL_RPT_LATE_GROUP };
+var BILL_RPT_EXTRA_LABELS = { extra: 'ค่าใช้จ่ายเพิ่ม', discount: 'ส่วนลด (เพิ่มเอง)', carry: 'ยอดค้างยกมา' };
+
+/** คอลัมน์ของแท็บบิลค่าเช่า: {key,label} จากบรรทัดบิล (ชื่อไม่ติดเลขห้อง/เดือน) */
+function billReportColOf_(line, svcMap) {
+  var key = String(line.key || ''), kind = String(line.kind || '');
+  if (key === BILL_CREDIT_LINE_KEY || kind === 'credit') return { key: 'credit', label: 'เครดิตยกมา' };
+  if (BILL_RPT_FIXED_LABELS[key]) return { key: key, label: BILL_RPT_FIXED_LABELS[key] };
+  var sv = billReportSvcOf_(key, svcMap);
+  if (sv) {
+    var nm = sv.service ? String(sv.service.name || '') : String(line.label || key);
+    var label = nm;
+    if (sv.service && sv.part >= 0) {
+      var parts = billInvParse_(sv.service.parts, []);
+      if (Array.isArray(parts) && parts.length > 1 && parts[sv.part]) label = nm + ' · ' + parts[sv.part].name;
+    } else if (!sv.service) label = String(line.label || key);
+    return { key: key, label: label };
+  }
+  if (key.indexOf('extra-') === 0) return { key: 'extra:' + kind, label: BILL_RPT_EXTRA_LABELS[kind] || 'รายการเพิ่ม' };
+  return { key: 'other:' + key, label: String(line.label || key) };
+}
+
+/* ------------------------------------------------------------------ */
+/*  แท็บ 1: บิลค่าเช่า                                                    */
+/* ------------------------------------------------------------------ */
+
+/** ฟังก์ชันบริสุทธิ์ — srcInvoices/payments/services/rooms เป็นแถวดิบ */
+function billReportInvoicesCalc_(month, invRows, payRows, services, rooms) {
+  var svcMap = billReportServiceMap_(services), paid = billPayPaidMap_(payRows);
+  var tenant = {};
+  rooms.forEach(function (r) { tenant[String(r.room)] = r.tenant || ''; });
+  var list = billReportIssued_(invRows).filter(function (r) { return String(r.month) === month; });
+  list.sort(function (a, b) { return String(a.room).localeCompare(String(b.room), 'en', { numeric: true }); });
+  var cols = [], colIdx = {};
+  var rows = list.map(function (inv) {
+    var lines = billInvParse_(inv.lines, []);
+    if (!Array.isArray(lines)) lines = [];
+    var cells = {}, sum = 0;
+    lines.forEach(function (l) {
+      if (!l) return;
+      var c = billReportColOf_(l, svcMap), s = Math.round(billNum_(l.satang));
+      if (!colIdx[c.key]) { colIdx[c.key] = c; cols.push(c); }
+      cells[c.key] = (cells[c.key] || 0) + s; sum += s;
+    });
+    var total = Math.round(billNum_(inv.total)), adj = total - sum;
+    if (adj !== 0) { if (!colIdx.round) { colIdx.round = { key: 'round', label: 'ปัดเศษ' }; cols.push(colIdx.round); } cells.round = adj; }
+    var p = Math.min(paid[inv.id] || 0, Math.max(total, 0));
+    return { room: String(inv.room), tenant: inv.tenant || tenant[String(inv.room)] || '', docNo: inv.docNo || '', cells: cells, total: total, paid: p, due: Math.max(0, total - (paid[inv.id] || 0)) };
+  });
+  // เรียงคอลัมน์: ค่าห้อง เฟอร์ฯ ไฟ น้ำ → ค่าบริการ → เพิ่มเอง → ค่าปรับ เครดิต ปัดเศษ
+  var rank = function (c) {
+    var order = ['rent', 'furniture', 'elec', 'water'], i = order.indexOf(c.key);
+    if (i >= 0) return i;
+    if (c.key.indexOf('svc-') === 0) return 10;
+    if (c.key.indexOf('extra:') === 0 || c.key.indexOf('other:') === 0) return 20;
+    return { late: 30, credit: 31, round: 32 }[c.key] || 25;
+  };
+  cols = cols.map(function (c, i) { return { key: c.key, label: c.label, _i: i }; }).sort(function (a, b) { return rank(a) - rank(b) || a._i - b._i; })
+    .map(function (c) { return { key: c.key, label: c.label }; });
+  var totals = { cells: {}, total: 0, paid: 0, due: 0 };
+  rows.forEach(function (r) {
+    cols.forEach(function (c) { totals.cells[c.key] = (totals.cells[c.key] || 0) + (r.cells[c.key] || 0); });
+    totals.total += r.total; totals.paid += r.paid; totals.due += r.due;
+  });
+  return { month: month, columns: cols, rows: rows, totals: totals, empty: rows.length === 0 };
+}
+
+function billReportInvoices_(p) {
+  var month = billReportMonth_(p && p.month), s = billReportSources_();
+  var out = billReportInvoicesCalc_(month, s.invoices, s.payments, s.services, s.rooms);
+  out.head = billReportHead_(s.building);
+  return out;
+}
+
+/* ------------------------------------------------------------------ */
+/*  แท็บ 2: ค่าน้ำ-ค่าไฟ เทียบบิลจริง                                      */
+/* ------------------------------------------------------------------ */
+
+/**
+ * ค่าไฟ/ค่าน้ำที่เก็บจากผู้เช่าสำหรับ "เดือนใช้งาน" u = บรรทัดในบิลเดือน u+1 (กติกาเดียวกับ billInvDraft_:
+ * บิล X = ค่าไฟ/น้ำของเดือนใช้งาน X−1) · ค่าน้ำรวมรายการย่อยของค่าบริการที่ติด isWater เหมือน billWaterCheck_
+ */
+function billReportUtilityCalc_(lastUsage, invRows, utilRows, services) {
+  var svcMap = billReportServiceMap_(services), byBill = {};
+  billReportIssued_(invRows).forEach(function (inv) {
+    var m = String(inv.month);
+    (byBill[m] = byBill[m] || []).push(inv);
+  });
+  var months = [], i;
+  for (i = 11; i >= 0; i--) months.push(billMonthAdd_(lastUsage, -i));
+  var rows = months.map(function (u) {
+    var acc = { elec: { units: 0, collected: 0, n: 0 }, water: { units: 0, collected: 0, n: 0 } };
+    (byBill[billMonthAdd_(u, 1)] || []).forEach(function (inv) {
+      var lines = billInvParse_(inv.lines, []);
+      if (!Array.isArray(lines)) return;
+      lines.forEach(function (l) {
+        if (!l) return;
+        var key = String(l.key || ''), side = key === 'elec' ? 'elec' : key === 'water' ? 'water' : '';
+        if (side) {
+          acc[side].collected += Math.round(billNum_(l.satang)); acc[side].n++;
+          if (l.meter && l.meter.units !== null && l.meter.units !== undefined) acc[side].units += billNum_(l.meter.units);
+          return;
+        }
+        var sv = billReportSvcOf_(key, svcMap);
+        if (sv && sv.service && sv.part >= 0) {
+          var parts = billInvParse_(sv.service.parts, []);
+          if (Array.isArray(parts) && parts[sv.part] && parts[sv.part].isWater) { acc.water.collected += Math.round(billNum_(l.satang)); acc.water.n++; }
+        }
+      });
+    });
+    var row = { month: u };
+    [['elec', 'ไฟ'], ['water', 'น้ำ']].forEach(function (pair) {
+      var side = pair[0], kind = pair[1], bill = null, billUnits = null;
+      utilRows.forEach(function (x) {
+        if (String(x.month) !== u || x.kind !== kind) return;
+        bill = (bill === null ? 0 : bill) + bahtToSatang_(x.total);
+        billUnits = (billUnits === null ? 0 : billUnits) + billNum_(x.units);
+      });
+      var a = acc[side], state;
+      if (bill === null) state = a.n ? 'nobill' : 'none';
+      else state = a.collected > bill ? 'over' : 'ok';
+      row[side] = { units: Math.round(a.units * 100) / 100, collected: a.collected, bill: bill, billUnits: billUnits, diff: bill === null ? null : bill - a.collected, state: state };
+    });
+    return row;
+  });
+  return { lastUsage: lastUsage, months: rows };
+}
+
+function billReportUtility_(p) {
+  var month = billReportMonth_(p && p.month), s = billReportSources_();
+  var out = billReportUtilityCalc_(month, s.invoices, s.utilities, s.services);
+  out.head = billReportHead_(s.building);
+  return out;
+}
+
+/* ------------------------------------------------------------------ */
+/*  แท็บ 3: เงินสดรับ-จ่ายรายวัน                                           */
+/* ------------------------------------------------------------------ */
+
+/**
+ * แหล่ง = ชีต Finance อย่างเดียว (ใบเสร็จ 1e ลงชีตนี้อยู่แล้ว — ไม่อ่าน BillPayments มานับซ้ำ)
+ * ยกเลิกใบเสร็จ = ลบแถว Finance (billPayCancel_) · กันตกค้างอีกชั้น: ข้ามแถวที่รหัสตรงกับ financeId ของใบที่ยกเลิก
+ * (ใบที่ไม่มี financeId ใช้เลข RC ต้นหมายเหตุ + ต้องเป็นรายรับค่าเช่า) · รายรับที่พิมพ์เองและหมายเหตุขึ้นต้นเลข RC ไม่ถูกข้าม
+ */
+function billReportCashCalc_(month, finRows, payRows) {
+  var cancelledFin = {}, cancelledNoFin = {};
+  payRows.forEach(function (r) {
+    if (r.status !== 'ยกเลิก' || !r.docNo) return;
+    if (r.financeId) cancelledFin[String(r.financeId)] = true;       // รู้รหัสรายรับ → ข้ามเฉพาะแถวนั้น
+    else cancelledNoFin[String(r.docNo)] = true;                     // ไม่มีรหัส → ใช้เลข RC ในหมายเหตุ + ต้องเป็นรายรับค่าเช่า
+  });
+  var items = [], skipped = 0;
+  finRows.forEach(function (f) {
+    var d = String(f.date || '').slice(0, 10);
+    if (d.slice(0, 7) !== month) return;
+    var m = /^(RC\d{12})\b/.exec(String(f.note || ''));
+    if (cancelledFin[String(f.id)] || (m && cancelledNoFin[m[1]] && f.flow === 'รายรับ' && f.kind === 'รายรับค่าเช่า')) { skipped++; return; }
+    var amt = bahtToSatang_(f.amount), isIn = f.flow === 'รายรับ';
+    items.push({ id: f.id, date: d, desc: String(f.kind || '') + (f.note ? ' · ' + String(f.note) : ''), flow: isIn ? 'in' : 'out', inSatang: isIn ? amt : 0, outSatang: isIn ? 0 : amt });
+  });
+  items.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });      // วันเดียวกันคงลำดับที่บันทึก (sort เสถียร)
+  var bal = 0, tin = 0, tout = 0, days = [], cur = null;
+  items.forEach(function (it) {
+    bal += it.inSatang - it.outSatang; tin += it.inSatang; tout += it.outSatang;
+    it.balance = bal;
+    if (!cur || cur.date !== it.date) { cur = { date: it.date, items: [], inSatang: 0, outSatang: 0, balance: 0 }; days.push(cur); }
+    cur.items.push(it); cur.inSatang += it.inSatang; cur.outSatang += it.outSatang; cur.balance = bal;
+  });
+  return { month: month, days: days, totalIn: tin, totalOut: tout, balance: bal, skippedCancelled: skipped, empty: items.length === 0 };
+}
+
+function billReportCash_(p) {
+  var month = billReportMonth_(p && p.month), s = billReportSources_();
+  var out = billReportCashCalc_(month, s.finance, s.payments);
+  out.head = billReportHead_(s.building);
+  out.keepNote = 'เก็บเอกสารไว้ 5 ปี';
+  return out;
+}
+
+/* ------------------------------------------------------------------ */
+/*  แท็บ 4: ภาษี                                                         */
+/* ------------------------------------------------------------------ */
+
+/**
+ * แบ่งยอด amount (สตางค์) ตามน้ำหนัก weights (สตางค์ ติดลบได้) แบบเศษเหลือมากสุด — รวมได้ amount พอดี · ฟังก์ชันบริสุทธิ์
+ * น้ำหนักรวมต้อง > 0 (ไม่งั้นคืน null ให้ผู้เรียกจัดการ)
+ */
+function billReportAllocate_(amount, weights) {
+  var total = 0, i;
+  for (i = 0; i < weights.length; i++) total += weights[i];
+  if (!(total > 0) || !weights.length) return null;
+  var base = [], rem = [], used = 0;
+  for (i = 0; i < weights.length; i++) {
+    var num = amount * weights[i], b = Math.floor(num / total);
+    base.push(b); rem.push(num - b * total); used += b;
+  }
+  var left = amount - used;          // 0 ≤ left < n
+  var order = weights.map(function (w, k) { return k; }).sort(function (a, b) { return rem[b] - rem[a] || a - b; });
+  for (i = 0; i < left; i++) base[order[i]] += 1;
+  return base;
+}
+
+/** ป้ายภาษีของบรรทัดบิล → ชื่อกลุ่ม (ค่าห้อง=ยกเว้น VAT · เฟอร์ฯ=ค่าบริการ · น้ำ/ไฟ=ค่าสาธารณูปโภค ตาม spec 1a · ค่าบริการตาม taxTag ของรายการ) */
+function billReportTagOf_(line, svcMap, tagOpts) {
+  var key = String(line.key || ''), kind = String(line.kind || '');
+  if (key === BILL_CREDIT_LINE_KEY || kind === 'credit') return BILL_RPT_CREDIT_GROUP;
+  if (key === 'late') return BILL_RPT_LATE_GROUP;
+  if (key === 'rent') return tagOpts[tagOpts.length - 1];
+  if (key === 'furniture') return tagOpts[0];
+  if (key === 'elec' || key === 'water') return tagOpts[1];
+  var sv = billReportSvcOf_(key, svcMap);
+  if (sv && sv.service && sv.service.taxTag && tagOpts.indexOf(sv.service.taxTag) >= 0) return sv.service.taxTag;
+  return BILL_RPT_UNTAGGED;
+}
+
+/** แบ่งเงินที่รับ (ใบเสร็จที่ยืนยันแล้ว ตามวันที่รับเงิน) เข้ากลุ่มป้ายภาษี · ฟังก์ชันบริสุทธิ์ */
+function billReportTaxCalc_(year, invRows, payRows, services, threshold) {
+  var tagOpts = fieldOptions_(SHEETS.BILL_SERVICES, 'taxTag'), exempt = tagOpts[tagOpts.length - 1];
+  var svcMap = billReportServiceMap_(services), invById = {}, groups = [], months = [], mi;
+  billReportIssued_(invRows).forEach(function (r) { invById[r.id] = r; });
+  var addGroup = function (g) { if (groups.indexOf(g) < 0) groups.push(g); };
+  for (mi = 0; mi < 12; mi++) months.push({ month: year + '-' + (mi < 9 ? '0' : '') + (mi + 1), groups: {}, total: 0 });
+  var warnings = [], untagged = 0;
+  var put = function (m, g, s) { if (!s) return; addGroup(g); months[m].groups[g] = (months[m].groups[g] || 0) + s; months[m].total += s; if (g === BILL_RPT_UNTAGGED) untagged += s; };
+  payRows.forEach(function (pay) {
+    if (pay.status !== 'ยืนยันแล้ว') return;
+    var pd = String(pay.payDate || '');
+    if (pd.slice(0, 4) !== year) return;
+    var m = Number(pd.slice(5, 7)) - 1;
+    if (!(m >= 0 && m < 12)) return;
+    billPayAllocs_(pay).forEach(function (a) {
+      var amt = Math.round(billNum_(a.satang)), inv = invById[a.invId];
+      if (!amt) return;
+      var lines = inv ? billInvParse_(inv.lines, []) : [], g = {}, order = [];
+      if (!Array.isArray(lines)) lines = [];
+      lines.forEach(function (l) {
+        if (!l) return;
+        var t = billReportTagOf_(l, svcMap, tagOpts);
+        if (g[t] === undefined) { g[t] = 0; order.push(t); }
+        g[t] += Math.round(billNum_(l.satang));
+      });
+      var w = order.map(function (t) { return g[t]; }), split = order.length ? billReportAllocate_(amt, w) : null;
+      if (!split) { put(m, BILL_RPT_UNTAGGED, amt); return; }
+      order.forEach(function (t, k) { put(m, t, split[k]); });
+    });
+    var cr = Math.round(billNum_(pay.creditAdded));
+    if (cr) put(m, BILL_RPT_CREDIT_GROUP, cr);
+  });
+  var rank = function (g) { var i = tagOpts.indexOf(g); return i >= 0 ? i : g === BILL_RPT_LATE_GROUP ? 10 : g === BILL_RPT_CREDIT_GROUP ? 11 : 12; };
+  groups.sort(function (a, b) { return rank(a) - rank(b); });
+  var counted = function (g) { return (tagOpts.indexOf(g) >= 0 && g !== exempt) || g === BILL_RPT_CREDIT_GROUP; };      // นับเข้าเกณฑ์ VAT = ป้ายที่ไม่ใช่ "ยกเว้น VAT" + เครดิตรับล่วงหน้า (นับไว้ก่อนเพื่อความปลอดภัย)
+  months.forEach(function (mo) { mo.vat = 0; groups.forEach(function (g) { if (counted(g)) mo.vat += mo.groups[g] || 0; }); });
+  var sum = function (from, to) {
+    var r = { groups: {}, total: 0, vat: 0 };
+    for (var i = from; i <= to; i++) {
+      groups.forEach(function (g) { r.groups[g] = (r.groups[g] || 0) + (months[i].groups[g] || 0); });
+      r.total += months[i].total; r.vat += months[i].vat;
+    }
+    return r;
+  };
+  var half = sum(0, 5), full = sum(0, 11);
+  var thrSatang = Math.round(billNum_(threshold) * 100), pct = thrSatang > 0 ? full.vat / thrSatang : 0;
+  if (untagged) warnings.push('มียอดที่ไม่มีป้ายภาษี (' + billMoneyText_(untagged) + ' บาท) รวมไว้ในกลุ่ม "' + BILL_RPT_UNTAGGED + '" (รายการเพิ่มเอง ส่วนลดที่เพิ่มเอง ยอดค้างยกมา และบิลที่หาไม่พบ) — ตรวจรายการในบิลก่อนส่งนักบัญชี');
+  return {
+    year: year, groups: groups, months: months, half: half, full: full, countedGroups: groups.filter(counted),
+    vat: { counted: full.vat, thresholdSatang: thrSatang, pct: pct, level: thrSatang > 0 && pct >= 1 ? 'over' : thrSatang > 0 && pct >= 0.8 ? 'warn' : 'ok',
+      message: thrSatang > 0 && pct >= 1 ? 'ยอดนับเข้าเกณฑ์เกินแล้ว — ต้องจด VAT ภายใน 30 วันนับจากวันที่เกิน' : '' },
+    warnings: warnings, empty: full.total === 0
+  };
+}
+
+function billReportTax_(p) {
+  var year = billReportYear_(p && p.year), s = billReportSources_();
+  var out = billReportTaxCalc_(year, s.invoices, s.payments, s.services, s.building.bill_vat_threshold);
+  out.head = billReportHead_(s.building);
+  out.disclaimer = 'ตัวเลขเพื่อเตรียมให้นักบัญชี ไม่ใช่คำแนะนำภาษี';
+  out.notes = ['เงินรับล่วงหน้า (เครดิต) นับเข้าเกณฑ์ VAT ไว้ก่อนเพื่อความปลอดภัย', 'ค่าปรับชำระล่าช้าไม่นับเข้าเกณฑ์ VAT — ให้นักบัญชียืนยัน'];
+  return out;
+}

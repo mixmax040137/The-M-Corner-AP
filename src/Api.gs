@@ -285,6 +285,12 @@ var API_ROUTES = {
   'billPay.list': function (p, role) { return billPayList_({ month: p.month, room: p.room, status: p.status, role: role }); },
   'billPay.outstanding': function (p, role) { return billPayOutstanding_({ role: role }); },
 
+  /* ---------- รายงานสรุป (Cloudflare อย่างเดียว · ผู้ดูแลเท่านั้น · อ่านอย่างเดียว) ---------- */
+  'billReport.invoices': function (p) { return billReportInvoices_({ month: p.month }); },
+  'billReport.utility': function (p) { return billReportUtility_({ month: p.month }); },
+  'billReport.cash': function (p) { return billReportCash_({ month: p.month }); },
+  'billReport.tax': function (p) { return billReportTax_({ year: p.year }); },
+
   /* ---------- อ่านข้อความจากรูป ---------- */
   'ocr.read': function (p) { return ocrRead_(p); }
 };

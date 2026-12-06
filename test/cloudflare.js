@@ -1076,7 +1076,7 @@ function makeCtx(db) {
       // หลังล็อกอินครั้งแรกระบบถามว่าจะตั้ง PIN ไหม — ตอบ "ไว้ก่อน" แบบผู้ใช้จริง
       await pg.getByText('ไว้ก่อน').click({ timeout: 5000 }).catch(() => {});
       const nav = await pg.$$eval('.nav-item', els => els.map(e => e.innerText.trim()));
-      check(name + ': เมนูเฉพาะงานค่าเช่า 8 หน้า (มี "ตั้งค่าหอพัก" "จดมิเตอร์" และ "บิลค่าเช่า")', [nav.length, nav.some(t => /ตั้งค่าหอพัก/.test(t)), nav.some(t => /จดมิเตอร์/.test(t))], [8, true, true]);
+      check(name + ': เมนูเฉพาะงานค่าเช่า 9 หน้า (รวมรายงานสรุป) (มี "ตั้งค่าหอพัก" "จดมิเตอร์" และ "บิลค่าเช่า")', [nav.length, nav.some(t => /ตั้งค่าหอพัก/.test(t)), nav.some(t => /จดมิเตอร์/.test(t))], [9, true, true]);
       check(name + ': หัวข้อ "ระบบ" ในเมนูขึ้นครั้งเดียว', await pg.$$eval('.nav-sec', els => els.filter(e => e.textContent.trim() === 'ระบบ').length), 1);
       check(name + ': ชื่อเว็บที่หัวเมนู', /M Corner Rent/.test(await pg.innerText('.brand')), true);
       check(name + ': ผังห้องครบ 24 ห้อง', (await pg.$$('#view .room')).length, 24);
@@ -2432,6 +2432,30 @@ function makeCtx(db) {
         }
         if (draftAcc) await capi('billAccount.delete', { _session: ses2, id: draftAcc });
       }
+      {   /* ---- 1g: รายงานสรุป (ผู้ดูแล) ---- */
+        const vpR = mp.viewportSize();
+        check(name + ': ระบบหลัก — ผู้ดูแลเห็นเมนู "รายงานสรุป"', mnav.some(t => /รายงานสรุป/.test(t)), true);
+        await mp.evaluate(() => { RP.tab = 'invoices'; go('billReports'); });
+        await mp.waitForSelector('#view .rp-wrap', { timeout: 15000 }).catch(() => {});
+        check(name + ': รายงานสรุป — แท็บครบ 4 แท็บ (บิลค่าเช่า · ค่าน้ำ-ค่าไฟ · เงินสดรับ-จ่ายรายวัน · ภาษี)', await mp.$$eval('#rpTabs .bs-tab', e => e.map(x => x.innerText.trim())), ['บิลค่าเช่า', 'ค่าน้ำ-ค่าไฟ', 'เงินสดรับ-จ่ายรายวัน', 'ภาษี']);
+        for (const w of [360, 1280]) {
+          await mp.setViewportSize({ width: w, height: 800 });
+          const res = [];
+          for (const t of ['invoices', 'utility', 'cash', 'tax']) {
+            await mp.click('#rpTab-' + t);
+            await mp.waitForFunction(tb => RP.tab === tb && RP.data && document.querySelector('#view .rp-wrap'), t, { timeout: 15000 }).catch(() => {});
+            res.push([t, await mp.$$eval('#view .rp-t, #view .empty', e => e.length > 0), await noOverflow(mp)]);
+          }
+          check(name + ' ' + w + 'px: รายงานสรุป — ทุกแท็บมีตารางหรือข้อความว่าง · ไม่ล้นด้านข้าง', res, ['invoices', 'utility', 'cash', 'tax'].map(t => [t, true, 0]));
+        }
+        await mp.click('#rpTab-tax'); await mp.waitForFunction(() => RP.tab === 'tax' && RP.data && RP.data.months, null, { timeout: 15000 }).catch(() => {});
+        const csv = await mp.evaluate(() => rpCsvText());
+        check(name + ': รายงานสรุป — CSV ขึ้นต้น BOM และมีหัวคอลัมน์ไทย (เดือน · ครึ่งปี · ทั้งปี)', [csv.charCodeAt(0) === 0xFEFF, /เดือน,/.test(csv), /ภ\.ง\.ด\.94/.test(csv), /ภ\.ง\.ด\.90/.test(csv)], [true, true, true, true]);
+        await mp.click('#rpTab-invoices'); await mp.waitForFunction(() => RP.tab === 'invoices' && RP.data && RP.data.columns, null, { timeout: 15000 }).catch(() => {});
+        check(name + ': รายงานสรุป — CSV บิลค่าเช่าหัวคอลัมน์ ห้อง,ผู้เช่า,เลขที่เอกสาร', /ห้อง,ผู้เช่า,เลขที่เอกสาร/.test(await mp.evaluate(() => rpCsvText())), true);
+        if (vpR) await mp.setViewportSize(vpR);
+        await mp.evaluate(() => go('rooms'));
+      }
       check(name + ': ระบบหลัก — หน้าออกบิลไม่มี JS error และจอไม่ล้น', [merrs, await noOverflow(mp)], [[], 0]);
       check(name + ': ระบบหลัก — ไม่มี JS error', merrs, []);
       await mctx.close();
@@ -2455,6 +2479,8 @@ function makeCtx(db) {
         await vp.waitForSelector('#view .bs-tabs', { timeout: 15000 }).catch(() => {});
         await vp.click('.bs-tab[data-bs-tab="bill"]', { timeout: 5000 }).catch(() => {});
         const vinfo = await vp.innerText('#view').catch(() => '');
+        check('ผู้ดูอย่างเดียว: ไม่เห็นเมนู "รายงานสรุป" และเข้าทาง #billReports ไม่ได้', [(await vp.$$eval('.nav-item', e => e.map(x => x.innerText.trim()))).some(t => /รายงานสรุป/.test(t)), await vp.evaluate(() => { go('billReports'); return S.page; })], [false, 'rentHome']);
+        await vp.evaluate(() => go('billSettings')); await vp.waitForSelector('#view .bs-tabs', { timeout: 15000 }).catch(() => {});
         check('ผู้ดูอย่างเดียว: เปิดตั้งค่าบิลได้ ไม่มีปุ่มแก้ไข และเลขผู้เสียภาษีโชว์แค่ 4 ตัวท้าย',
           [(await vp.$$('#view [data-bs-edit]')).length, /•••• 4324/.test(vinfo), vinfo.indexOf('0000000004324') >= 0], [0, true, false]);
         await vp.click('.bs-tab[data-bs-tab="rent"]').catch(() => {});

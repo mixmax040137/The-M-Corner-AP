@@ -31,6 +31,7 @@ var PAGES = [
   { id:'meters', ic:'⚡', label:'จดมิเตอร์', sub:'จดเลขมิเตอร์ไฟรายห้อง แนบรูป พิมพ์ใบจด', cfOnly:true },
   { id:'invoices', ic:'🧾', label:'บิลค่าเช่า', sub:'ตรวจยอดและออกใบแจ้งหนี้ทั้งตึก', cfOnly:true },
   { id:'payments', ic:'💰', label:'จ่ายบิล', sub:'รับเงิน ตรวจสลิป ออกใบเสร็จ ดูบิลค้างชำระ', cfOnly:true },
+  { id:'billReports', ic:'📑', label:'รายงานสรุป', sub:'บิลค่าเช่า ค่าน้ำ-ไฟเทียบบิลจริง เงินสดรายวัน ภาษี (เฉพาะผู้ดูแล)', cfOnly:true, adminOnly:true },
   { id:'reports',   ic:'📈', label:'รายงาน & สำรองข้อมูล', sub:'ค่าใช้จ่ายรายห้อง · ปฏิทินงาน · ส่งออกข้อมูล' },
   // cfOnly = มีเฉพาะตอนรันบน Cloudflare (ข้อมูลอยู่บน Cloudflare อย่างเดียว) — เว็บ Apps Script ซ่อนเมนูนี้
   { id:'billSettings', ic:'🧾', label:'ตั้งค่าหอพัก', sub:'ข้อมูลหอพัก ราคา ค่าน้ำ-ไฟ ค่าบริการ ค่าปรับ บัญชีธนาคาร', sec:'ระบบ', cfOnly:true },
@@ -39,7 +40,7 @@ var PAGES = [
 
 /** หน้านี้เปิดได้ในระบบที่กำลังรันอยู่ไหม (หน้า cfOnly ต้องรันบน Cloudflare — เซิร์ฟเวอร์บอกผ่าน billSettings) */
 function pageShown(p){
-  return !!p && (!p.cfOnly || !!(S.boot && S.boot.billSettings));
+  return !!p && (!p.cfOnly || !!(S.boot && S.boot.billSettings)) && (!p.adminOnly || !!(S.boot && S.boot.isAdmin));
 }
 function navPages(){ return PAGES.filter(pageShown); }
 

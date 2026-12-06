@@ -28,7 +28,7 @@ check('Apps Script เห็นเพียง 13 ชีต ไม่มีช�
 check('รายการซื้อ 94 รายการ', readRows_(SHEETS.PURCHASES).length === 94);
 check('ยอดชำระหนี้ 5,049,654', Math.round(debtSummary_('หนี้หลัก', 'all').paid) === 5049654);
 check('รายรับ-รายจ่าย 32 รายการ', readRows_(SHEETS.FINANCE).length === 32);
-check('มีคำสั่ง API ครบ 116 คำสั่ง', Object.keys(API_ROUTES).length === 116);
+check('มีคำสั่ง API ครบ 120 คำสั่ง', Object.keys(API_ROUTES).length === 120);
 check('มีบัญชีผู้ดูแลคนแรกให้ล็อกอิน', !!findUser_('admin'), true);
 const adminKey = getSetting_('admin_token', ''), viewKey = getSetting_('view_token', '');
 check('มีกุญแจผู้ดูแลและกุญแจแชร์', !!(adminKey && viewKey && adminKey !== viewKey), true);
@@ -218,6 +218,8 @@ console.log('\n── build/AllInOne.gs ──');
     await pg.waitForTimeout(300);
     const at = await pg.evaluate(() => ({ page: S.page, title: document.getElementById('pageTitle').textContent }));
     check('เปิดหน้าตั้งค่าบิลบน Apps Script ไม่ได้ (พาไปหน้าแรกแทน)', at.page !== 'billSettings' && at.title !== 'ตั้งค่าบิล', JSON.stringify(at));
+    check('เว็บ Apps Script ไม่มีเมนู "รายงานสรุป" และเข้าทาง #billReports ไม่ได้', await (async () => { const nav3 = await pg.$$eval('.nav-item', e => e.map(x => x.innerText).join(' | ')); await pg.evaluate(() => go('billReports')); await pg.waitForTimeout(300); return !/รายงานสรุป/.test(nav3) && (await pg.evaluate(() => S.page)) !== 'billReports'; })());
+    check('รายงานสรุป: CSV มี BOM + หัวคอลัมน์ไทย + กันสูตร Excel ในข้อความ', await pg.evaluate(() => { RP.tab = 'cash'; RP.month = '2026-12'; RP.data = { head: { name: 'ทดสอบ', taxId: '' }, days: [{ date: '2026-12-01', items: [{ desc: '=HYPERLINK("x")', inSatang: 12345, outSatang: 0, balance: 12345 }] }], totalIn: 12345, totalOut: 0, balance: 12345, keepNote: 'เก็บเอกสารไว้ 5 ปี' }; const t = rpCsvText(); return t.charCodeAt(0) === 0xFEFF && /วันที่,รายการ,รับ,จ่าย,คงเหลือสะสม/.test(t) && t.indexOf("'=HYPERLINK") >= 0 && /123\.45/.test(t); }));
     check('เว็บ Apps Script ไม่มีเมนู "บิลค่าเช่า" และเข้าทาง #invoices ไม่ได้', await (async () => { const nav2 = await pg.$$eval('.nav-item', e => e.map(x => x.innerText).join(' | ')); await pg.evaluate(() => go('invoices')); await pg.waitForTimeout(300); return !/บิลค่าเช่า/.test(nav2) && (await pg.evaluate(() => S.page)) !== 'invoices'; })());
   }
 

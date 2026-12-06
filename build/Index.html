@@ -1356,6 +1356,34 @@ button.sync-pill:active{transform:translateY(1px)}
   .idoc-pngwrap{display:none}
   @page{size:A4;margin:0}
 }
+
+/* ============ รายงานสรุป (Reports.html) ============ -----------------------
+   ตารางกว้างเลื่อนในกรอบ (.rp-scroll) ไม่ให้หน้าล้น · ตอนพิมพ์ซ่อนแถบเครื่องมือ
+------------------------------------------------------------------ */
+.rp-bar{display:flex;align-items:center;justify-content:space-between;gap:8px 12px;flex-wrap:wrap;margin-bottom:12px}
+.rp-pick{display:flex;align-items:center;gap:8px}
+.rp-lbl{font-family:var(--font-display);font-size:17px;min-width:130px;text-align:center}
+.rp-act{display:flex;gap:8px;flex-wrap:wrap}
+.rp-head{margin-bottom:10px;font-size:13.5px}
+.rp-title{font-family:var(--font-display);font-size:16px;margin-top:2px}
+.rp-scroll{overflow-x:auto;max-width:100%;background:var(--surface);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--sh)}
+.rp-t{border-collapse:collapse;width:100%;font-size:13px;font-variant-numeric:tabular-nums}
+.rp-t th,.rp-t td{padding:7px 10px;border-bottom:1px solid var(--line-2);text-align:left;white-space:nowrap;vertical-align:top}
+.rp-t th{background:var(--surface-2);font-size:12px;font-weight:600;color:var(--muted)}
+.rp-t .r{text-align:right}
+.rp-t tfoot td{background:var(--surface-2);border-top:2px solid var(--line)}
+.rp-vat{margin-bottom:12px}
+.rp-meter{height:12px;border-radius:6px;background:var(--surface-2);border:1px solid var(--line);overflow:hidden;margin:8px 0}
+.rp-meter i{display:block;height:100%;background:var(--ok)}
+.rp-warn .rp-meter i{background:var(--warn)}
+.rp-over .rp-meter i{background:var(--danger,#c0392b)}
+.rp-vmsg{color:var(--danger,#c0392b);font-weight:600;margin-bottom:6px}
+@media print{
+  .rp-bar,.bs-tabs{display:none!important}
+  .rp-scroll{overflow:visible;border:0;box-shadow:none}
+  .rp-t th,.rp-t td{white-space:normal;font-size:11px;padding:3px 5px;border:1px solid #888}
+  @page{size:A4 landscape;margin:10mm}
+}
 </style>
 </head>
 <body>
@@ -1449,6 +1477,7 @@ var PAGES = [
   { id:'meters', ic:'⚡', label:'จดมิเตอร์', sub:'จดเลขมิเตอร์ไฟรายห้อง แนบรูป พิมพ์ใบจด', cfOnly:true },
   { id:'invoices', ic:'🧾', label:'บิลค่าเช่า', sub:'ตรวจยอดและออกใบแจ้งหนี้ทั้งตึก', cfOnly:true },
   { id:'payments', ic:'💰', label:'จ่ายบิล', sub:'รับเงิน ตรวจสลิป ออกใบเสร็จ ดูบิลค้างชำระ', cfOnly:true },
+  { id:'billReports', ic:'📑', label:'รายงานสรุป', sub:'บิลค่าเช่า ค่าน้ำ-ไฟเทียบบิลจริง เงินสดรายวัน ภาษี (เฉพาะผู้ดูแล)', cfOnly:true, adminOnly:true },
   { id:'reports',   ic:'📈', label:'รายงาน & สำรองข้อมูล', sub:'ค่าใช้จ่ายรายห้อง · ปฏิทินงาน · ส่งออกข้อมูล' },
   // cfOnly = มีเฉพาะตอนรันบน Cloudflare (ข้อมูลอยู่บน Cloudflare อย่างเดียว) — เว็บ Apps Script ซ่อนเมนูนี้
   { id:'billSettings', ic:'🧾', label:'ตั้งค่าหอพัก', sub:'ข้อมูลหอพัก ราคา ค่าน้ำ-ไฟ ค่าบริการ ค่าปรับ บัญชีธนาคาร', sec:'ระบบ', cfOnly:true },
@@ -1457,7 +1486,7 @@ var PAGES = [
 
 /** หน้านี้เปิดได้ในระบบที่กำลังรันอยู่ไหม (หน้า cfOnly ต้องรันบน Cloudflare — เซิร์ฟเวอร์บอกผ่าน billSettings) */
 function pageShown(p){
-  return !!p && (!p.cfOnly || !!(S.boot && S.boot.billSettings));
+  return !!p && (!p.cfOnly || !!(S.boot && S.boot.billSettings)) && (!p.adminOnly || !!(S.boot && S.boot.isAdmin));
 }
 function navPages(){ return PAGES.filter(pageShown); }
 
@@ -6503,7 +6532,8 @@ function bsInfoGroups(d){
         show: function(v){ return 'วันที่ ' + v + ' ของเดือนก่อนเดือนบิล'; } },
       { key:'bill_due_day',   label:'วันสิ้นสุดชำระ (วันที่ของเดือนบิล)', type:'number', hint:'1–31 · บิลเดือน ธ.ค. ครบกำหนดวันนี้ของ ธ.ค. · ควรห่างวันทำบิลอย่างน้อย 3 วัน (สคบ.)',
         show: function(v){ return 'วันที่ ' + v + ' ของเดือนบิล'; } },
-      { key:'bill_round_total', label:'การปัดเศษยอดบิล', type:'select', options: (d && d.roundModes) || [], blank:false, full:true }
+      { key:'bill_round_total', label:'การปัดเศษยอดบิล', type:'select', options: (d && d.roundModes) || [], blank:false, full:true },
+      { key:'bill_vat_threshold', label:'เกณฑ์รายได้ที่ต้องจด VAT (บาท/ปี)', type:'number', full:true, hint:'ใช้เทียบยอดสะสมในรายงานสรุป › ภาษี · ค่าเริ่ม 1,800,000' }
     ] },
     { id:'horga', title:'🔢 เลขเอกสารล่าสุดจาก Horga', fields:[
       { key:'bill_inv_horga_last', label:'เลขใบแจ้งหนี้ล่าสุดจาก Horga', full:true,
@@ -11194,6 +11224,218 @@ function pyReplace(id){
   PY.f.room = p.room; PY.f.amount = (p.amount / 100).toFixed(2); PY.f.payDate = p.payDate; PY.f.channel = p.channel;
   PY.f.accountId = p.channel === 'โอน' ? (p.accountId || '') : ''; PY.f.replacesDocNo = p.docNo;
   PY.tab = 'pay'; pyRerender();
+}
+</script>
+<script>
+/* =========================================================
+   Reports.html — หน้า "รายงานสรุป" (เฟส 1g · เฉพาะ Cloudflare · เฉพาะผู้ดูแล)
+
+   อ่านอย่างเดียว: ข้อมูลทุกแท็บมาจาก billReport.invoices / utility / cash / tax (คิดที่เซิร์ฟเวอร์เป็นสตางค์)
+   หน้านี้แปลงสตางค์เป็นบาทตอนแสดงเท่านั้น · ข้อความจากข้อมูลผ่าน esc() ทุกจุด
+
+     RP = { tab, month, year, data }       month = YYYY-MM · year = ปี ค.ศ. (แสดงเป็น พ.ศ.)
+     rpCsv()    ดาวน์โหลดไฟล์ CSV (UTF-8 มี BOM เปิดใน Excel ภาษาไทยได้)
+     rpPrint()  พิมพ์ A4 (window.print)
+   ========================================================= */
+
+var RP = { tab: 'invoices', month: '', year: '', data: null };
+var RP_TABS = [['invoices', 'บิลค่าเช่า'], ['utility', 'ค่าน้ำ-ค่าไฟ'], ['cash', 'เงินสดรับ-จ่ายรายวัน'], ['tax', 'ภาษี']];
+
+ROUTES.billReports = {
+  load: function(){
+    if (!RP.month) { var t = new Date(); RP.month = t.getFullYear() + '-' + ('0' + (t.getMonth() + 1)).slice(-2); }
+    if (!RP.year) RP.year = RP.month.slice(0, 4);
+    var p = RP.tab === 'tax' ? { year: RP.year } : { month: RP.month };
+    return callApi('billReport.' + RP.tab, p).then(function(d){
+      d.years = [];                 // หน้านี้เลือกเดือน/ปีเองบนแถบหัว ไม่ใช้ตัวเลือกปีรวมของระบบ
+      RP.data = d;
+      return d;
+    });
+  },
+  render: function(d){ return rpPage(d); }
+};
+
+/* ---------------- ตัวช่วย ---------------- */
+
+function rpMoney(satang){ return money((Number(satang) || 0) / 100, 2); }
+function rpMonthLabel(m){
+  var p = String(m || '').split('-');
+  return p.length === 2 ? TH_MON[Number(p[1]) - 1] + ' ' + (Number(p[0]) + 543) : '';
+}
+function rpMonthAdd(m, n){
+  var p = String(m).split('-'), i = Number(p[0]) * 12 + (Number(p[1]) - 1) + n;
+  return Math.floor(i / 12) + '-' + ('0' + (i % 12 + 1)).slice(-2);
+}
+function rpDayLabel(iso){
+  var p = String(iso || '').split('-');
+  return p.length === 3 ? Number(p[2]) + ' ' + TH_MON[Number(p[1]) - 1] + ' ' + (Number(p[0]) + 543) : '';
+}
+function rpCell(satang){ return satang ? rpMoney(satang) : '<span class="muted">–</span>'; }
+
+function rpTab(t){ RP.tab = t; load(); }
+function rpStep(n){
+  if (RP.tab === 'tax') RP.year = String(Number(RP.year) + n);
+  else RP.month = rpMonthAdd(RP.month, n);
+  load();
+}
+
+/* ---------------- โครงหน้า ---------------- */
+
+function rpPage(d){
+  var body = RP.tab === 'utility' ? rpUtilityHtml(d) : RP.tab === 'cash' ? rpCashHtml(d) : RP.tab === 'tax' ? rpTaxHtml(d) : rpInvoicesHtml(d);
+  var bar = '<div class="bs-tabs" id="rpTabs" role="tablist" aria-label="หมวดรายงาน">' + RP_TABS.map(function(t){
+    var on = RP.tab === t[0];
+    return '<button type="button" class="bs-tab' + (on ? ' on' : '') + '" role="tab" aria-selected="' + on + '" id="rpTab-' + t[0] + '" onclick="rpTab(' + jsq(t[0]) + ')">' + esc(t[1]) + '</button>';
+  }).join('') + '</div>';
+  var isYear = RP.tab === 'tax';
+  var label = isYear ? 'ปี ' + (Number(RP.year) + 543) : (RP.tab === 'utility' ? 'ใช้งานถึง ' : '') + rpMonthLabel(RP.month);
+  var pick = '<div class="rp-bar"><div class="rp-pick">' +
+    '<button type="button" class="btn icon" id="rpPrev" onclick="rpStep(-1)" aria-label="ก่อนหน้า">‹</button>' +
+    '<b class="rp-lbl" id="rpLbl">' + esc(label) + '</b>' +
+    '<button type="button" class="btn icon" id="rpNext" onclick="rpStep(1)" aria-label="ถัดไป">›</button></div>' +
+    '<div class="rp-act"><button type="button" class="btn sm" id="rpCsv" onclick="rpCsv()"' + (d.empty ? ' disabled' : '') + '>⬇️ ดาวน์โหลด Excel</button> ' +
+    '<button type="button" class="btn sm" id="rpPrint" onclick="rpPrint()">🖨 พิมพ์</button></div></div>';
+  var h = d.head || {};
+  var head = '<div class="rp-head"><b>' + esc(h.name || '') + '</b>' + (h.taxId ? ' · เลขประจำตัวผู้เสียภาษี ' + esc(h.taxId) : '') +
+    '<div class="rp-title">' + esc(rpTitle()) + ' · ' + esc(label) + '</div></div>';
+  return '<div class="rp-wrap">' + bar + head + body + '</div>';
+}
+function rpTitle(){
+  return { invoices: 'รายงานบิลค่าเช่า', utility: 'รายงานค่าน้ำ-ค่าไฟเทียบบิลจริง', cash: 'รายงานเงินสดรับ-จ่ายรายวัน', tax: 'รายงานภาษี' }[RP.tab];
+}
+function rpTable(head, rows, foot){
+  return '<div class="rp-scroll"><table class="rp-t"><thead><tr>' + head + '</tr></thead><tbody>' + rows + '</tbody>' + (foot ? '<tfoot>' + foot + '</tfoot>' : '') + '</table></div>';
+}
+
+/* ---------------- แท็บ บิลค่าเช่า ---------------- */
+
+function rpInvoicesHtml(d){
+  if (d.empty) return '<div class="empty">ยังไม่มีบิลที่ออกจากระบบนี้ในเดือนนี้<br><span class="fs12">ประวัติจาก Horga จะเข้ามาหลังนำเข้า (เฟส 1f)</span></div>';
+  var head = '<th>ห้อง</th><th>ผู้เช่า</th><th>เลขที่เอกสาร</th>' + d.columns.map(function(c){ return '<th class="r">' + esc(c.label) + '</th>'; }).join('') +
+    '<th class="r">ยอดรวม</th><th class="r">รับแล้ว</th><th class="r">ค้าง</th>';
+  var rows = d.rows.map(function(r){
+    return '<tr><td><b>' + esc(r.room) + '</b></td><td>' + esc(r.tenant) + '</td><td>' + esc(r.docNo) + '</td>' +
+      d.columns.map(function(c){ return '<td class="r">' + rpCell(r.cells[c.key]) + '</td>'; }).join('') +
+      '<td class="r"><b>' + rpMoney(r.total) + '</b></td><td class="r">' + rpCell(r.paid) + '</td><td class="r">' + rpCell(r.due) + '</td></tr>';
+  }).join('');
+  var t = d.totals;
+  var foot = '<tr><td colspan="3"><b>รวม ' + d.rows.length + ' ห้อง</b></td>' + d.columns.map(function(c){ return '<td class="r"><b>' + rpCell(t.cells[c.key]) + '</b></td>'; }).join('') +
+    '<td class="r"><b>' + rpMoney(t.total) + '</b></td><td class="r"><b>' + rpMoney(t.paid) + '</b></td><td class="r"><b>' + rpMoney(t.due) + '</b></td></tr>';
+  return rpTable(head, rows, foot);
+}
+
+/* ---------------- แท็บ ค่าน้ำ-ค่าไฟ ---------------- */
+
+function rpUtilState(x, who){
+  if (x.state === 'over') return '<span class="b dgr">เกินบิลจริง (สคบ. 2568)</span>';
+  if (x.state === 'nobill') return '<span class="b warn">ยังไม่กรอกบิล' + who + '</span>';
+  if (x.state === 'none') return '<span class="muted">–</span>';
+  return '<span class="b ok">ไม่เกินบิลจริง</span>';
+}
+function rpUtilityHtml(d){
+  var head = '<th>เดือนใช้งาน</th>' +
+    ['ค่าไฟ', 'ค่าน้ำ'].map(function(n){ return '<th class="r">' + n + ' หน่วยรวม</th><th class="r">' + n + 'ที่เก็บ</th><th class="r">บิลจริง</th><th class="r">ส่วนต่าง</th><th>สถานะ</th>'; }).join('');
+  var any = false;
+  var rows = d.months.map(function(m){
+    var cells = [['elec', 'การไฟฟ้า'], ['water', 'การประปา']].map(function(p){
+      var x = m[p[0]];
+      if (x.state !== 'none') any = true;
+      return '<td class="r">' + (x.units ? money(x.units, 2) : '<span class="muted">–</span>') + '</td><td class="r">' + rpCell(x.collected) + '</td><td class="r">' +
+        (x.bill === null ? '<span class="muted">–</span>' : rpMoney(x.bill)) + '</td><td class="r">' + (x.diff === null ? '<span class="muted">–</span>' : rpMoney(x.diff)) + '</td><td>' + rpUtilState(x, p[1]) + '</td>';
+    }).join('');
+    return '<tr><td><b>' + esc(rpMonthLabel(m.month)) + '</b></td>' + cells + '</tr>';
+  }).join('');
+  d.empty = !any;
+  return '<div class="bs-note mb12">ค่าไฟ/ค่าน้ำของเดือนใช้งาน M อยู่ในบิลเดือน M+1 · ส่วนต่าง = บิลจริง − ยอดที่เก็บ (ติดลบ = เก็บเกินบิลจริง) · แสดง 12 เดือนย้อนหลัง</div>' +
+    (any ? '' : '<div class="empty">ยังไม่มีบิลที่ออกจากระบบนี้ในช่วงนี้<br><span class="fs12">ประวัติจาก Horga จะเข้ามาหลังนำเข้า (เฟส 1f)</span></div>') + rpTable(head, rows);
+}
+
+/* ---------------- แท็บ เงินสดรับ-จ่ายรายวัน ---------------- */
+
+function rpCashHtml(d){
+  if (d.empty) return '<div class="empty">ไม่มีรายการรับ-จ่ายในเดือนนี้<br><span class="fs12">บันทึกที่หน้ารายรับ-รายจ่าย หรือรับเงินที่หน้าจ่ายบิล</span></div>';
+  var head = '<th>วันที่</th><th>รายการ</th><th class="r">รับ</th><th class="r">จ่าย</th><th class="r">คงเหลือสะสม</th>';
+  var rows = '';
+  d.days.forEach(function(day){
+    day.items.forEach(function(it, i){
+      rows += '<tr><td>' + (i === 0 ? esc(rpDayLabel(day.date)) : '') + '</td><td>' + esc(it.desc) + '</td><td class="r">' + rpCell(it.inSatang) + '</td><td class="r">' + rpCell(it.outSatang) + '</td><td class="r">' + rpMoney(it.balance) + '</td></tr>';
+    });
+  });
+  var foot = '<tr><td colspan="2"><b>รวมทั้งเดือน</b></td><td class="r"><b>' + rpMoney(d.totalIn) + '</b></td><td class="r"><b>' + rpMoney(d.totalOut) + '</b></td><td class="r"><b>' + rpMoney(d.balance) + '</b></td></tr>';
+  return rpTable(head, rows, foot) + '<div class="fs12 muted mt8">' + esc(d.keepNote || '') + ' · เริ่มนับคงเหลือจาก 0 ทุกต้นเดือน</div>';
+}
+
+/* ---------------- แท็บ ภาษี ---------------- */
+
+function rpTaxHtml(d){
+  if (d.empty) return '<div class="empty">ยังไม่มีเงินที่รับจากใบเสร็จของระบบนี้ในปีนี้<br><span class="fs12">ประวัติจาก Horga จะเข้ามาหลังนำเข้า (เฟส 1f)</span></div>';
+  var v = d.vat, pct = v.thresholdSatang > 0 ? Math.min(100, Math.round(v.pct * 1000) / 10) : 0;
+  var vat = '<div class="card rp-vat rp-' + esc(v.level) + '"><div class="card-b"><b>ยอดที่นับเข้าเกณฑ์ VAT สะสมปีนี้</b> ' + rpMoney(v.counted) + ' / ' + rpMoney(v.thresholdSatang) + ' บาท' +
+    ' <span class="muted">(' + (v.thresholdSatang > 0 ? (Math.round(v.pct * 1000) / 10) + '%' : 'ยังไม่ตั้งเกณฑ์') + ')</span>' +
+    '<div class="rp-meter" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + pct + '"><i style="width:' + pct + '%"></i></div>' +
+    (v.message ? '<div class="rp-vmsg">⚠️ ' + esc(v.message) + '</div>' : '') +
+    '<div class="fs12 muted">นับเฉพาะป้าย ' + esc(d.countedGroups.join(' · ')) + ' · เกณฑ์แก้ได้ที่ ตั้งค่าหอพัก › ข้อมูลหอพัก</div></div></div>';
+  var head = '<th>เดือน</th>' + d.groups.map(function(g){ return '<th class="r">' + esc(g) + '</th>'; }).join('') + '<th class="r">รวมรับ</th><th class="r">นับเข้าเกณฑ์ VAT</th>';
+  var line = function(lbl, x, strong){
+    return '<td>' + (strong ? '<b>' + esc(lbl) + '</b>' : esc(lbl)) + '</td>' + d.groups.map(function(g){ var s = x.groups[g]; return '<td class="r">' + (strong ? '<b>' + rpCell(s) + '</b>' : rpCell(s)) + '</td>'; }).join('') +
+      '<td class="r">' + (strong ? '<b>' + rpMoney(x.total) + '</b>' : rpMoney(x.total)) + '</td><td class="r">' + (strong ? '<b>' + rpMoney(x.vat) + '</b>' : rpMoney(x.vat)) + '</td>';
+  };
+  var rows = d.months.map(function(m, i){ return '<tr>' + line(TH_MON[i], m, false) + '</tr>'; }).join('');
+  var foot = '<tr>' + line('ครึ่งปี ม.ค.–มิ.ย. (ภ.ง.ด.94)', d.half, true) + '</tr><tr>' + line('ทั้งปี (ภ.ง.ด.90)', d.full, true) + '</tr>';
+  return vat + (d.warnings || []).map(function(w){ return '<div class="bs-note warn mb12">⚠️ ' + esc(w) + '</div>'; }).join('') +
+    '<div class="bs-note mb12">นับตามวันที่รับเงิน (เกณฑ์เงินสด) · เงินที่จ่ายบางส่วนแบ่งตามสัดส่วนรายการในบิล · <b>' + esc(d.disclaimer || '') + '</b></div>' + rpTable(head, rows, foot) + (d.notes || []).map(function(n){ return '<div class="fs12 muted mt8">• ' + esc(n) + '</div>'; }).join('');
+}
+
+/* ---------------- ดาวน์โหลด / พิมพ์ ---------------- */
+
+function rpCsvField(v){
+  var s = String(v === null || v === undefined ? '' : v);
+  if (/^[=+\-@\t\r]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s)) s = "'" + s;       // กันสูตรใน Excel (ข้อความจากข้อมูล)
+  return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+}
+function rpBaht(satang){ return ((Number(satang) || 0) / 100).toFixed(2); }
+
+/** แถวของไฟล์ CSV (ตารางแรก = หัวคอลัมน์ไทย) — แยกจากการดาวน์โหลดเพื่อทดสอบได้ */
+function rpCsvRows(){
+  var d = RP.data, out = [], h = d.head || {};
+  out.push([h.name || '', h.taxId ? 'เลขประจำตัวผู้เสียภาษี ' + h.taxId : '']);
+  out.push([rpTitle(), RP.tab === 'tax' ? 'ปี พ.ศ. ' + (Number(RP.year) + 543) : rpMonthLabel(RP.month)]);
+  if (RP.tab === 'invoices') {
+    out.push(['ห้อง', 'ผู้เช่า', 'เลขที่เอกสาร'].concat(d.columns.map(function(c){ return c.label; }), ['ยอดรวม', 'รับแล้ว', 'ค้าง']));
+    d.rows.forEach(function(r){ out.push([r.room, r.tenant, r.docNo].concat(d.columns.map(function(c){ return rpBaht(r.cells[c.key]); }), [rpBaht(r.total), rpBaht(r.paid), rpBaht(r.due)])); });
+    out.push(['รวม', '', ''].concat(d.columns.map(function(c){ return rpBaht(d.totals.cells[c.key]); }), [rpBaht(d.totals.total), rpBaht(d.totals.paid), rpBaht(d.totals.due)]));
+  } else if (RP.tab === 'utility') {
+    out.push(['เดือนใช้งาน', 'ค่าไฟ หน่วยรวม', 'ค่าไฟที่เก็บ', 'บิลการไฟฟ้า', 'ส่วนต่าง', 'สถานะค่าไฟ', 'ค่าน้ำ หน่วยรวม', 'ค่าน้ำที่เก็บ', 'บิลการประปา', 'ส่วนต่าง', 'สถานะค่าน้ำ']);
+    var st = { over: 'เกินบิลจริง (สคบ. 2568)', nobill: 'ยังไม่กรอกบิล', none: '', ok: 'ไม่เกินบิลจริง' };
+    d.months.forEach(function(m){
+      out.push([rpMonthLabel(m.month), m.elec.units, rpBaht(m.elec.collected), m.elec.bill === null ? '' : rpBaht(m.elec.bill), m.elec.diff === null ? '' : rpBaht(m.elec.diff), st[m.elec.state],
+        m.water.units, rpBaht(m.water.collected), m.water.bill === null ? '' : rpBaht(m.water.bill), m.water.diff === null ? '' : rpBaht(m.water.diff), st[m.water.state]]);
+    });
+  } else if (RP.tab === 'cash') {
+    out.push(['วันที่', 'รายการ', 'รับ', 'จ่าย', 'คงเหลือสะสม']);
+    d.days.forEach(function(day){ day.items.forEach(function(it){ out.push([day.date, it.desc, rpBaht(it.inSatang), rpBaht(it.outSatang), rpBaht(it.balance)]); }); });
+    out.push(['รวมทั้งเดือน', '', rpBaht(d.totalIn), rpBaht(d.totalOut), rpBaht(d.balance)]);
+    out.push([d.keepNote || '']);
+  } else {
+    out.push(['เดือน'].concat(d.groups, ['รวมรับ', 'นับเข้าเกณฑ์ VAT']));
+    var row = function(lbl, x){ return [lbl].concat(d.groups.map(function(g){ return rpBaht(x.groups[g]); }), [rpBaht(x.total), rpBaht(x.vat)]); };
+    d.months.forEach(function(m, i){ out.push(row(TH_MON[i], m)); });
+    out.push(row('ครึ่งปี ม.ค.–มิ.ย. (ภ.ง.ด.94)', d.half)); out.push(row('ทั้งปี (ภ.ง.ด.90)', d.full));
+    out.push(['เกณฑ์ VAT (บาท)', rpBaht(d.vat.thresholdSatang), 'ยอดสะสมที่นับ', rpBaht(d.vat.counted)]);
+    out.push([d.disclaimer || '']);
+  }
+  return out;
+}
+function rpCsvText(){
+  return '﻿' + rpCsvRows().map(function(r){ return r.map(rpCsvField).join(','); }).join('\r\n') + '\r\n';
+}
+function rpCsv(){
+  if (!RP.data) return;
+  var name = 'รายงาน-' + RP.tab + '-' + (RP.tab === 'tax' ? RP.year : RP.month) + '.csv';
+  saveTextFile(name, rpCsvText(), 'text/csv');
+}
+function rpPrint(){
+  try { window.print(); } catch (e) { toast('เครื่องนี้สั่งพิมพ์ไม่ได้', 'err'); }
 }
 </script>
 <script>boot();</script>

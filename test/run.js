@@ -458,7 +458,7 @@ check('api bootstrap สำเร็จ', boot.ok, true);
 check('bootstrap ส่ง 24 ห้อง', boot.data.rooms.length, 24);
 check('bootstrap ส่งตัวเลือกหมวดหมู่', boot.data.schema.purchaseCategories.length > 5, true);
 check('api คำสั่งผิดคืน error', api('ไม่มีจริง').ok, false);
-check("api ทุก route เรียกได้", Object.keys(API_ROUTES).length, 115);
+check("api ทุก route เรียกได้", Object.keys(API_ROUTES).length, 116);
 
 console.log('\n── 10. รายรับ-รายจ่ายรายเดือน ──');
 check('นำเข้า 32 รายการ', readRows_(SHEETS.FINANCE).length, 32);
@@ -3095,7 +3095,7 @@ onCloudflare_ = () => true;
      ADMIN_ONLY_ACTIONS.test('billPay.cancel'), ADMIN_ONLY_ACTIONS.test('billPay.record'),
      WRITE_ACTIONS.test('billPay.list'), MUTATING_ACTIONS.test('billPay.outstanding')],
     [[true, true, true, true], true, false, false, false]);
-  check('ไม่มีคำสั่งลบการรับเงิน', Object.keys(API_ROUTES).filter(k => /^billPay\./.test(k)).sort(), ['billPay.cancel', 'billPay.confirm', 'billPay.edit', 'billPay.list', 'billPay.match', 'billPay.outstanding', 'billPay.record', 'billPay.reject']);
+  check('ไม่มีคำสั่งลบการรับเงิน', Object.keys(API_ROUTES).filter(k => /^billPay\./.test(k)).sort(), ['billPay.cancel', 'billPay.confirm', 'billPay.doc', 'billPay.edit', 'billPay.list', 'billPay.match', 'billPay.outstanding', 'billPay.record', 'billPay.reject']);
   check('ผู้ดูรับเงินไม่ได้ · ผู้แก้ไขรับได้แต่ยกเลิกไม่ได้', [rec({}, vs).ok, rec({ amount: 1, payDate: '2026-02-01' }, ed).ok], [false, true]);
   const edPay = pays()[0];
   check('ผู้แก้ไขยกเลิกใบเสร็จไม่ได้', ed('billPay.cancel', { id: edPay.id, reason: 'ทดสอบ' }).ok, false);
@@ -3267,6 +3267,7 @@ onCloudflare_ = () => true;
   const dn = (iso) => billPayDayNum_(iso);
   const cl = (x) => Math.round(x * 1e6) / 1e6;
   const interest = (bal, days) => Math.ceil(cl(bal * 5 / 100 * days / 365));
+  const interestSum = (segs) => Math.ceil(cl(segs.reduce((a, [bal, days]) => a + bal * 5 / 100 * days / 365, 0)));
   const G = () => bs('billInv.get', { month: M }).data;
   const DR = () => G().rooms.filter(r => r.room === ROOM)[0];
   const lateLine = (d) => d.lines.filter(l => l.key === 'late')[0];
@@ -3310,11 +3311,11 @@ onCloudflare_ = () => true;
   check('จ่ายครบช้า 5 วัน → ค่าปรับถึงวันที่จ่ายครบ (ไม่ใช่ถึงวันออกบิล)', [lateLine(d3).satang, lateLine(d3).label, d3.late.paidOn], [interest(400000, 5), 'ค่าปรับชำระล่าช้า บิล INV202610009001 (5 วัน)', '2026-10-15']);
   reset();
   pay(100000, '2026-10-20');
-  const d4 = DR(), feeP = interest(400000, 10) + interest(300000, dn(eff) - dn('2026-10-20'));
+  const d4 = DR(), feeP = interestSum([[400000, 10], [300000, dn(eff) - dn('2026-10-20')]]);
   check('แบ่งจ่าย (ยังไม่ครบ): ดอกเบี้ยคิดเป็นช่วงตามยอดคงเหลือจริง · ยอดค้างเดิมเหลือ 3,000', [lateLine(d4).satang, d4.prevDue[0].remaining], [feeP, 300000]);
   pay(300000, '2026-11-10');
   const d5 = DR();
-  check('แบ่งจ่ายจนครบ: คิดถึงวันที่จ่ายครบ ช่วงที่ 2 ใช้ยอด 3,000', [lateLine(d5).satang, d5.late.days, d5.prevDue.length], [interest(400000, 10) + interest(300000, dn('2026-11-10') - dn('2026-10-20')), dn('2026-11-10') - dn(DUE), 0]);
+  check('แบ่งจ่ายจนครบ: คิดถึงวันที่จ่ายครบ ช่วงที่ 2 ใช้ยอด 3,000', [lateLine(d5).satang, d5.late.days, d5.prevDue.length], [interestSum([[400000, 10], [300000, dn('2026-11-10') - dn('2026-10-20')]]), dn('2026-11-10') - dn(DUE), 0]);
 
   // ---- แบบรายวัน / ขั้นบันได / ปิดรายห้อง ----
   reset();
@@ -3404,7 +3405,61 @@ onCloudflare_ = () => true;
   bs('billInv.cancel', { id: gid.id, reason: 'ยกเลิกบิลที่ใช้เครดิต' });
   check('ยกเลิกบิลที่ใช้เครดิต → เครดิตกลับมา แล้วยกเลิกใบเสร็จได้', [bs('billPay.cancel', { id: bigId, reason: 'ทดสอบเครดิตถูกใช้' }).ok, pays().filter(r => r.id === bigId)[0].status], [true, 'ยกเลิก']);
   reset();
+  // ---- รอบตรวจ: ปัดขึ้นครั้งเดียว / ไม่คิดเกินวันออกบิล / เตือนเมื่อค่าปรับที่ลดไว้ถูกล้าง ----
+  {
+    const cfgL = billInvLateCfg_(billBuildingValues_());
+    const srcInv = findRow_(SHEETS.BILL_INVOICES, 'BI-L0001');
+    const mk = (id, date) => ({ id, status: 'ยืนยันแล้ว', payDate: date, allocations: JSON.stringify([{ invId: 'BI-L0001', satang: 100000 }]) });
+    const rows = [mk('P1', '2026-10-20'), mk('P2', '2026-10-25'), mk('P3', '2026-10-30'), mk('P4', '2026-11-05')].map((r, i) => Object.assign(r, { allocations: JSON.stringify([{ invId: 'BI-L0001', satang: 100000 }]) }));
+    const raw = (400000 * 10 + 300000 * 5 + 200000 * 5 + 100000 * 6) * 5 / 100 / 365;
+    const mid = billInvLateFor_(srcInv, 'ดอกเบี้ยผิดนัด', cfgL, rows, '2026-11-20');
+    check('ดอกเบี้ยหลายช่วง: รวมไม่ปัดก่อน แล้วปัดขึ้นครั้งเดียว', mid.satang, Math.ceil(cl(raw)));
+    const capped = billInvLateFor_(srcInv, 'ดอกเบี้ยผิดนัด', cfgL, [{ id: 'P9', status: 'ยืนยันแล้ว', payDate: '2026-10-30', allocations: JSON.stringify([{ invId: 'BI-L0001', satang: 400000 }]) }], '2026-10-20');
+    check('จ่ายครบหลังวันออกบิล → คิดแค่ถึงวันออกบิล (10 วัน) ไม่ใช่ถึงวันที่จ่าย', [capped.satang, capped.days, capped.paidOn], [interest(400000, 10), 10, '']);
+    reset();
+    sl(Math.floor(C / 2));
+    check('ก่อนเปลี่ยนบิลต้นทาง: การลดค่าปรับยังอยู่ ไม่มีคำเตือนล้าง', [lateLine(DR()).satang, DR().warnings.some(w => /ถูกล้าง/.test(w))], [Math.floor(C / 2), false]);
+    updateRow_(SHEETS.BILL_INVOICES, findRow_(SHEETS.BILL_INVOICES, 'BI-L0001')._row, Object.assign({}, findRow_(SHEETS.BILL_INVOICES, 'BI-L0001'), { status: 'ยกเลิก' }));
+    insertRow_(SHEETS.BILL_INVOICES, { id: 'BI-L0003', month: SRC, room: ROOM, tenant: 'ผู้เช่า 311', status: 'ออกแล้ว', docNo: 'INV202610009003', issueDate: '2026-09-30', dueDate: DUE, lines: '[]', extras: '[]', note: '', subtotal: 400000, roundAdjust: 0, total: 400000, issuedBy: 'a', issuedAt: '2026-09-30T00:00:00.000Z', history: '[]', updatedAt: '2026-09-30T00:00:00.000Z' });
+    const dw = DR();
+    check('บิลต้นทางออกใหม่ → ค่าปรับที่เคยลดถูกล้าง และมีคำเตือน (ไม่หายเงียบ)', [lateLine(dw).satang, dw.warnings.some(w => /ค่าปรับที่เคยลด\/ยกเว้นถูกล้างเพราะบิลต้นทางออกใหม่/.test(w))], [lateLine(dw).satang === dw.late.computedSatang ? dw.late.computedSatang : -1, true]);
+  }
   check('ล้างข้อมูลทดสอบแล้ว ไม่มีเครดิต/ค้างเหลือในห้อง (ยกเว้นบิลต้นทางที่ยังไม่จ่าย)', [bs('billPay.outstanding').data.rooms.filter(r => r.room === ROOM)[0].credit, DR().creditApplied], [0, 0]);
+}
+onCloudflare_ = _cfHost;
+
+console.log('\n── 1e-3. ใบเสร็จ (เอกสาร) billPay.doc ──');
+onCloudflare_ = () => true;
+{
+  const bs = (action, p) => api(action, Object.assign({ _key: adminKey }, p || {}));
+  const vs = (action, p) => api(action, Object.assign({ _key: getSetting_('view_token', '') }, p || {}));
+  const ROOM = '311';
+  readRows_(SHEETS.BILL_PAYMENTS).forEach(r => { if (r.status === 'ยืนยันแล้ว' || r.status === 'รอตรวจ') updateRow_(SHEETS.BILL_PAYMENTS, r._row, Object.assign({}, r, { status: 'ยกเลิก' })); });
+  readRows_(SHEETS.BILL_INVOICES).forEach(r => { if (r.status !== 'ยกเลิก') updateRow_(SHEETS.BILL_INVOICES, r._row, Object.assign({}, r, { status: 'ยกเลิก' })); });
+  bs('billBuilding.save', { values: { bill_name: 'หอพักทดสอบ', bill_tax_id: '0105500000003', bill_address: 'ที่อยู่ทดสอบ', bill_phone: '020000000', bill_signer: 'ผู้รับเงินทดสอบ', bill_footer_receipt: 'ขอบคุณที่ชำระเงิน' } });
+  insertRow_(SHEETS.BILL_INVOICES, { id: 'BI-D0001', month: '2026-10', room: ROOM, tenant: 'ผู้เช่า 311', status: 'ออกแล้ว', docNo: 'INV202610009101', issueDate: '2026-09-30', dueDate: '2026-10-10', lines: '[]', extras: '[]', note: '', subtotal: 100000, roundAdjust: 0, total: 100000, issuedBy: 'a', issuedAt: '2026-09-30T00:00:00.000Z', history: '[]', updatedAt: '2026-09-30T00:00:00.000Z' });
+  const r1 = bs('billPay.record', { room: ROOM, payDate: '2026-10-05', amount: 150000, channel: 'เงินสด', confirm: true });
+  const id1 = r1.data.payment.id, no1 = r1.data.payment.docNo;
+  const doc = (ids, as) => (as || bs)('billPay.doc', { ids });
+  const d = doc([id1]);
+  const rc = d.ok && d.data.receipts[0];
+  check('billPay.doc: ผู้ดูเรียกไม่ได้ · ไม่ใช่คำสั่งเขียน · ไม่ระบุใบ/เกิน 100 → ปฏิเสธ', [vs('billPay.doc', { ids: [id1] }).ok, WRITE_ACTIONS.test('billPay.doc'), doc([]).ok, doc(new Array(101).fill(id1)).ok], [false, false, false, false]);
+  check('ม.105 ทวิ: ชื่อ+เลขผู้เสียภาษีผู้ออก · เลขที่ · วันที่ · จำนวนเงิน (ตัวเลข+ตัวหนังสือ)', [d.data.header.name, d.data.header.taxId, rc.docNo, rc.payDate, rc.amount, rc.amountText], ['หอพักทดสอบ', '0105500000003', no1, '2026-10-05', 150000, billBahtText_(150000)]);
+  check('หัวเอกสารมีที่อยู่/โทร · ข้อความท้ายใบเสร็จ · ผู้รับเงิน', [d.data.header.address, d.data.header.phone, d.data.header.footer, rc.receiver], ['ที่อยู่ทดสอบ', '020000000', 'ขอบคุณที่ชำระเงิน', 'ผู้รับเงินทดสอบ']);
+  check('ตารางตัดบิล: INV · เดือน · จำนวน + เครดิตยกไป', [rc.allocations.map(a => [a.docNo, a.month, a.satang]), rc.creditAdded, rc.room, rc.channel], [[['INV202610009101', '2026-10', 100000]], 50000, ROOM, 'เงินสด']);
+  check('ไม่มี QR / ไม่มีเลขบัญชีเต็มในข้อมูลใบเสร็จ', [JSON.stringify(rc).indexOf('qr') < 0, 'accountNo' in rc, rc.cancelled, rc.replacesDocNo], [true, false, false, '']);
+  bs('billPay.cancel', { id: id1, reason: 'กรอกผิด' });
+  const dc = doc([id1]).data.receipts[0];
+  check('ใบยกเลิก: ยังมีเลขที่เดิม + ธง cancelled + เหตุผล', [dc.docNo, dc.cancelled, dc.cancelReason, dc.status], [no1, true, 'กรอกผิด', 'ยกเลิก']);
+  const r2 = bs('billPay.record', { room: ROOM, payDate: '2026-10-05', amount: 150000, channel: 'เงินสด', confirm: true, replacesDocNo: no1 });
+  const dr2 = doc([r2.data.payment.id]).data.receipts[0];
+  check('ใบออกแทน: อ้างเลขใบเดิม · เลขที่ใหม่ไม่ซ้ำ', [dr2.replacesDocNo, dr2.docNo !== no1], [no1, true]);
+  const pend = bs('billPay.record', { room: ROOM, payDate: '2026-10-06', amount: 1000, channel: 'เงินสด', confirm: false });
+  const dm = doc([pend.data.payment.id, 'ไม่มีจริง', r2.data.payment.id]).data;
+  check('รอตรวจ/ไม่พบ → ข้าม พร้อมเหตุผล · ใบที่ออกได้ยังคืนมา', [dm.receipts.length, dm.skipped.length], [1, 2]);
+  bs('billPay.reject', { id: pend.data.payment.id, reason: 'ล้าง' });
+  bs('billPay.cancel', { id: r2.data.payment.id, reason: 'ล้างทดสอบ' });
+  updateRow_(SHEETS.BILL_INVOICES, findRow_(SHEETS.BILL_INVOICES, 'BI-D0001')._row, Object.assign({}, findRow_(SHEETS.BILL_INVOICES, 'BI-D0001'), { status: 'ยกเลิก' }));
 }
 onCloudflare_ = _cfHost;
 

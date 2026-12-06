@@ -10,7 +10,7 @@
      แท็บ: pay (รับเงิน) · pend (รอตรวจ n) · due (ค้างชำระ) · rcpt (ใบเสร็จ)
    ========================================================= */
 
-var PY = { tab: 'pay', data: null, f: null, scanHtml: '', matches: null, busy: false };
+var PY = { tab: 'pay', data: null, f: null, scanHtml: '', matches: null, busy: false, rcMonth: '' };
 
 ROUTES.payments = {
   load: function(){
@@ -28,7 +28,7 @@ ROUTES.payments = {
 };
 
 function pyBlank(){
-  return { room: '', amount: '', payDate: pyToday(), channel: 'เงินสด', accountId: '', slipRef: '', note: '', file: null, scanned: false };
+  return { room: '', amount: '', payDate: pyToday(), channel: 'เงินสด', accountId: '', slipRef: '', note: '', file: null, scanned: false, replacesDocNo: '' };
 }
 function pyToday(){
   var d = new Date();
@@ -99,6 +99,7 @@ function pyPayHtml(d){
       '<div class="scan-tip">ถ่ายรูปหรือเลือกรูปสลิป — ระบบอ่าน<b>ยอด วันที่ เลขอ้างอิง</b>แล้วหาห้องที่ตรงให้ · <b>ต้องตรวจยอดในแอปธนาคารก่อนกดยืนยัน</b></div></div>';
   }
   var form =
+    (f.replacesDocNo ? '<div class="bs-note warn" id="pyReplNote">ออกใบเสร็จใหม่แทนใบเลขที่ <b>' + esc(f.replacesDocNo) + '</b> (ที่ยกเลิกแล้ว) — ใบใหม่จะระบุเลขใบเดิม <button type="button" class="btn sm" onclick="pyReplClear()">ไม่อ้างใบเดิม</button></div>' : '') +
     scan + '<div id="pyScanOut">' + PY.scanHtml + '</div>' +
     '<div class="py-grid">' +
       '<label class="py-f"><span>ห้อง</span>' + roomSel + '</label>' +
@@ -184,15 +185,14 @@ function pySubmit(confirm){
   up.then(function(refs){
     return callApi('billPay.record', {
       room: f.room, payDate: f.payDate, amount: sat, channel: f.channel, accountId: f.channel === 'โอน' ? f.accountId : '',
-      slipRef: f.slipRef, slips: refs.map(function(r){ return r.url; }), note: f.note, confirm: confirm
+      slipRef: f.slipRef, slips: refs.map(function(r){ return r.url; }), note: f.note, confirm: confirm, replacesDocNo: f.replacesDocNo || ''
     });
   }).then(function(res){
     var p = res.payment;
     PY.f = pyBlank(); PY.scanHtml = ''; PY.matches = null;
     if (p.docNo) {
       toast('ออกใบเสร็จ ' + p.docNo + ' แล้ว', 'ok');
-      openModal('ออกใบเสร็จแล้ว', '<div class="py-done"><div class="big">' + esc(p.docNo) + '</div><div>ห้อง ' + esc(p.room) + ' · ' + pySat(p.amount) + ' ฿' +
-        (p.creditAdded ? '<br>เก็บเป็นเครดิต ' + pySat(p.creditAdded) + ' ฿' : '') + '</div></div>', '<button class="btn pri" onclick="closeModal()">ตกลง</button>');
+      pyOpenReceipt(p.id);
     } else toast('บันทึกเป็น "รอตรวจ" แล้ว — ไปยืนยันที่แท็บ รอตรวจ', 'ok');
     return pyReload();
   }).catch(function(e){
@@ -288,6 +288,7 @@ function pyConfirmPend(id){
   confirmAction('ยืนยันรับเงิน ' + pySat(p.amount) + ' บาท ของห้อง ' + p.room + ' แล้วใช่ไหม? (ตรวจยอดในแอปธนาคารแล้ว)', function(){
     callApi('billPay.confirm', { id: id }).then(function(res){
       toast('ออกใบเสร็จ ' + res.payment.docNo + ' แล้ว', 'ok');
+      pyOpenReceipt(res.payment.id);
       return pyReload();
     }).catch(function(e){ toast(e.message || e, 'err'); });
   });
@@ -331,11 +332,60 @@ function pyDueHtml(d){
   }).join('') + '</div>');
 }
 function pyPayRoom(room){ PY.tab = 'pay'; PY.f.room = room; PY.f.accountId = pyDefaultAccount(room); pyRerender(); }
+function pyReplClear(){ PY.f.replacesDocNo = ''; pyRerender(); }
+
+/* ---------------- แท็บ ใบเสร็จ ---------------- */
+
+/** เปิดใบเสร็จ (หน้าดู/พิมพ์/แชร์ของ InvoiceDoc.html โหมดใบเสร็จ) */
+function pyOpenReceipt(ids){
+  idocOpenReceipts(Array.isArray(ids) ? ids : [ids]).catch(function(e){ toast(e.message || e, 'err'); });
+}
+function pyRcpts(){ return (PY.data.list || []).filter(function(p){ return p.docNo; }).sort(function(a, b){ return a.docNo < b.docNo ? 1 : a.docNo > b.docNo ? -1 : 0; }); }
+function pyRcMonths(){
+  var m = {};
+  pyRcpts().forEach(function(p){ m[String(p.payDate).slice(0, 7)] = true; });
+  return Object.keys(m).sort().reverse();
+}
+function pyRcMonth(v){ PY.rcMonth = v; pyRerender(); }
 function pyRcptHtml(){
-  var rows = (PY.data.list || []).filter(function(p){ return p.docNo; });
-  if (!rows.length) return '<div class="empty">ยังไม่มีใบเสร็จ</div>';
-  return card('ใบเสร็จ', '<div class="py-lines">' + rows.map(function(p){
-    return '<div class="py-ln' + (p.status === 'ยกเลิก' ? ' od' : '') + '"><span><b>' + esc(p.docNo) + '</b> · ห้อง ' + esc(p.room) + ' · ' + esc(thDate(p.payDate)) + (p.status === 'ยกเลิก' ? ' · ยกเลิก' : '') + '</span><span>' + pySat(p.amount) + ' ฿</span></div>';
-  }).join('') + '</div>');
+  var all = pyRcpts();
+  if (!all.length) return '<div class="empty">ยังไม่มีใบเสร็จ</div>';
+  var months = pyRcMonths();
+  if (PY.rcMonth && months.indexOf(PY.rcMonth) < 0) PY.rcMonth = '';
+  var rows = all.filter(function(p){ return !PY.rcMonth || String(p.payDate).slice(0, 7) === PY.rcMonth; });
+  var sel = '<label class="py-f"><span>เดือนที่รับเงิน</span><select class="sel" id="pyRcMonth" onchange="pyRcMonth(this.value)"><option value="">ทุกเดือน</option>' + months.map(function(m){
+    return '<option value="' + esc(m) + '"' + (PY.rcMonth === m ? ' selected' : '') + '>' + esc(ivMonthLabel(m)) + '</option>';
+  }).join('') + '</select></label>';
+  var openAll = '<button type="button" class="btn sm" id="pyRcAll" onclick="pyOpenReceipt(' + esc(JSON.stringify(rows.filter(function(p){ return p.status === 'ยืนยันแล้ว'; }).map(function(p){ return p.id; }).slice(0, 100))) + ')"' + (rows.some(function(p){ return p.status === 'ยืนยันแล้ว'; }) ? '' : ' disabled') + '>🖨 เปิด/พิมพ์ทั้งเดือน (ที่ใช้งานอยู่)</button>';
+  var list = '<div class="py-lines" id="pyRcList">' + rows.map(function(p){
+    var cx = p.status === 'ยกเลิก';
+    var btns = '<button type="button" class="btn sm" data-act="open" onclick="pyOpenReceipt(' + jsq(p.id) + ')">เปิด/พิมพ์/แชร์</button>';
+    if (cx) { if (canEdit()) btns += ' <button type="button" class="btn sm" data-act="repl" onclick="pyReplace(' + jsq(p.id) + ')">ออกใหม่แทน</button>'; }
+    else if (isAdminNow()) btns += ' <button type="button" class="btn sm dgr" data-act="cancel" onclick="pyCancelRc(' + jsq(p.id) + ')">ยกเลิก</button>';
+    return '<div class="py-ln' + (cx ? ' od' : '') + '" data-rc="' + esc(p.docNo) + '"><span><b>' + esc(p.docNo) + '</b> · ห้อง ' + esc(p.room) + ' · ' + esc(thDate(p.payDate)) +
+      (p.replacesDocNo ? ' · แทน ' + esc(p.replacesDocNo) : '') + (cx ? ' · ยกเลิก' + (p.cancelReason ? ' (' + esc(p.cancelReason) + ')' : '') : '') + '</span>' +
+      '<span>' + pySat(p.amount) + ' ฿ ' + btns + '</span></div>';
+  }).join('') + '</div>';
+  return card('ใบเสร็จ', '<div class="py-grid">' + sel + '</div><div class="mt8">' + openAll + '</div>' + list);
+}
+function pyRcById(id){ return (PY.data.list || []).filter(function(p){ return p.id === id; })[0] || null; }
+function pyCancelRc(id){
+  var p = pyRcById(id); if (!p) return;
+  openModal('ยกเลิกใบเสร็จ ' + p.docNo, '<p>ห้อง ' + esc(p.room) + ' · ' + pySat(p.amount) + ' ฿ — ยกเลิกแล้วยอดบิลที่ตัดไว้จะกลับมาค้าง และรายการรับเงินในบัญชีรายรับถูกลบ (เลขที่ใบเสร็จไม่ถูกใช้ซ้ำ)</p>' +
+    '<label class="py-f"><span>เหตุผล (อย่างน้อย 3 ตัวอักษร)</span><input class="inp" id="pyCxWhy" maxlength="200"></label>',
+    '<button class="btn" onclick="closeModal()">ไม่ยกเลิก</button> <button class="btn dgr" id="pyCxGo" onclick="pyCancelGo(' + jsq(id) + ')">ยืนยันยกเลิกใบเสร็จ</button>');
+}
+function pyCancelGo(id){
+  var why = (document.getElementById('pyCxWhy').value || '').trim();
+  callApi('billPay.cancel', { id: id, reason: why }).then(function(){ closeModal(); toast('ยกเลิกใบเสร็จแล้ว', 'ok'); return pyReload(); })
+    .catch(function(e){ toast(e.message || e, 'err'); });
+}
+/** ออกใหม่แทน: ไปแท็บรับเงินพร้อมกรอกค่าจากใบเดิม + จดเลขใบเดิม (replacesDocNo) */
+function pyReplace(id){
+  var p = pyRcById(id); if (!p) return;
+  PY.f = pyBlank();
+  PY.f.room = p.room; PY.f.amount = (p.amount / 100).toFixed(2); PY.f.payDate = p.payDate; PY.f.channel = p.channel;
+  PY.f.accountId = p.channel === 'โอน' ? (p.accountId || '') : ''; PY.f.replacesDocNo = p.docNo;
+  PY.tab = 'pay'; pyRerender();
 }
 </script>

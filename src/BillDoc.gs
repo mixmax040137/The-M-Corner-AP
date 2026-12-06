@@ -144,3 +144,45 @@ function billInvDoc_(p) {
   });
   return { month: draft.month, header: billDocHeader_(vals), bills: bills, skipped: skipped, warnings: warnings };
 }
+
+/**
+ * ใบเสร็จรับเงิน (เฟส 1e) — p = { ids:[รหัสใบรับเงิน], role } · ผู้แก้ไขขึ้นไปเท่านั้น · ไม่มี QR
+ * ออกได้เฉพาะใบ "ยืนยันแล้ว" (มีเลขที่) หรือ "ยกเลิก" ที่เคยมีเลขที่ (วาดลายน้ำ "ยกเลิก") · แสดงชื่อบัญชีรับเงิน ไม่แสดงเลขเต็ม
+ * ม.105 ทวิ: ชื่อ+เลขผู้เสียภาษีผู้ออก · เลขที่ · วันที่ · จำนวนเงิน · อ้างเลขใบที่ออกแทน
+ */
+function billPayDoc_(p) {
+  requireBillHost_();
+  p = p || {};
+  if (roleRank_(p.role) < roleRank_(ROLE.EDITOR)) throw new Error('ดูใบเสร็จสำหรับพิมพ์ได้เฉพาะผู้แก้ไขขึ้นไป');
+  if (!Array.isArray(p.ids) || !p.ids.length) throw new Error('ต้องระบุใบเสร็จที่จะดู');
+  if (p.ids.length > 100) throw new Error('ดูใบเสร็จได้ครั้งละไม่เกิน 100 ใบ');
+  var vals = billBuildingValues_();
+  var accounts = readRows_(SHEETS.BILL_ACCOUNTS);
+  var receipts = [], skipped = [];
+  p.ids.forEach(function (id) {
+    var r = findRow_(SHEETS.BILL_PAYMENTS, String(id));
+    if (!r) { skipped.push({ id: String(id), reason: 'ไม่พบใบรับเงิน' }); return; }
+    if (!r.docNo) { skipped.push({ id: r.id, reason: 'ใบรับเงินนี้ยังไม่มีเลขที่ใบเสร็จ (' + r.status + ')' }); return; }
+    var acc = null;
+    accounts.forEach(function (a) { if (r.accountId && String(a.id) === String(r.accountId)) acc = a; });
+    var allocs = billPayAllocs_(r).map(function (a) {
+      return { invId: a.invId, docNo: String(a.docNo || ''), month: String(a.month || ''), satang: Math.round(billNum_(a.satang)) };
+    });
+    var credit = Math.round(billNum_(r.creditAdded));
+    var amount = Math.round(billNum_(r.amount));
+    var room = findRow_(SHEETS.ROOMS, String(r.room), 'room');
+    receipts.push({
+      id: r.id, docNo: String(r.docNo), status: r.status, cancelled: r.status === 'ยกเลิก',
+      room: String(r.room), tenant: room ? String(room.tenant || room.name || '') : '', payer: String(r.payer || ''),
+      payDate: String(r.payDate), amount: amount, amountText: billBahtText_(amount),
+      allocations: allocs, creditAdded: credit,
+      channel: String(r.channel), accountName: acc ? String(acc.accountName || '') : '', bank: acc ? String(acc.bank || '') : '',
+      replacesDocNo: String(r.replacesDocNo || ''),
+      cancelReason: r.status === 'ยกเลิก' ? String(r.cancelReason || '') : '', cancelledAt: r.status === 'ยกเลิก' ? String(r.cancelledAt || '') : '',
+      note: String(r.note || ''), receiver: String(vals.bill_signer || '')
+    });
+  });
+  var header = billDocHeader_(vals);
+  header.footer = vals.bill_footer_receipt;
+  return { header: header, receipts: receipts, skipped: skipped };
+}

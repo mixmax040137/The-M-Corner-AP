@@ -247,6 +247,7 @@ table.t tbody tr:hover{background:var(--surface-2)}
 .room .dot{position:absolute;top:9px;right:9px;width:8px;height:8px;border-radius:99px;background:var(--line)}
 .room.s-ok .dot{background:var(--ok)} .room.s-warn .dot{background:var(--warn)}
 .room.s-dgr .dot{background:var(--danger)} .room.s-info .dot{background:var(--info)}
+.room.s-mute .dot{background:var(--muted,#9aa3ae)} .room.s-mute{border-left:3px solid var(--muted,#9aa3ae);opacity:.8}
 .room.s-ok{border-left:3px solid var(--ok)} .room.s-warn{border-left:3px solid var(--warn)}
 .room.s-dgr{border-left:3px solid var(--danger)} .room.s-info{border-left:3px solid var(--info)}
 .room.s-fan{border-left:3px solid var(--line);opacity:.75} .room.s-fan .dot{background:var(--muted)}
@@ -3602,7 +3603,7 @@ ROUTES.building = {
    7) ห้องพัก
    ============================================================ */
 ROUTES.rooms = {
-  load: function(){ return callApi('room.list').then(function(floors){ return { floors: floors, years: [] }; }); },
+  load: function(){ return Promise.all([callApi('room.list'), pyMapLoad()]).then(function(r){ return { floors: r[0], years: [], payMap: r[1] }; }); },
   render: function(d){
     var flat = [];
     d.floors.forEach(function(f){ f.rooms.forEach(function(r){ flat.push(r); }); });
@@ -3616,10 +3617,10 @@ ROUTES.rooms = {
     '</div>';
 
     var grid = card('🚪 ผังห้องพัก', roomFloors(flat, function(r){
-      var cls = r.status === 'มีผู้เช่า' ? 's-ok' : (r.status === 'ว่าง' ? 's-info' : 's-warn');
+      var cls = pyMapCls(r, d.payMap, r.status === 'มีผู้เช่า' ? 's-ok' : (r.status === 'ว่าง' ? 's-info' : 's-warn'));
       return { cls: cls, sub: esc(r.tenant || r.status || '') + (r.rent ? '<br>' + money(r.rent) + ' ฿' : '') + (r.cooling === 'พัดลม' ? ' 🌀' : ''),
                onclick: 'openRoom(' + jsq(r.room) + ')' };
-    }), '<span class="fs12 muted">คลิกที่ห้องเพื่อดูประวัติทั้งหมดของห้องนั้น · 🌀 = ห้องพัดลม</span>');
+    }), '<span class="fs12 muted">คลิกที่ห้องเพื่อดูประวัติทั้งหมดของห้องนั้น · 🌀 = ห้องพัดลม' + (d.payMap ? PY_MAP_LEGEND : '') + '</span>');
 
     return head + grid;
   }
@@ -4120,6 +4121,28 @@ function card(title, body, actions, flush){
 }
 
 /** วาดผังห้องแบ่งตามชั้น — decorate(room) -> {cls, sub, onclick} */
+/* ---------------- สีบนผังห้อง (ใช้ที่หน้าห้องพัก + ภาพรวมค่าเช่า · เฉพาะ Cloudflare) ---------------- */
+
+/** ดึงสถานะค้างชำระรายห้อง → { ห้อง: 's-ok' | 's-warn' | 's-dgr' } · Apps Script/ดึงไม่ได้ → null (ผังใช้สีเดิม) */
+function pyMapLoad(){
+  if (!(S.boot && S.boot.billSettings)) return Promise.resolve(null);
+  return callApi('billPay.outstanding').then(function(o){
+    var m = {};
+    (o.rooms || []).forEach(function(r){
+      var partial = r.invoices.some(function(i){ return i.paid > 0 && i.remaining > 0; });
+      m[r.room] = r.overdue ? 's-dgr' : ((r.pending > 0 || partial) ? 's-warn' : 's-ok');
+    });
+    return m;
+  }, function(){ return null; });
+}
+/** คลาสสีของห้องบนผัง: ห้องว่าง/ปิดปรับปรุง = เทา · ที่เหลือตามสถานะค้าง (เขียว ไม่ค้าง · เหลือง รอตรวจ/จ่ายบางส่วน · แดง เลยกำหนด) */
+function pyMapCls(r, map, fallback){
+  if (!map) return fallback;
+  if (r.status !== 'มีผู้เช่า') return 's-mute';
+  return map[r.room] || 's-ok';
+}
+var PY_MAP_LEGEND = ' · <b>สีสถานะค้างชำระ:</b> เขียว = ไม่มีค้าง · เหลือง = รอตรวจ/จ่ายบางส่วน · แดง = เลยกำหนด · เทา = ห้องว่าง';
+
 function roomFloors(rooms, decorate){
   var byFloor = {};
   rooms.forEach(function(r){
@@ -9474,7 +9497,7 @@ function mtFormDelete(room){
    ปุ่มที่แก้ข้อมูลตั้งชื่อขึ้นต้น ivForm… หรือซ่อนเองตาม d.canEdit — ผู้ดูอย่างเดียวไม่เห็น
    ========================================================= */
 
-var IV = { month: '', monthPicked: false, data: null, edit: null, msg: '' };
+var IV = { month: '', monthPicked: false, data: null, edit: null, msg: '', pay: {} };
 var IV_KINDS = [['extra', 'ค่าใช้จ่ายเพิ่ม'], ['discount', 'ส่วนลด'], ['carry', 'ยอดค้างยกมา']];
 
 ROUTES.invoices = {
@@ -9533,7 +9556,19 @@ function ivDateLabel(iso){
 function ivFetch(){
   return callApi('billInv.get', { month: IV.month }).then(function(d){
     IV.data = d;
-    return d;
+    // สถานะการชำระ (ชำระแล้ว/บางส่วน/ค้าง) ของบิลที่ออกแล้ว — จาก billPay.outstanding (บิลที่ไม่อยู่ในรายการค้าง = จ่ายครบ) · ดึงไม่ได้ก็แสดงสถานะเดิม
+    return callApi('billPay.outstanding').then(function(o){
+      var open = {};
+      (o.rooms || []).forEach(function(r){ r.invoices.forEach(function(i){ open[i.id] = i; }); });
+      var pay = {};
+      d.rooms.forEach(function(r){
+        if (r.status !== 'ออกแล้ว' || !r.invoice || !r.invoice.id) return;
+        var i = open[r.invoice.id];
+        pay[r.invoice.id] = !i ? 'paid' : (i.paid > 0 ? 'part' : 'due');
+      });
+      IV.pay = pay;
+      return d;
+    }, function(){ IV.pay = {}; return d; });
   });
 }
 function ivGuard(fn){
@@ -9555,6 +9590,10 @@ function ivIsAdmin(){ return !!(S.boot && S.boot.isAdmin); }
 function ivMoney(satang){ return money((Number(satang) || 0) / 100, 2); }
 function ivSign(satang){ return (satang < 0 ? '−' : '') + ivMoney(Math.abs(satang)); }
 function ivBadge(r){
+  if (r.status === 'ออกแล้ว' && r.invoice && IV.pay && IV.pay[r.invoice.id]) {
+    var ps = IV.pay[r.invoice.id];
+    return '<span class="b ' + (ps === 'paid' ? 'ok' : ps === 'part' ? 'warn' : 'info') + ' iv-pay" data-pay="' + ps + '">' + (ps === 'paid' ? 'ชำระแล้ว' : ps === 'part' ? 'บางส่วน' : 'ค้าง') + '</span>';
+  }
   var cls = { 'พร้อมออก': 'ok', 'ไม่สมบูรณ์': 'warn', 'ออกแล้ว': 'info', 'ห้องว่าง': 'mute' }[r.status] || 'mute';
   return '<span class="b ' + cls + '">' + esc(r.status) + '</span>';
 }
@@ -9974,7 +10013,7 @@ function ivReopen(room){ if (room) ivShowModal(); else closeModal(); }
      IDOC.hooks.actions(bill)      จุดต่อปุ่มเพิ่ม (แชร์/คัดลอก/ป้ายส่งแล้ว — ขั้นถัดไป)
    ========================================================= */
 
-var IDOC = { data: null, mode: 'a4', pick: '', imgs: {}, pngs: {}, queue: null, busy: false, blobs: {}, blobReady: {}, hooks: { actions: idocActionsHtml } };
+var IDOC = { kind: 'inv', data: null, mode: 'a4', pick: '', imgs: {}, pngs: {}, queue: null, busy: false, blobs: {}, blobReady: {}, hooks: { actions: idocActionsHtml } };
 var IDOC_FONT = 'Sarabun, "IBM Plex Sans Thai", "Noto Sans Thai", sans-serif';
 var IDOC_W = 1080;
 var IDOC_MAX_LINES_HALF = 7;
@@ -9983,9 +10022,22 @@ function idocOpen(month, rooms){
   var payload = { month: month };
   if (rooms) payload.rooms = rooms;
   return callApi('billInv.doc', payload).then(function(d){
-    IDOC.data = d; IDOC.mode = 'a4'; IDOC.pngs = {}; IDOC.queue = null; IDOC.blobs = {}; IDOC.blobReady = {};
+    IDOC.kind = 'inv'; IDOC.data = d; IDOC.mode = 'a4'; IDOC.pngs = {}; IDOC.queue = null; IDOC.blobs = {}; IDOC.blobReady = {};
     IDOC.pick = d.bills.length ? d.bills[0].room : '';
     return idocPreload(d);
+  }).then(function(){ idocShow(); });
+}
+
+/** เปิดใบเสร็จรับเงิน (billPay.doc) — แปลงใบเสร็จเป็นรูปแบบเดียวกับบิล: room = รหัสใบรับเงิน (ใช้เป็นกุญแจเลือก/แคชรูป) */
+function idocOpenReceipts(ids){
+  return callApi('billPay.doc', { ids: ids }).then(function(d){
+    var bills = (d.receipts || []).map(function(r){
+      return Object.assign({}, r, { isRcpt: true, isDraft: false, room: r.id, roomNo: r.room, invoiceId: '', lines: [], note: r.note || '' });
+    });
+    IDOC.kind = 'rcpt'; IDOC.data = { month: '', header: d.header, bills: bills, skipped: d.skipped || [], warnings: [] };
+    IDOC.mode = 'a4'; IDOC.pngs = {}; IDOC.queue = null; IDOC.blobs = {}; IDOC.blobReady = {};
+    IDOC.pick = bills.length ? bills[0].room : '';
+    return idocPreload(IDOC.data);
   }).then(function(){ idocShow(); });
 }
 
@@ -10037,6 +10089,12 @@ function idocLineNotes(l){
 }
 
 function idocCopyPlan(b){
+  var mode0 = (IDOC.data.header.copyMode || '');
+  if (b.isRcpt) {
+    if (mode0 === 'ต้นฉบับอย่างเดียว') return { kind: 'one', labels: ['ต้นฉบับ'] };
+    if (mode0 !== 'ต้นฉบับและสำเนาแยกแผ่น' && b.allocations.length <= 4 && String(b.note || '').length <= 120) return { kind: 'half', labels: ['ต้นฉบับ', 'สำเนา'] };
+    return { kind: 'sep', labels: ['ต้นฉบับ', 'สำเนา'] };
+  }
   var mode = (IDOC.data.header.copyMode || '');
   if (mode === 'ต้นฉบับอย่างเดียว') return { kind: 'one', labels: ['ต้นฉบับ'] };
   if (mode === 'ต้นฉบับและสำเนาแยกแผ่น') return { kind: 'sep', labels: ['ต้นฉบับ', 'สำเนา'] };
@@ -10065,6 +10123,7 @@ function idocPayHtml(b){
 
 /** เนื้อบิลหนึ่งใบ (ใช้ทั้งแผ่นเต็มและครึ่งแผ่น) */
 function idocBillHtml(b, label){
+  if (b.isRcpt) return idocRcptHtml(b, label);
   var h = IDOC.data.header;
   var logo = idocImgNow(h.logo), sig = idocImgNow(h.signature);
   var issuer = '<div class="idoc-iss"><b class="idoc-iss-n">' + esc(h.name) + '</b>' +
@@ -10106,8 +10165,8 @@ function idocBillHtml(b, label){
 /** A4 หนึ่งแผ่นของบิลหนึ่งใบ (อาจมี 1–2 แผ่นตามรูปแบบต้นฉบับ/สำเนา) */
 function idocSheetHtml(b, plan){
   plan = plan || idocCopyPlan(b);
-  var wm = b.isDraft ? '<div class="idoc-wm" aria-hidden="true">ร่าง</div>' : '';
-  var cls = 'idoc-sheet' + (b.isDraft ? ' draft' : '');
+  var wm = b.isDraft ? '<div class="idoc-wm" aria-hidden="true">ร่าง</div>' : (b.cancelled ? '<div class="idoc-wm" aria-hidden="true">ยกเลิก</div>' : '');
+  var cls = 'idoc-sheet' + (b.isDraft ? ' draft' : '') + (b.cancelled ? ' draft' : '');
   var data = ' data-room="' + esc(b.room) + '"';
   if (plan.kind === 'half') {
     return '<div class="' + cls + '"' + data + '>' + wm + '<div class="idoc-half">' + idocBillHtml(b, plan.labels[0]) + '</div><div class="idoc-half cut">' + idocBillHtml(b, plan.labels[1]) + '</div></div>';
@@ -10123,7 +10182,8 @@ function idocBill(room){
 
 function idocNotes(d){
   var w = (d.warnings || []).slice();
-  (d.skipped || []).forEach(function(s){ w.push('ห้อง ' + s.room + ' ข้าม (ยังออกบิลไม่ได้): ' + s.reason); });
+  (d.skipped || []).forEach(function(s){ w.push(IDOC.kind === 'rcpt' ? 'ข้ามใบรับเงิน ' + s.id + ': ' + s.reason : 'ห้อง ' + s.room + ' ข้าม (ยังออกบิลไม่ได้): ' + s.reason); });
+  if (d.bills.some(function(b){ return b.cancelled; })) w.push('ใบเสร็จที่มีลายน้ำ "ยกเลิก" ใช้เก็บหลักฐานเท่านั้น ห้ามส่งให้ผู้เช่าเป็นใบเสร็จ');
   if (d.bills.some(function(b){ return b.isDraft; })) w.push('บิลที่มีลายน้ำ "ร่าง" ยังไม่ได้ออกเลขที่ — ใช้ตรวจดูหรือพิมพ์ตรวจเท่านั้น');
   return w;
 }
@@ -10150,14 +10210,14 @@ function idocRender(){
   var picker = '';
   if (d.bills.length > 1 && !q) {
     picker = '<select class="sel idoc-pick" id="idocPick" aria-label="เลือกห้อง" onchange="idocSetPick(this.value)">' +
-      d.bills.map(function(b){ return '<option value="' + esc(b.room) + '"' + (b.room === IDOC.pick ? ' selected' : '') + '>ห้อง ' + esc(b.room) + '</option>'; }).join('') + '</select>';
+      d.bills.map(function(b){ return '<option value="' + esc(b.room) + '"' + (b.room === IDOC.pick ? ' selected' : '') + '>' + (b.isRcpt ? esc(b.docNo) + ' · ห้อง ' + esc(b.roomNo) : 'ห้อง ' + esc(b.room)) + '</option>'; }).join('') + '</select>';
   }
   var cur = idocBill(IDOC.pick);
   var notes = idocNotes(d);
   var unsent = idocUnsentRooms().length;
   var title = q
     ? (q.done ? 'ส่งทั้งตึกเสร็จแล้ว' : 'ส่งบิล ห้อง ' + esc(IDOC.pick) + ' (' + (q.i + 1) + '/' + q.rooms.length + ')')
-    : 'ใบแจ้งหนี้ บิล ' + esc(ivMonthLabel(d.month)) + ' · ' + d.bills.length + ' ใบ';
+    : (IDOC.kind === 'rcpt' ? 'ใบเสร็จรับเงิน · ' + d.bills.length + ' ใบ' : 'ใบแจ้งหนี้ บิล ' + esc(ivMonthLabel(d.month)) + ' · ' + d.bills.length + ' ใบ');
   root.innerHTML =
     '<div class="idoc-bar">' +
       '<b class="idoc-bt" id="idocTitle">' + title + '</b>' +
@@ -10166,7 +10226,7 @@ function idocRender(){
         '<button type="button" class="btn sm' + (IDOC.mode === 'png' ? ' pri' : '') + '" id="idocModePng" onclick="idocSetMode(\'png\')">รูปมือถือ</button>' +
       '</span>') + picker +
       '<span class="sp">' + (cur && !(q && q.done) ? IDOC.hooks.actions(cur) : '') +
-        (q ? '' : '<button type="button" class="btn sm" id="idocQueue" onclick="idocStartQueue()"' + (unsent ? '' : ' disabled') + '>📲 ส่งทีละห้อง (' + unsent + ')</button>') +
+        ((q || IDOC.kind === 'rcpt') ? '' : '<button type="button" class="btn sm" id="idocQueue" onclick="idocStartQueue()"' + (unsent ? '' : ' disabled') + '>📲 ส่งทีละห้อง (' + unsent + ')</button>') +
         '<button type="button" class="btn sm" id="idocPrint" onclick="idocPrint()"' + (d.bills.length && !q ? '' : ' disabled') + '>🖨 พิมพ์ / PDF</button>' +
         '<button type="button" class="btn sm" id="idocClose" onclick="idocClose()">ปิด</button></span>' +
     '</div>' +
@@ -10252,6 +10312,7 @@ function idocWrap(ctx, text, maxW){
 
 /** วาดบิลลงผ้าใบ · draw=false = วัดความสูงเท่านั้น · คืนความสูงที่ใช้ */
 function idocPaint(ctx, b, h, imgs, draw){
+  if (b.isRcpt) return idocPaintRcpt(ctx, b, h, imgs, draw);
   var W = IDOC_W, M = 56, R = W - M, y = 0;
   var INK = '#1f2733', MUTE = '#5d6978', LINE = '#d5dae1', BRAND = '#2563a6';
   function setF(w, s, c){ ctx.font = idocFont(w, s); ctx.fillStyle = c || INK; }
@@ -10394,7 +10455,7 @@ function idocFillPng(){
     var w = document.getElementById('idocPngWrap');
     if (!w || IDOC.mode !== 'png') return;
     IDOC.pngs[b.room] = cv;
-    w.innerHTML = '<img class="idoc-png" id="idocPngImg" alt="รูปบิลห้อง ' + esc(b.room) + '" src="' + cv.toDataURL('image/png') + '">';
+    w.innerHTML = '<img class="idoc-png" id="idocPngImg" alt="' + (b.isRcpt ? 'รูปใบเสร็จ ' + esc(b.docNo) : 'รูปบิลห้อง ' + esc(b.room)) + '" src="' + cv.toDataURL('image/png') + '">';
   });
 }
 
@@ -10406,7 +10467,7 @@ function idocCanShare(){
 function idocCanCopy(){ return !!(window.ClipboardItem && navigator.clipboard && navigator.clipboard.write); }
 function idocIsLine(){ return /\bLine\//i.test(navigator.userAgent || ''); }
 /** ส่ง/คัดลอก/ดาวน์โหลดได้เฉพาะบิลที่ออกแล้ว (ร่างยังไม่มีเลขที่ ห้ามส่งให้ผู้เช่า) */
-function idocCanSend(b){ return !!(b && !b.isDraft && b.invoiceId && b.status === 'ออกแล้ว'); }
+function idocCanSend(b){ return !!(b && (b.isRcpt ? (b.status === 'ยืนยันแล้ว' && !b.cancelled) : (!b.isDraft && b.invoiceId && b.status === 'ออกแล้ว'))); }
 
 function idocSentLabel(iso){
   var d = new Date(iso);
@@ -10420,12 +10481,12 @@ function idocHintHtml(){
 }
 
 function idocActionsHtml(b){
-  var ok = idocCanSend(b), dis = ok ? '' : ' disabled title="บิลร่างส่งให้ผู้เช่าไม่ได้ — ออกบิลก่อน"';
+  var ok = idocCanSend(b), dis = ok ? '' : ' disabled title="' + (b && b.isRcpt ? 'ใบเสร็จที่ยกเลิกแล้วส่งให้ผู้เช่าไม่ได้' : 'บิลร่างส่งให้ผู้เช่าไม่ได้ — ออกบิลก่อน') + '"';
   var out = '';
   if (idocCanShare()) out += '<button type="button" class="btn sm pri" id="idocShare" onclick="idocShare()"' + dis + '>📤 แชร์</button>';
   if (idocCanCopy()) out += '<button type="button" class="btn sm" id="idocCopy" onclick="idocCopy()"' + dis + '>📋 คัดลอกรูป</button>';
   out += '<button type="button" class="btn sm" id="idocDownload" onclick="idocDownload()"' + dis + '>⬇ ดาวน์โหลดรูป</button>';
-  if (ok) {
+  if (ok && !b.isRcpt) {
     out += b.sentAt
       ? '<span class="idoc-sent" id="idocSent">✓ ส่งแล้ว ' + esc(idocSentLabel(b.sentAt)) + '</span><button type="button" class="btn sm" id="idocUnmark" onclick="idocMark(false)">ยกเลิกป้าย</button>'
       : '<span class="idoc-unsent" id="idocUnsent">ยังไม่ส่ง</span><button type="button" class="btn sm" id="idocMarkSent" onclick="idocMark(true)">ทำป้ายว่าส่งแล้ว</button>';
@@ -10476,6 +10537,7 @@ function idocMark(sent){
 
 /** สำเร็จแล้ว → จดป้ายส่งแล้วให้เอง (ส่งซ้ำ = อัปเดตเวลา) */
 function idocAfterSent(b){
+  if (b.isRcpt) { IDOC.busy = false; toast('ส่งใบเสร็จ ' + b.docNo + ' แล้ว', 'ok'); return Promise.resolve(); }
   if (IDOC.queue) IDOC.queue.marked[b.room] = true;
   return idocMarkApi(b, true).then(function(){ IDOC.busy = false; idocRender(); toast('จดว่าส่งบิลห้อง ' + b.room + ' แล้ว', 'ok'); },
     function(e){ IDOC.busy = false; toast('ส่งแล้วแต่จดป้ายไม่สำเร็จ: ' + (e.message || ''), 'err'); });
@@ -10486,7 +10548,7 @@ function idocShare(){
   if (!idocCanSend(b) || IDOC.busy) return;
   IDOC.busy = true;
   var ready = IDOC.blobReady[b.room + '|' + b.docNo];
-  var go = function(bl){ return navigator.share({ files: [new File([bl], idocFileName(b), { type: 'image/png' })], title: 'ใบแจ้งหนี้ ' + (b.docNo || b.room) }); };
+  var go = function(bl){ return navigator.share({ files: [new File([bl], idocFileName(b), { type: 'image/png' })], title: (b.isRcpt ? 'ใบเสร็จรับเงิน ' : 'ใบแจ้งหนี้ ') + (b.docNo || b.room) }); };
   var p;
   // รูปพร้อมแล้ว → เรียก share ทันทีในจังหวะที่กด (iOS Safari ไม่ให้เรียกหลังรอนาน) · ยังไม่พร้อม → รอรูปแล้วลอง (บางเบราว์เซอร์อาจไม่ยอม)
   try { p = ready ? go(ready) : idocBlobFor(b).then(go); } catch (e) { p = Promise.reject(e); }
@@ -10524,6 +10586,7 @@ function idocDownload(){
 /* ---------------- โหมดส่งทั้งตึก: ไล่ห้องที่ออกแล้วแต่ยังไม่ส่ง ---------------- */
 
 function idocUnsentRooms(){
+  if (IDOC.kind === 'rcpt') return [];
   return (IDOC.data ? IDOC.data.bills : []).filter(function(b){ return idocCanSend(b) && !b.sentAt; })
     .sort(function(a, c){ return (Number(a.floor) - Number(c.floor)) || (String(a.room) < String(c.room) ? -1 : String(a.room) > String(c.room) ? 1 : 0); })
     .map(function(b){ return b.room; });
@@ -10542,6 +10605,118 @@ function idocQueueNext(){
   else q.i++;
   idocRender();
 }
+
+/* ---------------- ใบเสร็จรับเงิน (เอกสาร A4 + รูปมือถือ) ---------------- */
+
+function idocRcptWho(b){ return b.payer || b.tenant || '-'; }
+function idocRcptMethod(b){
+  if (b.channel === 'โอน') return 'โอนเงิน' + (b.accountName ? ' · เข้าบัญชี ' + (b.bank ? b.bank + ' ' : '') + b.accountName : '');
+  return b.channel || '';
+}
+/** รายการในตารางใบเสร็จ: [{label, satang}] — ชำระบิล INV… (เดือน…) ต่อ allocation + เครดิตคงเหลือยกไป */
+function idocRcptRows(b){
+  var rows = (b.allocations || []).map(function(a){
+    return { label: 'ชำระบิล ' + (a.docNo || a.invId) + (a.month ? ' ประจำเดือน ' + ivMonthLabel(a.month) : ''), satang: a.satang };
+  });
+  if (b.creditAdded > 0) rows.push({ label: 'เครดิตคงเหลือยกไป (ชำระเกินยอดบิล)', satang: b.creditAdded });
+  return rows;
+}
+
+function idocRcptHtml(b, label){
+  var h = IDOC.data.header;
+  var logo = idocImgNow(h.logo), sig = idocImgNow(h.signature);
+  var issuer = '<div class="idoc-iss"><b class="idoc-iss-n">' + esc(h.name) + '</b>' +
+    (h.address ? '<div>' + esc(h.address).replace(/\n/g, '<br>') + '</div>' : '') +
+    (h.taxId ? '<div>เลขประจำตัวผู้เสียภาษี ' + esc(h.taxId) + '</div>' : '') +
+    ((h.phone || h.email) ? '<div>' + [h.phone ? 'โทร ' + esc(h.phone) : '', h.email ? esc(h.email) : ''].filter(Boolean).join(' · ') + '</div>' : '') + '</div>';
+  var meta = '<div class="idoc-meta"><div class="idoc-title">ใบเสร็จรับเงิน (Receipt)</div><span class="idoc-tag">' + esc(label) + '</span>' +
+    '<table class="idoc-mt">' +
+      '<tr><td>เลขที่</td><td><b>' + esc(b.docNo) + '</b></td></tr>' +
+      '<tr><td>วันที่รับเงิน</td><td>' + esc(ivDateLabel(b.payDate)) + '</td></tr>' +
+      '<tr><td>ห้อง</td><td><b>' + esc(b.roomNo) + '</b></td></tr>' +
+    '</table></div>';
+  var rows = idocRcptRows(b).map(function(r, i){
+    return '<tr><td class="c">' + (i + 1) + '</td><td>' + esc(r.label) + '</td><td class="r">' + idocSign(r.satang) + '</td></tr>';
+  }).join('');
+  return '<div class="idoc-bill idoc-rc">' +
+    '<div class="idoc-top">' + (logo ? '<img class="idoc-logo" alt="โลโก้" src="' + esc(logo) + '">' : '') + issuer + meta + '</div>' +
+    '<div class="idoc-cust"><span>ได้รับเงินจาก</span> <b>' + esc(idocRcptWho(b)) + '</b> · ห้อง ' + esc(b.roomNo) + '</div>' +
+    '<table class="idoc-tbl"><thead><tr><th class="c">ลำดับ</th><th>รายการ</th><th class="r">จำนวนเงิน (บาท)</th></tr></thead><tbody>' + rows + '</tbody>' +
+    '<tfoot><tr class="idoc-tot"><td colspan="2" class="r">รวมรับเงินทั้งสิ้น (บาท)</td><td class="r">' + idocSign(b.amount) + '</td></tr></tfoot></table>' +
+    '<div class="idoc-words">(' + esc(b.amountText) + ')</div>' +
+    '<div class="idoc-due">ชำระโดย <b>' + esc(idocRcptMethod(b)) + '</b></div>' +
+    (b.replacesDocNo ? '<div class="idoc-note"><b>ออกแทนใบเลขที่ ' + esc(b.replacesDocNo) + '</b></div>' : '') +
+    (b.cancelled ? '<div class="idoc-note idoc-prev"><b>ใบเสร็จนี้ถูกยกเลิกแล้ว</b>' + (b.cancelReason ? ' เหตุผล: ' + esc(b.cancelReason) : '') + '</div>' : '') +
+    (b.note ? '<div class="idoc-note"><b>หมายเหตุ:</b> ' + esc(b.note).replace(/\n/g, '<br>') + '</div>' : '') +
+    (h.footer ? '<div class="idoc-foot">' + esc(h.footer).replace(/\n/g, '<br>') + '</div>' : '') +
+    (h.nonVatNote ? '<div class="idoc-foot sm">' + esc(h.nonVatNote) + '</div>' : '') +
+    '<div class="idoc-sign">' + (sig ? '<img class="idoc-sigimg" alt="ลายเซ็น" src="' + esc(sig) + '">' : '<div class="idoc-sigsp"></div>') +
+      '<div class="idoc-sigl">' + ((b.receiver || h.signer) ? '(' + esc(b.receiver || h.signer) + ')' : '') + '</div><div class="idoc-sigl">ผู้รับเงิน</div></div>' +
+  '</div>';
+}
+
+/** วาดใบเสร็จลงผ้าใบ (โครงเดียวกับ idocPaint แต่ไม่มี QR/วันครบกำหนด) */
+function idocPaintRcpt(ctx, b, h, imgs, draw){
+  var W = IDOC_W, M = 56, R = W - M, y = 0;
+  var INK = '#1f2733', MUTE = '#5d6978', LINE = '#d5dae1', BRAND = '#2563a6';
+  function setF(w, s, c){ ctx.font = idocFont(w, s); ctx.fillStyle = c || INK; }
+  function txt(s, x, yy, align){ if (draw) { ctx.textAlign = align || 'left'; ctx.fillText(s, x, yy); } }
+  function block(s, x, maxW, w, size, color, lh){ setF(w, size, color); idocWrap(ctx, s, maxW).forEach(function(l){ y += lh; txt(l, x, y); }); }
+  function rule(){ if (draw) { ctx.strokeStyle = LINE; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(M, y); ctx.lineTo(R, y); ctx.stroke(); } }
+  ctx.textBaseline = 'alphabetic';
+  if (draw) { ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, 99999); ctx.fillStyle = BRAND; ctx.fillRect(0, 0, W, 14); }
+  y = 50;
+  var left = M, topY = y;
+  if (imgs.logo) { var lh2 = 96, lw = Math.min(260, imgs.logo.width * lh2 / imgs.logo.height); if (draw) ctx.drawImage(imgs.logo, M, y, lw, lh2); left = M + lw + 24; y += lh2 + 8; }
+  var save = y; y = topY;
+  setF(700, 38); y += 38; txt(h.name, left, y);
+  if (h.address) block(h.address, left, R - left, 400, 25, MUTE, 34);
+  if (h.taxId) { setF(400, 25, MUTE); y += 34; txt('เลขประจำตัวผู้เสียภาษี ' + h.taxId, left, y); }
+  var contact = [h.phone ? 'โทร ' + h.phone : '', h.email || ''].filter(Boolean).join(' · ');
+  if (contact) { setF(400, 25, MUTE); y += 34; txt(contact, left, y); }
+  y = Math.max(y, save) + 26;
+  rule(); y += 14;
+  setF(700, 48, BRAND); y += 48; txt('ใบเสร็จรับเงิน (Receipt)', M, y);
+  setF(400, 26, MUTE); txt('ต้นฉบับ', R, y, 'right');
+  setF(400, 28); y += 44; txt('เลขที่  ' + b.docNo, M, y);
+  txt('วันที่รับเงิน ' + ivDateLabel(b.payDate), R, y, 'right');
+  y += 40; setF(400, 28); txt('ได้รับเงินจาก  ' + idocRcptWho(b), M, y); setF(700, 28); txt('ห้อง ' + b.roomNo, R, y, 'right');
+  y += 22; rule(); y += 8;
+  setF(700, 26, MUTE); y += 40; txt('รายการ', M, y); txt('จำนวนเงิน (บาท)', R, y, 'right');
+  y += 14; rule();
+  var amtW = 230, labW = R - M - amtW - 20;
+  idocRcptRows(b).forEach(function(l){
+    setF(400, 30);
+    var ls = idocWrap(ctx, l.label, labW), yy = y;
+    y += 12;
+    ls.forEach(function(x){ y += 40; txt(x, M, y); });
+    setF(400, 30); txt(idocSign(l.satang), R, yy + 12 + 40, 'right');
+    y += 14; rule();
+  });
+  y += 8; y += 56; setF(700, 40); txt('รวมรับเงินทั้งสิ้น', R - amtW - 160, y, 'right'); txt(idocSign(b.amount) + ' บาท', R, y, 'right');
+  y += 8;
+  block('(' + b.amountText + ')', M, R - M, 400, 26, MUTE, 36);
+  y += 20;
+  block('ชำระโดย ' + idocRcptMethod(b), M, R - M, 700, 28, INK, 40);
+  if (b.replacesDocNo) { block('ออกแทนใบเลขที่ ' + b.replacesDocNo, M, R - M, 700, 28, INK, 40); }
+  if (b.cancelled) { block('ใบเสร็จนี้ถูกยกเลิกแล้ว' + (b.cancelReason ? ' เหตุผล: ' + b.cancelReason : ''), M, R - M, 700, 26, '#c0392b', 36); }
+  y += 12;
+  if (b.note) { block('หมายเหตุ: ' + b.note, M, R - M, 400, 25, MUTE, 34); y += 12; }
+  if (h.footer) { block(h.footer, M, R - M, 400, 25, MUTE, 34); y += 8; }
+  if (h.nonVatNote) { block(h.nonVatNote, M, R - M, 400, 22, MUTE, 30); y += 8; }
+  y += 20;
+  if (imgs.sig) { var sh = 80, sw = Math.min(260, imgs.sig.width * sh / imgs.sig.height); if (draw) ctx.drawImage(imgs.sig, R - sw - 40, y, sw, sh); y += sh + 6; }
+  else y += 50;
+  var who = b.receiver || h.signer;
+  setF(400, 26, INK); y += 34; txt(who ? '(' + who + ')' : '', R - 150, y, 'center');
+  y += 34; txt('ผู้รับเงิน', R - 150, y, 'center');
+  y += 40;
+  if (draw && b.cancelled) {
+    ctx.save(); ctx.globalAlpha = 0.14; ctx.fillStyle = '#c0392b'; ctx.font = idocFont(700, 300); ctx.textAlign = 'center';
+    ctx.translate(W / 2, y / 2); ctx.rotate(-Math.PI / 6); ctx.fillText('ยกเลิก', 0, 100); ctx.restore();
+  }
+  return y;
+}
 </script>
 <script>
 /* =========================================================
@@ -10555,7 +10730,7 @@ function idocQueueNext(){
      แท็บ: pay (รับเงิน) · pend (รอตรวจ n) · due (ค้างชำระ) · rcpt (ใบเสร็จ)
    ========================================================= */
 
-var PY = { tab: 'pay', data: null, f: null, scanHtml: '', matches: null, busy: false };
+var PY = { tab: 'pay', data: null, f: null, scanHtml: '', matches: null, busy: false, rcMonth: '' };
 
 ROUTES.payments = {
   load: function(){
@@ -10573,7 +10748,7 @@ ROUTES.payments = {
 };
 
 function pyBlank(){
-  return { room: '', amount: '', payDate: pyToday(), channel: 'เงินสด', accountId: '', slipRef: '', note: '', file: null, scanned: false };
+  return { room: '', amount: '', payDate: pyToday(), channel: 'เงินสด', accountId: '', slipRef: '', note: '', file: null, scanned: false, replacesDocNo: '' };
 }
 function pyToday(){
   var d = new Date();
@@ -10644,6 +10819,7 @@ function pyPayHtml(d){
       '<div class="scan-tip">ถ่ายรูปหรือเลือกรูปสลิป — ระบบอ่าน<b>ยอด วันที่ เลขอ้างอิง</b>แล้วหาห้องที่ตรงให้ · <b>ต้องตรวจยอดในแอปธนาคารก่อนกดยืนยัน</b></div></div>';
   }
   var form =
+    (f.replacesDocNo ? '<div class="bs-note warn" id="pyReplNote">ออกใบเสร็จใหม่แทนใบเลขที่ <b>' + esc(f.replacesDocNo) + '</b> (ที่ยกเลิกแล้ว) — ใบใหม่จะระบุเลขใบเดิม <button type="button" class="btn sm" onclick="pyReplClear()">ไม่อ้างใบเดิม</button></div>' : '') +
     scan + '<div id="pyScanOut">' + PY.scanHtml + '</div>' +
     '<div class="py-grid">' +
       '<label class="py-f"><span>ห้อง</span>' + roomSel + '</label>' +
@@ -10729,15 +10905,14 @@ function pySubmit(confirm){
   up.then(function(refs){
     return callApi('billPay.record', {
       room: f.room, payDate: f.payDate, amount: sat, channel: f.channel, accountId: f.channel === 'โอน' ? f.accountId : '',
-      slipRef: f.slipRef, slips: refs.map(function(r){ return r.url; }), note: f.note, confirm: confirm
+      slipRef: f.slipRef, slips: refs.map(function(r){ return r.url; }), note: f.note, confirm: confirm, replacesDocNo: f.replacesDocNo || ''
     });
   }).then(function(res){
     var p = res.payment;
     PY.f = pyBlank(); PY.scanHtml = ''; PY.matches = null;
     if (p.docNo) {
       toast('ออกใบเสร็จ ' + p.docNo + ' แล้ว', 'ok');
-      openModal('ออกใบเสร็จแล้ว', '<div class="py-done"><div class="big">' + esc(p.docNo) + '</div><div>ห้อง ' + esc(p.room) + ' · ' + pySat(p.amount) + ' ฿' +
-        (p.creditAdded ? '<br>เก็บเป็นเครดิต ' + pySat(p.creditAdded) + ' ฿' : '') + '</div></div>', '<button class="btn pri" onclick="closeModal()">ตกลง</button>');
+      pyOpenReceipt(p.id);
     } else toast('บันทึกเป็น "รอตรวจ" แล้ว — ไปยืนยันที่แท็บ รอตรวจ', 'ok');
     return pyReload();
   }).catch(function(e){
@@ -10833,6 +11008,7 @@ function pyConfirmPend(id){
   confirmAction('ยืนยันรับเงิน ' + pySat(p.amount) + ' บาท ของห้อง ' + p.room + ' แล้วใช่ไหม? (ตรวจยอดในแอปธนาคารแล้ว)', function(){
     callApi('billPay.confirm', { id: id }).then(function(res){
       toast('ออกใบเสร็จ ' + res.payment.docNo + ' แล้ว', 'ok');
+      pyOpenReceipt(res.payment.id);
       return pyReload();
     }).catch(function(e){ toast(e.message || e, 'err'); });
   });
@@ -10876,12 +11052,61 @@ function pyDueHtml(d){
   }).join('') + '</div>');
 }
 function pyPayRoom(room){ PY.tab = 'pay'; PY.f.room = room; PY.f.accountId = pyDefaultAccount(room); pyRerender(); }
+function pyReplClear(){ PY.f.replacesDocNo = ''; pyRerender(); }
+
+/* ---------------- แท็บ ใบเสร็จ ---------------- */
+
+/** เปิดใบเสร็จ (หน้าดู/พิมพ์/แชร์ของ InvoiceDoc.html โหมดใบเสร็จ) */
+function pyOpenReceipt(ids){
+  idocOpenReceipts(Array.isArray(ids) ? ids : [ids]).catch(function(e){ toast(e.message || e, 'err'); });
+}
+function pyRcpts(){ return (PY.data.list || []).filter(function(p){ return p.docNo; }).sort(function(a, b){ return a.docNo < b.docNo ? 1 : a.docNo > b.docNo ? -1 : 0; }); }
+function pyRcMonths(){
+  var m = {};
+  pyRcpts().forEach(function(p){ m[String(p.payDate).slice(0, 7)] = true; });
+  return Object.keys(m).sort().reverse();
+}
+function pyRcMonth(v){ PY.rcMonth = v; pyRerender(); }
 function pyRcptHtml(){
-  var rows = (PY.data.list || []).filter(function(p){ return p.docNo; });
-  if (!rows.length) return '<div class="empty">ยังไม่มีใบเสร็จ</div>';
-  return card('ใบเสร็จ', '<div class="py-lines">' + rows.map(function(p){
-    return '<div class="py-ln' + (p.status === 'ยกเลิก' ? ' od' : '') + '"><span><b>' + esc(p.docNo) + '</b> · ห้อง ' + esc(p.room) + ' · ' + esc(thDate(p.payDate)) + (p.status === 'ยกเลิก' ? ' · ยกเลิก' : '') + '</span><span>' + pySat(p.amount) + ' ฿</span></div>';
-  }).join('') + '</div>');
+  var all = pyRcpts();
+  if (!all.length) return '<div class="empty">ยังไม่มีใบเสร็จ</div>';
+  var months = pyRcMonths();
+  if (PY.rcMonth && months.indexOf(PY.rcMonth) < 0) PY.rcMonth = '';
+  var rows = all.filter(function(p){ return !PY.rcMonth || String(p.payDate).slice(0, 7) === PY.rcMonth; });
+  var sel = '<label class="py-f"><span>เดือนที่รับเงิน</span><select class="sel" id="pyRcMonth" onchange="pyRcMonth(this.value)"><option value="">ทุกเดือน</option>' + months.map(function(m){
+    return '<option value="' + esc(m) + '"' + (PY.rcMonth === m ? ' selected' : '') + '>' + esc(ivMonthLabel(m)) + '</option>';
+  }).join('') + '</select></label>';
+  var openAll = '<button type="button" class="btn sm" id="pyRcAll" onclick="pyOpenReceipt(' + esc(JSON.stringify(rows.filter(function(p){ return p.status === 'ยืนยันแล้ว'; }).map(function(p){ return p.id; }).slice(0, 100))) + ')"' + (rows.some(function(p){ return p.status === 'ยืนยันแล้ว'; }) ? '' : ' disabled') + '>🖨 เปิด/พิมพ์ทั้งเดือน (ที่ใช้งานอยู่)</button>';
+  var list = '<div class="py-lines" id="pyRcList">' + rows.map(function(p){
+    var cx = p.status === 'ยกเลิก';
+    var btns = '<button type="button" class="btn sm" data-act="open" onclick="pyOpenReceipt(' + jsq(p.id) + ')">เปิด/พิมพ์/แชร์</button>';
+    if (cx) { if (canEdit()) btns += ' <button type="button" class="btn sm" data-act="repl" onclick="pyReplace(' + jsq(p.id) + ')">ออกใหม่แทน</button>'; }
+    else if (isAdminNow()) btns += ' <button type="button" class="btn sm dgr" data-act="cancel" onclick="pyCancelRc(' + jsq(p.id) + ')">ยกเลิก</button>';
+    return '<div class="py-ln' + (cx ? ' od' : '') + '" data-rc="' + esc(p.docNo) + '"><span><b>' + esc(p.docNo) + '</b> · ห้อง ' + esc(p.room) + ' · ' + esc(thDate(p.payDate)) +
+      (p.replacesDocNo ? ' · แทน ' + esc(p.replacesDocNo) : '') + (cx ? ' · ยกเลิก' + (p.cancelReason ? ' (' + esc(p.cancelReason) + ')' : '') : '') + '</span>' +
+      '<span>' + pySat(p.amount) + ' ฿ ' + btns + '</span></div>';
+  }).join('') + '</div>';
+  return card('ใบเสร็จ', '<div class="py-grid">' + sel + '</div><div class="mt8">' + openAll + '</div>' + list);
+}
+function pyRcById(id){ return (PY.data.list || []).filter(function(p){ return p.id === id; })[0] || null; }
+function pyCancelRc(id){
+  var p = pyRcById(id); if (!p) return;
+  openModal('ยกเลิกใบเสร็จ ' + p.docNo, '<p>ห้อง ' + esc(p.room) + ' · ' + pySat(p.amount) + ' ฿ — ยกเลิกแล้วยอดบิลที่ตัดไว้จะกลับมาค้าง และรายการรับเงินในบัญชีรายรับถูกลบ (เลขที่ใบเสร็จไม่ถูกใช้ซ้ำ)</p>' +
+    '<label class="py-f"><span>เหตุผล (อย่างน้อย 3 ตัวอักษร)</span><input class="inp" id="pyCxWhy" maxlength="200"></label>',
+    '<button class="btn" onclick="closeModal()">ไม่ยกเลิก</button> <button class="btn dgr" id="pyCxGo" onclick="pyCancelGo(' + jsq(id) + ')">ยืนยันยกเลิกใบเสร็จ</button>');
+}
+function pyCancelGo(id){
+  var why = (document.getElementById('pyCxWhy').value || '').trim();
+  callApi('billPay.cancel', { id: id, reason: why }).then(function(){ closeModal(); toast('ยกเลิกใบเสร็จแล้ว', 'ok'); return pyReload(); })
+    .catch(function(e){ toast(e.message || e, 'err'); });
+}
+/** ออกใหม่แทน: ไปแท็บรับเงินพร้อมกรอกค่าจากใบเดิม + จดเลขใบเดิม (replacesDocNo) */
+function pyReplace(id){
+  var p = pyRcById(id); if (!p) return;
+  PY.f = pyBlank();
+  PY.f.room = p.room; PY.f.amount = (p.amount / 100).toFixed(2); PY.f.payDate = p.payDate; PY.f.channel = p.channel;
+  PY.f.accountId = p.channel === 'โอน' ? (p.accountId || '') : ''; PY.f.replacesDocNo = p.docNo;
+  PY.tab = 'pay'; pyRerender();
 }
 </script>
 <script>boot();</script>

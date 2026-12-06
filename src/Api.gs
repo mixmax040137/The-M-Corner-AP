@@ -281,6 +281,7 @@ var API_ROUTES = {
   'billPay.reject': function (p, role) { return billPayReject_({ id: p.id, reason: p.reason, by: actorUsername_(p), role: role }); },
   'billPay.cancel': function (p, role) { return billPayCancel_({ id: p.id, reason: p.reason, by: actorUsername_(p), role: role }); },
   'billPay.match': function (p) { return billPayMatch_({ amount: p.amount, payDate: p.payDate, accountId: p.accountId }); },
+  'billPay.doc': function (p, role) { return billPayDoc_({ ids: p.ids, role: role }); },
   'billPay.list': function (p, role) { return billPayList_({ month: p.month, room: p.room, status: p.status, role: role }); },
   'billPay.outstanding': function (p, role) { return billPayOutstanding_({ role: role }); },
 

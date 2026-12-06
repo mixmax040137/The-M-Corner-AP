@@ -707,7 +707,7 @@ ROUTES.building = {
    7) ห้องพัก
    ============================================================ */
 ROUTES.rooms = {
-  load: function(){ return callApi('room.list').then(function(floors){ return { floors: floors, years: [] }; }); },
+  load: function(){ return Promise.all([callApi('room.list'), pyMapLoad()]).then(function(r){ return { floors: r[0], years: [], payMap: r[1] }; }); },
   render: function(d){
     var flat = [];
     d.floors.forEach(function(f){ f.rooms.forEach(function(r){ flat.push(r); }); });
@@ -721,10 +721,10 @@ ROUTES.rooms = {
     '</div>';
 
     var grid = card('🚪 ผังห้องพัก', roomFloors(flat, function(r){
-      var cls = r.status === 'มีผู้เช่า' ? 's-ok' : (r.status === 'ว่าง' ? 's-info' : 's-warn');
+      var cls = pyMapCls(r, d.payMap, r.status === 'มีผู้เช่า' ? 's-ok' : (r.status === 'ว่าง' ? 's-info' : 's-warn'));
       return { cls: cls, sub: esc(r.tenant || r.status || '') + (r.rent ? '<br>' + money(r.rent) + ' ฿' : '') + (r.cooling === 'พัดลม' ? ' 🌀' : ''),
                onclick: 'openRoom(' + jsq(r.room) + ')' };
-    }), '<span class="fs12 muted">คลิกที่ห้องเพื่อดูประวัติทั้งหมดของห้องนั้น · 🌀 = ห้องพัดลม</span>');
+    }), '<span class="fs12 muted">คลิกที่ห้องเพื่อดูประวัติทั้งหมดของห้องนั้น · 🌀 = ห้องพัดลม' + (d.payMap ? PY_MAP_LEGEND : '') + '</span>');
 
     return head + grid;
   }
@@ -1225,6 +1225,28 @@ function card(title, body, actions, flush){
 }
 
 /** วาดผังห้องแบ่งตามชั้น — decorate(room) -> {cls, sub, onclick} */
+/* ---------------- สีบนผังห้อง (ใช้ที่หน้าห้องพัก + ภาพรวมค่าเช่า · เฉพาะ Cloudflare) ---------------- */
+
+/** ดึงสถานะค้างชำระรายห้อง → { ห้อง: 's-ok' | 's-warn' | 's-dgr' } · Apps Script/ดึงไม่ได้ → null (ผังใช้สีเดิม) */
+function pyMapLoad(){
+  if (!(S.boot && S.boot.billSettings)) return Promise.resolve(null);
+  return callApi('billPay.outstanding').then(function(o){
+    var m = {};
+    (o.rooms || []).forEach(function(r){
+      var partial = r.invoices.some(function(i){ return i.paid > 0 && i.remaining > 0; });
+      m[r.room] = r.overdue ? 's-dgr' : ((r.pending > 0 || partial) ? 's-warn' : 's-ok');
+    });
+    return m;
+  }, function(){ return null; });
+}
+/** คลาสสีของห้องบนผัง: ห้องว่าง/ปิดปรับปรุง = เทา · ที่เหลือตามสถานะค้าง (เขียว ไม่ค้าง · เหลือง รอตรวจ/จ่ายบางส่วน · แดง เลยกำหนด) */
+function pyMapCls(r, map, fallback){
+  if (!map) return fallback;
+  if (r.status !== 'มีผู้เช่า') return 's-mute';
+  return map[r.room] || 's-ok';
+}
+var PY_MAP_LEGEND = ' · <b>สีสถานะค้างชำระ:</b> เขียว = ไม่มีค้าง · เหลือง = รอตรวจ/จ่ายบางส่วน · แดง = เลยกำหนด · เทา = ห้องว่าง';
+
 function roomFloors(rooms, decorate){
   var byFloor = {};
   rooms.forEach(function(r){

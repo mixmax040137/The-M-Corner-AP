@@ -1,6 +1,6 @@
 /**
  * The M Corner AP — ระบบบริหารหอพัก
- * ไฟล์นี้สร้างอัตโนมัติจากโฟลเดอร์ src/ เมื่อ 2026-12-06 02:48 UTC
+ * ไฟล์นี้สร้างอัตโนมัติจากโฟลเดอร์ src/ เมื่อ 2026-12-06 03:04 UTC
  *
  * ⚠️ อย่าแก้ไฟล์นี้โดยตรง — แก้ที่ src/ แล้วรัน  node build/bundle.js
  *
@@ -8624,17 +8624,18 @@ function billInvLateFor_(src, mode, cfg, payRows, endIso) {
   var bal = total, paidOn = '';
   events.forEach(function (e) { if (!paidOn) { bal -= e.sat; if (bal <= 0) paidOn = e.date; } });
   bal = total;
-  if (paidOn) endN = billPayDayNum_(paidOn);
+  if (paidOn) { var paidN = billPayDayNum_(paidOn); if (paidN <= endN) endN = paidN; else paidOn = ''; }     // ไม่คิดเกินวันออกบิล แม้จ่ายครบทีหลัง
   var sm = String(src.month).split('-'), dim = billInvDaysIn_(Number(sm[0]), Number(sm[1]));
   var days = Math.max(0, endN - dueN), fee = 0;
   if (mode === 'ดอกเบี้ยผิดนัด') {
-    var cur = dueN;
+    var cur = dueN, raw = 0, rate = billNum_(cfg.interest) / 100;
     events.forEach(function (e) {
       var at = Math.min(e.n, endN);
-      if (bal > 0 && at > cur) { fee += billLateFee_(mode, cfg, bal, at - cur, dim); cur = at; }
+      if (bal > 0 && at > cur) { raw += bal * rate * (at - cur) / 365; cur = at; }
       bal -= e.sat;
     });
-    if (bal > 0 && endN > cur) fee += billLateFee_(mode, cfg, bal, endN - cur, dim);
+    if (bal > 0 && endN > cur) raw += bal * rate * (endN - cur) / 365;
+    fee = Math.ceil(billClean_(raw));     // รวมทุกช่วงก่อน แล้วปัดขึ้นครั้งเดียว
   } else {
     fee = billLateFee_(mode, cfg, total, days, dim);
   }
@@ -8756,6 +8757,7 @@ function billInvDraft_(month, role) {
     var late = billInvLate_(room, month, br, vals, invRows, payRows, dates.effIssueDate);
     if (late) {
       var applied = late.satang;
+      if (lateOv && lateOv.srcInvId !== late.srcInvId) out.warnings.push('ห้อง ' + room + ': ค่าปรับที่เคยลด/ยกเว้นถูกล้างเพราะบิลต้นทางออกใหม่');
       if (lateOv && lateOv.srcInvId === late.srcInvId) applied = Math.min(late.satang, Math.max(0, Math.round(billNum_(lateOv.satang))));
       out.late = { srcInvId: late.srcInvId, srcDocNo: late.srcDocNo, days: late.days, mode: late.mode, computedSatang: late.satang, appliedSatang: applied, paidOn: late.paidOn, reduced: applied < late.satang };
       if (late.satang > 0 && applied > 0) {
@@ -10031,6 +10033,48 @@ function billInvDoc_(p) {
   return { month: draft.month, header: billDocHeader_(vals), bills: bills, skipped: skipped, warnings: warnings };
 }
 
+/**
+ * ใบเสร็จรับเงิน (เฟส 1e) — p = { ids:[รหัสใบรับเงิน], role } · ผู้แก้ไขขึ้นไปเท่านั้น · ไม่มี QR
+ * ออกได้เฉพาะใบ "ยืนยันแล้ว" (มีเลขที่) หรือ "ยกเลิก" ที่เคยมีเลขที่ (วาดลายน้ำ "ยกเลิก") · แสดงชื่อบัญชีรับเงิน ไม่แสดงเลขเต็ม
+ * ม.105 ทวิ: ชื่อ+เลขผู้เสียภาษีผู้ออก · เลขที่ · วันที่ · จำนวนเงิน · อ้างเลขใบที่ออกแทน
+ */
+function billPayDoc_(p) {
+  requireBillHost_();
+  p = p || {};
+  if (roleRank_(p.role) < roleRank_(ROLE.EDITOR)) throw new Error('ดูใบเสร็จสำหรับพิมพ์ได้เฉพาะผู้แก้ไขขึ้นไป');
+  if (!Array.isArray(p.ids) || !p.ids.length) throw new Error('ต้องระบุใบเสร็จที่จะดู');
+  if (p.ids.length > 100) throw new Error('ดูใบเสร็จได้ครั้งละไม่เกิน 100 ใบ');
+  var vals = billBuildingValues_();
+  var accounts = readRows_(SHEETS.BILL_ACCOUNTS);
+  var receipts = [], skipped = [];
+  p.ids.forEach(function (id) {
+    var r = findRow_(SHEETS.BILL_PAYMENTS, String(id));
+    if (!r) { skipped.push({ id: String(id), reason: 'ไม่พบใบรับเงิน' }); return; }
+    if (!r.docNo) { skipped.push({ id: r.id, reason: 'ใบรับเงินนี้ยังไม่มีเลขที่ใบเสร็จ (' + r.status + ')' }); return; }
+    var acc = null;
+    accounts.forEach(function (a) { if (r.accountId && String(a.id) === String(r.accountId)) acc = a; });
+    var allocs = billPayAllocs_(r).map(function (a) {
+      return { invId: a.invId, docNo: String(a.docNo || ''), month: String(a.month || ''), satang: Math.round(billNum_(a.satang)) };
+    });
+    var credit = Math.round(billNum_(r.creditAdded));
+    var amount = Math.round(billNum_(r.amount));
+    var room = findRow_(SHEETS.ROOMS, String(r.room), 'room');
+    receipts.push({
+      id: r.id, docNo: String(r.docNo), status: r.status, cancelled: r.status === 'ยกเลิก',
+      room: String(r.room), tenant: room ? String(room.tenant || room.name || '') : '', payer: String(r.payer || ''),
+      payDate: String(r.payDate), amount: amount, amountText: billBahtText_(amount),
+      allocations: allocs, creditAdded: credit,
+      channel: String(r.channel), accountName: acc ? String(acc.accountName || '') : '', bank: acc ? String(acc.bank || '') : '',
+      replacesDocNo: String(r.replacesDocNo || ''),
+      cancelReason: r.status === 'ยกเลิก' ? String(r.cancelReason || '') : '', cancelledAt: r.status === 'ยกเลิก' ? String(r.cancelledAt || '') : '',
+      note: String(r.note || ''), receiver: String(vals.bill_signer || '')
+    });
+  });
+  var header = billDocHeader_(vals);
+  header.footer = vals.bill_footer_receipt;
+  return { header: header, receipts: receipts, skipped: skipped };
+}
+
 
 /* ══════════════════════════════════════════════════════════════
    Api.gs
@@ -10319,6 +10363,7 @@ var API_ROUTES = {
   'billPay.reject': function (p, role) { return billPayReject_({ id: p.id, reason: p.reason, by: actorUsername_(p), role: role }); },
   'billPay.cancel': function (p, role) { return billPayCancel_({ id: p.id, reason: p.reason, by: actorUsername_(p), role: role }); },
   'billPay.match': function (p) { return billPayMatch_({ amount: p.amount, payDate: p.payDate, accountId: p.accountId }); },
+  'billPay.doc': function (p, role) { return billPayDoc_({ ids: p.ids, role: role }); },
   'billPay.list': function (p, role) { return billPayList_({ month: p.month, room: p.room, status: p.status, role: role }); },
   'billPay.outstanding': function (p, role) { return billPayOutstanding_({ role: role }); },
 

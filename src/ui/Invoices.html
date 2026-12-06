@@ -15,7 +15,7 @@
    ปุ่มที่แก้ข้อมูลตั้งชื่อขึ้นต้น ivForm… หรือซ่อนเองตาม d.canEdit — ผู้ดูอย่างเดียวไม่เห็น
    ========================================================= */
 
-var IV = { month: '', monthPicked: false, data: null, edit: null, msg: '' };
+var IV = { month: '', monthPicked: false, data: null, edit: null, msg: '', pay: {} };
 var IV_KINDS = [['extra', 'ค่าใช้จ่ายเพิ่ม'], ['discount', 'ส่วนลด'], ['carry', 'ยอดค้างยกมา']];
 
 ROUTES.invoices = {
@@ -74,7 +74,19 @@ function ivDateLabel(iso){
 function ivFetch(){
   return callApi('billInv.get', { month: IV.month }).then(function(d){
     IV.data = d;
-    return d;
+    // สถานะการชำระ (ชำระแล้ว/บางส่วน/ค้าง) ของบิลที่ออกแล้ว — จาก billPay.outstanding (บิลที่ไม่อยู่ในรายการค้าง = จ่ายครบ) · ดึงไม่ได้ก็แสดงสถานะเดิม
+    return callApi('billPay.outstanding').then(function(o){
+      var open = {};
+      (o.rooms || []).forEach(function(r){ r.invoices.forEach(function(i){ open[i.id] = i; }); });
+      var pay = {};
+      d.rooms.forEach(function(r){
+        if (r.status !== 'ออกแล้ว' || !r.invoice || !r.invoice.id) return;
+        var i = open[r.invoice.id];
+        pay[r.invoice.id] = !i ? 'paid' : (i.paid > 0 ? 'part' : 'due');
+      });
+      IV.pay = pay;
+      return d;
+    }, function(){ IV.pay = {}; return d; });
   });
 }
 function ivGuard(fn){
@@ -96,6 +108,10 @@ function ivIsAdmin(){ return !!(S.boot && S.boot.isAdmin); }
 function ivMoney(satang){ return money((Number(satang) || 0) / 100, 2); }
 function ivSign(satang){ return (satang < 0 ? '−' : '') + ivMoney(Math.abs(satang)); }
 function ivBadge(r){
+  if (r.status === 'ออกแล้ว' && r.invoice && IV.pay && IV.pay[r.invoice.id]) {
+    var ps = IV.pay[r.invoice.id];
+    return '<span class="b ' + (ps === 'paid' ? 'ok' : ps === 'part' ? 'warn' : 'info') + ' iv-pay" data-pay="' + ps + '">' + (ps === 'paid' ? 'ชำระแล้ว' : ps === 'part' ? 'บางส่วน' : 'ค้าง') + '</span>';
+  }
   var cls = { 'พร้อมออก': 'ok', 'ไม่สมบูรณ์': 'warn', 'ออกแล้ว': 'info', 'ห้องว่าง': 'mute' }[r.status] || 'mute';
   return '<span class="b ' + cls + '">' + esc(r.status) + '</span>';
 }

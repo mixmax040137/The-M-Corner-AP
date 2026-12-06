@@ -2297,6 +2297,49 @@ function makeCtx(db) {
           await mp.evaluate(() => { IV.month = '2026-12'; IV.monthPicked = true; go('invoices'); });
           await mp.waitForSelector('#view .iv-row', { timeout: 15000 }).catch(() => {});
         }
+        /* ---- ตัวแก้ค่าปรับในหน้าต่างบิลร่าง (1e ขั้น 3) ---- */
+        {
+          const bset0 = (await capi('billset.get', { _session: ses2 })).data.building;
+          await capi('billBuilding.save', { _session: ses2, values: { bill_late_mode: 'รายวัน', bill_late_daily: '50', bill_late_cap: '0' } });
+          const g05 = await capi('billInv.get', { _session: ses2, month: '2033-05' });
+          const lr = g05.ok && g05.data.rooms.filter(r => r.late && r.late.computedSatang > 0)[0];
+          check(name + ': มีห้องที่มีค่าปรับในร่างเดือน 2033-05 ให้ทดสอบตัวแก้ค่าปรับ', !!lr, true);
+          if (lr) {
+            const C = lr.late.computedSatang, LR = lr.room;
+            const lateNow = async () => (await capi('billInv.get', { _session: ses2, month: '2033-05' })).data.rooms.filter(r => r.room === LR)[0].late;
+            for (const w of [360, 1280]) {
+              await mp.setViewportSize({ width: w, height: 800 });
+              await mp.evaluate(() => { IV.month = '2033-05'; IV.monthPicked = true; IV.edit = null; go('invoices'); });
+              await mp.waitForSelector('#view .iv-row', { timeout: 15000 }).catch(() => {});
+              await mp.click('.iv-open[data-room="' + LR + '"]');
+              await mp.waitForSelector('#modalRoot #ivLate', { timeout: 8000 }).catch(() => {});
+              check(name + ' ' + w + 'px: หน้าต่างร่างมีกล่องค่าปรับ (ช่องยอด/ปุ่มใช้ยอดนี้/ยกเว้น) · ยังไม่ลด → ไม่มีปุ่มเต็มจำนวน · ไม่ล้นจอ',
+                [Number(await mp.inputValue('#ivLateAmt')), (await mp.$$('#ivLateSave')).length, (await mp.$$('#ivLateWaive')).length, (await mp.$$('#ivLateFull')).length, await noOverflow(mp)], [C / 100, 1, 1, 0, 0]);
+              await mp.click('#ivLateWaive');
+              await mp.waitForFunction(() => { const e = document.getElementById('ivLateAmt'); return e && Number(e.value) === 0 && document.getElementById('ivLateFull'); }, null, { timeout: 8000 }).catch(() => {});
+              const lw = await lateNow();
+              check(name + ' ' + w + 'px: ยกเว้นทั้งหมด → เซิร์ฟเวอร์เรียกเก็บ 0 · ขึ้นปุ่ม "เรียกเต็มจำนวน"', [lw.appliedSatang, lw.reduced, (await mp.$$('#ivLateFull')).length], [0, true, 1]);
+              await mp.fill('#ivLateAmt', '12.34');
+              await mp.click('#ivLateSave');
+              await mp.waitForFunction(() => { const e = document.getElementById('ivLateAmt'); return e && e.value === '12.34' && document.getElementById('ivLateFull'); }, null, { timeout: 8000 }).catch(() => {});
+              const lp = await lateNow();
+              check(name + ' ' + w + 'px: ใส่ยอดลด 12.34 บาท → เรียกเก็บตามนั้น', [lp.appliedSatang, lp.reduced], [Math.min(C, 1234), true]);
+              await mp.fill('#ivLateAmt', 'abc');
+              await mp.click('#ivLateSave');
+              await mp.waitForTimeout(200);
+              check(name + ' ' + w + 'px: ใส่ยอดที่ไม่ใช่ตัวเลข → ไม่ส่ง ยอดเดิมไม่เปลี่ยน', (await lateNow()).appliedSatang, Math.min(C, 1234));
+              await mp.click('#ivLateFull');
+              await mp.waitForFunction(() => !document.getElementById('ivLateFull'), null, { timeout: 8000 }).catch(() => {});
+              const lf = await lateNow();
+              check(name + ' ' + w + 'px: เรียกเต็มจำนวน → กลับเป็นยอดที่คำนวณ · ไม่มีปุ่มเต็มจำนวนแล้ว', [lf.appliedSatang, lf.reduced, (await mp.$$('#ivLateFull')).length], [C, false, 0]);
+              await mp.evaluate(() => closeModal());
+            }
+            await mp.setViewportSize({ width: 1280, height: 800 });
+          }
+          await capi('billBuilding.save', { _session: ses2, values: { bill_late_mode: bset0.bill_late_mode, bill_late_daily: bset0.bill_late_daily, bill_late_cap: bset0.bill_late_cap } });
+          await mp.evaluate(() => { IV.month = '2026-12'; IV.monthPicked = true; IV.edit = null; go('invoices'); });
+          await mp.waitForSelector('#view .iv-row', { timeout: 15000 }).catch(() => {});
+        }
         /* ---- หน้า รับเงิน (เฟส 1e ขั้น 2) ---- */
         if (draftAcc && ivRoomNo) {
           const pr = await capi('billPay.record', { _session: ses2, room: ivRoomNo, payDate: '2026-12-01', amount: 12345, channel: 'โอน', accountId: draftAcc, slipRef: 'PYUI1234567890', confirm: false });
@@ -2316,12 +2359,52 @@ function makeCtx(db) {
           await mp.fill('#pyAmt', '1.50');
           check(name + ': ตัวอย่างการตัดบิลขึ้นก่อนกด', await mp.evaluate(() => document.getElementById('pyPrev').innerText.length > 10), true);
           await mp.click('#pyConfirm');
-          await mp.waitForSelector('#modalRoot .py-done', { timeout: 15000 }).catch(() => {});
-          const done = await mp.evaluate(() => (document.querySelector('#modalRoot .py-done .big') || {}).innerText);
-          check(name + ': รับเงินสดจากหน้าจอ → ออกใบเสร็จเลข RC', /^RC\d{12}$/.test(done || ''), true);
-          await mp.evaluate(() => closeModal());
+          await mp.waitForSelector('#idocRoot .idoc-sheet', { timeout: 15000 }).catch(() => {});
+          const rcOpen = await mp.evaluate(() => { const b = IDOC.data && IDOC.data.bills[0]; const sh = document.querySelector('#idocRoot .idoc-sheet'); return b ? { no: b.docNo, kind: IDOC.kind, txt: sh ? sh.innerText : '', qr: document.querySelectorAll('#idocRoot svg.idoc-qr, #idocRoot .idoc-qrimg').length, tax: IDOC.data.header.taxId, sheets: document.querySelectorAll('#idocRoot .idoc-sheet').length, half: document.querySelectorAll('#idocRoot .idoc-half').length } : null; });
+          const done = rcOpen && rcOpen.no;
+          check(name + ': รับเงินสดจากหน้าจอ → เปิดใบเสร็จทันที เลข RC · หัว "ใบเสร็จรับเงิน" · ไม่มี QR · มีต้นฉบับ/สำเนา · ไม่มีหน้าต่าง "ออกใบเสร็จแล้ว"',
+            [/^RC\d{12}$/.test(done || ''), rcOpen && rcOpen.kind, rcOpen && /ใบเสร็จรับเงิน/.test(rcOpen.txt) && rcOpen.txt.indexOf(done) >= 0, rcOpen && rcOpen.qr, rcOpen && (rcOpen.sheets + rcOpen.half) >= 2, (await mp.$$('#modalRoot .py-done')).length], [true, 'rcpt', true, 0, true, 0]);
+          await mp.click('#idocModePng');
+          await mp.waitForSelector('#idocPngImg', { timeout: 15000 }).catch(() => {});
+          check(name + ': ใบเสร็จโหมดรูปมือถือ วาดเป็นรูปได้ · ปุ่มดาวน์โหลดใช้ได้ (ไม่มีป้ายส่งแล้ว/ส่งทีละห้อง)', [(await mp.$$('#idocPngImg')).length, await mp.evaluate(() => document.getElementById('idocDownload').disabled), (await mp.$$('#idocQueue, #idocMarkSent')).length], [1, false, 0]);
+          await mp.click('#idocClose');
+          // แท็บ ใบเสร็จ: รายการ · เปิด · ยกเลิก (เหตุผล) · ออกใหม่แทน
           const rcRow = cf.app.readRows('BillPayments').filter(r => r.docNo === done)[0];
-          if (rcRow) await capi('billPay.cancel', { _session: ses2, id: rcRow.id, reason: 'ล้างรายการทดสอบหน้าจอ' });
+          await mp.evaluate(() => { PY.tab = 'rcpt'; PY.rcMonth = ''; return pyReload(); });
+          await mp.waitForSelector('#pyRcList [data-rc]', { timeout: 10000 }).catch(() => {});
+          check(name + ': แท็บใบเสร็จ มีใบที่เพิ่งออก + ตัวเลือกเดือน + ปุ่มเปิด/ยกเลิก', [(await mp.$$('#pyRcList [data-rc="' + done + '"]')).length, (await mp.$$('#pyRcMonth')).length, (await mp.$$('#pyRcList [data-rc="' + done + '"] [data-act="open"]')).length, (await mp.$$('#pyRcList [data-rc="' + done + '"] [data-act="cancel"]')).length], [1, 1, 1, 1]);
+          await mp.click('#pyRcList [data-rc="' + done + '"] [data-act="open"]');
+          await mp.waitForSelector('#idocRoot .idoc-sheet', { timeout: 15000 }).catch(() => {});
+          check(name + ': เปิดใบเสร็จจากแท็บใบเสร็จได้ ไม่มีลายน้ำ', [await mp.evaluate(() => IDOC.data.bills[0].docNo), (await mp.$$('#idocRoot .idoc-wm')).length], [done, 0]);
+          await mp.click('#idocClose');
+          await mp.click('#pyRcList [data-rc="' + done + '"] [data-act="cancel"]');
+          await mp.waitForSelector('#pyCxWhy', { timeout: 5000 }).catch(() => {});
+          await mp.fill('#pyCxWhy', 'x');
+          await mp.click('#pyCxGo');
+          await mp.waitForTimeout(300);
+          check(name + ': ยกเลิกใบเสร็จด้วยเหตุผลสั้นเกินไป → ปฏิเสธ ใบยังใช้งานอยู่', cf.app.readRows('BillPayments').filter(r => r.docNo === done)[0].status, 'ยืนยันแล้ว');
+          await mp.fill('#pyCxWhy', 'ล้างรายการทดสอบหน้าจอ');
+          await mp.click('#pyCxGo');
+          await mp.waitForFunction(d => { const e = document.querySelector('#pyRcList [data-rc="' + d + '"] [data-act="repl"]'); return !!e; }, done, { timeout: 10000 }).catch(() => {});
+          check(name + ': ยกเลิกใบเสร็จ → แถวเป็นยกเลิก มีปุ่ม "ออกใหม่แทน"', [cf.app.readRows('BillPayments').filter(r => r.docNo === done)[0].status, (await mp.$$('#pyRcList [data-rc="' + done + '"] [data-act="repl"]')).length], ['ยกเลิก', 1]);
+          await mp.click('#pyRcList [data-rc="' + done + '"] [data-act="open"]');
+          await mp.waitForSelector('#idocRoot .idoc-sheet', { timeout: 15000 }).catch(() => {});
+          check(name + ': ใบที่ยกเลิก → ลายน้ำ "ยกเลิก" + เหตุผล · แชร์/ส่งไม่ได้', [await mp.evaluate(() => document.querySelector('#idocRoot .idoc-wm')?.innerText), await mp.evaluate(() => /ล้างรายการทดสอบหน้าจอ/.test(document.getElementById('idocBody').innerText)), await mp.evaluate(() => document.getElementById('idocDownload').disabled)], ['ยกเลิก', true, true]);
+          await mp.click('#idocClose');
+          await mp.click('#pyRcList [data-rc="' + done + '"] [data-act="repl"]');
+          await mp.waitForSelector('#pyReplNote', { timeout: 5000 }).catch(() => {});
+          check(name + ': "ออกใหม่แทน" → กลับแท็บรับเงิน กรอกห้อง/ยอดเดิม พร้อมข้อความอ้างเลขใบเดิม', [await mp.inputValue('#pyRoom'), await mp.inputValue('#pyAmt'), await mp.evaluate(() => PY.f.replacesDocNo), /ออกใบเสร็จใหม่แทนใบเลขที่/.test(await mp.innerText('#pyReplNote'))], [String(ivRoomNo), '1.50', done, true]);
+          await mp.click('#pyConfirm');
+          await mp.waitForSelector('#idocRoot .idoc-sheet', { timeout: 15000 }).catch(() => {});
+          const rep = await mp.evaluate(() => ({ no: IDOC.data.bills[0].docNo, rep: IDOC.data.bills[0].replacesDocNo, txt: document.getElementById('idocBody').innerText }));
+          check(name + ': ใบที่ออกแทน → เลขใหม่ · พิมพ์ "ออกแทนใบเลขที่ …" ตามเลขใบเดิม', [rep.no !== done, rep.rep, rep.txt.indexOf('ออกแทนใบเลขที่ ' + done) >= 0], [true, done, true]);
+          await mp.click('#idocClose');
+          const rcRow2 = cf.app.readRows('BillPayments').filter(r => r.docNo === rep.no)[0];
+          if (rcRow2) await capi('billPay.cancel', { _session: ses2, id: rcRow2.id, reason: 'ล้างรายการทดสอบหน้าจอ' });
+          // สีบนผังห้อง (ภาพรวมค่าเช่า = หน้าแรกของเว็บบิล)
+          await mp.evaluate(() => go('rooms'));
+          await mp.waitForSelector('#view .room', { timeout: 15000 }).catch(() => {});
+          check(name + ': ผังห้องมีสีสถานะค้างชำระ (เขียว/เหลือง/แดง/เทา) ตามข้อมูลรับเงิน · ไม่ล้นจอ', [await mp.$$eval('#view .room', e => e.length > 0 && e.every(x => /s-(ok|warn|dgr|mute)/.test(x.className))), /สีสถานะค้างชำระ/.test(await mp.innerText('#view')), await noOverflow(mp)], [true, true, 0]);
           await capi('billPay.reject', { _session: ses2, id: pr.data.payment.id, reason: 'ล้างรายการทดสอบ' });
         }
         if (draftAcc) await capi('billAccount.delete', { _session: ses2, id: draftAcc });

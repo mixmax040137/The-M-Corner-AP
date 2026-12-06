@@ -208,17 +208,18 @@ function billInvLateFor_(src, mode, cfg, payRows, endIso) {
   var bal = total, paidOn = '';
   events.forEach(function (e) { if (!paidOn) { bal -= e.sat; if (bal <= 0) paidOn = e.date; } });
   bal = total;
-  if (paidOn) endN = billPayDayNum_(paidOn);
+  if (paidOn) { var paidN = billPayDayNum_(paidOn); if (paidN <= endN) endN = paidN; else paidOn = ''; }     // ไม่คิดเกินวันออกบิล แม้จ่ายครบทีหลัง
   var sm = String(src.month).split('-'), dim = billInvDaysIn_(Number(sm[0]), Number(sm[1]));
   var days = Math.max(0, endN - dueN), fee = 0;
   if (mode === 'ดอกเบี้ยผิดนัด') {
-    var cur = dueN;
+    var cur = dueN, raw = 0, rate = billNum_(cfg.interest) / 100;
     events.forEach(function (e) {
       var at = Math.min(e.n, endN);
-      if (bal > 0 && at > cur) { fee += billLateFee_(mode, cfg, bal, at - cur, dim); cur = at; }
+      if (bal > 0 && at > cur) { raw += bal * rate * (at - cur) / 365; cur = at; }
       bal -= e.sat;
     });
-    if (bal > 0 && endN > cur) fee += billLateFee_(mode, cfg, bal, endN - cur, dim);
+    if (bal > 0 && endN > cur) raw += bal * rate * (endN - cur) / 365;
+    fee = Math.ceil(billClean_(raw));     // รวมทุกช่วงก่อน แล้วปัดขึ้นครั้งเดียว
   } else {
     fee = billLateFee_(mode, cfg, total, days, dim);
   }
@@ -340,6 +341,7 @@ function billInvDraft_(month, role) {
     var late = billInvLate_(room, month, br, vals, invRows, payRows, dates.effIssueDate);
     if (late) {
       var applied = late.satang;
+      if (lateOv && lateOv.srcInvId !== late.srcInvId) out.warnings.push('ห้อง ' + room + ': ค่าปรับที่เคยลด/ยกเว้นถูกล้างเพราะบิลต้นทางออกใหม่');
       if (lateOv && lateOv.srcInvId === late.srcInvId) applied = Math.min(late.satang, Math.max(0, Math.round(billNum_(lateOv.satang))));
       out.late = { srcInvId: late.srcInvId, srcDocNo: late.srcDocNo, days: late.days, mode: late.mode, computedSatang: late.satang, appliedSatang: applied, paidOn: late.paidOn, reduced: applied < late.satang };
       if (late.satang > 0 && applied > 0) {

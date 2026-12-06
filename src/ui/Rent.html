@@ -45,13 +45,14 @@ ROUTES.rentHome = {
   load: function(){
     return Promise.all([
       callApi('room.list'),
-      callApi('finance.list', { year: S.year === 'all' ? 'all' : S.year })
+      callApi('finance.list', { year: S.year === 'all' ? 'all' : S.year }),
+      pyMapLoad()
     ]).then(function(res){
       var rows = res[1] || [];
       var years = {};
       rows.forEach(function(r){ if (r.year) years[r.year] = true; });
       years[new Date().getFullYear()] = true;
-      return { floors: res[0], finance: rows,
+      return { floors: res[0], finance: rows, payMap: res[2],
                years: Object.keys(years).map(Number).sort(function(a, b){ return b - a; }) };
     });
   },
@@ -85,10 +86,10 @@ ROUTES.rentHome = {
     '</div>';
 
     var grid = card('🚪 ผังห้อง', roomFloors(flat, function(r){
-      var cls = r.status === 'มีผู้เช่า' ? 's-ok' : (r.status === 'ว่าง' ? 's-info' : 's-warn');
+      var cls = pyMapCls(r, d.payMap, r.status === 'มีผู้เช่า' ? 's-ok' : (r.status === 'ว่าง' ? 's-info' : 's-warn'));
       return { cls: cls, sub: esc(r.tenant || r.status || '') + (r.rent ? '<br>' + money(r.rent) + ' ฿' : '') + (r.cooling === 'พัดลม' ? ' 🌀' : ''),
                onclick: 'openRoom(' + jsq(r.room) + ')' };
-    }), '<span class="fs12 muted">เขียว = มีผู้เช่า · ฟ้า = ว่าง · ส้ม = ปิดปรับปรุง · คลิกห้องเพื่อดูรายละเอียด</span>');
+    }), d.payMap ? '<span class="fs12 muted">' + PY_MAP_LEGEND.slice(3) + ' · คลิกห้องเพื่อดูรายละเอียด</span>' : '<span class="fs12 muted">เขียว = มีผู้เช่า · ฟ้า = ว่าง · ส้ม = ปิดปรับปรุง · คลิกห้องเพื่อดูรายละเอียด</span>');
 
     // รับค่าเช่ารายเดือนของปีที่เลือก (จากหน้ารายรับ-รายจ่าย)
     var y = S.year === 'all' ? now.getFullYear() : Number(S.year);

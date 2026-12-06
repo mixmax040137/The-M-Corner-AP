@@ -1,6 +1,6 @@
 /**
  * The M Corner AP — ระบบบริหารหอพัก (ไฟล์เดียวจบ)
- * ไฟล์นี้สร้างอัตโนมัติจากโฟลเดอร์ src/ เมื่อ 2026-12-06 02:29 UTC
+ * ไฟล์นี้สร้างอัตโนมัติจากโฟลเดอร์ src/ เมื่อ 2026-12-06 02:32 UTC
  *
  * ⚠️ อย่าแก้ไฟล์นี้โดยตรง — แก้ที่ src/ แล้วรัน  node build/bundle.js
  *
@@ -9316,6 +9316,54 @@ function billPayOutstanding_(p) {
   return { today: today, rooms: rooms };
 }
 
+/* ------------------------------------------------------------------ */
+/*  จับคู่สลิป (ขั้น 2) — ฝั่งเซิร์ฟเวอร์ตัดสินทั้งหมด หน้าจอแค่แสดงผล            */
+/* ------------------------------------------------------------------ */
+
+/** วันที่ ISO → เลขวันต่อเนื่อง (ผิดรูปแบบ → null) */
+function billPayDayNum_(iso) {
+  var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ''));
+  return m ? billInvDayNum_(Number(m[1]), Number(m[2]), Number(m[3])) : null;
+}
+
+/**
+ * บิลที่ออกแล้วและคงเหลือ == ยอดโอน (สตางค์ตรงเป๊ะ) · บัญชีของห้อง == บัญชีที่รับ (ถ้าระบุ) · payDate อยู่ในช่วง วันออกบิล−7 ถึง ครบกำหนด+60
+ * p = { amount (สตางค์), payDate, accountId? } → { matches: [...เรียงตามความตรง], auto: ใบเดียวที่ตรง | null }
+ */
+function billPayMatch_(p) {
+  requireBillHost_();
+  p = p || {};
+  var amount = billPayCleanAmount_(p.amount);
+  var payDate = cleanDate_(p.payDate, 'วันที่รับเงิน', true);
+  var accountId = String(p.accountId || '').trim();
+  if (accountId && !findRow_(SHEETS.BILL_ACCOUNTS, accountId)) throw new Error('บัญชีที่รับเงิน: ไม่พบบัญชีนี้');
+  var pay = billPayDayNum_(payDate);
+  var invRows = readRows_(SHEETS.BILL_INVOICES), payRows = readRows_(SHEETS.BILL_PAYMENTS);
+  var accounts = readRows_(SHEETS.BILL_ACCOUNTS), cfg = {};
+  readRows_(SHEETS.BILL_ROOMS).forEach(function (r) { cfg[String(r.room)] = r; });
+  var tenants = {};
+  readRows_(SHEETS.ROOMS).forEach(function (r) { tenants[String(r.room)] = r.tenant || ''; });
+  var paid = billPayPaidMap_(payRows), out = [];
+  invRows.forEach(function (inv) {
+    if (inv.status !== 'ออกแล้ว') return;
+    var remaining = Math.round(billNum_(inv.total)) - (paid[inv.id] || 0);
+    if (remaining !== amount) return;
+    var from = billPayDayNum_(inv.issueDate), to = billPayDayNum_(inv.dueDate);
+    if (from === null || to === null || pay < from - 7 || pay > to + 60) return;
+    var room = String(inv.room);
+    var acc = billDocPickAccount_(accounts, cfg[room] ? cfg[room].accountId : '');
+    var accId = acc ? String(acc.id) : '';
+    if (accountId && accId !== accountId) return;
+    out.push({
+      room: room, tenant: tenants[room] || '', invId: inv.id, docNo: inv.docNo, month: inv.month, remaining: remaining,
+      issueDate: inv.issueDate, dueDate: inv.dueDate, roomAccountId: accId, accountMatch: accountId ? true : null,
+      gap: Math.abs(pay - to)
+    });
+  });
+  out.sort(function (a, b) { return a.gap - b.gap || String(a.room).localeCompare(String(b.room), 'th', { numeric: true }) || String(a.month).localeCompare(String(b.month)); });
+  return { matches: out, auto: out.length === 1 ? out[0] : null };
+}
+
 
 /* ══════════════════════════════════════════════════════════════
    BillPromptPay.gs
@@ -10094,6 +10142,7 @@ var API_ROUTES = {
   'billPay.confirm': function (p, role) { return billPayConfirm_({ id: p.id, by: actorUsername_(p), role: role }); },
   'billPay.reject': function (p, role) { return billPayReject_({ id: p.id, reason: p.reason, by: actorUsername_(p), role: role }); },
   'billPay.cancel': function (p, role) { return billPayCancel_({ id: p.id, reason: p.reason, by: actorUsername_(p), role: role }); },
+  'billPay.match': function (p) { return billPayMatch_({ amount: p.amount, payDate: p.payDate, accountId: p.accountId }); },
   'billPay.list': function (p, role) { return billPayList_({ month: p.month, room: p.room, status: p.status, role: role }); },
   'billPay.outstanding': function (p, role) { return billPayOutstanding_({ role: role }); },
 

@@ -458,7 +458,7 @@ check('api bootstrap สำเร็จ', boot.ok, true);
 check('bootstrap ส่ง 24 ห้อง', boot.data.rooms.length, 24);
 check('bootstrap ส่งตัวเลือกหมวดหมู่', boot.data.schema.purchaseCategories.length > 5, true);
 check('api คำสั่งผิดคืน error', api('ไม่มีจริง').ok, false);
-check("api ทุก route เรียกได้", Object.keys(API_ROUTES).length, 112);
+check("api ทุก route เรียกได้", Object.keys(API_ROUTES).length, 113);
 
 console.log('\n── 10. รายรับ-รายจ่ายรายเดือน ──');
 check('นำเข้า 32 รายการ', readRows_(SHEETS.FINANCE).length, 32);
@@ -3095,7 +3095,7 @@ onCloudflare_ = () => true;
      ADMIN_ONLY_ACTIONS.test('billPay.cancel'), ADMIN_ONLY_ACTIONS.test('billPay.record'),
      WRITE_ACTIONS.test('billPay.list'), MUTATING_ACTIONS.test('billPay.outstanding')],
     [[true, true, true, true], true, false, false, false]);
-  check('ไม่มีคำสั่งลบการรับเงิน', Object.keys(API_ROUTES).filter(k => /^billPay\./.test(k)).sort(), ['billPay.cancel', 'billPay.confirm', 'billPay.list', 'billPay.outstanding', 'billPay.record', 'billPay.reject']);
+  check('ไม่มีคำสั่งลบการรับเงิน', Object.keys(API_ROUTES).filter(k => /^billPay\./.test(k)).sort(), ['billPay.cancel', 'billPay.confirm', 'billPay.list', 'billPay.match', 'billPay.outstanding', 'billPay.record', 'billPay.reject']);
   check('ผู้ดูรับเงินไม่ได้ · ผู้แก้ไขรับได้แต่ยกเลิกไม่ได้', [rec({}, vs).ok, rec({ amount: 1, payDate: '2026-02-01' }, ed).ok], [false, true]);
   const edPay = pays()[0];
   check('ผู้แก้ไขยกเลิกใบเสร็จไม่ได้', ed('billPay.cancel', { id: edPay.id, reason: 'ทดสอบ' }).ok, false);
@@ -3214,6 +3214,25 @@ onCloudflare_ = () => true;
   mkInv('BI-e0401', '411', '2025-01', 70000, { dueDate: '2025-01-10' });
   const o3 = outRoom('411');
   check('บิลเลยกำหนด: วันเลยกำหนด > 0 และยอดรวมค้าง', [o3.invoices[0].daysOverdue > 300, o3.outstanding, o3.invoices[0].docNo.slice(0, 3)], [true, 70000, 'INV']);
+
+  // ---- จับคู่สลิป (billPay.match) ----
+  readRows_(SHEETS.BILL_ACCOUNTS).forEach(a => { if (a.isDefault === true) updateRow_(SHEETS.BILL_ACCOUNTS, a._row, Object.assign({}, a, { isDefault: false })); });
+  insertRow_(SHEETS.BILL_ACCOUNTS, { id: 'ACC-e2', bank: 'ธนาคารสอง', accountName: 'บัญชีหลักทดสอบ', promptpayType: 'ไม่มี', isDefault: true });
+  bs('billRoom.save', { rooms: ['511'], patch: { accountId: 'ACC-e1' } });
+  mkInv('BI-e0501', '511', '2026-05', 123456, { issueDate: '2026-04-30', dueDate: '2026-05-10' });
+  mkInv('BI-e0502', '512', '2026-05', 123456, { issueDate: '2026-04-30', dueDate: '2026-05-10' });
+  mkInv('BI-e0503', '513', '2026-05', 123456, { issueDate: '2026-04-30', dueDate: '2026-05-10', status: 'ยกเลิก' });
+  mkInv('BI-e0504', '514', '2026-05', 123456, { issueDate: '2026-04-30', dueDate: '2026-05-10', status: 'ร่าง', docNo: '' });
+  const M = (p, as) => (as || bs)('billPay.match', Object.assign({ amount: 123456, payDate: '2026-05-08' }, p));
+  const rooms_ = (r) => r.data.matches.map(m => m.room);
+  check('match: ยอดตรงทุกห้องที่ค้างพอดี (ยกเลิก/ร่างไม่นับ) · ไม่ระบุบัญชี = ไม่กรอง', [M().ok, rooms_(M()), M().data.auto], [true, ['511', '512'], null]);
+  check('match: ระบุบัญชี → เฉพาะห้องที่บัญชีตรง (ห้องไม่ตั้งบัญชีใช้บัญชีหลัก) · เจอใบเดียว = auto', [rooms_(M({ accountId: 'ACC-e1' })), M({ accountId: 'ACC-e1' }).data.auto.room, rooms_(M({ accountId: 'ACC-e2' })), M({ accountId: 'ACC-e2' }).data.auto.invId], [['511'], '511', ['512'], 'BI-e0502']);
+  check('match: ผลมีเลขบิล เดือน คงเหลือ และธงบัญชีตรง', (m => [m.docNo, m.month, m.remaining, m.accountMatch])(M({ accountId: 'ACC-e1' }).data.matches[0]), ['INV202605000501', '2026-05', 123456, true]);
+  check('match: ยอดไม่ตรง (ต่าง 1 สตางค์) → ไม่พบ', [rooms_(M({ amount: 123455 })), rooms_(M({ amount: 123457 }))], [[], []]);
+  check('match: ช่วงวัน issueDate−7 ถึง dueDate+60 (รวมขอบ)', ['2026-04-22', '2026-04-23', '2026-07-09', '2026-07-10'].map(d => M({ payDate: d }).data.matches.length), [0, 2, 2, 0]);
+  const pPart = rec({ room: '512', amount: 23456, payDate: '2026-05-09' });
+  check('match: ใช้ยอดคงเหลือหลังแบ่งจ่าย (512 เหลือ 100000)', [rooms_(M()), rooms_(M({ amount: 100000 }))], [['511'], ['512']]);
+  check('match: ยอด/วันที่ผิด → error · ผู้ดูเรียกได้ (ไม่ใช่คำสั่งเขียน)', [M({ amount: 0 }).ok, M({ amount: 10.5 }).ok, M({ payDate: 'xx' }).ok, M({ accountId: 'ไม่มี' }).ok, M({}, vs).ok, WRITE_ACTIONS.test('billPay.match'), MUTATING_ACTIONS.test('billPay.match')], [false, false, false, false, true, false, false]);
 
   // ---- สำรองข้อมูล ----
   check('BillPayments อยู่ในไฟล์สำรองบิลและรายการตารางที่ไม่ซิงก์', [billBackupDump_().sheets.BillPayments.length > 5, BILL_SHEETS.indexOf(SHEETS.BILL_PAYMENTS) >= 0, SYNC_SKIP.indexOf(SHEETS.BILL_PAYMENTS) >= 0], [true, true, true]);

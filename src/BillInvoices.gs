@@ -241,11 +241,11 @@ function billInvLateMode_(br, vals) {
   return br && br.lateFeeMode ? String(br.lateFeeMode) : String(vals.bill_late_mode);
 }
 
-/** บิลเดือน month ของห้อง → ค่าปรับจากบิลเดือนก่อนหน้า (ออกแล้ว ไม่ยกเลิก) ของห้องเดียวกันเท่านั้น */
+/** บิลเดือน month ของห้อง → ค่าปรับจากบิลเดือนก่อนหน้า (ออกแล้ว ไม่ยกเลิก) ของห้องเดียวกันเท่านั้น · tenant = ชื่อ หรือ ฝ่าย {name, tenancyId} */
 function billInvLate_(room, month, br, vals, invRows, payRows, endIso, tenant) {
   var prevMonth = billMonthAdd_(month, -1), src = null;
   invRows.forEach(function (r) {
-    if (r.status === 'ออกแล้ว' && String(r.room) === room && String(r.month) === prevMonth && (tenant === undefined || billTenantSame_(r.tenant, tenant))) src = r;   // บิลของผู้เช่าเดิมไม่คิดค่าปรับให้ผู้เช่าใหม่
+    if (r.status === 'ออกแล้ว' && String(r.room) === room && String(r.month) === prevMonth && (tenant === undefined || billSameParty_(billPartyInv_(r), tenant))) src = r;   // บิลของผู้เช่าเดิมไม่คิดค่าปรับให้ผู้เช่าใหม่
   });
   return src ? billInvLateFor_(src, billInvLateMode_(br, vals), billInvLateCfg_(vals), payRows, endIso) : null;
 }
@@ -285,6 +285,7 @@ function billInvDraft_(month, role) {
   var roomServices = readRows_(SHEETS.BILL_ROOM_SERVICES);
   var invRows = readRows_(SHEETS.BILL_INVOICES);
   var payRows = readRows_(SHEETS.BILL_PAYMENTS);
+  var parties = billCurrentParties_();      // ห้อง → ผู้เช่าปัจจุบันตามการเข้าพัก (ว่าง = ใช้ชื่อใน Rooms แบบเดิม)
   var elecRound = billMeterRound_('ไฟ', usageMonth, role);
   var elecBy = {};
   elecRound.rooms.forEach(function (x) { elecBy[x.room] = x; });
@@ -299,14 +300,15 @@ function billInvDraft_(month, role) {
 
   var rooms = roomRows.map(function (rr) {
     var room = String(rr.room);
-    var out = { room: room, floor: rr.floor, tenant: rr.tenant || '', occupied: rr.status === BILL_OCCUPIED, status: '', reasons: [], lines: [], subtotal: 0, roundAdjust: 0, total: 0, invoice: null, extras: [], note: '', warnings: [], cancelled: [], late: null, credit: 0, creditApplied: 0, prevDue: [], prevDueText: '' };
+    var party = billPartyCurrent_(room, rr, parties);
+    var out = { room: room, floor: rr.floor, tenant: party.name || '', tenancyId: party.tenancyId, occupied: rr.status === BILL_OCCUPIED, status: '', reasons: [], lines: [], subtotal: 0, roundAdjust: 0, total: 0, invoice: null, extras: [], note: '', warnings: [], cancelled: [], late: null, credit: 0, creditApplied: 0, prevDue: [], prevDueText: '' };
     invRows.forEach(function (r) {
       if (String(r.month) === month && String(r.room) === room && r.status === 'ยกเลิก') out.cancelled.push({ id: r.id, docNo: r.docNo || '', cancelledAt: r.cancelledAt || '', cancelReason: r.cancelReason || '', replacedBy: r.replacedBy || '' });
     });
     var row = billInvActive_(invRows, month, room);
     if (row) out.invoice = billInvSummary_(row);
     var lateOv = null;
-    var tenantNow = String((row && row.status === 'ออกแล้ว' ? row.tenant : rr.tenant) || '');       // ยอดค้าง/ค่าปรับ/เครดิตคิดเฉพาะของผู้เช่าคนนี้
+    var tenantNow = row && row.status === 'ออกแล้ว' ? billPartyInv_(row) : party;       // ยอดค้าง/ค่าปรับ/เครดิตคิดเฉพาะของผู้เช่าคนนี้ (การเข้าพักนี้)
     if (rr.status === BILL_OCCUPIED || (row && row.status === 'ออกแล้ว')) {
       var pd = billInvPrevDue_(room, month, invRows, payRows, tenantNow);
       out.prevDue = pd.list; out.prevDueText = pd.text;
@@ -315,6 +317,7 @@ function billInvDraft_(month, role) {
     if (row && row.status === 'ออกแล้ว') {
       out.status = 'ออกแล้ว';
       out.tenant = row.tenant || out.tenant;
+      out.tenancyId = String(row.tenancyId || '');
       out.lines = billInvParse_(row.lines, []);
       out.subtotal = billNum_(row.subtotal); out.roundAdjust = billNum_(row.roundAdjust); out.total = billNum_(row.total);
       out.extras = billInvSplitExtras_(billInvParse_(row.extras, [])).normal; out.note = row.note || '';
@@ -483,8 +486,9 @@ function billInvSaveDraft_(p) {
   var hist = found ? billInvParse_(found.history, []) : [];
   hist.push({ at: nowIso, by: String(p.by || ''), action: p.late !== undefined && p.late !== null ? 'ลด/ยกเว้นค่าปรับ' : 'แก้ร่าง', extras: extras.length });
   if (hist.length > 30) hist = hist.slice(hist.length - 30);
+  var partyNow = billPartyCurrent_(room, roomRow, billCurrentParties_());
   var obj = {
-    id: found ? found.id : uid_('BI'), month: month, room: room, tenant: roomRow.tenant || '', status: 'ร่าง',
+    id: found ? found.id : uid_('BI'), month: month, room: room, tenant: partyNow.name || '', tenancyId: partyNow.tenancyId, status: 'ร่าง',
     docNo: '', issueDate: '', dueDate: '', lines: '', extras: JSON.stringify(lateEntry ? extras.concat([lateEntry]) : extras), note: note,
     subtotal: 0, roundAdjust: 0, total: 0, issuedBy: '', issuedAt: '', cancelReason: '', cancelledBy: '', cancelledAt: '', replacedBy: '',
     history: JSON.stringify(hist), updatedAt: nowIso
@@ -588,7 +592,7 @@ function billInvIssue_(p) {
       }
       var docNo = billInvNextNo_(month, rows);
       var obj = {
-        id: found ? found.id : uid_('BI'), month: month, room: room, tenant: d.tenant, status: 'ออกแล้ว', docNo: docNo,
+        id: found ? found.id : uid_('BI'), month: month, room: room, tenant: d.tenant, tenancyId: d.tenancyId || '', status: 'ออกแล้ว', docNo: docNo,
         issueDate: draft.issueDateIfToday, dueDate: draft.dueDate, lines: JSON.stringify(d.lines),
         extras: JSON.stringify(d.extras), note: d.note,
         subtotal: d.subtotal, roundAdjust: d.roundAdjust, total: d.total,

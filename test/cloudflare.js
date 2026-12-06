@@ -1095,7 +1095,7 @@ function makeCtx(db) {
       // หลังล็อกอินครั้งแรกระบบถามว่าจะตั้ง PIN ไหม — ตอบ "ไว้ก่อน" แบบผู้ใช้จริง
       await pg.getByText('ไว้ก่อน').click({ timeout: 5000 }).catch(() => {});
       const nav = await pg.$$eval('.nav-item', els => els.map(e => e.innerText.trim()));
-      check(name + ': เมนูเฉพาะงานค่าเช่า 11 หน้า (รวมรายงานสรุป) (มี "ตั้งค่าหอพัก" "จดมิเตอร์" และ "บิลค่าเช่า")', [nav.length, nav.some(t => /ตั้งค่าหอพัก/.test(t)), nav.some(t => /จดมิเตอร์/.test(t))], [11, true, true]);
+      check(name + ': เมนูเฉพาะงานค่าเช่า 12 หน้า (รวมรายงานสรุป) (มี "ตั้งค่าหอพัก" "จดมิเตอร์" และ "บิลค่าเช่า")', [nav.length, nav.some(t => /ตั้งค่าหอพัก/.test(t)), nav.some(t => /จดมิเตอร์/.test(t))], [12, true, true]);
       check(name + ': หัวข้อ "ระบบ" ในเมนูขึ้นครั้งเดียว', await pg.$$eval('.nav-sec', els => els.filter(e => e.textContent.trim() === 'ระบบ').length), 1);
       check(name + ': ชื่อเว็บที่หัวเมนู', /M Corner Rent/.test(await pg.innerText('.brand')), true);
       check(name + ': ผังห้องครบ 24 ห้อง', (await pg.$$('#view .room')).length, 24);
@@ -2599,6 +2599,212 @@ function makeCtx(db) {
         }
         await mp.evaluate(() => { HGA.tab = 'invoice'; go('rooms'); });
         check(name + ': บัญชี (Horga) — ไม่มี JS error', merrs, []);
+      }
+      {   /* ---- 2a: ผู้เช่า/สัญญาเช่า (หน้า "ผู้เช่า" · แท็บในหน้าต่างห้อง · ป้ายใกล้หมดสัญญา · ชำระในนาม) ---- */
+        const vp2 = mp.viewportSize();
+        const dIso = n => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
+        const FULL = 'ผู้เช่าทดสอบ ยูไอ', TEL = '0812340515';
+        check(name + ': 2a — ผู้ดูแลเห็นเมนู "ผู้เช่า"', mnav.some(t => /ผู้เช่า/.test(t)), true);
+        const sv = await capi('tenancy.save', { _session: ses2, record: { room: '515', tenant: { name: FULL, nickname: 'ยูไอ', phone: TEL, idCard: '1111111111119', address: 'ที่อยู่ปลอม 2a ui' }, moveInDate: dIso(-20), contractStart: dIso(-20), contractMonths: 1, depositSatang: 300000 } });
+        check(name + ': 2a — เตรียมข้อมูล: ผู้เข้าพัก 513 ใกล้หมดสัญญา', [sv.ok, sv.data.tenancy.contractStatus], [true, 'ใกล้หมดสัญญา']);
+        // ป้ายบนผังห้อง/ภาพรวม
+        await mp.evaluate(() => go('rooms')); await mp.waitForSelector('#view .grid, #view .rooms, #view', { timeout: 15000 }).catch(() => {});
+        await mp.waitForSelector('#tnBanner', { timeout: 15000 }).catch(() => {});
+        check(name + ': 2a — ผังห้อง: ป้าย "มีห้องที่ใกล้หมดสัญญาเช่า !" + ปุ่มไปหน้าผู้เช่า', [/มีห้องที่ใกล้หมดสัญญาเช่า !/.test(await mp.innerText('#tnBanner').catch(() => '')), await mp.$$eval('#tnBannerGo', e => e.length)], [true, 1]);
+        await mp.click('#tnBannerGo');
+        await mp.waitForSelector('#tnBody tr', { timeout: 15000 }).catch(() => {});
+        check(name + ': 2a — กดป้ายไปหน้าผู้เช่า กรอง "ใกล้หมดสัญญา" ไว้แล้ว', [await mp.evaluate(() => S.page), await mp.$eval('#tnCs', e => e.value), (await mp.$$eval('#tnBody tr', e => e.map(x => x.innerText))).some(t => t.indexOf(FULL) >= 0)], ['tenants', 'ใกล้หมดสัญญา', true]);
+        // หน้าผู้เช่า
+        await mp.evaluate(() => { TN.cs = ''; load(); }); await mp.waitForFunction(() => document.getElementById('tnCs') && document.getElementById('tnCs').value === '', null, { timeout: 15000 }).catch(() => {});
+        await mp.waitForSelector('#tnBody tr', { timeout: 15000 }).catch(() => {});
+        check(name + ': 2a — ผู้เช่า: แท็บ ปัจจุบัน/เก่า และคอลัมน์ครบ',
+          [(await mp.$$eval('#tnTabs .bs-tab', e => e.map(x => x.innerText.replace(/\s*\(\d+\)/, '').trim()))), await mp.$$eval('#tnTable thead th', e => e.map(x => x.innerText.trim()))],
+          [['ผู้เช่าปัจจุบัน', 'ผู้เช่าเก่า'], ['ห้อง', 'ชื่อ-นามสกุล', 'ชื่อเล่น', 'เบอร์โทร', 'วันที่เข้าพัก', 'วันที่ทำสัญญา', 'สิ้นสุดสัญญา', 'สถานะสัญญา']]);
+        const row513 = async () => (await mp.$$eval('#tnBody tr', e => e.map(x => x.innerText.replace(/\s+/g, ' ')))).filter(t => t.indexOf('515') === 0)[0] || '';
+        check(name + ': 2a — แถวห้อง 513 แสดงชื่อเต็ม เบอร์ และป้าย ใกล้หมดสัญญา (ผู้ดูแล)', [await row513()].map(t => [t.indexOf(FULL) >= 0, t.indexOf(TEL) >= 0, t.indexOf('ใกล้หมดสัญญา') >= 0])[0], [true, true, true]);
+        await mp.fill('#tnSearch', 'zzzz-ไม่มี');
+        check(name + ': 2a — ค้นหาไม่เจอ → ว่าง · ค้นหา "ยูไอ" เจอ 513', [await mp.$$eval('#tnBody tr.tn-row', e => e.length), (await (async () => { await mp.fill('#tnSearch', 'ยูไอ'); return mp.$$eval('#tnBody tr.tn-row', e => e.length); })())], [0, 1]);
+        await mp.fill('#tnSearch', '');
+        await mp.selectOption('#tnCs', 'หมดสัญญาแล้ว');
+        await mp.waitForFunction(() => TN.cs === 'หมดสัญญาแล้ว' && !document.querySelector('#view .spin'), null, { timeout: 15000 }).catch(() => {});
+        check(name + ': 2a — กรองสถานะสัญญา "หมดสัญญาแล้ว" ไม่มี 513', (await mp.$$eval('#tnBody tr', e => e.map(x => x.innerText))).some(t => t.indexOf(FULL) >= 0), false);
+        await mp.evaluate(() => { TN.cs = ''; load(); }); await mp.waitForSelector('#tnBody tr.tn-row', { timeout: 15000 }).catch(() => {});
+        const csv2 = await mp.evaluate(() => { var cap = ''; var B = window.Blob; window.Blob = function(parts){ cap = parts.join(''); return new B(parts, arguments[1]); }; try { tnCsv(); } finally { window.Blob = B; } return cap; });
+        check(name + ': 2a — CSV (ผู้ดูแล): BOM + หัวคอลัมน์ไทย + มีแถว 513', [csv2.charCodeAt(0) === 0xFEFF, /ห้อง,"?ชื่อ-นามสกุล/.test(csv2.replace(/"/g, '')) || /ห้อง/.test(csv2), csv2.indexOf(FULL) >= 0, await mp.$$eval('#tnCsv', e => e.length)], [true, true, true, 1]);
+        for (const w of [360, 1280, 1920]) {
+          await mp.setViewportSize({ width: w, height: 800 });
+          check(name + ' ' + w + 'px: 2a — หน้าผู้เช่าไม่ล้นด้านข้าง', await noOverflow(mp), 0);
+        }
+        // แผงย้ายข้อมูล (ผู้ดูแล)
+        await mp.setViewportSize(vp2);
+        check(name + ': 2a — แผงย้ายข้อมูลมีปุ่มดูตัวอย่าง (ผู้ดูแล)', await mp.$$eval('#tnMigPrev', e => e.length), 1);
+        const before2a = JSON.stringify(cf.app.readRows('Tenancies').map(r => r.id));
+        await mp.click('#tnMigPrev'); await mp.waitForSelector('#tnMigSum', { timeout: 15000 }).catch(() => {});
+        check(name + ': 2a — ดูตัวอย่างแล้วขึ้นสรุป ไม่เขียนข้อมูล และมีปุ่มยืนยัน', [/ผลตัวอย่าง/.test(await mp.innerText('#tnMigBody').catch(() => '')), JSON.stringify(cf.app.readRows('Tenancies').map(r => r.id)) === before2a, await mp.$$eval('#tnMigGo', e => e.length)], [true, true, 1]);
+        await mp.evaluate(() => {   // ยอดก่อน≠หลัง ต้องขึ้นสีแดง + ปุ่มยืนยันถูกล็อกจนกว่าจะรับทราบ
+          TN.mig = { counts: { tenants: 1, tenancies: 1, fromHorga: 1, fromRooms: 0, invoicesLinked: 1, paymentsLinked: 0 }, current: [], conflicts: [], mismatches: [], roomsSkipped: [], unlinkedInvoices: [{ id: 'x', docNo: 'INV-X', room: '999', month: '2099-01', status: 'ออกแล้ว' }], unlinkedPayments: [],
+            balances: [{ room: '999', before: { outstanding: 100000, credit: 0, lateFee: 0 }, after: { outstanding: 0, credit: 0, lateFee: 0 }, same: false }, { room: '998', before: { outstanding: 5000, credit: 0, lateFee: 0 }, after: { outstanding: 5000, credit: 0, lateFee: 0 }, same: true }],
+            diffRooms: ['999'], balanced: false, alreadyMigrated: false };
+          document.getElementById('tnMig').outerHTML = tnMigHtml();
+        });
+        const diffColor = await mp.$eval('#tnMig .tn-diff', e => getComputedStyle(e).color).catch(() => '');
+        check(name + ': 2a — ย้ายข้อมูล: ห้องที่ยอดต่างขึ้นสีแดง · ห้องเท่ากันไม่แดง · ปุ่มยืนยันล็อกจนกว่าจะติ๊กรับทราบ', [await mp.$$eval('#tnMig .tn-diff', e => e.length), /^rgb\(179, 38, 30\)/.test(diffColor), await mp.$eval('#tnMigGo', e => e.disabled), await (async () => { await mp.check('#tnMigAck'); return mp.$eval('#tnMigGo', e => e.disabled); })()], [1, true, true, false]);
+        check(name + ': 2a — ย้ายข้อมูล: แสดงบิลที่ผูกไม่ได้', /INV-X/.test(await mp.innerText('#tnMigBody')), true);
+        await mp.evaluate(() => { TN.mig = null; });
+        // 2a-r3: ตัวเลือกผู้จ่ายของรายการรอตรวจ + ป้ายผู้เช่าที่ย้ายออก + แผงย้ายข้อมูลหลังย้ายแล้ว
+        check(name + ': 2a-r3 — รายการรอตรวจที่ผู้จ่ายไม่อยู่ในตัวเลือก: เพิ่มตัวเลือกที่บันทึกไว้ ไม่ตกไปตัวเลือกแรก', await mp.evaluate(() => {
+          var r = { tenant: 'A', tenancyId: 't1', payerChoices: [{ name: 'A', tenancyId: 't1' }, { name: 'B', tenancyId: 't2' }] };
+          PY.stat = { t1: 'active', t2: 'ended' };
+          var p = { payer: 'Z', payerTenancyId: 'tz' };
+          var ch = pyChoices(r, p), base = pyChoices(r);
+          return [ch.length, pyPendKey(p, r), /ตามที่บันทึกไว้/.test(ch[2].label), /ผู้เช่าปัจจุบัน/.test(base[0].label), /ผู้เช่าปัจจุบัน/.test(base[1].label), /ย้ายออกแล้ว/.test(base[1].label)];
+        }), [3, 'tz', true, true, false, true]);
+        check(name + ': 2a-r3 — ผู้เช่าล่าสุดที่ย้ายออกแล้วไม่ถูกป้ายว่าปัจจุบัน', await mp.evaluate(() => {
+          var r = { tenant: '', tenancyId: 't2', payerChoices: [{ name: 'B', tenancyId: 't2' }] }; PY.stat = { t2: 'ended' };
+          var l = pyChoices(r)[0].label; return [/ผู้เช่าปัจจุบัน/.test(l), /ย้ายออกแล้ว/.test(l)];
+        }), [false, true]);
+        check(name + ': 2a-r3b — ไม่มีตัวเลือกตรงกับที่เลือก (ห้องว่าง/ชื่อซ้ำ) → ขึ้น "— เลือกผู้จ่าย —" และยืนยันโดยไม่ส่งผู้จ่าย', await mp.evaluate(() => {
+          PY.stat = {};
+          var vacant = { room: '999', tenant: '', tenancyId: '', payerChoices: [{ name: 'A', tenancyId: 't1' }, { name: 'B', tenancyId: 't2' }] };
+          var dup = { room: '998', tenant: 'A', tenancyId: '', payerChoices: [{ name: 'A', tenancyId: 't1' }, { name: 'A', tenancyId: 't2' }] };
+          var okR = { room: '997', tenant: 'A', tenancyId: 't1', payerChoices: [{ name: 'A', tenancyId: 't1' }, { name: 'B', tenancyId: 't2' }] };
+          var o1 = pyPayerOpts(pyChoices(vacant, {}), pyPendKey({}, vacant)), o2 = pyPayerOpts(pyChoices(dup, {}), pyPendKey({}, dup)), o3 = pyPayerOpts(pyChoices(okR, {}), pyPendKey({}, okR));
+          var sent = null, oa = window.callApi, oc = window.confirmAction, op = window.pyPendById, orr = window.pyRoomRow;
+          window.pyPendById = function(){ return { id: 'x', room: '999', amount: 100, payer: '' }; };
+          window.pyRoomRow = function(){ return vacant; };
+          var sel = document.createElement('select'); sel.id = 'pyPp-x'; sel.innerHTML = '<option value="" selected>—</option><option value="t1">A</option>'; document.body.appendChild(sel);
+          window.confirmAction = function(m, f){ f(); }; window.callApi = function(a, b){ sent = b; return Promise.reject(new Error('x')); };
+          pyConfirmPend('x'); sel.remove(); window.callApi = oa; window.confirmAction = oc; window.pyPendById = op; window.pyRoomRow = orr;
+          return [/— เลือกผู้จ่าย —/.test(o1), /— เลือกผู้จ่าย —/.test(o2), /— เลือกผู้จ่าย —/.test(o3), Object.keys(sent || {}).sort().join(',')];
+        }), [true, true, false, 'id']);
+        check(name + ': 2a-r3 — ข้อความยืนยันย้ายข้อมูล ไม่อ้างว่ายอดเท่าเดิมเมื่อรับทราบความต่าง · ส่ง previewKey', await mp.evaluate(() => {
+          var sent = null, msgs = [], oc = window.confirmAction, oa = window.callApi;
+          window.confirmAction = function(m, f){ msgs.push(m); f(); };
+          window.callApi = function(a, p){ sent = p; return Promise.reject(new Error('x')); };
+          TN.mig = { previewKey: 'k1' };
+          var old = document.getElementById('tnMigAck'); if (old) old.id = 'tnMigAckOld';
+          var box = document.createElement('input'); box.type = 'checkbox'; box.id = 'tnMigAck'; box.checked = true; document.body.appendChild(box);
+          tnMigApply(); box.checked = false; tnMigApply(); box.remove();
+          window.confirmAction = oc; window.callApi = oa; TN.mig = null;
+          return [sent && sent.previewKey, /ยอดค้าง\/เครดิต\/ค่าปรับของบางห้องต่างกัน/.test(msgs[0]), /ยอดค้าง\/เครดิต\/ค่าปรับเท่าเดิม/.test(msgs[1])];
+        }), ['k1', true, true]);
+
+        // หน้าต่างห้อง: แท็บ ผู้เช่า · สัญญาเช่า · ชำระเงิน
+        await mp.evaluate(() => { go('rooms'); }); await mp.waitForSelector('#tnBanner', { timeout: 15000 }).catch(() => {});
+        await mp.evaluate(() => openRoom('515'));
+        await mp.waitForSelector('#tnrTabs', { timeout: 15000 }).catch(() => {});
+        check(name + ': 2a — หน้าต่างห้อง: แท็บ ห้อง · ผู้เช่า · สัญญาเช่า · ชำระเงิน', await mp.$$eval('#tnrTabs .bs-tab', e => e.map(x => x.innerText.trim())), ['ห้อง', 'ผู้เช่า', 'สัญญาเช่า', 'ชำระเงิน']);
+        await mp.click('#tnrTab-tenant');
+        const tp = await mp.innerText('#tnrPane-tenant');
+        check(name + ': 2a — แท็บผู้เช่า: ผู้ดูแลเห็นข้อมูลเต็มตามป้าย Horga + ปุ่มแก้ไข/เพิ่มผู้พักร่วม', [tp.indexOf(FULL) >= 0, /เลขบัตรประชาชน/.test(tp), tp.indexOf('1111111111119') >= 0, /ที่อยู่/.test(tp), await mp.$$eval('#tnrEditTenant, #tnrAddCo', e => e.length)], [true, true, true, true, 2]);
+        await mp.click('#tnrTab-contract');
+        const cp = await mp.innerText('#tnrPane-contract');
+        check(name + ': 2a — แท็บสัญญาเช่า: วันที่/ระยะ/สถานะ/เงินประกัน + ปุ่ม แก้ไขข้อมูลสัญญา · ต่อสัญญา · บันทึกวันย้ายออก', [/ใกล้หมดสัญญา/.test(cp), /3,000\.00/.test(cp), await mp.$$eval('#tnrEditC, #tnrRenew, #tnrEnd', e => e.map(x => x.innerText.replace(/\s+/g, ' ').trim()))],
+          [true, true, ['✏️ แก้ไขข้อมูลสัญญา', '🔁 ต่อสัญญา', '🚪 บันทึกวันย้ายออก']]);
+        await mp.click('#tnrTab-pay');
+        check(name + ': 2a — แท็บชำระเงิน: มียอดค้าง/เครดิต (ยังไม่มีบิล)', [/ค้างชำระ/.test(await mp.innerText('#tnrPane-pay')), /เครดิต/.test(await mp.innerText('#tnrPane-pay'))], [true, true]);
+        for (const w of [360, 1280]) {
+          await mp.setViewportSize({ width: w, height: 800 });
+          check(name + ' ' + w + 'px: 2a — หน้าต่างห้องไม่ล้นด้านข้าง', await noOverflow(mp), 0);
+        }
+        await mp.setViewportSize(vp2);
+        // ฟอร์มห้องเดิม: ชื่อ/เบอร์/วันเข้าอยู่ แก้ไม่ได้เมื่อมีทะเบียนผู้เช่า
+        await mp.click('#tnrTab-room');
+        await mp.getByText('✏️ แก้ไขข้อมูลห้อง').click({ timeout: 5000 });
+        await mp.waitForSelector('#f_floor', { timeout: 5000 }).catch(() => {});
+        check(name + ': 2a — ฟอร์มห้อง: ชื่อ/เบอร์/วันเข้าอยู่ แก้ไม่ได้ (ข้อความอย่างเดียว) · ช่องอื่นยังแก้ได้', [await mp.$eval('#f_tenant', e => e.tagName), await mp.$eval('#f_phone', e => e.tagName), await mp.$eval('#f_moveIn', e => e.tagName), await mp.$eval('#f_floor', e => e.tagName), await mp.$eval('#f_note', e => e.tagName)], ['DIV', 'DIV', 'DIV', 'INPUT', 'TEXTAREA']);
+        await mp.evaluate(() => closeModal());
+        // ต่อสัญญา → เปิดฟอร์ม → บันทึก (ค่าเริ่ม: ต่อจากวันสิ้นสุด · ระยะเท่าเดิม)
+        await mp.evaluate(() => openRoom('515', 'contract')); await mp.waitForSelector('#tnrRenew', { timeout: 15000 }).catch(() => {});
+        await mp.click('#tnrRenew'); await mp.waitForSelector('#tnfSave', { timeout: 5000 }).catch(() => {});
+        await mp.click('#tnfSave');
+        await mp.waitForSelector('#tnrRenew', { timeout: 15000 }).catch(() => {});
+        const t513 = () => cf.app.readRows('Tenancies').filter(r => r.room === '515')[0] || {};
+        check(name + ': 2a — ต่อสัญญาจากหน้าต่างห้อง: เก็บรอบใน terms 2 รอบ และกลับมาที่แท็บสัญญาเช่า', [JSON.parse(t513().terms || '[]').length, await mp.$eval('#tnrPane-contract', e => !e.hidden)], [2, true]);
+        // ชื่อในผังห้องไม่ตรง → ป้ายเตือน + ใช้ชื่อจากผู้เช่า (ผู้ดูแล)
+        await capi('room.save', { _session: ses2, record: { room: '515', tenant: 'ชื่ออื่นในผังห้อง' } });
+        await mp.evaluate(() => openRoom('515', 'tenant')); await mp.waitForSelector('#tnrMismatch', { timeout: 15000 }).catch(() => {});
+        check(name + ': 2a — ชื่อในผังห้องไม่ตรง: ขึ้นป้ายเตือน + ปุ่ม "ใช้ชื่อจากผู้เช่า"', [/ชื่อในผังห้อง/.test(await mp.innerText('#tnrMismatch').catch(() => '')), await mp.$$eval('#tnrSync', e => e.map(x => x.innerText.trim()))], [true, ['ใช้ชื่อจากผู้เช่า']]);
+        await mp.click('#tnrSync');
+        await mp.waitForFunction(() => !document.getElementById('tnrMismatch'), null, { timeout: 15000 }).catch(() => {});
+        check(name + ': 2a — กด "ใช้ชื่อจากผู้เช่า" แล้วผังห้องตรงกับผู้เช่า ป้ายหาย', [cf.app.readRows('Rooms').filter(r => r.room === '515')[0].tenant, await mp.$$eval('#tnrMismatch', e => e.length)], [FULL, 0]);
+        // ห้องว่าง: ปุ่ม "บันทึกผู้เข้าพัก (ยังไม่ออกใบเสร็จ)" · บันทึกจากฟอร์ม
+        await mp.evaluate(() => openRoom('512', 'tenant')); await mp.waitForSelector('#tnrNew', { timeout: 15000 }).catch(() => {});
+        check(name + ': 2a — ห้องว่าง: มีปุ่ม "บันทึกผู้เข้าพัก (ยังไม่ออกใบเสร็จ)"', (await mp.innerText('#tnrNew').catch(() => '')).trim(), 'บันทึกผู้เข้าพัก (ยังไม่ออกใบเสร็จ)');
+        await mp.click('#tnrNew'); await mp.waitForSelector('#f_name', { timeout: 5000 }).catch(() => {});
+        await mp.fill('#f_name', 'ผู้เข้าพักใหม่ 512'); await mp.fill('#f_phone', '0899990512'); await mp.fill('#f_moveInDate', dIso(0));
+        await mp.click('#tnfSave');
+        await mp.waitForFunction(() => !document.getElementById('tnrNew'), null, { timeout: 15000 }).catch(() => {});
+        check(name + ': 2a — บันทึกผู้เข้าพัก 512: สร้างแล้ว ผังห้องเป็นมีผู้เช่า', [cf.app.readRows('Tenancies').filter(r => r.room === '512' && r.status === 'active').length, cf.app.readRows('Rooms').filter(r => r.room === '512')[0].status], [1, 'มีผู้เช่า']);
+        // ADMIN: บันทึกวันย้ายออก (512)
+        await mp.evaluate(() => openRoom('512', 'contract')); await mp.waitForSelector('#tnrEnd', { timeout: 15000 }).catch(() => {});
+        await mp.click('#tnrEnd'); await mp.waitForSelector('#f_moveOutDate', { timeout: 5000 }).catch(() => {});
+        await mp.fill('#f_moveOutDate', dIso(0)); await mp.click('#tnfSave');
+        await mp.waitForFunction(() => !document.getElementById('tnrEnd'), null, { timeout: 15000 }).catch(() => {});
+        check(name + ': 2a — บันทึกวันย้ายออก (ผู้ดูแล): การเข้าพักจบ ห้อง 512 กลับเป็นว่าง', [cf.app.readRows('Tenancies').filter(r => r.room === '512')[0].status, cf.app.readRows('Rooms').filter(r => r.room === '512')[0].status], ['ended', 'ว่าง']);
+        await mp.evaluate(() => closeModal());
+
+        // ตั้งค่าหอพัก: จำนวนวันแจ้งเตือนใกล้หมดสัญญา
+        await mp.evaluate(() => go('billSettings')); await mp.waitForFunction(() => S.page === 'billSettings' && typeof BS !== 'undefined' && BS.data && document.querySelector('#view .bs-tab[data-bs-tab="info"]'), null, { timeout: 45000 }).catch(() => {}); await mp.evaluate(() => bsTab('info')); await mp.waitForSelector('[data-bs-edit="tenancy"]', { timeout: 45000 }).catch(() => {});
+        check(name + ': 2a — ตั้งค่าหอพัก › ข้อมูลหอพัก: มีช่อง "จำนวนวันการแจ้งเตือนใกล้หมดสัญญา" = 60 วัน', [/จำนวนวันการแจ้งเตือนใกล้หมดสัญญา/.test(await mp.innerText('#view')), /60 วัน/.test(await mp.innerText('#view'))], [true, true]);
+        await mp.click('[data-bs-edit="tenancy"]', { timeout: 30000 }); await mp.waitForSelector('#f_tenancy_expiry_warn_days', { timeout: 5000 }).catch(() => {});
+        await mp.fill('#f_tenancy_expiry_warn_days', '45'); await mp.click('#bsSave');
+        await mp.waitForFunction(() => !document.getElementById('f_tenancy_expiry_warn_days'), null, { timeout: 15000 }).catch(() => {});
+        check(name + ': 2a — บันทึกจำนวนวันแจ้งเตือนจากหน้าเว็บ → ค่าตั้งเปลี่ยนเป็น 45', (cf.app.readRows('Settings').filter(r => r.key === 'tenancy_expiry_warn_days')[0] || {}).value, '45');
+        await capi('billBuilding.save', { _session: ses2, values: { tenancy_expiry_warn_days: '60' } });
+
+        // จ่ายบิล: ตัวเลือก "ชำระในนาม" แยกตามการเข้าพัก (ชื่อ + ช่วงวันที่) และส่ง payerTenancyId
+        await mp.evaluate(() => go('payments')); await mp.waitForSelector('#view .bs-tabs', { timeout: 15000 }).catch(() => {});
+        const pyRes = await mp.evaluate(() => {
+          var row = { room: '515', tenant: 'ก', tenancyId: 'T2', outstanding: 0, credit: 0, invoices: [], payerOptions: ['ก'], payerChoices: [{ name: 'ก', tenancyId: 'T2' }, { name: 'ก', tenancyId: 'T1' }] };
+          PY.rng = { T1: '1 ม.ค. – 30 มิ.ย.', T2: '1 ก.ค. – ปัจจุบัน' };
+          PY.data = { out: { rooms: [row] }, list: [], set: {} }; PY.f = pyBlank(); PY.f.room = '515'; PY.f.amount = '100';
+          var tmp = document.createElement('div'); tmp.innerHTML = pyPreviewHtml();
+          var opts = [].map.call(tmp.querySelectorAll('#pyPayer option'), function(o){ return o.value + '|' + o.textContent; });
+          var cur0 = [PY.f.payer, PY.f.payerTid];
+          pyPickPayer('T1');
+          var picked = [PY.f.payer, PY.f.payerTid];
+          var sent = null, orig = window.callApi;
+          window.callApi = function(a, p){ sent = { a: a, p: p }; return Promise.reject(new Error('stop')); };
+          try { PY.f.payDate = '2026-01-01'; pySubmit(false); } finally { setTimeout(function(){ window.callApi = orig; }, 50); }
+          return new Promise(function(res){ setTimeout(function(){ res({ opts: opts, cur0: cur0, picked: picked, sent: sent }); }, 30); });
+        });
+        check(name + ': 2a — จ่ายบิล: ตัวเลือก "ชำระในนาม" แสดงชื่อ + ช่วงวันที่ แยกตามการเข้าพัก (ผู้เช่าปัจจุบันก่อน)', pyRes.opts, ['T2|ก · 1 ก.ค. – ปัจจุบัน (ผู้เช่าปัจจุบัน)', 'T1|ก · 1 ม.ค. – 30 มิ.ย.']);
+        check(name + ': 2a — จ่ายบิล: เลือกการเข้าพักเก่า → ส่ง payer + payerTenancyId · ค่าเริ่มไม่ส่ง', [pyRes.cur0, pyRes.picked, pyRes.sent && pyRes.sent.a, pyRes.sent && pyRes.sent.p.payerTenancyId, pyRes.sent && pyRes.sent.p.payer], [['', ''], ['ก', 'T1'], 'billPay.record', 'T1', 'ก']);
+
+        // ผู้ดูอย่างเดียว: ข้อมูลส่วนบุคคลถูกปิดบัง · ไม่มี CSV/แผงย้ายข้อมูล/ปุ่มแก้
+        if (!isPhone) {
+          const v2 = await browser.newContext(opt), vp3 = await v2.newPage(), v2errs = [];
+          vp3.on('pageerror', e => v2errs.push(String(e)));
+          await routeTo(v2, /^https:\/\/rent\.example\.workers\.dev\//, rget);
+          await v2.route(/fonts\.(googleapis|gstatic)/, rt => rt.abort());
+          await vp3.goto(RENT + '/');
+          await login(vp3, 'viewer', 'Viewer#2026pass');
+          await vp3.waitForFunction(() => /อัตราเข้าพัก/.test(document.getElementById('view')?.innerText), null, { timeout: 30000 }).catch(() => {});
+          await vp3.getByText('ไว้ก่อน').click({ timeout: 5000 }).catch(() => {});
+          await vp3.waitForSelector('#tnBanner', { timeout: 15000 }).catch(() => {});
+          check('ผู้ดูอย่างเดียว: 2a — ภาพรวมค่าเช่าเห็นป้ายใกล้หมดสัญญา + เมนูผู้เช่า', [await vp3.$$eval('#tnBanner', e => e.length), (await vp3.$$eval('.nav-item', e => e.map(x => x.innerText.trim()))).some(t => /ผู้เช่า/.test(t))], [1, true]);
+          await vp3.evaluate(() => go('tenants')); await vp3.waitForSelector('#tnBody tr.tn-row', { timeout: 15000 }).catch(() => {});
+          const vrow = (await vp3.$$eval('#tnBody tr', e => e.map(x => x.innerText.replace(/\s+/g, ' ')))).filter(t => t.indexOf('515') === 0)[0] || '';
+          check('ผู้ดูอย่างเดียว: 2a — หน้าผู้เช่า: ชื่อถูกย่อ เบอร์เห็น 4 ตัวท้าย · ไม่มี CSV/แผงย้ายข้อมูล', [vrow.indexOf(FULL) >= 0, vrow.indexOf(TEL) >= 0, /•••0515/.test(vrow), await vp3.$$eval('#tnCsv, #tnMig', e => e.length)], [false, false, true, 0]);
+          await vp3.evaluate(() => openRoom('515', 'tenant')); await vp3.waitForSelector('#tnrTabs', { timeout: 15000 }).catch(() => {});
+          const vtxt = await vp3.innerText('#tnrPane-tenant');
+          check('ผู้ดูอย่างเดียว: 2a — แท็บผู้เช่าในหน้าต่างห้อง ไม่มีบัตร/ที่อยู่/ปุ่มแก้ และไม่มีข้อมูลเต็มใน DOM', [/1111111111119|ที่อยู่ปลอม|ผู้เช่าทดสอบ ยูไอ/.test(await vp3.$eval('#tnrPane-tenant', e => e.innerHTML)), await vp3.$$eval('#tnrEditTenant, #tnrAddCo, #tnrNew, #tnrEditC, #tnrRenew, #tnrEnd', e => e.length), /ปิดบัง/.test(vtxt)], [false, 0, true]);
+          check('ผู้ดูอย่างเดียว: 2a — ไม่มี JS error', v2errs, []);
+          await v2.close();
+        }
+
+        // เก็บกวาด: ลบการเข้าพักทดสอบ (ห้องกลับเป็นว่าง) · ผู้เช่า (คน) ที่สร้างไว้ลบออกจากตาราง
+        for (const rm of ['515', '512']) for (const t of cf.app.readRows('Tenancies').filter(r => r.room === rm)) {
+          if (t.status === 'active') await capi('tenancy.end', { _session: ses2, id: t.id, moveOutDate: dIso(0) });
+          await capi('tenancy.remove', { _session: ses2, id: t.id, reason: 'เก็บกวาดเทสต์ 2a' });
+        }
+        { cf.store.touchSheet('Tenants'); const tg = cf.store.loadSheet('Tenants');
+          for (let i = tg.length - 1; i >= 1; i--) if (tg[i] && /ยูไอ|ผู้เข้าพักใหม่ 512/.test(tg[i].join('|'))) tg.splice(i, 1);
+          cf.store.touchSheet('Tenants'); cf.store.flush(); }
+        check(name + ': 2a — เก็บกวาดแล้ว ตารางการเข้าพักว่าง · ห้อง 513 ว่าง', [cf.app.readRows('Tenancies').length, cf.app.readRows('Rooms').filter(r => r.room === '515')[0].status], [0, 'ว่าง']);
+        await mp.evaluate(() => go('rooms'));
+        check(name + ': 2a — ไม่มี JS error', merrs, []);
       }
       check(name + ': ระบบหลัก — หน้าออกบิลไม่มี JS error และจอไม่ล้น', [merrs, await noOverflow(mp)], [[], 0]);
       check(name + ': ระบบหลัก — ไม่มี JS error', merrs, []);

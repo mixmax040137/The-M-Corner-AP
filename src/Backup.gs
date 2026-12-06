@@ -89,6 +89,7 @@ function importAll_(payload) {
       return u.role === ROLE.ADMIN && String(u.status || 'ใช้งาน') === 'ใช้งาน';
     })) { stat[name] = 'ข้าม — ไฟล์ไม่มีผู้ดูแลที่ใช้งานได้'; return; }
     if (name === SHEETS.HORGA_TENANTS && data.privacy && data.privacy[name] === 'stripped') incoming = horgaRestoreKeepPrivate_(incoming);   // ไฟล์สำรองจาก Drive ไม่มีช่องส่วนบุคคล — ไม่ล้างของที่เก็บไว้
+    if (name === SHEETS.TENANTS && data.privacy && data.privacy[name] === 'stripped') incoming = tenantRestoreKeepPrivate_(incoming);   // ทะเบียนผู้เช่า (เฟส 2a): แบบเดียวกัน
     if (mode === 'replace') {
       horgaSeqReset_();
       clearSheet_(name);
@@ -238,7 +239,7 @@ var BILL_BACKUP_IMAGES = 'รูป';
 /** ค่าตั้งที่เกี่ยวกับบิล (แถวในชีต Settings) — ไปกับไฟล์สำรองบิลด้วย */
 function isBillSettingKey_(key) {
   key = String(key == null ? '' : key);
-  return /^bill_/.test(key) || key === 'fan_rooms';
+  return /^bill_/.test(key) || key === 'fan_rooms' || key === 'tenancy_expiry_warn_days';
 }
 
 /**
@@ -252,11 +253,13 @@ function billBackupDump_() {
     out.sheets[name] = readRows_(name).map(function (r) {
       var c = {};
       Object.keys(r).forEach(function (key) { if (key !== '_row') c[key] = r[key]; });
+      if (name === SHEETS.TENANTS) return tenantBackupRow_(c);   // ทะเบียนผู้เช่า (เฟส 2a): ข้อมูลส่วนบุคคลอยู่ Cloudflare เท่านั้น
       return name === SHEETS.HORGA_TENANTS ? horgaTenantBackupRow_(c) : c;   // ไฟล์ที่ไปอยู่ Drive: ข้อมูลส่วนบุคคลของผู้เช่าจาก Horga อยู่บน Cloudflare เท่านั้น
     });
   });
   out.privacy = {};
   out.privacy[SHEETS.HORGA_TENANTS] = 'stripped';
+  out.privacy[SHEETS.TENANTS] = 'stripped';
   readRows_(SHEETS.SETTINGS).forEach(function (r) {
     if (!isBillSettingKey_(r.key) || isSecretRow_(SHEETS.SETTINGS, r)) return;
     var c = {};

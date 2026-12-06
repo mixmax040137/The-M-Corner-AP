@@ -82,14 +82,34 @@ function billTenantSame_(a, b) {
 }
 
 /**
+ * "ฝ่าย" (ผู้เช่า) ที่ใช้เทียบ = { name, tenancyId } · รับข้อความล้วน (= ชื่ออย่างเดียว แบบเดิม) หรือ object
+ * บิล: { name: tenant, tenancyId } · ใบเสร็จ: { name: payer, tenancyId: payerTenancyId }
+ */
+function billPartyOf_(x) {
+  if (x && typeof x === 'object') return { name: x.name === null || x.name === undefined ? '' : String(x.name), tenancyId: x.tenancyId ? String(x.tenancyId) : '' };
+  return { name: x === null || x === undefined ? '' : String(x), tenancyId: '' };
+}
+function billPartyInv_(r) { return billPartyOf_({ name: r.tenant, tenancyId: r.tenancyId }); }
+function billPartyPay_(r) { return billPartyOf_({ name: r.payer, tenancyId: r.payerTenancyId }); }
+
+/**
+ * ฝ่ายเดียวกันหรือไม่ — มีรหัสการเข้าพัก (tenancyId) ทั้งสองฝั่ง → เทียบรหัส · ไม่งั้น (ข้อมูลเดิมที่ยังไม่ผูก) เทียบชื่อแบบเดิม (billTenantSame_)
+ */
+function billSameParty_(a, b) {
+  a = billPartyOf_(a); b = billPartyOf_(b);
+  if (a.tenancyId && b.tenancyId) return a.tenancyId === b.tenancyId;
+  return billTenantSame_(a.name, b.name);
+}
+
+/**
  * บิลที่ออกแล้วของห้อง ยังเหลือยอด เรียงเดือนเก่าสุดก่อน (เดือนเท่ากันเรียง issuedAt) → [{inv, paid, remaining}]
- * tenant ระบุ → นับเฉพาะบิลที่ผู้เช่าตอนออกบิลเป็นคนเดียวกัน · otherOnly → กลับกัน (เฉพาะบิลของผู้เช่าคนอื่น) · ไม่ระบุ = ทั้งห้อง
+ * tenant (ชื่อ หรือ ฝ่าย {name, tenancyId}) ระบุ → นับเฉพาะบิลที่ผู้เช่าตอนออกบิลเป็นคนเดียวกัน · otherOnly → กลับกัน (เฉพาะบิลของผู้เช่าคนอื่น) · ไม่ระบุ = ทั้งห้อง
  */
 function billPayOpenInvoices_(room, invRows, payRows, tenant, otherOnly) {
   var paid = billPayPaidMap_(payRows), out = [];
   invRows.forEach(function (r) {
     if (r.status !== 'ออกแล้ว' || String(r.room) !== String(room)) return;
-    if (tenant !== undefined && billTenantSame_(r.tenant, tenant) === !!otherOnly) return;
+    if (tenant !== undefined && billSameParty_(billPartyInv_(r), tenant) === !!otherOnly) return;
     var p = paid[r.id] || 0, remaining = Math.round(billNum_(r.total)) - p;
     if (remaining > 0) out.push({ inv: r, paid: p, remaining: remaining });
   });
@@ -106,12 +126,12 @@ function billPayOpenInvoices_(room, invRows, payRows, tenant, otherOnly) {
  */
 function billPayCredit_(room, invRows, payRows, exceptPayId, tenant, otherOnly) {
   var added = 0, used = 0;
-  var pick = function (who) { return tenant === undefined || billTenantSame_(who, tenant) !== !!otherOnly; };
+  var pick = function (who) { return tenant === undefined || billSameParty_(who, tenant) !== !!otherOnly; };
   payRows.forEach(function (r) {
-    if (r.status === 'ยืนยันแล้ว' && String(r.room) === String(room) && r.id !== exceptPayId && pick(r.payer)) added += Math.round(billNum_(r.creditAdded));
+    if (r.status === 'ยืนยันแล้ว' && String(r.room) === String(room) && r.id !== exceptPayId && pick(billPartyPay_(r))) added += Math.round(billNum_(r.creditAdded));
   });
   invRows.forEach(function (r) {
-    if (r.status !== 'ออกแล้ว' || String(r.room) !== String(room) || !pick(r.tenant)) return;
+    if (r.status !== 'ออกแล้ว' || String(r.room) !== String(room) || !pick(billPartyInv_(r))) return;
     var lines = billInvParse_(r.lines, []);
     if (!Array.isArray(lines)) return;
     lines.forEach(function (l) { if (l && l.key === BILL_CREDIT_LINE_KEY) used += -Math.round(billNum_(l.satang)); });
@@ -120,27 +140,64 @@ function billPayCredit_(room, invRows, payRows, exceptPayId, tenant, otherOnly) 
 }
 
 /**
- * ชื่อที่เลือก "ชำระในนามผู้เช่า" ได้ของห้อง = ผู้เช่าปัจจุบัน + ชื่อบนบิลที่ยังค้างอยู่ + ผู้ที่มีเครดิตเหลือ (ตัดช่องว่างซ้ำ ไม่ซ้ำกัน)
- * ผู้เช่าเดิมย้ายออกแล้วมาจ่ายค้าง / เจ้าของแก้การสะกดชื่อ → เลือกชื่อเดิมเพื่อตัดบิลเดิมได้ · ตัวแรก = ผู้เช่าปัจจุบัน (ถ้ามี)
+ * ตัวเลือก "ชำระในนาม" ของห้อง (ฝ่าย = ชื่อ + การเข้าพัก) = ผู้เช่าปัจจุบัน + ผู้เช่าบนบิลที่ยังค้างอยู่ + ผู้ที่มีเครดิตเหลือ · ตัวแรก = ผู้เช่าปัจจุบัน (ถ้ามีชื่อ)
+ * ผู้เช่าเดิมย้ายออกแล้วมาจ่ายค้าง / เจ้าของแก้การสะกดชื่อ → เลือกฝ่ายเดิมเพื่อตัดบิลเดิมได้ · การเข้าพักคนละรอบของคนชื่อเดียวกันแยกเป็นคนละตัวเลือก
+ * @return {Array<{name:string, tenancyId:string}>}  name = ตัดช่องว่างซ้ำแล้ว
  */
-function billPayerOptions_(room, current, invRows, payRows) {
-  var seen = {}, out = [];
-  var add = function (n) { var k = billTenantNorm_(n); if (k && !seen[k]) { seen[k] = true; out.push(k); } };
+function billPayerChoices_(room, current, invRows, payRows) {
+  var seenName = {}, seenId = {}, out = [];
+  var add = function (party) {
+    party = billPartyOf_(party);
+    var k = billTenantNorm_(party.name);
+    if (!k) return;
+    if (party.tenancyId) { if (seenId[party.tenancyId]) return; seenId[party.tenancyId] = true; }
+    else if (seenName[k]) return;                        // ข้อมูลเดิมที่ยังไม่ผูก ซ้ำชื่อกับที่มีอยู่แล้ว
+    seenName[k] = true;
+    out.push({ name: k, tenancyId: party.tenancyId });
+  };
   add(current);
-  billPayOpenInvoices_(room, invRows, payRows).forEach(function (o) { add(o.inv.tenant); });
+  billPayOpenInvoices_(room, invRows, payRows).forEach(function (o) { add(billPartyInv_(o.inv)); });
   var cands = [];
-  payRows.forEach(function (r) { if (r.status === 'ยืนยันแล้ว' && String(r.room) === String(room) && Math.round(billNum_(r.creditAdded)) > 0) cands.push(r.payer); });
-  cands.forEach(function (n) { if (!seen[billTenantNorm_(n)] && billTenantNorm_(n) && billPayCredit_(room, invRows, payRows, '', n) > 0) add(n); });
+  payRows.forEach(function (r) { if (r.status === 'ยืนยันแล้ว' && String(r.room) === String(room) && Math.round(billNum_(r.creditAdded)) > 0) cands.push(billPartyPay_(r)); });
+  cands.forEach(function (party) {
+    var k = billTenantNorm_(party.name);
+    if (!k || (party.tenancyId ? seenId[party.tenancyId] : seenName[k])) return;
+    if (billPayCredit_(room, invRows, payRows, '', party) > 0) add(party);
+  });
   return out;
 }
 
-/** ตรวจ "ชำระในนาม": ไม่ระบุ = ผู้เช่าปัจจุบัน · ต้องอยู่ในตัวเลือกของห้อง (billPayerOptions_) → คืนชื่อที่เก็บ */
+/** ชื่อที่เลือก "ชำระในนามผู้เช่า" ได้ของห้อง (ไม่ซ้ำกัน) — ใช้แสดง/เข้ากันกับหน้าจอเดิม */
+function billPayerOptions_(room, current, invRows, payRows) {
+  var seen = {}, out = [];
+  billPayerChoices_(room, current, invRows, payRows).forEach(function (c) { if (!seen[c.name]) { seen[c.name] = true; out.push(c.name); } });
+  return out;
+}
+
+/**
+ * ตรวจ "ชำระในนาม": ไม่ระบุ = ผู้เช่าปัจจุบัน · ต้องอยู่ในตัวเลือกของห้อง (billPayerChoices_) → { payer, payerTenancyId }
+ * ระบุ tenancyId = เลือกการเข้าพักนั้นโดยตรง · ระบุแต่ชื่อ = ผู้เช่าปัจจุบัน ถ้าไม่ใช่ เลือกตัวเลือกแรกที่ชื่อตรง
+ */
+function billPayResolvePayer_(room, current, requestedName, requestedTenancyId, invRows, payRows) {
+  current = billPartyOf_(current);
+  var req = billTenantNorm_(requestedName), reqId = String(requestedTenancyId === null || requestedTenancyId === undefined ? '' : requestedTenancyId).trim();
+  if (!req && !reqId) return { payer: current.name, payerTenancyId: current.tenancyId };
+  var fail = 'ชำระในนามผู้เช่า: ต้องเป็นผู้เช่าปัจจุบันของห้อง ' + room + ' หรือผู้เช่าที่ยังมีบิลค้าง/เครดิตในห้องนี้';
+  if (reqId) {
+    if (reqId === current.tenancyId) return { payer: current.name, payerTenancyId: current.tenancyId };
+    var byId = billPayerChoices_(room, current, invRows, payRows).filter(function (c) { return c.tenancyId === reqId; })[0];
+    if (!byId) throw new Error(fail);
+    return { payer: byId.name, payerTenancyId: byId.tenancyId };
+  }
+  if (req === billTenantNorm_(current.name)) return { payer: current.name, payerTenancyId: current.tenancyId };
+  var byName = billPayerChoices_(room, current, invRows, payRows).filter(function (c) { return c.name === req; })[0];
+  if (!byName) throw new Error(fail);
+  return { payer: byName.name, payerTenancyId: byName.tenancyId };
+}
+
+/** ตรวจ "ชำระในนาม" แบบเดิม: คืนเฉพาะชื่อที่เก็บ */
 function billPayCheckPayer_(room, current, requested, invRows, payRows) {
-  var req = billTenantNorm_(requested);
-  if (!req) return String(current || '');
-  if (req === billTenantNorm_(current)) return String(current || '');
-  if (billPayerOptions_(room, current, invRows, payRows).indexOf(req) < 0) throw new Error('ชำระในนามผู้เช่า: ต้องเป็นผู้เช่าปัจจุบันของห้อง ' + room + ' หรือผู้เช่าที่ยังมีบิลค้าง/เครดิตในห้องนี้');
-  return req;
+  return billPayResolvePayer_(room, current, requested, '', invRows, payRows).payer;
 }
 
 /** ห้องนี้เปลี่ยนผู้เช่าหรือไม่ = ยังมีบิลค้าง/เครดิตของผู้เช่าคนอื่น (ไม่ถูกนำมาคิดให้ผู้เช่าปัจจุบัน) → { changed, otherInvoices, otherCredit } */
@@ -224,7 +281,7 @@ function billPayPush_(row, entry) { return billInvPushHist_(row, entry); }
 function billPayConfirmObj_(row, payRows, invRows, nowIso, by, action) {
   var month = String(row.payDate).slice(0, 7);
   var remainingAmt = Math.round(billNum_(row.amount)), allocs = [];
-  billPayOpenInvoices_(row.room, invRows, payRows.filter(function (r) { return r.id !== row.id; }), String(row.payer || '')).forEach(function (o) {   // ตัดเฉพาะบิลของผู้เช่าคนที่จ่าย
+  billPayOpenInvoices_(row.room, invRows, payRows.filter(function (r) { return r.id !== row.id; }), billPartyPay_(row)).forEach(function (o) {   // ตัดเฉพาะบิลของผู้เช่าคนที่จ่าย
     if (remainingAmt <= 0) return;
     var take = Math.min(remainingAmt, o.remaining);
     allocs.push({ invId: o.inv.id, docNo: String(o.inv.docNo), month: String(o.inv.month), satang: take });
@@ -291,7 +348,7 @@ function billPayRecord_(p) {
   var slips = billPayCleanSlips_(p.slips);
   var note = billCleanText_(p.note, 'หมายเหตุ', BILL_INV_NOTE_MAX, false);
   var payRows = readRows_(SHEETS.BILL_PAYMENTS);
-  var payer = billPayCheckPayer_(room, roomRow.tenant, p.payer, readRows_(SHEETS.BILL_INVOICES), payRows);
+  var payerRes = billPayResolvePayer_(room, billPartyCurrent_(room, roomRow, billCurrentParties_()), p.payer, p.payerTenancyId, readRows_(SHEETS.BILL_INVOICES), payRows);
   var replaces = String(p.replacesDocNo || '').trim();
   if (replaces) {
     var okRep = payRows.some(function (r) { return r.docNo === replaces && r.status === 'ยกเลิก' && String(r.room) === room; });
@@ -304,7 +361,7 @@ function billPayRecord_(p) {
   var confirm = p.confirm === true || p.confirm === 'true';
   if (confirm && slipRef && channel === 'โอน' && !replaces) throw new Error('สลิปที่มีเลขอ้างอิงต้องบันทึกเป็น "รอตรวจ" ก่อน แล้วกดยืนยันที่แท็บรอตรวจ (ตรวจยอดในแอปธนาคาร)');
   var row = {
-    id: uid_('BP'), status: 'รอตรวจ', docNo: '', room: room, payer: payer, payDate: payDate, amount: amount,
+    id: uid_('BP'), status: 'รอตรวจ', docNo: '', room: room, payer: payerRes.payer, payerTenancyId: payerRes.payerTenancyId, payDate: payDate, amount: amount,
     channel: channel, accountId: accountId, slipRef: slipRef, slips: slips, allocations: '[]', creditAdded: 0,
     replacesDocNo: replaces, financeId: '', note: note, confirmedBy: '', confirmedAt: '', cancelReason: '', cancelledBy: '', cancelledAt: '',
     history: '[]', updatedAt: nowIso
@@ -340,7 +397,10 @@ function billPayConfirm_(p) {
   billPaySlipCheck_(String(row.slipRef || ''), row.id, payRows);
   var nowIso = new Date().toISOString(), by = String(p.by || '');
   var roomNow = findRow_(SHEETS.ROOMS, row.room, 'room');
-  if (p.payer !== undefined && p.payer !== null && billTenantNorm_(p.payer)) row = Object.assign({}, row, { payer: billPayCheckPayer_(row.room, roomNow ? roomNow.tenant : '', p.payer, invRows, payRows) });
+  if ((p.payer !== undefined && p.payer !== null && billTenantNorm_(p.payer)) || (p.payerTenancyId !== undefined && p.payerTenancyId !== null && String(p.payerTenancyId).trim())) {
+    var pr = billPayResolvePayer_(row.room, billPartyCurrent_(row.room, roomNow, billCurrentParties_()), p.payer, p.payerTenancyId, invRows, payRows);
+    row = Object.assign({}, row, { payer: pr.payer, payerTenancyId: pr.payerTenancyId });
+  }
   var done = billPayConfirmObj_(row, payRows, invRows, nowIso, by, 'ยืนยัน');
   var saved;
   try { saved = updateRow_(SHEETS.BILL_PAYMENTS, row._row, done.obj); } catch (e) {
@@ -360,7 +420,7 @@ function billPayEdit_(p) {
   if (!row) throw new Error('ไม่พบรายการรับเงินนี้');
   if (row.status !== 'รอตรวจ') throw new Error('แก้ได้เฉพาะรายการ "รอตรวจ" — ใบเสร็จที่ออกแล้วให้ยกเลิกแล้วบันทึกใหม่');
   var has = function (k) { return p[k] !== undefined && p[k] !== null; };
-  var keys = ['room', 'amount', 'payDate', 'channel', 'accountId', 'note', 'payer'].filter(has);
+  var keys = ['room', 'amount', 'payDate', 'channel', 'accountId', 'note', 'payer', 'payerTenancyId'].filter(has);
   if (!keys.length) throw new Error('ไม่มีช่องที่จะแก้');
   var obj = Object.assign({}, row), changes = [];
   if (has('room')) {
@@ -368,9 +428,10 @@ function billPayEdit_(p) {
     if (!roomRow) throw new Error('ห้อง ' + room + ': ไม่พบห้องนี้ในทะเบียนห้อง');
     obj.room = room; obj.payer = String(roomRow.tenant || '');
   }
-  if (has('payer') || has('room')) {
+  if (has('payer') || has('room') || has('payerTenancyId')) {
     var rr2 = findRow_(SHEETS.ROOMS, obj.room, 'room');
-    obj.payer = billPayCheckPayer_(obj.room, rr2 ? rr2.tenant : '', has('payer') ? p.payer : '', readRows_(SHEETS.BILL_INVOICES), readRows_(SHEETS.BILL_PAYMENTS));
+    var pr2 = billPayResolvePayer_(obj.room, billPartyCurrent_(obj.room, rr2, billCurrentParties_()), has('payer') ? p.payer : '', has('payerTenancyId') ? p.payerTenancyId : '', readRows_(SHEETS.BILL_INVOICES), readRows_(SHEETS.BILL_PAYMENTS));
+    obj.payer = pr2.payer; obj.payerTenancyId = pr2.payerTenancyId;
   }
   if (has('amount')) obj.amount = billPayCleanAmount_(p.amount);
   if (has('payDate')) {
@@ -421,7 +482,7 @@ function billPayCancel_(p) {
   if (row.status === 'ยกเลิก' || row.status === 'ปฏิเสธ') throw new Error('รายการนี้' + row.status + 'ไปแล้ว');
   if (row.status !== 'ยืนยันแล้ว') throw new Error('ยกเลิกได้เฉพาะใบเสร็จที่ยืนยันแล้ว (รายการรอตรวจให้ใช้ ปฏิเสธ)');
   var payRows = readRows_(SHEETS.BILL_PAYMENTS), invRows = readRows_(SHEETS.BILL_INVOICES);
-  if (Math.round(billNum_(row.creditAdded)) > 0 && billPayCredit_(row.room, invRows, payRows, row.id, String(row.payer || '')) < 0) {
+  if (Math.round(billNum_(row.creditAdded)) > 0 && billPayCredit_(row.room, invRows, payRows, row.id, billPartyPay_(row)) < 0) {
     throw new Error('ยกเลิกไม่ได้: เครดิตจากใบเสร็จนี้ถูกนำไปหักในบิลของห้อง ' + row.room + ' แล้ว — ยกเลิกบิลที่ใช้เครดิตก่อน');
   }
   var nowIso = new Date().toISOString(), by = String(p.by || '');
@@ -469,9 +530,10 @@ function billPayOutstanding_(p) {
   payRows.forEach(function (r) { if (r.status === 'รอตรวจ') pending[r.room] = (pending[r.room] || 0) + 1; });
   var vals = billBuildingValues_(), lateCfg = billInvLateCfg_(vals), billRooms = {};
   readRows_(SHEETS.BILL_ROOMS).forEach(function (r) { billRooms[String(r.room)] = r; });
+  var parties = billCurrentParties_();
   var rooms = readRows_(SHEETS.ROOMS).map(function (rr) {
     var room = String(rr.room), outTotal = 0, lateTotal = 0;
-    var lateMode = billInvLateMode_(billRooms[room], vals), tenantNow = String(rr.tenant || '');
+    var lateMode = billInvLateMode_(billRooms[room], vals), tenantNow = billPartyCurrent_(room, rr, parties);
     var tch = billPayTenantChange_(room, tenantNow, invRows, payRows);
     var invoices = billPayOpenInvoices_(room, invRows, payRows, tenantNow).map(function (o) {
       var days = 0, d = String(o.inv.dueDate || '').split('-');
@@ -485,7 +547,8 @@ function billPayOutstanding_(p) {
     return {
       room: room, floor: rr.floor, roomStatus: rr.status, tenant: rr.tenant || '', invoices: invoices, outstanding: outTotal, lateFeeEst: lateTotal,
       credit: Math.max(0, billPayCredit_(room, invRows, payRows, '', tenantNow)), pending: pending[room] || 0,
-      payerOptions: billPayerOptions_(room, tenantNow, invRows, payRows), tenantChanged: tch.changed, tenantWarning: tch.changed ? BILL_TENANT_CHANGED_WARN : '',
+      tenancyId: tenantNow.tenancyId, tenancyTenant: tenantNow.tenancyId ? tenantNow.name : '',
+      payerOptions: billPayerOptions_(room, tenantNow, invRows, payRows), payerChoices: billPayerChoices_(room, tenantNow, invRows, payRows), tenantChanged: tch.changed, tenantWarning: tch.changed ? BILL_TENANT_CHANGED_WARN : '',
       otherTenant: tch.otherInvoices.map(function (o) { return { docNo: o.inv.docNo, month: o.inv.month, remaining: o.remaining }; }), otherCredit: tch.otherCredit,
       overdue: invoices.some(function (i) { return i.daysOverdue > 0; })
     };
@@ -518,8 +581,8 @@ function billPayMatch_(p) {
   var invRows = readRows_(SHEETS.BILL_INVOICES), payRows = readRows_(SHEETS.BILL_PAYMENTS);
   var accounts = readRows_(SHEETS.BILL_ACCOUNTS), cfg = {};
   readRows_(SHEETS.BILL_ROOMS).forEach(function (r) { cfg[String(r.room)] = r; });
-  var tenants = {};
-  readRows_(SHEETS.ROOMS).forEach(function (r) { tenants[String(r.room)] = r.tenant || ''; });
+  var tenants = {}, parties = billCurrentParties_();
+  readRows_(SHEETS.ROOMS).forEach(function (r) { tenants[String(r.room)] = billPartyCurrent_(r.room, r, parties); });
   var paid = billPayPaidMap_(payRows), out = [];
   invRows.forEach(function (inv) {
     if (inv.status !== 'ออกแล้ว') return;
@@ -528,12 +591,12 @@ function billPayMatch_(p) {
     var from = billPayDayNum_(inv.issueDate), to = billPayDayNum_(inv.dueDate);
     if (from === null || to === null || pay < from - 7 || pay > to + 60) return;
     var room = String(inv.room);
-    if (!billTenantSame_(inv.tenant, tenants[room])) return;       // บิลของผู้เช่าเดิม — ใบเสร็จของผู้เช่าปัจจุบันจะไม่ตัดบิลนี้ จึงไม่เสนอให้จับคู่
+    if (!billSameParty_(billPartyInv_(inv), tenants[room])) return;       // บิลของผู้เช่าเดิม — ใบเสร็จของผู้เช่าปัจจุบันจะไม่ตัดบิลนี้ จึงไม่เสนอให้จับคู่
     var acc = billDocPickAccount_(accounts, cfg[room] ? cfg[room].accountId : '');
     var accId = acc ? String(acc.id) : '';
     if (accountId && accId !== accountId) return;
     out.push({
-      room: room, tenant: tenants[room] || '', invId: inv.id, docNo: inv.docNo, month: inv.month, remaining: remaining,
+      room: room, tenant: (tenants[room] && tenants[room].name) || '', invId: inv.id, docNo: inv.docNo, month: inv.month, remaining: remaining,
       issueDate: inv.issueDate, dueDate: inv.dueDate, roomAccountId: accId, accountMatch: accountId ? true : null,
       gap: Math.abs(pay - to)
     });

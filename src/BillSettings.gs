@@ -201,11 +201,17 @@ function billSettingMap_() {
   return map;
 }
 
+/** ค่าตั้งระดับหอพักที่แก้ในหน้าตั้งค่าหอพัก: ขึ้นต้น bill_ + ค่าเตือนสัญญาใกล้หมด (เฟส 2a) */
+function billBuildingKey_(key) {
+  key = String(key);
+  return key.indexOf('bill_') === 0 || key === 'tenancy_expiry_warn_days';
+}
+
 /** ค่าทั้งตึก: ค่าในตารางตั้งค่าถ้ามี ไม่งั้นค่าเริ่มต้นจาก DEFAULT_SETTINGS */
 function billBuildingValues_() {
   var map = billSettingMap_(), out = {};
   DEFAULT_SETTINGS.forEach(function (d) {
-    if (String(d.key).indexOf('bill_') !== 0) return;
+    if (!billBuildingKey_(d.key)) return;
     out[d.key] = billHasKey_(map, d.key) ? map[d.key] : String(d.value);
   });
   return out;
@@ -320,6 +326,10 @@ function billCleanBuildingValue_(key, raw) {
       if (n === null || n < 0) throw new Error(label + ': ต้องเป็นตัวเลขตั้งแต่ 0 ขึ้นไป');
       if (billOverTwoDec_(n)) throw new Error(label + ': ใส่ทศนิยมได้ไม่เกิน 2 ตำแหน่ง');
       return String(n);
+    case 'tenancy_expiry_warn_days':
+      n = toNumber_(v);
+      if (n === null || Math.floor(n) !== n || n < 0 || n > 365) throw new Error(label + ': ต้องเป็นจำนวนวันเต็ม 0–365');
+      return String(n);
     case 'bill_inv_horga_last':
       if (v && !BILL_INV_NO_RE.test(v)) throw new Error(label + ': ต้องเป็นรูปแบบ INV + ปี 4 หลัก + เดือน 01–12 + ลำดับ 6 หลัก เช่น INV202612000005');
       return v;
@@ -355,7 +365,7 @@ function saveBillBuilding_(values) {
   requireBillHost_();
   values = values || {};
   var known = {};
-  DEFAULT_SETTINGS.forEach(function (d) { if (String(d.key).indexOf('bill_') === 0) known[d.key] = true; });
+  DEFAULT_SETTINGS.forEach(function (d) { if (billBuildingKey_(d.key)) known[d.key] = true; });
   var clean = {};
   Object.keys(values).forEach(function (k) {
     if (!known[k]) throw new Error('ไม่รู้จักค่าตั้งบิล: ' + k);

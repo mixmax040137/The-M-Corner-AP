@@ -8,7 +8,7 @@
 var APP = {
   NAME: 'The M Corner AP',
   SUBTITLE: 'ระบบบริหารหอพัก',
-  VERSION: '1.17.1',
+  VERSION: '1.18.0',
   TIMEZONE: 'Asia/Bangkok',
   CURRENCY: 'THB'
 };
@@ -61,14 +61,16 @@ var SHEETS = {
   BILL_PAYMENTS: 'BillPayments',      // รับเงิน/ใบเสร็จ RC (เฟส 1e)
   HORGA_INVOICES: 'HorgaInvoices',    // ประวัติใบแจ้งหนี้ที่นำเข้าจาก Horga (เฟส 1f)
   HORGA_RECEIPTS: 'HorgaReceipts',    // ประวัติใบเสร็จที่นำเข้าจาก Horga (เฟส 1f)
-  HORGA_TENANTS: 'HorgaTenants'       // ผู้เช่า/สัญญา/เงินประกันจาก Horga (เฟส 1f · ข้อมูลส่วนบุคคล)
+  HORGA_TENANTS: 'HorgaTenants',      // ผู้เช่า/สัญญา/เงินประกันจาก Horga (เฟส 1f · ข้อมูลส่วนบุคคล)
+  TENANTS: 'Tenants',                 // ทะเบียนผู้เช่า (คน) (เฟส 2a · ข้อมูลส่วนบุคคล)
+  TENANCIES: 'Tenancies'              // การเข้าพัก + ข้อมูลสัญญา (เฟส 2a)
 };
 
 /** ตารางที่อยู่บน Cloudflare อย่างเดียว — ห้ามซิงก์ ห้ามสร้างใน Google Sheet (ประกาศที่เดียว ใช้ทุกจุด) */
 var BILL_SHEETS = [
   SHEETS.BILL_ROOMS, SHEETS.BILL_SERVICES, SHEETS.BILL_ROOM_SERVICES,
   SHEETS.BILL_ACCOUNTS, SHEETS.BILL_UTILITIES, SHEETS.BILL_FILES, SHEETS.BILL_METERS, SHEETS.BILL_INVOICES, SHEETS.BILL_PAYMENTS,
-  SHEETS.HORGA_INVOICES, SHEETS.HORGA_RECEIPTS, SHEETS.HORGA_TENANTS
+  SHEETS.HORGA_INVOICES, SHEETS.HORGA_RECEIPTS, SHEETS.HORGA_TENANTS, SHEETS.TENANTS, SHEETS.TENANCIES
 ];
 
 /** มิเตอร์ที่จด · ชนิดจุดอ่าน (ลำดับ = ลำดับจุดในเดือนเดียวกัน) */
@@ -409,7 +411,8 @@ SCHEMA[SHEETS.BILL_INVOICES] = [
   { key: 'history',     label: 'ประวัติการแก้ (JSON)', type: 'text' },
   { key: 'updatedAt',   label: 'แก้ไขล่าสุด',         type: 'text' },
   { key: 'sentAt',      label: 'ส่งบิลให้ผู้เช่าเมื่อ',   type: 'text' },
-  { key: 'sentBy',      label: 'ส่งบิลโดย',           type: 'text' }
+  { key: 'sentBy',      label: 'ส่งบิลโดย',           type: 'text' },
+  { key: 'tenancyId',   label: 'รหัสการเข้าพัก',       type: 'text' }
 ];
 SCHEMA[SHEETS.BILL_PAYMENTS] = [
   { key: 'id',            label: 'รหัส',               type: 'text' },
@@ -434,7 +437,8 @@ SCHEMA[SHEETS.BILL_PAYMENTS] = [
   { key: 'cancelledBy',   label: 'ยกเลิก/ปฏิเสธโดย',     type: 'text' },
   { key: 'cancelledAt',   label: 'ยกเลิก/ปฏิเสธเมื่อ',    type: 'text' },
   { key: 'history',       label: 'ประวัติ (JSON)',       type: 'text' },
-  { key: 'updatedAt',     label: 'แก้ไขล่าสุด',          type: 'text' }
+  { key: 'updatedAt',     label: 'แก้ไขล่าสุด',          type: 'text' },
+  { key: 'payerTenancyId', label: 'รหัสการเข้าพักของผู้จ่าย', type: 'text' }
 ];
 SCHEMA[SHEETS.HORGA_INVOICES] = [
   { key: 'docNo',       label: 'เลขที่เอกสาร',        type: 'text' },
@@ -505,6 +509,63 @@ SCHEMA[SHEETS.HORGA_TENANTS] = [
   { key: 'inCurrentList',     label: 'อยู่ในไฟล์ผู้เช่าปัจจุบันล่าสุด', type: 'bool' },
   { key: 'importedAt',        label: 'นำเข้าเมื่อ',          type: 'text' },
   { key: 'importedBy',        label: 'นำเข้าโดย',           type: 'text' }
+];
+SCHEMA[SHEETS.TENANTS] = [
+  { key: 'id',                label: 'รหัส',               type: 'text' },
+  { key: 'prefix',            label: 'คำนำหน้า',            type: 'text' },
+  { key: 'name',              label: 'ชื่อ-นามสกุล',         type: 'text' },
+  { key: 'nickname',          label: 'ชื่อเล่น',            type: 'text' },
+  { key: 'phone',             label: 'เบอร์โทร',            type: 'text' },
+  { key: 'idCard',            label: 'เลขบัตรประชาชน',       type: 'text' },
+  { key: 'birthDate',         label: 'วันเกิด',             type: 'text' },
+  { key: 'nationality',       label: 'สัญชาติ',             type: 'text' },
+  { key: 'address',           label: 'ที่อยู่',             type: 'multiline' },
+  { key: 'email',             label: 'อีเมล',               type: 'text' },
+  { key: 'facebook',          label: 'Facebook',           type: 'text' },
+  { key: 'lineId',            label: 'Line ID',            type: 'text' },
+  { key: 'workplace',         label: 'สถาบัน/ที่ทำงาน',      type: 'text' },
+  { key: 'faculty',           label: 'คณะ/แผนก',            type: 'text' },
+  { key: 'department',        label: 'ภาควิชา',             type: 'text' },
+  { key: 'yearPosition',      label: 'ชั้นปี/ตำแหน่ง',       type: 'text' },
+  { key: 'studentId',         label: 'รหัสนักศึกษา/พนักงาน',  type: 'text' },
+  { key: 'emergencyName',     label: 'ผู้ติดต่อฉุกเฉิน',      type: 'text' },
+  { key: 'emergencyPhone',    label: 'เบอร์ฉุกเฉิน',         type: 'text' },
+  { key: 'emergencyRelation', label: 'ความสัมพันธ์',         type: 'text' },
+  { key: 'vehicles',          label: 'ยานพาหนะ (JSON)',     type: 'text' },
+  { key: 'keycard',           label: 'รหัสคีย์การ์ด',        type: 'text' },
+  { key: 'note',              label: 'หมายเหตุ',            type: 'multiline' },
+  { key: 'source',            label: 'ที่มา',               type: 'text' },
+  { key: 'horgaTenantId',     label: 'รหัสผู้เช่า Horga (ห้อง|วันเริ่มสัญญา)', type: 'text' },
+  { key: 'createdAt',         label: 'สร้างเมื่อ',           type: 'text' },
+  { key: 'createdBy',         label: 'สร้างโดย',            type: 'text' },
+  { key: 'updatedAt',         label: 'แก้ไขล่าสุด',          type: 'text' },
+  { key: 'updatedBy',         label: 'แก้ไขโดย',            type: 'text' }
+];
+SCHEMA[SHEETS.TENANCIES] = [
+  { key: 'id',            label: 'รหัส',                 type: 'text' },
+  { key: 'room',          label: 'ห้อง',                 type: 'text' },
+  { key: 'tenantId',      label: 'รหัสผู้เช่าหลัก',        type: 'text' },
+  { key: 'coTenantIds',   label: 'ผู้พักร่วม (JSON)',      type: 'text' },
+  { key: 'status',        label: 'สถานะ',                type: 'select', options: ['active', 'ended'] },
+  { key: 'moveInDate',    label: 'วันที่เข้าพัก',          type: 'text' },
+  { key: 'contractStart', label: 'วันที่ทำสัญญา',         type: 'text' },
+  { key: 'contractMonths', label: 'ระยะเวลาสัญญา (เดือน)', type: 'number' },
+  { key: 'contractEnd',   label: 'วันที่สิ้นสุดสัญญา',     type: 'text' },
+  { key: 'depositSatang', label: 'เงินประกัน (สตางค์)',    type: 'number' },
+  { key: 'depositDocNo',  label: 'เลขที่ใบเสร็จเงินประกัน', type: 'text' },
+  { key: 'meterElecIn',   label: 'เลขมิเตอร์ไฟตอนเข้าพัก', type: 'text' },
+  { key: 'meterWaterIn',  label: 'เลขมิเตอร์น้ำตอนเข้าพัก', type: 'text' },
+  { key: 'moveOutDate',   label: 'วันที่ย้ายออก',          type: 'text' },
+  { key: 'endReason',     label: 'เหตุผลที่จบการเข้าพัก',   type: 'text' },
+  { key: 'terms',         label: 'ประวัติการต่อสัญญา (JSON)', type: 'text' },
+  { key: 'note',          label: 'หมายเหตุ',              type: 'multiline' },
+  { key: 'source',        label: 'ที่มา',                 type: 'text' },
+  { key: 'horgaTenantId', label: 'รหัสผู้เช่า Horga (ห้อง|วันเริ่มสัญญา)', type: 'text' },
+  { key: 'createdAt',     label: 'สร้างเมื่อ',             type: 'text' },
+  { key: 'createdBy',     label: 'สร้างโดย',              type: 'text' },
+  { key: 'updatedAt',     label: 'แก้ไขล่าสุด',            type: 'text' },
+  { key: 'updatedBy',     label: 'แก้ไขโดย',              type: 'text' },
+  { key: 'history',       label: 'ประวัติการแก้ไข (JSON)',  type: 'text' }
 ];
 SCHEMA[SHEETS.BILL_FILES] = [
   { key: 'id',        label: 'รหัส',        type: 'text' },
@@ -593,5 +654,7 @@ var DEFAULT_SETTINGS = [
   { key: 'bill_footer_invoice', label: 'ข้อความท้ายใบแจ้งหนี้',     value: '', note: '' },
   { key: 'bill_footer_receipt', label: 'ข้อความท้ายใบเสร็จ',        value: '', note: '' },
   { key: 'bill_vat_threshold', label: 'เกณฑ์รายได้ที่ต้องจด VAT (บาท/ปี)', value: '1800000', note: 'ใช้เทียบยอดสะสมในรายงานสรุป › ภาษี' },
-  { key: 'bill_non_vat_note',  label: 'ข้อความกรณีไม่จด VAT',      value: 'ผู้ออกใบรับไม่ได้จดทะเบียนภาษีมูลค่าเพิ่ม', note: '' }
+  { key: 'bill_non_vat_note',  label: 'ข้อความกรณีไม่จด VAT',      value: 'ผู้ออกใบรับไม่ได้จดทะเบียนภาษีมูลค่าเพิ่ม', note: '' },
+  // เฟส 2a: เตือนสัญญาใกล้หมด (ไม่ขึ้นต้น bill_ แต่ถือเป็นค่าตั้งหอพักที่แก้ในหน้าตั้งค่าหอพัก — ดู billBuildingKey_)
+  { key: 'tenancy_expiry_warn_days', label: 'จำนวนวันการแจ้งเตือนใกล้หมดสัญญา', value: '60', note: 'เหลือกี่วันก่อนวันสิ้นสุดสัญญาจึงขึ้น "ใกล้หมดสัญญา"' }
 ];

@@ -288,6 +288,11 @@ function bsInfoGroups(d){
       { key:'bill_non_vat_note',   label:'ข้อความกรณีไม่จด VAT', full:true },
       { key:'bill_footer_invoice', label:'ข้อความท้ายใบแจ้งหนี้', type:'textarea', full:true },
       { key:'bill_footer_receipt', label:'ข้อความท้ายใบเสร็จ', type:'textarea', full:true }
+    ] },
+    { id:'tenancy', title:'📅 สัญญาเช่า', fields:[
+      { key:'tenancy_expiry_warn_days', label:'จำนวนวันการแจ้งเตือนใกล้หมดสัญญา', type:'number', full:true,
+        hint:'0–365 · ห้องที่สัญญาจะหมดภายในจำนวนวันนี้จะขึ้นป้าย "ใกล้หมดสัญญา" ในหน้าผู้เช่าและผังห้อง · ค่าเริ่ม 60',
+        show: function(v){ return v + ' วัน'; } }
     ] }
   ];
 }
@@ -303,7 +308,7 @@ BS_VIEWS.info = function(d){
     }).join('') + '</dl>',
     d.canEdit ? '<button type="button" class="btn sm" data-bs-edit="' + esc(g.id) + '" onclick="bsFormInfo(' + jsq(g.id) + ')">✏️ แก้ไข</button>' : '');
   };
-  return '<div class="grid g2 mb12">' + bsBillHeadPreview(b) + cardOf(groups[1]) + '</div>';
+  return '<div class="grid g2 mb12">' + bsBillHeadPreview(b) + cardOf(groups[1]) + cardOf(groups[4]) + '</div>';
 };
 
 /** แท็บ "บิล": ผู้ออกบิล · ข้อความท้ายบิล · เลขล่าสุดจาก Horga · โลโก้/ลายเซ็น (การ์ดเดิม ย้ายมาจากแท็บข้อมูลหอ) */

@@ -1,0 +1,394 @@
+<script>
+/* =========================================================
+   Tenants.html — หน้า "ผู้เช่า" + แท็บผู้เช่า/สัญญาเช่า/ชำระเงินในหน้าต่างห้อง (เฟส 2a · เฉพาะ Cloudflare)
+
+   ข้อมูลมาจาก tenant.* / tenancy.* (src/Tenancy.gs) — หน้านี้ไม่ตัดสินใจเรื่องเงิน/สิทธิ์เอง
+   เซิร์ฟเวอร์ปิดบังข้อมูลส่วนบุคคลให้คนที่ไม่ใช่ผู้ดูแลแล้ว (ชื่อย่อ เบอร์ 4 ตัวท้าย) · ข้อความจากข้อมูลผ่าน esc() ทุกจุด
+   ตารางเลื่อนในกรอบของมันเอง (.rp-scroll) ไม่ให้หน้าล้นข้าง
+
+     TN = { tab: current|former, q, cs, data, mig, migOk }   TNR = { room, tab }
+   ========================================================= */
+
+var TN = { tab: 'current', q: '', cs: '', data: null, mig: null };
+var TNR = { room: '', tab: 'room' };
+var TN_CS = ['ยังไม่หมดสัญญา', 'ใกล้หมดสัญญา', 'หมดสัญญาแล้ว', 'ไม่มีวันสิ้นสุด'];
+
+ROUTES.tenants = {
+  load: function(){
+    return callApi('tenant.list', { scope: TN.tab, contractStatus: TN.tab === 'current' ? TN.cs : '' }).then(function(d){ TN.data = d; return d; });
+  },
+  render: function(d){ return tnPage(d); },
+  after: function(){ tnDraw(); }
+};
+
+/** ป้ายบนผังห้อง/หน้าภาพรวม — โหลดเงียบ ๆ (พังก็ไม่กระทบหน้า) · ใช้ได้เฉพาะเว็บที่มีหน้า "ผู้เช่า" */
+function tnBannerLoad(){
+  var has = (typeof PAGES !== 'undefined') && PAGES.some(function(p){ return p.id === 'tenants'; });
+  if (!has || !(S.boot && S.boot.billSettings)) return Promise.resolve(null);
+  return callApi('tenant.list', { scope: 'current', contractStatus: 'ใกล้หมดสัญญา' }).then(function(d){
+    return d && d.counts ? d.counts : null;
+  }).catch(function(){ return null; });
+}
+function tnBannerHtml(c){
+  if (!c || !(c.near + c.expired > 0)) return '';
+  return '<div class="tn-banner" id="tnBanner" role="status"><span class="tn-banner-t">⚠️ มีห้องที่ใกล้หมดสัญญาเช่า !</span>' +
+    '<span class="tn-banner-s">ใกล้หมด ' + c.near + ' ห้อง' + (c.expired ? ' · หมดสัญญาแล้ว ' + c.expired + ' ห้อง' : '') + '</span>' +
+    '<button type="button" class="btn sm" id="tnBannerGo" onclick="tnGoNear()">ดูรายชื่อ →</button></div>';
+}
+function tnGoNear(){ TN.tab = 'current'; TN.cs = 'ใกล้หมดสัญญา'; TN.q = ''; go('tenants'); }
+
+/* ---------------- หน้า "ผู้เช่า" ---------------- */
+
+function tnTab(t){ TN.tab = t; if (t === 'former') TN.cs = ''; load(); }
+function tnCs(v){ TN.cs = v; load(); }
+function tnQ(v){ TN.q = v; tnDraw(); }
+function tnD(iso){ return iso ? thDateShort(iso) : '–'; }
+function tnCsBadge(cs){
+  if (!cs) return '';
+  var cls = cs === 'ใกล้หมดสัญญา' ? 'warn' : cs === 'หมดสัญญาแล้ว' ? 'dgr' : cs === 'ยังไม่หมดสัญญา' ? 'ok' : 'mute';
+  return '<span class="b ' + cls + '">' + esc(cs) + '</span>';
+}
+
+function tnPage(d){
+  var c = d.counts || {}, cur = TN.tab === 'current';
+  var tabs = [['current', 'ผู้เช่าปัจจุบัน (' + (c.current || 0) + ')'], ['former', 'ผู้เช่าเก่า (' + (c.former || 0) + ')']];
+  var bar = '<div class="bs-tabs" id="tnTabs" role="tablist" aria-label="ผู้เช่า">' + tabs.map(function(t){
+    var on = TN.tab === t[0];
+    return '<button type="button" class="bs-tab' + (on ? ' on' : '') + '" role="tab" aria-selected="' + on + '" id="tnTab-' + t[0] + '" onclick="tnTab(' + jsq(t[0]) + ')">' + esc(t[1]) + '</button>';
+  }).join('') + '</div>';
+  var sel = '<select class="sel" id="tnCs" aria-label="สถานะสัญญา" onchange="tnCs(this.value)"' + (cur ? '' : ' disabled') + '><option value="">สถานะสัญญา: ทั้งหมด</option>' +
+    TN_CS.map(function(s){ return '<option value="' + esc(s) + '"' + (TN.cs === s ? ' selected' : '') + '>' + esc(s) + '</option>'; }).join('') + '</select>';
+  var tools = '<div class="tn-tools"><input type="search" class="inp" id="tnSearch" placeholder="ค้นหา ห้อง / ชื่อ / เบอร์" value="' + esc(TN.q) + '" oninput="tnQ(this.value)" aria-label="ค้นหาผู้เช่า">' + sel +
+    (d.isAdmin ? '<button type="button" class="btn sm" id="tnCsv" onclick="tnCsv()">⬇️ CSV</button>' : '') + '</div>';
+  var head = '<th>ห้อง</th><th>ชื่อ-นามสกุล</th><th>ชื่อเล่น</th><th>เบอร์โทร</th><th>วันที่เข้าพัก</th><th>วันที่ทำสัญญา</th><th>สิ้นสุดสัญญา</th><th>สถานะสัญญา</th>' + (cur ? '' : '<th>วันที่ย้ายออก</th>');
+  var note = d.migrated ? '' : '<div class="bs-note warn mb12">ยังไม่ได้ย้ายข้อมูลผู้เช่าเดิมเข้าทะเบียนนี้' + (d.isAdmin ? ' — ดูตัวอย่างและยืนยันได้ที่ท้ายหน้า' : ' (ผู้ดูแลเป็นผู้ย้ายข้อมูล)') + '</div>';
+  return '<div class="rp-wrap">' + bar + note + tools +
+    '<div class="rp-scroll"><table class="rp-t tn-t" id="tnTable"><thead><tr>' + head + '</tr></thead><tbody id="tnBody"></tbody></table></div>' +
+    '<div class="muted fs12 mt8" id="tnInfo"></div>' + (d.isAdmin ? (d.migrated ? '<div class="muted fs12 mt12" id="tnMigDone">ย้ายข้อมูลแล้วเมื่อ ' + esc(d.migratedAt ? thDate(String(d.migratedAt).slice(0, 10)) : '-') + '</div>' : tnMigHtml()) : '') + '</div>';
+}
+
+function tnRows(){
+  var q = String(TN.q || '').trim().toLowerCase();
+  return ((TN.data && TN.data.rows) || []).filter(function(r){
+    return !q || [r.room, r.name, r.nickname, r.phone].join(' ').toLowerCase().indexOf(q) >= 0;
+  });
+}
+function tnDraw(){
+  var body = document.getElementById('tnBody'); if (!body) return;
+  var rows = tnRows(), cur = TN.tab === 'current';
+  body.innerHTML = rows.length ? rows.map(function(r){
+    var warn = r.mismatch ? ' <span class="b warn" title="ชื่อในผังห้องไม่ตรงกับผู้เช่า">ชื่อในผังห้องไม่ตรง</span>' : '';
+    return '<tr class="tn-row" onclick="openRoom(' + jsq(r.room) + ',\'tenant\')"><td><button type="button" class="tn-room" onclick="event.stopPropagation();openRoom(' + jsq(r.room) + ',\'tenant\')">' + esc(r.room) + '</button></td>' +
+      '<td>' + esc(r.name || '–') + warn + '</td><td>' + esc(r.nickname || '–') + '</td><td class="nowrap">' + esc(r.phone || '–') + '</td>' +
+      '<td class="nowrap">' + tnD(r.moveInDate) + '</td><td class="nowrap">' + tnD(r.contractStart) + (r.contractMonths ? ' <span class="faint">(' + esc(r.contractMonths) + ' ด.)</span>' : '') + '</td>' +
+      '<td class="nowrap">' + tnD(r.contractEnd) + (r.status === 'active' && r.daysToEnd != null ? '<div class="faint fs12">' + (r.daysToEnd < 0 ? 'เลย ' + (-r.daysToEnd) + ' วัน' : 'อีก ' + r.daysToEnd + ' วัน') + '</div>' : '') + '</td>' +
+      '<td>' + tnCsBadge(r.contractStatus) + '</td>' + (cur ? '' : '<td class="nowrap">' + tnD(r.moveOutDate) + '</td>') + '</tr>';
+  }).join('') : '<tr><td colspan="' + (cur ? 8 : 9) + '"><div class="empty">ไม่พบรายการ</div></td></tr>';
+  var info = document.getElementById('tnInfo');
+  if (info) info.textContent = 'แสดง ' + rows.length + ' จาก ' + (((TN.data && TN.data.rows) || []).length) + ' รายการ' + (TN.data && TN.data.warnDays != null ? ' · เตือนก่อนหมดสัญญา ' + TN.data.warnDays + ' วัน' : '');
+}
+
+function tnCsvCell(v){
+  var s = String(v == null ? '' : v);
+  if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;     // กันสูตรใน Excel
+  return '"' + s.replace(/"/g, '""') + '"';
+}
+function tnCsv(){
+  var cols = [['ห้อง', 'room'], ['ชื่อ-นามสกุล', 'name'], ['ชื่อเล่น', 'nickname'], ['เบอร์โทร', 'phone'], ['วันที่เข้าพัก', 'moveInDate'], ['วันที่ทำสัญญา', 'contractStart'],
+    ['ระยะสัญญา (เดือน)', 'contractMonths'], ['วันสิ้นสุดสัญญา', 'contractEnd'], ['สถานะสัญญา', 'contractStatus'], ['วันที่ย้ายออก', 'moveOutDate']];
+  var lines = [cols.map(function(c){ return tnCsvCell(c[0]); }).join(',')];
+  tnRows().forEach(function(r){ lines.push(cols.map(function(c){ return tnCsvCell(r[c[1]]); }).join(',')); });
+  var blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  var a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = 'tenants-' + (TN.tab === 'current' ? 'current' : 'former') + '.csv';
+  document.body.appendChild(a); a.click(); document.body.removeChild(a);
+  setTimeout(function(){ URL.revokeObjectURL(a.href); }, 2000);
+}
+
+/* ---------------- แผงย้ายข้อมูลเดิม (ผู้ดูแล) ---------------- */
+
+function tnMigHtml(){
+  var m = TN.mig;
+  var intro = '<p class="muted fs12">สร้างทะเบียนผู้เช่าและการเข้าพักจากข้อมูล Horga ที่นำเข้า + ชื่อในผังห้อง แล้วผูกบิล/ใบเสร็จเดิมเข้ากับการเข้าพัก · ตัวอย่างจะไม่บันทึกอะไร · รันซ้ำไม่สร้างซ้ำ</p>';
+  var btn = '<button type="button" class="btn sm" id="tnMigPrev" onclick="tnMigPreview()">🔍 ดูตัวอย่างการย้ายข้อมูล</button>';
+  return '<div class="card mt12" id="tnMig"><div class="card-h"><h3>🧳 ย้ายข้อมูลผู้เช่าเดิม (ผู้ดูแล)</h3>' + btn + '</div><div class="card-b" id="tnMigBody">' + intro + (m ? tnMigReport(m) : '') + '</div></div>';
+}
+function tnMigPreview(){
+  var b = document.getElementById('tnMigPrev'); if (b) b.disabled = true;
+  callApi('tenancy.migratePreview').then(function(r){
+    TN.mig = r;
+    var el = document.getElementById('tnMig');
+    if (el) el.outerHTML = tnMigHtml();
+  }).catch(function(e){ toast(e.message || e, 'err'); var b2 = document.getElementById('tnMigPrev'); if (b2) b2.disabled = false; });
+}
+function tnSat(n){ return money((Number(n) || 0) / 100, 2); }
+function tnMigTable(head, rows){
+  if (!rows.length) return '<div class="faint fs12">ไม่มี</div>';
+  return '<div class="rp-scroll"><table class="rp-t"><thead><tr>' + head.map(function(h){ return '<th>' + esc(h) + '</th>'; }).join('') + '</tr></thead><tbody>' +
+    rows.map(function(r){ return '<tr>' + r.map(function(c){ return c && c.h ? '<td class="' + esc(c.cls || '') + '">' + c.h + '</td>' : '<td>' + esc(c) + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody></table></div>';
+}
+function tnMigReport(m){
+  var c = m.counts || {};
+  var h = '<div class="tn-mig-sum" id="tnMigSum"><b>ผลตัวอย่าง:</b> สร้างผู้เช่า ' + (c.tenants || 0) + ' คน · การเข้าพัก ' + (c.tenancies || 0) + ' (จาก Horga ' + (c.fromHorga || 0) + ' · จากผังห้อง ' + (c.fromRooms || 0) + ') · ผูกบิล ' + (c.invoicesLinked || 0) + ' · ผูกใบเสร็จ ' + (c.paymentsLinked || 0) +
+    (m.alreadyMigrated ? ' <span class="b mute">เคยย้ายแล้ว</span>' : '') + '</div>';
+  if (m.merged || m.moveOutsFilled) h += '<div class="muted fs12" id="tnMigExtra">รวมเข้ากับการเข้าพักเดิม ' + (m.merged || 0) + ' · เติมวันย้ายออกให้ ' + (Array.isArray(m.moveOutsFilled) ? m.moveOutsFilled.length : (m.moveOutsFilled || 0)) + '</div>';
+  var diffCell = function(a, b){ var same = a === b; return { h: tnSat(a) + ' → ' + tnSat(b), cls: same ? '' : 'tn-diff' }; };
+  var bal = (m.balances || []).map(function(b){
+    return [b.room, diffCell(b.before.outstanding, b.after.outstanding), diffCell(b.before.credit, b.after.credit), diffCell(b.before.lateFee, b.after.lateFee), { h: b.same ? '<span class="b ok">เท่ากัน</span>' : '<span class="b dgr">ต่างกัน</span>' }];
+  });
+  h += '<h4 class="tn-h">ยอดค้าง / เครดิต / ค่าปรับ ก่อน → หลังย้าย (ต้องเท่ากัน)</h4>' + tnMigTable(['ห้อง', 'ค้างชำระ', 'เครดิต', 'ค่าปรับ', 'ผล'], bal);
+  h += '<h4 class="tn-h">ห้อง → ผู้เช่าปัจจุบัน (' + (m.current || []).length + ')</h4>' + tnMigTable(['ห้อง', 'ชื่อ', 'ที่มา'], (m.current || []).map(function(x){ return [x.room, x.name, x.source === 'horga' ? 'Horga' : 'ผังห้อง']; }));
+  h += '<h4 class="tn-h">ข้อมูลซ้อน (ผู้เช่าปัจจุบันเกิน 1 คนในห้องเดียว) (' + (m.conflicts || []).length + ')</h4>' + tnMigTable(['ห้อง', 'เลือกไว้', 'ตัดเป็นผู้เช่าเก่า', 'เหตุผล'],
+    (m.conflicts || []).map(function(x){ return [x.room, x.kept.name, x.ended.map(function(e){ return e.name; }).join(', '), x.reason]; }));
+  h += '<h4 class="tn-h">ชื่อในผังห้องไม่ตรงกับผู้เช่า (' + (m.mismatches || []).length + ')</h4>' + tnMigTable(['ห้อง', 'ชื่อในผังห้อง', 'ชื่อตามทะเบียนผู้เช่า'], (m.mismatches || []).map(function(x){ return [x.room, x.roomTenant, x.tenancyTenant]; }));
+  h += '<h4 class="tn-h">บิลที่ผูกกับผู้เช่าไม่ได้ (' + (m.unlinkedInvoices || []).length + ')</h4>' + tnMigTable(['เลขที่', 'ห้อง', 'เดือน', 'สถานะ'], (m.unlinkedInvoices || []).map(function(x){ return [x.docNo || x.id, x.room, x.month, x.status]; }));
+  h += '<h4 class="tn-h">ใบเสร็จที่ผูกกับผู้เช่าไม่ได้ (' + (m.unlinkedPayments || []).length + ')</h4>' + tnMigTable(['เลขที่', 'ห้อง', 'วันที่รับ', 'สถานะ'], (m.unlinkedPayments || []).map(function(x){ return [x.docNo || x.id, x.room, x.payDate, x.status]; }));
+  h += '<h4 class="tn-h">ห้องที่ข้าม (ว่างแต่มีชื่อค้างในผังห้อง) (' + (m.roomsSkipped || []).length + ')</h4>' + tnMigTable(['ห้อง', 'สถานะ'], (m.roomsSkipped || []).map(function(x){ return [x.room, x.status]; }));
+  var ok = m.balanced;
+  h += '<div class="tn-mig-act">' + (ok ? '<div class="bs-note ok">ยอดค้าง/เครดิต/ค่าปรับก่อนและหลังย้าย เท่ากันทุกห้อง</div>'
+    : '<div class="bs-note warn" id="tnMigWarn">ยอดต่างกันใน ' + (m.diffRooms || []).length + ' ห้อง (' + esc((m.diffRooms || []).join(', ')) + ') — ตรวจให้แน่ใจก่อน</div>' +
+      '<label class="tn-ack"><input type="checkbox" id="tnMigAck" onchange="tnMigAckChg()"> รับทราบว่ายอดต่างกัน และต้องการยืนยันย้ายข้อมูลต่อ</label>') +
+    '<button type="button" class="btn pri" id="tnMigGo"' + (ok ? '' : ' disabled') + ' onclick="tnMigApply()">ยืนยันย้ายข้อมูล</button></div>';
+  return h;
+}
+function tnMigAckChg(){ var a = document.getElementById('tnMigAck'), b = document.getElementById('tnMigGo'); if (a && b) b.disabled = !a.checked; }
+function tnMigApply(){
+  var ack = !!(document.getElementById('tnMigAck') || {}).checked;
+  var msg = ack ? 'ยืนยันย้ายข้อมูลต่อ ทั้งที่ยอดค้าง/เครดิต/ค่าปรับของบางห้องต่างกันก่อน-หลังย้าย? (ตรวจรายการสีแดงแล้ว)' : 'ยืนยันย้ายข้อมูลผู้เช่าเดิมเข้าทะเบียนใหม่? (สร้างผู้เช่า/การเข้าพัก และผูกบิลเดิม — ยอดค้าง/เครดิต/ค่าปรับเท่าเดิมทุกห้อง)';
+  confirmAction(msg, function(){
+    callApi('tenancy.migrateApply', { acceptDifferences: ack, previewKey: (TN.mig && TN.mig.previewKey) || '' }).then(function(r){
+      toast('ย้ายข้อมูลแล้ว: ผู้เช่า ' + r.created.tenants + ' · การเข้าพัก ' + r.created.tenancies + ' · ผูกบิล ' + r.linked.invoices + ' · ใบเสร็จ ' + r.linked.payments, 'ok');
+      TN.mig = null; load();
+    }).catch(function(e){ toast(e.message || e, 'err'); });
+  });
+}
+
+/* ============================================================
+   หน้าต่างห้อง: แท็บ ผู้เช่า · สัญญาเช่า · ชำระเงิน
+   ============================================================ */
+
+var TN_TENANT_KV = [['prefix', 'คำนำหน้า'], ['name', 'ชื่อ-นามสกุล'], ['nickname', 'ชื่อเล่น'], ['phone', 'เบอร์โทร'], ['idCard', 'เลขบัตรประชาชน'], ['birthDate', 'วันเกิด'], ['nationality', 'สัญชาติ'],
+  ['address', 'ที่อยู่'], ['email', 'อีเมล'], ['facebook', 'Facebook'], ['lineId', 'LINE ID'], ['workplace', 'ที่ทำงาน/สถานศึกษา'], ['faculty', 'คณะ/แผนก'], ['department', 'ภาควิชา'], ['yearPosition', 'ชั้นปี/ตำแหน่ง'], ['studentId', 'รหัสนักศึกษา/พนักงาน'],
+  ['emergencyName', 'ผู้ติดต่อฉุกเฉิน'], ['emergencyPhone', 'เบอร์ผู้ติดต่อฉุกเฉิน'], ['emergencyRelation', 'ความสัมพันธ์'], ['vehicles', 'ยานพาหนะ'], ['keycard', 'คีย์การ์ด'], ['note', 'หมายเหตุ']];
+
+function tnIsAdmin(){ return !!(S.boot && S.boot.isAdmin); }
+function tnVehText(v){
+  if (!v) return '';
+  var list = typeof v === 'string' ? (function(){ try { return JSON.parse(v); } catch (e) { return []; } })() : v;
+  return (list || []).map(function(x){ return [x.type, x.plate].filter(Boolean).join(' '); }).join(', ');
+}
+function tnKv(rows){
+  return '<dl class="bs-kv tn-kv">' + rows.map(function(r){
+    var v = r[1] == null || String(r[1]).trim() === '' ? '<span class="faint">–</span>' : (r[2] ? r[1] : esc(r[1]));
+    return '<dt>' + esc(r[0]) + '</dt><dd>' + v + '</dd>';
+  }).join('') + '</dl>';
+}
+function tnRange(t){
+  var a = t.moveInDate || t.contractStart || '', b = t.status === 'ended' ? (t.moveOutDate || t.contractEnd || '') : (t.contractEnd || '');
+  return (a ? thDateShort(a) : '?') + ' – ' + (b ? thDateShort(b) : (t.status === 'ended' ? '?' : 'ปัจจุบัน'));
+}
+
+/** โหลดข้อมูลสำหรับแท็บในหน้าต่างห้อง — พังหรือไม่ใช่ Cloudflare = null (หน้าต่างห้องเดิมใช้ได้ตามปกติ) */
+function tnRoomLoad(room){
+  if (!(S.boot && S.boot.billSettings)) return Promise.resolve(null);
+  return Promise.all([
+    callApi('tenancy.listRoom', { room: room }),
+    callApi('billPay.list', { room: room }).then(function(r){ return r.payments || []; }).catch(function(){ return []; })
+  ]).then(function(r){ return { L: r[0], pays: r[1] }; }).catch(function(){ return null; });
+}
+
+/** ครอบเนื้อหาห้องเดิมด้วยแท็บ — ใช้ใน openRoom */
+function tnRoomWrap(room, T, roomHtml, tab){
+  TNR.room = room; TNR.cache = T.L; TNR.tab =['room', 'tenant', 'contract', 'pay'].indexOf(tab) >= 0 ? tab : 'room';
+  var tabs = [['room', 'ห้อง'], ['tenant', 'ผู้เช่า'], ['contract', 'สัญญาเช่า'], ['pay', 'ชำระเงิน']];
+  var bar = '<div class="bs-tabs" id="tnrTabs" role="tablist" aria-label="หน้าต่างห้อง">' + tabs.map(function(t){
+    var on = TNR.tab === t[0];
+    return '<button type="button" class="bs-tab' + (on ? ' on' : '') + '" role="tab" aria-selected="' + on + '" id="tnrTab-' + t[0] + '" onclick="tnrTab(' + jsq(t[0]) + ')">' + esc(t[1]) + '</button>';
+  }).join('') + '</div>';
+  var pane = function(id, html){ return '<div class="tnr-pane" id="tnrPane-' + id + '" role="tabpanel"' + (TNR.tab === id ? '' : ' hidden') + '>' + html + '</div>'; };
+  return bar + pane('room', roomHtml) + pane('tenant', tnrTenantPane(T.L)) + pane('contract', tnrContractPane(T.L)) + pane('pay', tnrPayPane(T));
+}
+function tnrTab(t){
+  TNR.tab = t;
+  ['room', 'tenant', 'contract', 'pay'].forEach(function(id){
+    var b = document.getElementById('tnrTab-' + id), p = document.getElementById('tnrPane-' + id), on = id === t;
+    if (b) { b.classList.toggle('on', on); b.setAttribute('aria-selected', on ? 'true' : 'false'); }
+    if (p) p.hidden = !on;
+  });
+}
+function tnrReopen(){ openRoom(TNR.room, TNR.tab); load({ quiet: true }); }
+
+function tnrMismatch(L){
+  var m = L.mismatch; if (!m) return '';
+  if (m.kind === 'name') {
+    return '<div class="bs-note warn tnr-mm" id="tnrMismatch">ชื่อในผังห้อง "' + esc(m.roomTenant || '–') + '" ไม่ตรงกับผู้เช่าตามทะเบียน "' + esc(m.tenancyTenant || '–') + '"' +
+      (tnIsAdmin() ? ' <button type="button" class="btn sm" id="tnrSync" onclick="tnrSync()">ใช้ชื่อจากผู้เช่า</button>' : ' — ให้ผู้ดูแลตรวจสอบ') + '</div>';
+  }
+  return '<div class="bs-note warn tnr-mm" id="tnrMismatch">ผังห้องมีชื่อ "' + esc(m.roomTenant || '–') + '" แต่ยังไม่มีการบันทึกผู้เข้าพักของห้องนี้' +
+    (canEdit() ? ' — กด "บันทึกผู้เข้าพัก" ด้านล่าง' : '') + '</div>';
+}
+function tnrSync(){
+  callApi('tenancy.syncRoom', { room: TNR.room }).then(function(){ toast('ปรับชื่อในผังห้องตามผู้เช่าแล้ว', 'ok'); tnrReopen(); }).catch(function(e){ toast(e.message || e, 'err'); });
+}
+
+function tnrTenantPane(L){
+  var a = L.active, h = tnrMismatch(L);
+  if (!a) {
+    h += '<div class="empty">ห้องนี้ยังไม่มีผู้เข้าพักในทะเบียน</div>' +
+      (canEdit() ? '<div class="row mb12"><button type="button" class="btn pri" id="tnrNew" onclick="tnrFormNew()">บันทึกผู้เข้าพัก (ยังไม่ออกใบเสร็จ)</button></div>' : '');
+  } else {
+    var t = a.tenant || {}, admin = tnIsAdmin();
+    var rows = TN_TENANT_KV.filter(function(k){ return admin || k[0] in t; }).map(function(k){ return [k[1], k[0] === 'vehicles' ? tnVehText(t[k[0]]) : t[k[0]]]; });
+    h += '<div class="card mb12"><div class="card-h"><h3>👤 ผู้เช่า</h3>' + (admin ? '<button type="button" class="btn sm" id="tnrEditTenant" onclick="tnrFormTenant(' + jsq(t.id) + ')">✏️ แก้ไขข้อมูลผู้เช่า</button>' : '') + '</div><div class="card-b">' +
+      tnKv(rows) + (admin ? '' : '<div class="hint">ข้อมูลส่วนบุคคลถูกปิดบัง — ดูเต็มได้เฉพาะผู้ดูแล</div>') + '</div></div>';
+    h += '<div class="card mb12"><div class="card-h"><h3>👥 ผู้พักร่วม (' + (a.coTenants || []).length + ')</h3>' +
+      (canEdit() ? '<button type="button" class="btn sm" id="tnrAddCo" onclick="tnrFormCo(' + jsq(a.id) + ')">+ เพิ่มผู้พักร่วม</button>' : '') + '</div><div class="card-b">' +
+      ((a.coTenants || []).length ? '<ul class="tn-list">' + a.coTenants.map(function(c){ return '<li>' + esc(c.name || '–') + (c.phone ? ' · ' + esc(c.phone) : '') + '</li>'; }).join('') + '</ul>' : '<div class="faint">ไม่มี</div>') + '</div></div>';
+  }
+  var past = (L.tenancies || []).filter(function(x){ return x.status === 'ended'; });
+  if (past.length) {
+    h += '<div class="card"><div class="card-h"><h3>🕘 ผู้เช่าเก่าของห้องนี้ (' + past.length + ')</h3></div><div class="card-b"><ul class="tn-list">' + past.map(function(x){
+      return '<li>' + esc((x.tenant && x.tenant.name) || '–') + ' <span class="faint">· ' + esc(tnRange(x)) + '</span></li>'; }).join('') + '</ul></div></div>';
+  }
+  return h;
+}
+
+function tnrContractPane(L){
+  var a = L.active;
+  if (!a) return '<div class="empty">ห้องนี้ยังไม่มีสัญญาเช่า — บันทึกผู้เข้าพักที่แท็บ "ผู้เช่า" ก่อน</div>';
+  var left = a.daysToEnd != null ? (a.daysToEnd < 0 ? ' (เลยมา ' + (-a.daysToEnd) + ' วัน)' : ' (อีก ' + a.daysToEnd + ' วัน)') : '';
+  var kv = tnKv([
+    ['วันที่เข้าพัก', a.moveInDate ? thDate(a.moveInDate) : ''], ['วันที่ทำสัญญา', a.contractStart ? thDate(a.contractStart) : ''], ['ระยะสัญญา (เดือน)', a.contractMonths],
+    ['วันสิ้นสุดสัญญา', a.contractEnd ? thDate(a.contractEnd) : ''], ['สถานะสัญญา', tnCsBadge(a.contractStatus) + esc(left), true],
+    ['เงินประกัน (บาท)', a.depositSatang != null ? tnSat(a.depositSatang) : ''], ['เลขที่ใบเสร็จเงินประกัน', a.depositDocNo],
+    ['เลขมิเตอร์ไฟฟ้าตอนเข้าพัก', a.meterElecIn], ['เลขมิเตอร์น้ำตอนเข้าพัก', a.meterWaterIn], ['หมายเหตุ', a.note]
+  ]);
+  var terms = (a.terms || []).length ? '<h4 class="tn-h">ประวัติการต่อสัญญา</h4>' + tnMigTable(['รอบที่', 'เริ่ม', 'ระยะ (เดือน)', 'สิ้นสุด'], a.terms.map(function(t, i){ return [String(i + 1), t.start ? thDateShort(t.start) : '–', t.months == null ? '–' : String(t.months), t.end ? thDateShort(t.end) : '–']; })) : '';
+  var btns = '<div class="row mb12">' + (canEdit() ? '<button type="button" class="btn sm" id="tnrEditC" onclick="tnrFormContract()">✏️ แก้ไขข้อมูลสัญญา</button>' +
+    '<button type="button" class="btn sm" id="tnrRenew" onclick="tnrFormRenew()">🔁 ต่อสัญญา</button>' : '') +
+    (tnIsAdmin() ? '<button type="button" class="btn sm dgr" id="tnrEnd" onclick="tnrFormEnd()">🚪 บันทึกวันย้ายออก</button>' : '') + '</div>';
+  return btns + '<div class="card"><div class="card-b">' + kv + terms + '</div></div>';
+}
+
+function tnrPayPane(T){
+  var L = T.L, a = L.active, b = L.bills;
+  if (!a || !b) return '<div class="empty">ห้องนี้ยังไม่มีผู้เข้าพักในทะเบียน — ยังไม่มียอดชำระของผู้เช่า</div>';
+  var h = '<div class="grid g2 mb12">' + kpi('ค้างชำระ (ผู้เช่าปัจจุบัน)', tnSat(b.outstanding) + ' ฿', '', b.outstanding ? 'warn' : 'good') + kpi('เครดิต', tnSat(b.credit) + ' ฿', '') + '</div>';
+  h += '<h4 class="tn-h">บิลของผู้เช่าปัจจุบัน</h4>' + tnMigTable(['เลขที่', 'เดือน', 'ยอดบิล', 'จ่ายแล้ว', 'คงเหลือ', 'สถานะ'], (b.invoices || []).map(function(i){
+    return [i.docNo, i.month, tnSat(i.total), tnSat(i.paid), tnSat(i.remaining), i.status]; }));
+  var mine = (T.pays || []).filter(function(p){
+    if (p.status === 'ยกเลิก' || p.status === 'ปฏิเสธ') return false;
+    return p.payerTenancyId ? String(p.payerTenancyId) === String(a.id) : false;
+  });
+  h += '<h4 class="tn-h">การรับเงินของผู้เช่าปัจจุบัน</h4>' + tnMigTable(['เลขที่ใบเสร็จ', 'วันที่รับ', 'ยอด', 'ช่องทาง', 'สถานะ'], mine.map(function(p){
+    return [p.docNo || '–', p.payDate ? thDateShort(p.payDate) : '–', tnSat(p.amount), p.channel || '', p.status]; }));
+  if (typeof PAGES !== 'undefined' && PAGES.some(function(p){ return p.id === 'payments'; })) h += '<div class="mt12"><button type="button" class="btn sm" onclick="closeModal();go(\'payments\')">ไปหน้าจ่ายบิล →</button></div>';
+  return h;
+}
+
+/* ---------------- ฟอร์ม ---------------- */
+
+function tnTenantSpecs(){
+  return [
+    { key: 'prefix', label: 'คำนำหน้า' }, { key: 'name', label: 'ชื่อ-นามสกุล', required: true }, { key: 'nickname', label: 'ชื่อเล่น' }, { key: 'phone', label: 'เบอร์โทร' },
+    { key: 'idCard', label: 'เลขบัตรประชาชน', hint: '13 หลัก' }, { key: 'birthDate', label: 'วันเกิด', type: 'date' }, { key: 'nationality', label: 'สัญชาติ' },
+    { key: 'email', label: 'อีเมล' }, { key: 'address', label: 'ที่อยู่', type: 'textarea', full: true }, { key: 'facebook', label: 'Facebook' }, { key: 'lineId', label: 'LINE ID' },
+    { key: 'workplace', label: 'ที่ทำงาน/สถานศึกษา' }, { key: 'faculty', label: 'คณะ/แผนก' }, { key: 'department', label: 'ภาควิชา' }, { key: 'yearPosition', label: 'ชั้นปี/ตำแหน่ง' }, { key: 'studentId', label: 'รหัสนักศึกษา/พนักงาน' },
+    { key: 'emergencyName', label: 'ผู้ติดต่อฉุกเฉิน' }, { key: 'emergencyPhone', label: 'เบอร์ผู้ติดต่อฉุกเฉิน' }, { key: 'emergencyRelation', label: 'ความสัมพันธ์' }, { key: 'keycard', label: 'คีย์การ์ด' },
+    { key: 'vehicles', label: 'ยานพาหนะ', type: 'textarea', full: true, hint: 'บรรทัดละคัน เช่น รถยนต์, กข 1234' },
+    { key: 'note', label: 'หมายเหตุ', type: 'textarea', full: true }
+  ];
+}
+function tnContractSpecs(){
+  return [
+    { key: 'moveInDate', label: 'วันที่เข้าพัก', type: 'date' }, { key: 'contractStart', label: 'วันที่ทำสัญญา', type: 'date' },
+    { key: 'contractMonths', label: 'ระยะสัญญา (เดือน)', type: 'number' }, { key: 'contractEnd', label: 'วันสิ้นสุดสัญญา', type: 'date', hint: 'เว้นว่าง = คำนวณจากวันทำสัญญา + ระยะ' },
+    { key: 'depositBaht', label: 'เงินประกัน (บาท)', type: 'money' }, { key: 'depositDocNo', label: 'เลขที่ใบเสร็จเงินประกัน' },
+    { key: 'meterElecIn', label: 'เลขมิเตอร์ไฟฟ้าตอนเข้าพัก' }, { key: 'meterWaterIn', label: 'เลขมิเตอร์น้ำตอนเข้าพัก' }, { key: 'note', label: 'หมายเหตุสัญญา', type: 'textarea', full: true }
+  ];
+}
+function tnParseVeh(text){
+  return String(text || '').split(/\r?\n/).map(function(l){ return l.trim(); }).filter(Boolean).map(function(l){
+    var i = l.indexOf(','); return i < 0 ? { type: '', plate: l } : { type: l.slice(0, i).trim(), plate: l.slice(i + 1).trim() };
+  });
+}
+function tnFixTenant(data){
+  if ('vehicles' in data) data.vehicles = tnParseVeh(data.vehicles);
+  return data;
+}
+function tnFixContract(data){
+  if ('depositBaht' in data) { data.depositSatang = data.depositBaht == null ? null : Math.round(data.depositBaht * 100); delete data.depositBaht; }
+  return data;
+}
+
+/** เปิดฟอร์มในหน้าต่าง: specs + ค่าเดิม · onSave(data) คืน Promise · สำเร็จ = เปิดหน้าต่างห้องกลับ */
+function tnForm(title, specs, rec, onSave, saveLabel){
+  openModal(title, fieldsHtml(specs, rec || {}), '<button class="btn" id="tnfCancel" onclick="tnrReopen2()">ยกเลิก</button><button class="btn pri" id="tnfSave">' + esc(saveLabel || 'บันทึก') + '</button>', true);
+  document.getElementById('tnfSave').onclick = function(){
+    var btn = this; btn.disabled = true;
+    readForm(specs, 'misc').then(function(data){
+      var missing = specs.filter(function(f){ return f.required && (data[f.key] == null || data[f.key] === ''); });
+      if (missing.length) throw new Error('กรุณากรอก: ' + missing.map(function(f){ return f.label; }).join(', '));
+      return onSave(data);
+    }).then(function(){ toast('บันทึกแล้ว', 'ok'); tnrReopen(); }).catch(function(e){ btn.disabled = false; toast(e.message || e, 'err'); });
+  };
+}
+function tnrReopen2(){ openRoom(TNR.room, TNR.tab); }
+
+function tnrFormNew(){
+  var specs = tnTenantSpecs().concat(tnContractSpecs().filter(function(f){ return f.key !== 'note'; }));
+  var room = TNR.room;
+  tnForm('บันทึกผู้เข้าพัก ห้อง ' + room, specs, {}, function(data){
+    var tenant = {}, rec = { room: room };
+    tnTenantSpecs().forEach(function(f){ if (f.key in data) tenant[f.key] = data[f.key]; });
+    tnFixTenant(tenant);
+    var c = tnFixContract(data);
+    ['moveInDate', 'contractStart', 'contractMonths', 'contractEnd', 'depositSatang', 'depositDocNo', 'meterElecIn', 'meterWaterIn'].forEach(function(k){ if (k in c) rec[k] = c[k]; });
+    rec.tenant = tenant;
+    return callApi('tenancy.save', { record: rec });
+  }, 'บันทึกผู้เข้าพัก');
+}
+function tnrFormTenant(id){
+  var L = TNR.cache; var t = (L && L.active && L.active.tenant) || null;
+  if (!t || t.id !== id) return;
+  var rec = Object.assign({}, t);
+  // รูปแบบ "ชนิด, ทะเบียน" ต่อบรรทัด
+  rec.vehicles =(typeof t.vehicles === 'string' ? (function(){ try { return JSON.parse(t.vehicles); } catch (e) { return []; } })() : (t.vehicles || [])).map(function(x){ return (x.type ? x.type + ', ' : '') + (x.plate || ''); }).join('\n');
+  tnForm('แก้ไขข้อมูลผู้เช่า', tnTenantSpecs(), rec, function(data){
+    tnFixTenant(data); data.id = id;
+    return callApi('tenant.save', { record: data });
+  });
+}
+function tnrFormCo(tenancyId){
+  var specs = tnTenantSpecs().filter(function(f){ return ['prefix', 'name', 'nickname', 'phone', 'idCard', 'note'].indexOf(f.key) >= 0; });
+  tnForm('เพิ่มผู้พักร่วม ห้อง ' + TNR.room, specs, {}, function(data){
+    return callApi('tenancy.addCo', { tenancyId: tenancyId, tenant: tnFixTenant(data) });
+  }, 'เพิ่มผู้พักร่วม');
+}
+function tnrFormContract(){
+  var a = TNR.cache && TNR.cache.active; if (!a) return;
+  var rec = Object.assign({}, a, { depositBaht: a.depositSatang != null ? a.depositSatang / 100 : '' });
+  tnForm('แก้ไขข้อมูลสัญญา ห้อง ' + TNR.room, tnContractSpecs(), rec, function(data){
+    tnFixContract(data);
+    // ถ้าเปลี่ยนวันทำสัญญา/ระยะ แต่ไม่แตะวันสิ้นสุด → ให้เซิร์ฟเวอร์คำนวณวันสิ้นสุดใหม่
+    var changed = String(data.contractStart || '') !== String(a.contractStart || '') || String(data.contractMonths == null ? '' : data.contractMonths) !== String(a.contractMonths == null ? '' : a.contractMonths);
+    if (changed && String(data.contractEnd || '') === String(a.contractEnd || '')) delete data.contractEnd;
+    data.id = a.id;
+    return callApi('tenancy.save', { record: data });
+  });
+}
+function tnrFormRenew(){
+  var a = TNR.cache && TNR.cache.active; if (!a) return;
+  var specs = [{ key: 'start', label: 'วันเริ่มสัญญาใหม่', type: 'date', hint: 'เว้นว่าง = วันถัดจากวันสิ้นสุดสัญญาเดิม' }, { key: 'months', label: 'ระยะสัญญาใหม่ (เดือน)', type: 'number', hint: 'เว้นว่าง = เท่าเดิม' }];
+  tnForm('ต่อสัญญา ห้อง ' + TNR.room, specs, { months: a.contractMonths }, function(data){
+    return callApi('tenancy.renew', { id: a.id, start: data.start || '', months: data.months == null ? '' : data.months });
+  }, 'ต่อสัญญา');
+}
+function tnrFormEnd(){
+  var a = TNR.cache && TNR.cache.active; if (!a) return;
+  var specs = [{ key: 'moveOutDate', label: 'วันที่ย้ายออก', type: 'date', required: true }, { key: 'reason', label: 'เหตุผล', full: true }];
+  tnForm('บันทึกวันย้ายออก ห้อง ' + TNR.room, specs, {}, function(data){
+    return callApi('tenancy.end', { id: a.id, moveOutDate: data.moveOutDate, reason: data.reason || '' });
+  }, 'บันทึกวันย้ายออก');
+}
+</script>

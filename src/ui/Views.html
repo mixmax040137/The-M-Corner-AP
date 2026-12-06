@@ -707,7 +707,7 @@ ROUTES.building = {
    7) ห้องพัก
    ============================================================ */
 ROUTES.rooms = {
-  load: function(){ return Promise.all([callApi('room.list'), pyMapLoad()]).then(function(r){ return { floors: r[0], years: [], payMap: r[1] }; }); },
+  load: function(){ return Promise.all([callApi('room.list'), pyMapLoad(), tnBannerLoad()]).then(function(r){ return { floors: r[0], years: [], payMap: r[1], tnCounts: r[2] }; }); },
   render: function(d){
     var flat = [];
     d.floors.forEach(function(f){ f.rooms.forEach(function(r){ flat.push(r); }); });
@@ -726,14 +726,16 @@ ROUTES.rooms = {
                onclick: 'openRoom(' + jsq(r.room) + ')' };
     }), '<span class="fs12 muted">คลิกที่ห้องเพื่อดูประวัติทั้งหมดของห้องนั้น · 🌀 = ห้องพัดลม' + (d.payMap ? PY_MAP_LEGEND : '') + '</span>');
 
-    return head + grid;
+    return tnBannerHtml(d.tnCounts) + head + grid;
   }
 };
 
-function openRoom(room){
+function openRoom(room, tab){
   openModal('🚪 ห้อง ' + room, '<div class="empty"><span class="spin"></span> กำลังโหลด…</div>');
-  callApi('room.profile', { room: room }).then(function(p){
+  Promise.all([callApi('room.profile', { room: room }), tnRoomLoad(room)]).then(function(res){
+    var p = res[0], T = res[1];
     var i = p.info;
+    if (T && T.L && T.L.active) i = Object.assign({}, i, { hasTenancy: true });   // มีผู้เข้าพักในทะเบียน → ฟอร์มห้องแก้ชื่อ/เบอร์/วันเข้าอยู่เองไม่ได้
     var body =
       '<div class="grid g4 mb12">' +
         kpi('สถานะ', i.status || '–', esc(i.tenant || '')) +
@@ -775,6 +777,7 @@ function openRoom(room){
         '</div>';
       }).join('') + '</div>' : '<div class="empty">ยังไม่มีประวัติ</div>');
 
+    if (T && T.L) body = tnRoomWrap(room, T, body, tab);
     openModal('🚪 ห้อง ' + room + ' · ชั้น ' + (i.floor||''), body,
       '<button class="btn" onclick="closeModal()">ปิด</button>', true);
   }).catch(function(e){ toast(e.message||e, 'err'); closeModal(); });

@@ -1342,6 +1342,15 @@ function formRoom(rec){
         text: rent === null || isNaN(rent) ? '–' : money(rent, rent % 1 ? 2 : 0) + ' บาท',
         hint: '<a href="javascript:void(0)" onclick="closeModal();bsOpenTab(\'rent\')">แก้ที่ ตั้งค่าหอพัก › ค่าเช่าห้อง →</a>' }
     : { key:'rent', label:'ค่าเช่า/เดือน (บาท)', type:'money' };
+  // ห้องที่มีผู้เข้าพักในทะเบียน (Cloudflare): ชื่อ/เบอร์/วันเข้าอยู่ตามทะเบียนผู้เช่า — แก้ที่แท็บ "ผู้เช่า" ในหน้าต่างห้อง
+  var ro = !!(rec && rec.hasTenancy), roHint = 'ตามทะเบียนผู้เช่า — แก้ที่แท็บ "ผู้เช่า" ในหน้าต่างห้อง';
+  var tenantFields = ro ? [
+    { key:'tenant', label:'ชื่อผู้เช่า', type:'computed', text: (rec && rec.tenant) || '–', hint: roHint },
+    { key:'phone',  label:'เบอร์ติดต่อ', type:'computed', text: (rec && rec.phone) || '–' },
+    { key:'moveIn', label:'วันที่เข้าอยู่', type:'computed', text: (rec && rec.moveIn) || '–' }
+  ] : [
+    { key:'tenant', label:'ชื่อผู้เช่า' }, { key:'phone',  label:'เบอร์ติดต่อ' }, { key:'moveIn', label:'วันที่เข้าอยู่', type:'date' }
+  ];
   openForm({
     title: 'ข้อมูลห้อง ' + (rec ? rec.room : ''),
     record: rec, action: 'room.save',
@@ -1349,10 +1358,9 @@ function formRoom(rec){
       { key:'room',   label:'ห้อง', required:true },
       { key:'floor',  label:'ชั้น', type:'number' },
       { key:'status', label:'สถานะ', type:'select', options:opt('roomStatuses'), blank:false },
-      { key:'tenant', label:'ชื่อผู้เช่า' },
-      { key:'phone',  label:'เบอร์ติดต่อ' },
+      tenantFields[0], tenantFields[1],
       rentField,
-      { key:'moveIn', label:'วันที่เข้าอยู่', type:'date' },
+      tenantFields[2],
       { key:'cooling', label:'เครื่องปรับอากาศ', type:'select', options:['แอร์','พัดลม'], blank:false,
         hint:'ห้องพัดลม = ไม่มีแอร์ ระบบจะไม่เตือนล้างแอร์ · ติดตั้ง/ถอดแอร์ภายหลังมาเปลี่ยนตรงนี้ได้' },
       { key:'note',   label:'หมายเหตุ', type:'textarea', full:true }

@@ -19,6 +19,7 @@ PAGES = [
   { id:'payments', ic:'💰', label:'จ่ายบิล', sub:'รับเงิน ตรวจสลิป ออกใบเสร็จ ดูบิลค้างชำระ', tab:'จ่ายบิล', cfOnly:true },
   { id:'finance',  ic:'📒', label:'รายรับ-รายจ่าย', sub:'รายรับค่าเช่าและค่าใช้จ่ายของหอ (ข้อมูลเดียวกับระบบหลัก)', tab:'รายรับ-จ่าย' },
   { id:'billReports', ic:'📑', label:'รายงานสรุป', sub:'บิลค่าเช่า ค่าน้ำ-ไฟเทียบบิลจริง เงินสดรายวัน ภาษี (เฉพาะผู้ดูแล)', cfOnly:true, adminOnly:true },
+  { id:'tenants', ic:'👥', label:'ผู้เช่า', sub:'ทะเบียนผู้เช่า สัญญาเช่า และวันหมดสัญญา', cfOnly:true },
   { id:'horgaAccounts', ic:'🗂️', label:'บัญชี (Horga)', sub:'ประวัติใบแจ้งหนี้และใบเสร็จที่นำเข้าจาก Horga (ดูอย่างเดียว)', cfOnly:true },
   { id:'horgaImport', ic:'📥', label:'นำเข้าจาก Horga', sub:'นำเข้าไฟล์ Excel จาก Horga · เลขเอกสารต่อจาก Horga · เทียบผู้เช่ากับผังห้อง (เฉพาะผู้ดูแล)', cfOnly:true, adminOnly:true },
   { id:'billSettings', ic:'🧾', label:'ตั้งค่าหอพัก', sub:'ข้อมูลหอพัก ราคา ค่าน้ำ-ไฟ ค่าบริการ ค่าปรับ บัญชีธนาคาร', sec:'ระบบ', cfOnly:true },
@@ -49,13 +50,14 @@ ROUTES.rentHome = {
     return Promise.all([
       callApi('room.list'),
       callApi('finance.list', { year: S.year === 'all' ? 'all' : S.year }),
-      pyMapLoad()
+      pyMapLoad(),
+      tnBannerLoad()
     ]).then(function(res){
       var rows = res[1] || [];
       var years = {};
       rows.forEach(function(r){ if (r.year) years[r.year] = true; });
       years[new Date().getFullYear()] = true;
-      return { floors: res[0], finance: rows, payMap: res[2],
+      return { floors: res[0], finance: rows, payMap: res[2], tnCounts: res[3],
                years: Object.keys(years).map(Number).sort(function(a, b){ return b - a; }) };
     });
   },
@@ -110,7 +112,7 @@ ROUTES.rentHome = {
       '<li><b>เฟส 4–5</b>: พัสดุ สต็อกอุปกรณ์ รายงาน และเลิกใช้ Horga</li>' +
       '</ol><div class="hint">เมนูใหม่จะเพิ่มที่เว็บนี้ทีละเฟส ข้อมูลทั้งหมดอยู่ชุดเดียวกับระบบหลัก</div>');
 
-    return head + grid + '<div class="grid g2 mt12">' + monthly + plan + '</div>';
+    return tnBannerHtml(d.tnCounts) + head + grid + '<div class="grid g2 mt12">' + monthly + plan + '</div>';
   }
 };
 </script>

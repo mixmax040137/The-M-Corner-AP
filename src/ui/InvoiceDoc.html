@@ -132,6 +132,7 @@ function idocBillHtml(b, label){
     '<div class="idoc-words">(' + esc(b.totalText) + ')</div>' +
     '<div class="idoc-due">วันครบกำหนดชำระ <b>' + esc(ivDateLabel(b.dueDate)) + '</b></div>' +
     idocPayHtml(b) +
+    (b.prevDue ? '<div class="idoc-note idoc-prev"><b>' + esc(b.prevDue) + '</b> <span>(ไม่รวมในยอดบิลนี้)</span></div>' : '') +
     (b.note ? '<div class="idoc-note"><b>หมายเหตุ:</b> ' + esc(b.note).replace(/\n/g, '<br>') + '</div>' : '') +
     (h.footer ? '<div class="idoc-foot">' + esc(h.footer).replace(/\n/g, '<br>') + '</div>' : '') +
     (h.nonVatNote ? '<div class="idoc-foot sm">' + esc(h.nonVatNote) + '</div>' : '') +
@@ -390,6 +391,7 @@ function idocPaint(ctx, b, h, imgs, draw){
     rows.forEach(function(x, i){ setF(i === rows.length - 1 && p.accountNo ? 700 : 400, 30, INK); y += 42; txt(x, W / 2, y, 'center'); });
     y += 24;
   }
+  if (b.prevDue) { block(b.prevDue + ' (ไม่รวมในยอดบิลนี้)', M, R - M, 700, 25, INK, 34); y += 12; }
   if (b.note) { block('หมายเหตุ: ' + b.note, M, R - M, 400, 25, MUTE, 34); y += 12; }
   if (h.footer) { block(h.footer, M, R - M, 400, 25, MUTE, 34); y += 8; }
   if (h.nonVatNote) { block(h.nonVatNote, M, R - M, 400, 22, MUTE, 30); y += 8; }

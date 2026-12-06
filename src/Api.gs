@@ -11,7 +11,7 @@
  * และการล้างรายการหมดอายุตอนล็อกอินก็ลบแถวเหมือนกัน — ให้รอคิวกันทีละคน
  * (คำสั่งอ่านไม่ต้องรอ หน้าเว็บจึงไม่ช้าลง)
  */
-var WRITE_ACTIONS = /\.(save|delete|savePayment|deletePayment|reconcile|setStatus|bulkBook|toggle|import|backupNow|rotateToken|send|login|unlock|logout|setPin|forgetDevice|forgetAllDevices|changePassword|resetPin|signOutAll|saveDraft|issue|cancel|markSent|record|confirm|reject)$/;
+var WRITE_ACTIONS = /\.(save|delete|savePayment|deletePayment|reconcile|setStatus|bulkBook|toggle|import|backupNow|rotateToken|send|login|unlock|logout|setPin|forgetDevice|forgetAllDevices|changePassword|resetPin|signOutAll|saveDraft|issue|cancel|markSent|record|confirm|reject|edit|setLate)$/;
 
 function api(action, payload) {
   payload = payload || {};
@@ -268,6 +268,7 @@ var API_ROUTES = {
   /* ---------- ออกบิล (Cloudflare อย่างเดียว) ---------- */
   'billInv.get': function (p, role) { return billInvDraft_(p.month, role); },
   'billInv.saveDraft': function (p, role) { return billInvSaveDraft_({ month: p.month, room: p.room, extras: p.extras, note: p.note, base: p.base, by: actorUsername_(p), role: role }); },
+  'billInv.setLate': function (p, role) { return billInvSaveDraft_({ month: p.month, room: p.room, late: p.satang, base: p.base, by: actorUsername_(p), role: role }); },
   'billInv.issue': function (p, role) { return billInvIssue_({ month: p.month, rooms: p.rooms, expect: p.expect, base: p.base, by: actorUsername_(p), role: role }); },
   'billInv.doc': function (p, role) { return billInvDoc_({ month: p.month, rooms: p.rooms, role: role }); },
   'billInv.markSent': function (p, role) { return billInvMarkSent_({ id: p.id, sent: p.sent, by: actorUsername_(p), role: role }); },
@@ -276,6 +277,7 @@ var API_ROUTES = {
   /* ---------- รับเงิน/ใบเสร็จ (Cloudflare อย่างเดียว) ---------- */
   'billPay.record': function (p, role) { return billPayRecord_({ room: p.room, payDate: p.payDate, amount: p.amount, channel: p.channel, accountId: p.accountId, slipRef: p.slipRef, slips: p.slips, note: p.note, confirm: p.confirm, replacesDocNo: p.replacesDocNo, by: actorUsername_(p), role: role }); },
   'billPay.confirm': function (p, role) { return billPayConfirm_({ id: p.id, by: actorUsername_(p), role: role }); },
+  'billPay.edit': function (p, role) { return billPayEdit_({ id: p.id, room: p.room, amount: p.amount, payDate: p.payDate, channel: p.channel, accountId: p.accountId, note: p.note, by: actorUsername_(p), role: role }); },
   'billPay.reject': function (p, role) { return billPayReject_({ id: p.id, reason: p.reason, by: actorUsername_(p), role: role }); },
   'billPay.cancel': function (p, role) { return billPayCancel_({ id: p.id, reason: p.reason, by: actorUsername_(p), role: role }); },
   'billPay.match': function (p) { return billPayMatch_({ amount: p.amount, payDate: p.payDate, accountId: p.accountId }); },

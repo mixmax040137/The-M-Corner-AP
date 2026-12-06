@@ -182,6 +182,9 @@ function ivRowNote(r){
   (r.cancelled || []).forEach(function(c){
     out.push('<span class="iv-old">เคยออก ' + esc(c.docNo) + ' (ยกเลิกแล้ว' + (c.cancelReason ? ': ' + esc(c.cancelReason) : '') + ')</span>');
   });
+  if (r.prevDueText) out.push('<span class="iv-old">' + esc(r.prevDueText) + ' (ไม่รวมในยอดบิลนี้)</span>');
+  if (r.late && r.late.appliedSatang > 0 && r.status !== 'ออกแล้ว') out.push('<span class="iv-old">รวมค่าปรับ ' + ivMoney(r.late.appliedSatang) + '</span>');
+  if (r.creditApplied > 0 && r.status !== 'ออกแล้ว') out.push('<span class="iv-old">หักเครดิต ' + ivMoney(r.creditApplied) + '</span>');
   if (r.invoice && r.invoice.status === 'ร่าง' && (r.extras || []).length) out.push('<span class="iv-old">มีรายการเพิ่ม ' + r.extras.length + ' รายการ</span>');
   return out.join('');
 }
@@ -288,6 +291,30 @@ function ivEditorHtml(r){
   '</div>';
 }
 
+/** ค่าปรับอัตโนมัติ: เจ้าของลด/ยกเว้นได้ (เพิ่มเกินที่คำนวณไม่ได้ — เซิร์ฟเวอร์ตรวจ) */
+function ivLateHtml(r){
+  var l = r.late;
+  if (!l || !(l.computedSatang > 0) || !ivEditable(r)) return '';
+  return '<div class="bs-note mt8 iv-late" id="ivLate"><div>ค่าปรับชำระล่าช้า บิล ' + esc(l.srcDocNo) + ' · เลยกำหนด ' + l.days + ' วัน · คิดได้ <b>' + ivMoney(l.computedSatang) + '</b> บาท' + (l.paidOn ? ' (จ่ายครบเมื่อ ' + esc(l.paidOn) + ')' : ' (ยังไม่จ่ายครบ คิดถึงวันออกบิล)') + '</div>' +
+    '<div class="iv-late-r"><label for="ivLateAmt">เรียกเก็บ (บาท)</label><input type="text" inputmode="decimal" class="inp" id="ivLateAmt" value="' + esc(ivAmtText(l.appliedSatang)) + '">' +
+    '<button type="button" class="btn sm" id="ivLateSave" onclick="ivLateSave(' + jsq(r.room) + ')">ใช้ยอดนี้</button>' +
+    '<button type="button" class="btn sm" id="ivLateWaive" onclick="ivLateSet(' + jsq(r.room) + ',0)">ยกเว้นทั้งหมด</button>' +
+    (l.reduced ? '<button type="button" class="btn sm" id="ivLateFull" onclick="ivLateSet(' + jsq(r.room) + ',' + l.computedSatang + ')">เรียกเต็มจำนวน</button>' : '') + '</div></div>';
+}
+function ivLateSave(room){
+  var t = String((document.getElementById('ivLateAmt') || {}).value || '').replace(/,/g, '').trim();
+  if (!/^\d+(\.\d{1,2})?$/.test(t)) { toast('ค่าปรับ: ใส่เป็นตัวเลขบาท ทศนิยมไม่เกิน 2 ตำแหน่ง', 'err'); return; }
+  ivLateSet(room, Math.round(Number(t) * 100));
+}
+function ivLateSet(room, satang){
+  if (ivDirty()) { toast('มีการแก้ที่ยังไม่ได้บันทึก — กด "บันทึกร่าง" ก่อนปรับค่าปรับ', 'err'); return; }
+  var r = ivRoom(room);
+  callApi('billInv.setLate', { month: IV.month, room: room, satang: satang, base: r && r.invoice ? (r.invoice.updatedAt || '') : '' }).then(function(d){
+    if (d && d.conflict) { toast('มีคนแก้ร่างไปก่อนแล้ว — โหลดหน้าใหม่', 'err'); return load(); }
+    IV.data = d; ivRerender(); ivOpen(room); toast('ปรับค่าปรับแล้ว', 'ok');
+  }).catch(function(e){ toast(e.message || e, 'err'); });
+}
+
 function ivShowModal(){
   var e = IV.edit, r = e && ivRoom(e.room);
   if (!r) return;
@@ -303,7 +330,8 @@ function ivShowModal(){
     (meta.length ? '<div class="iv-meta">' + meta.join(' · ') + '</div>' : '') +
     (r.reasons && r.reasons.length ? '<div class="bs-note warn mt8">' + r.reasons.map(function(x){ return '<div>• ' + esc(x) + '</div>'; }).join('') + '</div>' : '') +
     (r.warnings && r.warnings.length ? '<div class="bs-note mt8">' + r.warnings.map(function(x){ return '<div>⚠ ' + esc(x) + '</div>'; }).join('') + '</div>' : '') +
-    ivLinesHtml(r) +
+    ivLinesHtml(r) + ivLateHtml(r) +
+    (r.prevDueText ? '<div class="bs-note mt8" id="ivPrevDue">' + esc(r.prevDueText) + ' <span class="muted">(ไม่รวมในยอดบิลนี้ — ค้างอยู่ในบิลเดิม)</span></div>' : '') +
     (r.status === 'ออกแล้ว' && r.note ? '<div class="iv-note"><b>หมายเหตุ:</b> ' + esc(r.note).replace(/\n/g, '<br>') + '</div>' : '') +
     (edit ? ivEditorHtml(r) : '') +
     (r.cancelled && r.cancelled.length ? '<div class="iv-hist"><h4>ประวัติบิลที่ยกเลิก</h4>' + r.cancelled.map(function(c){

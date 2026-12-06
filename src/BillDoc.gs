@@ -139,7 +139,7 @@ function billInvDoc_(p) {
       isDraft: !issued, status: issued ? 'ออกแล้ว' : 'ร่าง', invoiceId: inv.id || '',
       docNo: issued ? inv.docNo : '', issueDate: issued ? inv.issueDate : draft.issueDateIfToday, dueDate: issued ? inv.dueDate : draft.dueDate,
       lines: r.lines, subtotal: r.subtotal, roundAdjust: r.roundAdjust, total: r.total, totalText: billBahtText_(r.total),
-      note: r.note || '', sentAt: inv.sentAt || '', pay: pay
+      note: r.note || '', prevDue: r.prevDueText || '', sentAt: inv.sentAt || '', pay: pay
     });
   });
   return { month: draft.month, header: billDocHeader_(vals), bills: bills, skipped: skipped, warnings: warnings };

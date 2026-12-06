@@ -302,24 +302,22 @@ function pyRejectGo(id){
   callApi('billPay.reject', { id: id, reason: why }).then(function(){ closeModal(); toast('ปฏิเสธแล้ว', 'ok'); return pyReload(); })
     .catch(function(e){ toast(e.message || e, 'err'); });
 }
-/** แก้ห้อง/ยอด: ปฏิเสธใบเดิม (เหตุผล "แก้ไข") แล้วบันทึกรอตรวจใบใหม่ด้วยสลิปเดิม */
+/** แก้ห้อง/ยอด: ส่ง billPay.edit (เซิร์ฟเวอร์ตรวจใหม่ทั้งหมด จดประวัติการแก้) */
 function pyEditPend(id){
   var p = pyPendById(id); if (!p) return;
   var rooms = PY.data.out.rooms;
   openModal('แก้ห้อง/ยอด', '<div class="py-grid">' +
     '<label class="py-f"><span>ห้อง</span><select class="sel" id="pyEdRoom">' + rooms.map(function(r){ return '<option value="' + esc(r.room) + '"' + (r.room === p.room ? ' selected' : '') + '>' + esc(r.room) + (r.tenant ? ' · ' + esc(r.tenant) : '') + '</option>'; }).join('') + '</select></label>' +
     '<label class="py-f"><span>ยอด (บาท)</span><input class="inp" id="pyEdAmt" inputmode="decimal" value="' + esc((p.amount / 100).toFixed(2)) + '"></label></div>' +
-    '<div class="hint mt8">ระบบจะปฏิเสธรายการเดิม (เหตุผล "แก้ไข") แล้วสร้างรายการรอตรวจใหม่ด้วยสลิปเดิม</div>',
+    '<div class="hint mt8">แก้แล้วรายการยังเป็น "รอตรวจ" — ต้องกดยืนยันอีกครั้งจึงจะตัดบิลและออกใบเสร็จ</div>',
     '<button class="btn" onclick="closeModal()">ยกเลิก</button> <button class="btn pri" id="pyEdGo" onclick="pyEditGo(' + jsq(id) + ')">บันทึก</button>');
 }
 function pyEditGo(id){
   var p = pyPendById(id); if (!p) return;
   var room = document.getElementById('pyEdRoom').value, sat = pyBahtToSat(document.getElementById('pyEdAmt').value);
   if (sat === null || sat <= 0) return toast('ยอด: ใส่เป็นตัวเลขบาท มากกว่า 0', 'err');
-  callApi('billPay.reject', { id: id, reason: 'แก้ไขห้อง/ยอด' }).then(function(){
-    return callApi('billPay.record', { room: room, payDate: p.payDate, amount: sat, channel: p.channel, accountId: p.accountId, slipRef: p.slipRef, slips: p.slips, note: p.note, confirm: false });
-  }).then(function(){ closeModal(); toast('แก้แล้ว — รายการรอตรวจใหม่', 'ok'); return pyReload(); })
-    .catch(function(e){ closeModal(); toast('แก้ไม่สำเร็จ: ' + (e.message || e) + ' (รายการเดิมถูกปฏิเสธไปแล้ว — บันทึกใหม่ที่แท็บ รับเงิน)', 'err'); pyReload(); });
+  callApi('billPay.edit', { id: id, room: room, amount: sat }).then(function(){ closeModal(); toast('แก้รายการแล้ว', 'ok'); return pyReload(); })
+    .catch(function(e){ toast(e.message || e, 'err'); });
 }
 
 /* ---------------- แท็บ ค้างชำระ / ใบเสร็จ (ขั้นถัดไปจะเพิ่มปุ่ม พิมพ์/ยกเลิก) ---------------- */
@@ -328,7 +326,7 @@ function pyDueHtml(d){
   var rows = d.out.rooms.filter(function(r){ return r.outstanding > 0; });
   if (!rows.length) return '<div class="empty">ไม่มีห้องค้างชำระ</div>';
   return card('ค้างชำระ', '<div class="py-lines">' + rows.map(function(r){
-    return '<div class="py-ln' + (r.overdue ? ' od' : '') + '"><span><b>' + esc(r.room) + '</b> ' + esc(r.tenant) + ' · ' + r.invoices.map(function(i){ return esc(i.month) + (i.daysOverdue ? ' (เลย ' + i.daysOverdue + ' วัน)' : ''); }).join(', ') + '</span>' +
+    return '<div class="py-ln' + (r.overdue ? ' od' : '') + '"><span><b>' + esc(r.room) + '</b> ' + esc(r.tenant) + (r.lateFeeEst ? ' <span class="b warn" title="ค่าปรับโดยประมาณถึงวันนี้ (ยังไม่รวมในยอดค้าง)">ค่าปรับโดยประมาณ ' + pySat(r.lateFeeEst) + ' ฿</span>' : '') + ' · ' + r.invoices.map(function(i){ return esc(i.month) + (i.daysOverdue ? ' (เลย ' + i.daysOverdue + ' วัน)' : ''); }).join(', ') + '</span>' +
       '<span>' + pySat(r.outstanding) + ' ฿' + (canEdit() ? ' <button type="button" class="btn sm" onclick="pyPayRoom(' + jsq(r.room) + ')">รับเงิน</button>' : '') + '</span></div>';
   }).join('') + '</div>');
 }

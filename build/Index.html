@@ -1226,6 +1226,9 @@ button.sync-pill:active{transform:translateY(1px)}
 .iv-old{color:var(--muted)}
 .iv-mn{text-align:right}
 .iv-modal{display:grid;gap:10px;min-width:0}
+.iv-late-r{display:flex;gap:6px 8px;align-items:center;flex-wrap:wrap;margin-top:8px}
+.iv-late-r .inp{width:110px;min-width:0;text-align:right}
+.idoc-prev{color:var(--warn)}
 .iv-mh{display:flex;align-items:center;gap:8px;font-weight:600}
 .iv-meta{font-size:13px;color:var(--ink-2)}
 .iv-lines{border:1px solid var(--line);border-radius:var(--r-sm);overflow:hidden}
@@ -9638,6 +9641,9 @@ function ivRowNote(r){
   (r.cancelled || []).forEach(function(c){
     out.push('<span class="iv-old">เคยออก ' + esc(c.docNo) + ' (ยกเลิกแล้ว' + (c.cancelReason ? ': ' + esc(c.cancelReason) : '') + ')</span>');
   });
+  if (r.prevDueText) out.push('<span class="iv-old">' + esc(r.prevDueText) + ' (ไม่รวมในยอดบิลนี้)</span>');
+  if (r.late && r.late.appliedSatang > 0 && r.status !== 'ออกแล้ว') out.push('<span class="iv-old">รวมค่าปรับ ' + ivMoney(r.late.appliedSatang) + '</span>');
+  if (r.creditApplied > 0 && r.status !== 'ออกแล้ว') out.push('<span class="iv-old">หักเครดิต ' + ivMoney(r.creditApplied) + '</span>');
   if (r.invoice && r.invoice.status === 'ร่าง' && (r.extras || []).length) out.push('<span class="iv-old">มีรายการเพิ่ม ' + r.extras.length + ' รายการ</span>');
   return out.join('');
 }
@@ -9744,6 +9750,30 @@ function ivEditorHtml(r){
   '</div>';
 }
 
+/** ค่าปรับอัตโนมัติ: เจ้าของลด/ยกเว้นได้ (เพิ่มเกินที่คำนวณไม่ได้ — เซิร์ฟเวอร์ตรวจ) */
+function ivLateHtml(r){
+  var l = r.late;
+  if (!l || !(l.computedSatang > 0) || !ivEditable(r)) return '';
+  return '<div class="bs-note mt8 iv-late" id="ivLate"><div>ค่าปรับชำระล่าช้า บิล ' + esc(l.srcDocNo) + ' · เลยกำหนด ' + l.days + ' วัน · คิดได้ <b>' + ivMoney(l.computedSatang) + '</b> บาท' + (l.paidOn ? ' (จ่ายครบเมื่อ ' + esc(l.paidOn) + ')' : ' (ยังไม่จ่ายครบ คิดถึงวันออกบิล)') + '</div>' +
+    '<div class="iv-late-r"><label for="ivLateAmt">เรียกเก็บ (บาท)</label><input type="text" inputmode="decimal" class="inp" id="ivLateAmt" value="' + esc(ivAmtText(l.appliedSatang)) + '">' +
+    '<button type="button" class="btn sm" id="ivLateSave" onclick="ivLateSave(' + jsq(r.room) + ')">ใช้ยอดนี้</button>' +
+    '<button type="button" class="btn sm" id="ivLateWaive" onclick="ivLateSet(' + jsq(r.room) + ',0)">ยกเว้นทั้งหมด</button>' +
+    (l.reduced ? '<button type="button" class="btn sm" id="ivLateFull" onclick="ivLateSet(' + jsq(r.room) + ',' + l.computedSatang + ')">เรียกเต็มจำนวน</button>' : '') + '</div></div>';
+}
+function ivLateSave(room){
+  var t = String((document.getElementById('ivLateAmt') || {}).value || '').replace(/,/g, '').trim();
+  if (!/^\d+(\.\d{1,2})?$/.test(t)) { toast('ค่าปรับ: ใส่เป็นตัวเลขบาท ทศนิยมไม่เกิน 2 ตำแหน่ง', 'err'); return; }
+  ivLateSet(room, Math.round(Number(t) * 100));
+}
+function ivLateSet(room, satang){
+  if (ivDirty()) { toast('มีการแก้ที่ยังไม่ได้บันทึก — กด "บันทึกร่าง" ก่อนปรับค่าปรับ', 'err'); return; }
+  var r = ivRoom(room);
+  callApi('billInv.setLate', { month: IV.month, room: room, satang: satang, base: r && r.invoice ? (r.invoice.updatedAt || '') : '' }).then(function(d){
+    if (d && d.conflict) { toast('มีคนแก้ร่างไปก่อนแล้ว — โหลดหน้าใหม่', 'err'); return load(); }
+    IV.data = d; ivRerender(); ivOpen(room); toast('ปรับค่าปรับแล้ว', 'ok');
+  }).catch(function(e){ toast(e.message || e, 'err'); });
+}
+
 function ivShowModal(){
   var e = IV.edit, r = e && ivRoom(e.room);
   if (!r) return;
@@ -9759,7 +9789,8 @@ function ivShowModal(){
     (meta.length ? '<div class="iv-meta">' + meta.join(' · ') + '</div>' : '') +
     (r.reasons && r.reasons.length ? '<div class="bs-note warn mt8">' + r.reasons.map(function(x){ return '<div>• ' + esc(x) + '</div>'; }).join('') + '</div>' : '') +
     (r.warnings && r.warnings.length ? '<div class="bs-note mt8">' + r.warnings.map(function(x){ return '<div>⚠ ' + esc(x) + '</div>'; }).join('') + '</div>' : '') +
-    ivLinesHtml(r) +
+    ivLinesHtml(r) + ivLateHtml(r) +
+    (r.prevDueText ? '<div class="bs-note mt8" id="ivPrevDue">' + esc(r.prevDueText) + ' <span class="muted">(ไม่รวมในยอดบิลนี้ — ค้างอยู่ในบิลเดิม)</span></div>' : '') +
     (r.status === 'ออกแล้ว' && r.note ? '<div class="iv-note"><b>หมายเหตุ:</b> ' + esc(r.note).replace(/\n/g, '<br>') + '</div>' : '') +
     (edit ? ivEditorHtml(r) : '') +
     (r.cancelled && r.cancelled.length ? '<div class="iv-hist"><h4>ประวัติบิลที่ยกเลิก</h4>' + r.cancelled.map(function(c){
@@ -10063,6 +10094,7 @@ function idocBillHtml(b, label){
     '<div class="idoc-words">(' + esc(b.totalText) + ')</div>' +
     '<div class="idoc-due">วันครบกำหนดชำระ <b>' + esc(ivDateLabel(b.dueDate)) + '</b></div>' +
     idocPayHtml(b) +
+    (b.prevDue ? '<div class="idoc-note idoc-prev"><b>' + esc(b.prevDue) + '</b> <span>(ไม่รวมในยอดบิลนี้)</span></div>' : '') +
     (b.note ? '<div class="idoc-note"><b>หมายเหตุ:</b> ' + esc(b.note).replace(/\n/g, '<br>') + '</div>' : '') +
     (h.footer ? '<div class="idoc-foot">' + esc(h.footer).replace(/\n/g, '<br>') + '</div>' : '') +
     (h.nonVatNote ? '<div class="idoc-foot sm">' + esc(h.nonVatNote) + '</div>' : '') +
@@ -10321,6 +10353,7 @@ function idocPaint(ctx, b, h, imgs, draw){
     rows.forEach(function(x, i){ setF(i === rows.length - 1 && p.accountNo ? 700 : 400, 30, INK); y += 42; txt(x, W / 2, y, 'center'); });
     y += 24;
   }
+  if (b.prevDue) { block(b.prevDue + ' (ไม่รวมในยอดบิลนี้)', M, R - M, 700, 25, INK, 34); y += 12; }
   if (b.note) { block('หมายเหตุ: ' + b.note, M, R - M, 400, 25, MUTE, 34); y += 12; }
   if (h.footer) { block(h.footer, M, R - M, 400, 25, MUTE, 34); y += 8; }
   if (h.nonVatNote) { block(h.nonVatNote, M, R - M, 400, 22, MUTE, 30); y += 8; }
@@ -10814,24 +10847,22 @@ function pyRejectGo(id){
   callApi('billPay.reject', { id: id, reason: why }).then(function(){ closeModal(); toast('ปฏิเสธแล้ว', 'ok'); return pyReload(); })
     .catch(function(e){ toast(e.message || e, 'err'); });
 }
-/** แก้ห้อง/ยอด: ปฏิเสธใบเดิม (เหตุผล "แก้ไข") แล้วบันทึกรอตรวจใบใหม่ด้วยสลิปเดิม */
+/** แก้ห้อง/ยอด: ส่ง billPay.edit (เซิร์ฟเวอร์ตรวจใหม่ทั้งหมด จดประวัติการแก้) */
 function pyEditPend(id){
   var p = pyPendById(id); if (!p) return;
   var rooms = PY.data.out.rooms;
   openModal('แก้ห้อง/ยอด', '<div class="py-grid">' +
     '<label class="py-f"><span>ห้อง</span><select class="sel" id="pyEdRoom">' + rooms.map(function(r){ return '<option value="' + esc(r.room) + '"' + (r.room === p.room ? ' selected' : '') + '>' + esc(r.room) + (r.tenant ? ' · ' + esc(r.tenant) : '') + '</option>'; }).join('') + '</select></label>' +
     '<label class="py-f"><span>ยอด (บาท)</span><input class="inp" id="pyEdAmt" inputmode="decimal" value="' + esc((p.amount / 100).toFixed(2)) + '"></label></div>' +
-    '<div class="hint mt8">ระบบจะปฏิเสธรายการเดิม (เหตุผล "แก้ไข") แล้วสร้างรายการรอตรวจใหม่ด้วยสลิปเดิม</div>',
+    '<div class="hint mt8">แก้แล้วรายการยังเป็น "รอตรวจ" — ต้องกดยืนยันอีกครั้งจึงจะตัดบิลและออกใบเสร็จ</div>',
     '<button class="btn" onclick="closeModal()">ยกเลิก</button> <button class="btn pri" id="pyEdGo" onclick="pyEditGo(' + jsq(id) + ')">บันทึก</button>');
 }
 function pyEditGo(id){
   var p = pyPendById(id); if (!p) return;
   var room = document.getElementById('pyEdRoom').value, sat = pyBahtToSat(document.getElementById('pyEdAmt').value);
   if (sat === null || sat <= 0) return toast('ยอด: ใส่เป็นตัวเลขบาท มากกว่า 0', 'err');
-  callApi('billPay.reject', { id: id, reason: 'แก้ไขห้อง/ยอด' }).then(function(){
-    return callApi('billPay.record', { room: room, payDate: p.payDate, amount: sat, channel: p.channel, accountId: p.accountId, slipRef: p.slipRef, slips: p.slips, note: p.note, confirm: false });
-  }).then(function(){ closeModal(); toast('แก้แล้ว — รายการรอตรวจใหม่', 'ok'); return pyReload(); })
-    .catch(function(e){ closeModal(); toast('แก้ไม่สำเร็จ: ' + (e.message || e) + ' (รายการเดิมถูกปฏิเสธไปแล้ว — บันทึกใหม่ที่แท็บ รับเงิน)', 'err'); pyReload(); });
+  callApi('billPay.edit', { id: id, room: room, amount: sat }).then(function(){ closeModal(); toast('แก้รายการแล้ว', 'ok'); return pyReload(); })
+    .catch(function(e){ toast(e.message || e, 'err'); });
 }
 
 /* ---------------- แท็บ ค้างชำระ / ใบเสร็จ (ขั้นถัดไปจะเพิ่มปุ่ม พิมพ์/ยกเลิก) ---------------- */
@@ -10840,7 +10871,7 @@ function pyDueHtml(d){
   var rows = d.out.rooms.filter(function(r){ return r.outstanding > 0; });
   if (!rows.length) return '<div class="empty">ไม่มีห้องค้างชำระ</div>';
   return card('ค้างชำระ', '<div class="py-lines">' + rows.map(function(r){
-    return '<div class="py-ln' + (r.overdue ? ' od' : '') + '"><span><b>' + esc(r.room) + '</b> ' + esc(r.tenant) + ' · ' + r.invoices.map(function(i){ return esc(i.month) + (i.daysOverdue ? ' (เลย ' + i.daysOverdue + ' วัน)' : ''); }).join(', ') + '</span>' +
+    return '<div class="py-ln' + (r.overdue ? ' od' : '') + '"><span><b>' + esc(r.room) + '</b> ' + esc(r.tenant) + (r.lateFeeEst ? ' <span class="b warn" title="ค่าปรับโดยประมาณถึงวันนี้ (ยังไม่รวมในยอดค้าง)">ค่าปรับโดยประมาณ ' + pySat(r.lateFeeEst) + ' ฿</span>' : '') + ' · ' + r.invoices.map(function(i){ return esc(i.month) + (i.daysOverdue ? ' (เลย ' + i.daysOverdue + ' วัน)' : ''); }).join(', ') + '</span>' +
       '<span>' + pySat(r.outstanding) + ' ฿' + (canEdit() ? ' <button type="button" class="btn sm" onclick="pyPayRoom(' + jsq(r.room) + ')">รับเงิน</button>' : '') + '</span></div>';
   }).join('') + '</div>');
 }

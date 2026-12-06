@@ -90,7 +90,7 @@ function billInvActive_(rows, month, room) {
 function billInvSummary_(row) {
   return {
     id: row.id, status: row.status, docNo: row.docNo || '', issueDate: row.issueDate || '', dueDate: row.dueDate || '',
-    note: row.note || '', extras: billInvParse_(row.extras, []), issuedBy: row.issuedBy || '', issuedAt: row.issuedAt || '',
+    note: row.note || '', extras: billInvSplitExtras_(billInvParse_(row.extras, [])).normal, issuedBy: row.issuedBy || '', issuedAt: row.issuedAt || '',
     updatedAt: row.updatedAt || '', sentAt: row.sentAt || '', sentBy: row.sentBy || ''
   };
 }
@@ -170,6 +170,83 @@ function billInvTotals_(lines, mode) {
 }
 
 /* ------------------------------------------------------------------ */
+/*  ค่าปรับชำระล่าช้า · เครดิตยกมา · ยอดค้างเดิม (เฟส 1e ขั้น 3)               */
+/* ------------------------------------------------------------------ */
+
+/** extras ในแถวร่างมีรายการพิเศษ kind 'late' = เจ้าของลด/ยกเว้นค่าปรับ {kind:'late', srcInvId, satang} · แยกออกจากรายการที่เจ้าของเพิ่มเอง */
+function billInvSplitExtras_(raw) {
+  var list = Array.isArray(raw) ? raw : [], normal = [], late = null;
+  list.forEach(function (x) {
+    if (x && x.kind === 'late') late = x; else normal.push(x);
+  });
+  return { normal: normal, late: late };
+}
+
+function billInvLateCfg_(vals) {
+  return { interest: billNum_(vals.bill_late_interest), daily: billNum_(vals.bill_late_daily), cap: billNum_(vals.bill_late_cap), tiers: billInvParse_(vals.bill_late_tiers, []) };
+}
+
+/**
+ * ค่าปรับของบิลต้นทางหนึ่งใบ (ออกแล้ว) คิดถึงวัน endIso (ถ้าจ่ายครบแล้ว คิดถึงวันที่จ่ายครบ)
+ * วันเลยกำหนด = dueDate+1 ถึงวันสิ้นสุด · ดอกเบี้ยผิดนัดคิดเป็นช่วงตามยอดคงเหลือจริง (แบ่งจ่ายแล้วยอดลด) · แบบอื่นคิดตามจำนวนวันรวม
+ * @return {{srcInvId, srcDocNo, days, satang, mode, remaining, paidOn}|null}  null = ไม่มีค่าปรับให้คิด (ไม่มีบิล/ยอด ≤ 0/ปิด)
+ */
+function billInvLateFor_(src, mode, cfg, payRows, endIso) {
+  var total = Math.round(billNum_(src.total));
+  if (!(total > 0) || BILL_LATE_MODES.indexOf(mode) < 0 || mode === 'ปิด') return null;
+  var dueN = billPayDayNum_(src.dueDate), endN = billPayDayNum_(endIso);
+  if (dueN === null || endN === null) return null;
+  var events = [];
+  payRows.forEach(function (r) {
+    if (r.status !== 'ยืนยันแล้ว') return;
+    var sat = 0;
+    billPayAllocs_(r).forEach(function (a) { if (a.invId === src.id) sat += Math.round(billNum_(a.satang)); });
+    var n = billPayDayNum_(r.payDate);
+    if (sat > 0 && n !== null) events.push({ n: n, sat: sat, id: String(r.id), date: String(r.payDate) });
+  });
+  events.sort(function (a, b) { return a.n - b.n || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0); });
+  var bal = total, paidOn = '';
+  events.forEach(function (e) { if (!paidOn) { bal -= e.sat; if (bal <= 0) paidOn = e.date; } });
+  bal = total;
+  if (paidOn) endN = billPayDayNum_(paidOn);
+  var sm = String(src.month).split('-'), dim = billInvDaysIn_(Number(sm[0]), Number(sm[1]));
+  var days = Math.max(0, endN - dueN), fee = 0;
+  if (mode === 'ดอกเบี้ยผิดนัด') {
+    var cur = dueN;
+    events.forEach(function (e) {
+      var at = Math.min(e.n, endN);
+      if (bal > 0 && at > cur) { fee += billLateFee_(mode, cfg, bal, at - cur, dim); cur = at; }
+      bal -= e.sat;
+    });
+    if (bal > 0 && endN > cur) fee += billLateFee_(mode, cfg, bal, endN - cur, dim);
+  } else {
+    fee = billLateFee_(mode, cfg, total, days, dim);
+  }
+  return { srcInvId: src.id, srcDocNo: String(src.docNo), days: days, satang: fee, mode: mode, paidOn: paidOn };
+}
+
+/** โหมดค่าปรับของห้อง: ค่าของห้อง → ค่าทั้งตึก */
+function billInvLateMode_(br, vals) {
+  return br && br.lateFeeMode ? String(br.lateFeeMode) : String(vals.bill_late_mode);
+}
+
+/** บิลเดือน month ของห้อง → ค่าปรับจากบิลเดือนก่อนหน้า (ออกแล้ว ไม่ยกเลิก) ของห้องเดียวกันเท่านั้น */
+function billInvLate_(room, month, br, vals, invRows, payRows, endIso) {
+  var prevMonth = billMonthAdd_(month, -1), src = null;
+  invRows.forEach(function (r) { if (r.status === 'ออกแล้ว' && String(r.room) === room && String(r.month) === prevMonth) src = r; });
+  return src ? billInvLateFor_(src, billInvLateMode_(br, vals), billInvLateCfg_(vals), payRows, endIso) : null;
+}
+
+/** บิลอื่นของห้องที่ยังค้าง (เดือนก่อนหน้าเดือนนี้) — แสดงเป็นข้อความ ไม่รวมในยอดบิล */
+function billInvPrevDue_(room, month, invRows, payRows) {
+  var list = billPayOpenInvoices_(room, invRows, payRows).filter(function (o) { return String(o.inv.month) < month; })
+    .map(function (o) { return { invId: o.inv.id, docNo: o.inv.docNo, month: o.inv.month, remaining: o.remaining }; });
+  var sum = 0;
+  list.forEach(function (x) { sum += x.remaining; });
+  return { list: list, satang: sum, text: list.length ? 'มียอดค้างเดิม ' + billMoneyText_(sum) + ' บาท (' + list.map(function (x) { return x.docNo; }).join(', ') + ')' : '' };
+}
+
+/* ------------------------------------------------------------------ */
 /*  ร่างของทั้งตึก                                                      */
 /* ------------------------------------------------------------------ */
 
@@ -194,6 +271,7 @@ function billInvDraft_(month, role) {
   readRows_(SHEETS.BILL_SERVICES).forEach(function (s) { allServices[String(s.id)] = s; if (s.active !== false) services[String(s.id)] = s; });
   var roomServices = readRows_(SHEETS.BILL_ROOM_SERVICES);
   var invRows = readRows_(SHEETS.BILL_INVOICES);
+  var payRows = readRows_(SHEETS.BILL_PAYMENTS);
   var elecRound = billMeterRound_('ไฟ', usageMonth, role);
   var elecBy = {};
   elecRound.rooms.forEach(function (x) { elecBy[x.room] = x; });
@@ -208,28 +286,33 @@ function billInvDraft_(month, role) {
 
   var rooms = roomRows.map(function (rr) {
     var room = String(rr.room);
-    var out = { room: room, floor: rr.floor, tenant: rr.tenant || '', occupied: rr.status === BILL_OCCUPIED, status: '', reasons: [], lines: [], subtotal: 0, roundAdjust: 0, total: 0, invoice: null, extras: [], note: '', warnings: [], cancelled: [] };
+    var out = { room: room, floor: rr.floor, tenant: rr.tenant || '', occupied: rr.status === BILL_OCCUPIED, status: '', reasons: [], lines: [], subtotal: 0, roundAdjust: 0, total: 0, invoice: null, extras: [], note: '', warnings: [], cancelled: [], late: null, credit: 0, creditApplied: 0, prevDue: [], prevDueText: '' };
     invRows.forEach(function (r) {
       if (String(r.month) === month && String(r.room) === room && r.status === 'ยกเลิก') out.cancelled.push({ id: r.id, docNo: r.docNo || '', cancelledAt: r.cancelledAt || '', cancelReason: r.cancelReason || '', replacedBy: r.replacedBy || '' });
     });
     var row = billInvActive_(invRows, month, room);
     if (row) out.invoice = billInvSummary_(row);
+    var lateOv = null;
+    if (rr.status === BILL_OCCUPIED || (row && row.status === 'ออกแล้ว')) {
+      var pd = billInvPrevDue_(room, month, invRows, payRows);
+      out.prevDue = pd.list; out.prevDueText = pd.text;
+    }
 
     if (row && row.status === 'ออกแล้ว') {
       out.status = 'ออกแล้ว';
       out.tenant = row.tenant || out.tenant;
       out.lines = billInvParse_(row.lines, []);
       out.subtotal = billNum_(row.subtotal); out.roundAdjust = billNum_(row.roundAdjust); out.total = billNum_(row.total);
-      out.extras = billInvParse_(row.extras, []); out.note = row.note || '';
+      out.extras = billInvSplitExtras_(billInvParse_(row.extras, [])).normal; out.note = row.note || '';
       summary.issued++; summary.totalSatang += out.total;
       return out;
     }
-    if (row) { out.extras = billInvParse_(row.extras, []); out.note = row.note || ''; }
+    if (row) { var sx = billInvSplitExtras_(billInvParse_(row.extras, [])); out.extras = sx.normal; lateOv = sx.late; out.note = row.note || ''; }
     else {
       // ยกเลิกแล้วออกใหม่: ยกรายการเพิ่ม/หมายเหตุจากบิลที่ยกเลิกล่าสุดมาเป็นตั้งต้น (ไม่ต้องกรอกซ้ำ)
       var seed = billInvLatestCancelled_(invRows, month, room);
       if (seed && out.occupied) {
-        out.extras = billInvParse_(seed.extras, []); out.note = seed.note || '';
+        var sx2 = billInvSplitExtras_(billInvParse_(seed.extras, [])); out.extras = sx2.normal; lateOv = sx2.late; out.note = seed.note || '';
         if (out.extras.length || out.note) out.seededFrom = seed.docNo || '';
       }
     }
@@ -253,11 +336,36 @@ function billInvDraft_(month, role) {
     }
     billInvServiceLines_(room, services, allServices, roomServices, lines, reasons);
     billInvExtraLines_(out.extras, lines);
+    // ค่าปรับชำระล่าช้าจากบิลเดือนก่อน (คำนวณสด · เจ้าของลด/ยกเว้นได้ด้วย billInv.setLate)
+    var late = billInvLate_(room, month, br, vals, invRows, payRows, dates.effIssueDate);
+    if (late) {
+      var applied = late.satang;
+      if (lateOv && lateOv.srcInvId === late.srcInvId) applied = Math.min(late.satang, Math.max(0, Math.round(billNum_(lateOv.satang))));
+      out.late = { srcInvId: late.srcInvId, srcDocNo: late.srcDocNo, days: late.days, mode: late.mode, computedSatang: late.satang, appliedSatang: applied, paidOn: late.paidOn, reduced: applied < late.satang };
+      if (late.satang > 0 && applied > 0) {
+        var ll = billInvLine_('late', 'late', 'ค่าปรับชำระล่าช้า บิล ' + late.srcDocNo + ' (' + late.days + ' วัน)',
+          (late.mode) + (late.paidOn ? ' · จ่ายครบเมื่อ ' + late.paidOn : ' · ยังไม่จ่ายครบ คิดถึงวันออกบิล') + (applied < late.satang ? ' · ลดจาก ' + billMoneyText_(late.satang) + ' บาท' : ''), applied);
+        lines.push(ll);
+      }
+      if (late.satang > 0 && payRows.some(function (r) { return r.status === 'รอตรวจ' && String(r.room) === room; })) {
+        out.warnings.push('ห้อง ' + room + ' มีสลิปรอตรวจ — ยืนยัน/ปฏิเสธก่อนออกบิล เพื่อให้ค่าปรับและยอดค้างถูกต้อง');
+      }
+    }
     if (!lines.length && !reasons.length) reasons.push('ไม่มีรายการในบิล');
 
     var t = billInvTotals_(lines, mode);
+    // เครดิตยกมา: หักหลังปัดเศษ · ไม่เกินยอดบิล · โหมดปัดเป็นบาทเต็ม → หักเป็นบาทเต็ม (เศษสตางค์ค้างเป็นเครดิตต่อ) · ใส่เมื่อบิลสมบูรณ์เท่านั้น
+    out.credit = Math.max(0, billPayCredit_(room, invRows, payRows, ''));
+    if (!reasons.length && t.total > 0 && out.credit > 0) {
+      var cr = Math.min(out.credit, t.total);
+      if (mode !== 'ไม่ปัด' && cr < t.total) cr = Math.floor(cr / 100) * 100;
+      if (cr > 0) {
+        lines.push(billInvLine_(BILL_CREDIT_LINE_KEY, 'credit', 'เครดิตยกมา', 'หักจากเงินที่จ่ายเกินไว้', -cr));
+        t.subtotal -= cr; t.total -= cr; out.creditApplied = cr;
+      }
+    }
     out.subtotal = t.subtotal; out.roundAdjust = t.roundAdjust; out.total = t.total;
-    if (t.total === 0 && !reasons.length) { out.warnings.push('ยอดรวมเป็น 0 บาท'); warnings.push('ห้อง ' + room + ': ยอดรวมเป็น 0 บาท'); }
+    if (t.total === 0 && !reasons.length && !out.creditApplied) { out.warnings.push('ยอดรวมเป็น 0 บาท'); warnings.push('ห้อง ' + room + ': ยอดรวมเป็น 0 บาท'); }
     if (t.total < 0) reasons.push('ยอดรวมติดลบ (ส่วนลดมากกว่ายอดบิล)');
     if (reasons.length) { out.status = BILL_INV_INCOMPLETE; summary.incomplete++; }
     else { out.status = BILL_INV_READY; summary.ready++; summary.totalSatang += out.total; }
@@ -335,17 +443,27 @@ function billInvSaveDraft_(p) {
   }
   var hasExtras = p.extras !== undefined && p.extras !== null;
   var hasNote = p.note !== undefined && p.note !== null;
-  var extras = hasExtras ? billInvCleanExtras_(p.extras) : (found ? billInvParse_(found.extras, []) : []);
+  var oldSplit = billInvSplitExtras_(found ? billInvParse_(found.extras, []) : []);
+  var extras = hasExtras ? billInvCleanExtras_(p.extras) : oldSplit.normal;
+  var lateEntry = oldSplit.late;                                   // การลด/ยกเว้นค่าปรับเดิมคงอยู่เมื่อแก้อย่างอื่น
+  if (p.late !== undefined && p.late !== null) {
+    var cur0 = billInvDraft_(month, p.role), d0 = cur0.rooms.filter(function (r) { return r.room === room; })[0];
+    if (!d0 || !d0.late || !(d0.late.computedSatang > 0)) throw new Error('ห้อง ' + room + ': ไม่มีค่าปรับให้ลด/ยกเว้นในบิลเดือนนี้');
+    var want = Number(p.late);
+    if (!isFinite(want) || Math.floor(want) !== want || want < 0) throw new Error('ค่าปรับที่เรียกเก็บ: ต้องเป็นจำนวนสตางค์เต็ม ตั้งแต่ 0 ขึ้นไป');
+    if (want > d0.late.computedSatang) throw new Error('ค่าปรับที่เรียกเก็บ: เพิ่มเกินที่คำนวณได้ (' + billMoneyText_(d0.late.computedSatang) + ' บาท) ไม่ได้ — ลดหรือยกเว้นได้อย่างเดียว');
+    lateEntry = want === d0.late.computedSatang ? null : { kind: 'late', srcInvId: d0.late.srcInvId, satang: want };
+  }
   var note = hasNote ? billInvCleanNote_(p.note) : (found ? String(found.note || '') : '');
-  if (!found && !extras.length && !note && !billInvLatestCancelled_(rows, month, room)) return billInvDraft_(month, p.role);     // ไม่มีอะไรให้เก็บ ไม่สร้างแถวเปล่า
+  if (!found && !extras.length && !lateEntry && !note && !billInvLatestCancelled_(rows, month, room)) return billInvDraft_(month, p.role);     // ไม่มีอะไรให้เก็บ ไม่สร้างแถวเปล่า
 
   var nowIso = new Date().toISOString();
   var hist = found ? billInvParse_(found.history, []) : [];
-  hist.push({ at: nowIso, by: String(p.by || ''), action: 'แก้ร่าง', extras: extras.length });
+  hist.push({ at: nowIso, by: String(p.by || ''), action: p.late !== undefined && p.late !== null ? 'ลด/ยกเว้นค่าปรับ' : 'แก้ร่าง', extras: extras.length });
   if (hist.length > 30) hist = hist.slice(hist.length - 30);
   var obj = {
     id: found ? found.id : uid_('BI'), month: month, room: room, tenant: roomRow.tenant || '', status: 'ร่าง',
-    docNo: '', issueDate: '', dueDate: '', lines: '', extras: JSON.stringify(extras), note: note,
+    docNo: '', issueDate: '', dueDate: '', lines: '', extras: JSON.stringify(lateEntry ? extras.concat([lateEntry]) : extras), note: note,
     subtotal: 0, roundAdjust: 0, total: 0, issuedBy: '', issuedAt: '', cancelReason: '', cancelledBy: '', cancelledAt: '', replacedBy: '',
     history: JSON.stringify(hist), updatedAt: nowIso
   };

@@ -8,7 +8,7 @@
 var APP = {
   NAME: 'The M Corner AP',
   SUBTITLE: 'ระบบบริหารหอพัก',
-  VERSION: '1.18.0',
+  VERSION: '1.19.0',
   TIMEZONE: 'Asia/Bangkok',
   CURRENCY: 'THB'
 };
@@ -63,14 +63,15 @@ var SHEETS = {
   HORGA_RECEIPTS: 'HorgaReceipts',    // ประวัติใบเสร็จที่นำเข้าจาก Horga (เฟส 1f)
   HORGA_TENANTS: 'HorgaTenants',      // ผู้เช่า/สัญญา/เงินประกันจาก Horga (เฟส 1f · ข้อมูลส่วนบุคคล)
   TENANTS: 'Tenants',                 // ทะเบียนผู้เช่า (คน) (เฟส 2a · ข้อมูลส่วนบุคคล)
-  TENANCIES: 'Tenancies'              // การเข้าพัก + ข้อมูลสัญญา (เฟส 2a)
+  TENANCIES: 'Tenancies',             // การเข้าพัก + ข้อมูลสัญญา (เฟส 2a)
+  CONTRACT_TEMPLATES: 'ContractTemplates' // แม่แบบสัญญาเช่า (เฟส 2b)
 };
 
 /** ตารางที่อยู่บน Cloudflare อย่างเดียว — ห้ามซิงก์ ห้ามสร้างใน Google Sheet (ประกาศที่เดียว ใช้ทุกจุด) */
 var BILL_SHEETS = [
   SHEETS.BILL_ROOMS, SHEETS.BILL_SERVICES, SHEETS.BILL_ROOM_SERVICES,
   SHEETS.BILL_ACCOUNTS, SHEETS.BILL_UTILITIES, SHEETS.BILL_FILES, SHEETS.BILL_METERS, SHEETS.BILL_INVOICES, SHEETS.BILL_PAYMENTS,
-  SHEETS.HORGA_INVOICES, SHEETS.HORGA_RECEIPTS, SHEETS.HORGA_TENANTS, SHEETS.TENANTS, SHEETS.TENANCIES
+  SHEETS.HORGA_INVOICES, SHEETS.HORGA_RECEIPTS, SHEETS.HORGA_TENANTS, SHEETS.TENANTS, SHEETS.TENANCIES, SHEETS.CONTRACT_TEMPLATES
 ];
 
 /** มิเตอร์ที่จด · ชนิดจุดอ่าน (ลำดับ = ลำดับจุดในเดือนเดียวกัน) */
@@ -565,7 +566,23 @@ SCHEMA[SHEETS.TENANCIES] = [
   { key: 'createdBy',     label: 'สร้างโดย',              type: 'text' },
   { key: 'updatedAt',     label: 'แก้ไขล่าสุด',            type: 'text' },
   { key: 'updatedBy',     label: 'แก้ไขโดย',              type: 'text' },
-  { key: 'history',       label: 'ประวัติการแก้ไข (JSON)',  type: 'text' }
+  { key: 'history',       label: 'ประวัติการแก้ไข (JSON)',  type: 'text' },
+  { key: 'templateId',    label: 'แม่แบบสัญญาที่เลือก',     type: 'text' },
+  { key: 'contractHtml',  label: 'ข้อความสัญญาเฉพาะห้อง (HTML)', type: 'multiline' },
+  { key: 'contractHtmlAt', label: 'แก้ข้อความสัญญาเมื่อ',   type: 'text' },
+  { key: 'contractHtmlBy', label: 'แก้ข้อความสัญญาโดย',    type: 'text' }
+];
+SCHEMA[SHEETS.CONTRACT_TEMPLATES] = [
+  { key: 'id',        label: 'รหัส',            type: 'text' },
+  { key: 'name',      label: 'ชื่อแม่แบบ',        type: 'text' },
+  { key: 'html',      label: 'ข้อความสัญญา (HTML)', type: 'multiline' },
+  { key: 'isDefault', label: 'ค่าเริ่มต้น',        type: 'bool' },
+  { key: 'archived',  label: 'ซ่อน',             type: 'bool' },
+  { key: 'createdAt', label: 'สร้างเมื่อ',         type: 'text' },
+  { key: 'createdBy', label: 'สร้างโดย',          type: 'text' },
+  { key: 'updatedAt', label: 'แก้ไขล่าสุด',        type: 'text' },
+  { key: 'updatedBy', label: 'แก้ไขโดย',          type: 'text' },
+  { key: 'history',   label: 'รุ่นก่อนหน้า (JSON)',  type: 'multiline' }
 ];
 SCHEMA[SHEETS.BILL_FILES] = [
   { key: 'id',        label: 'รหัส',        type: 'text' },

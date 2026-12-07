@@ -40,7 +40,7 @@ const serverJs = GS
   .map(f => '\n/* ===== ' + f + ' ===== */\n' + read(path.join(SRC, f)))
   .join('\n');
 
-const uiJs = ['App.html','Auth.html','Views.html','Settings.html','Forms.html','Tenants.html']
+const uiJs = ['App.html','Auth.html','Views.html','Settings.html','Forms.html','Tenants.html','Contract.html']
   .map(f => '\n/* ===== ui/' + f + ' ===== */\n' + stripScript(read(path.join(SRC, 'ui', f))))
   .join('\n');
 

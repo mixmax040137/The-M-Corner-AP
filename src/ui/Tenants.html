@@ -206,6 +206,7 @@ function tnRoomWrap(room, T, roomHtml, tab){
     return '<button type="button" class="bs-tab' + (on ? ' on' : '') + '" role="tab" aria-selected="' + on + '" id="tnrTab-' + t[0] + '" onclick="tnrTab(' + jsq(t[0]) + ')">' + esc(t[1]) + '</button>';
   }).join('') + '</div>';
   var pane = function(id, html){ return '<div class="tnr-pane" id="tnrPane-' + id + '" role="tabpanel"' + (TNR.tab === id ? '' : ' hidden') + '>' + html + '</div>'; };
+  if (TNR.tab === 'contract' && typeof ctRoomInit === 'function') setTimeout(ctRoomInit, 0);
   return bar + pane('room', roomHtml) + pane('tenant', tnrTenantPane(T.L)) + pane('contract', tnrContractPane(T.L)) + pane('pay', tnrPayPane(T));
 }
 function tnrTab(t){
@@ -215,6 +216,7 @@ function tnrTab(t){
     if (b) { b.classList.toggle('on', on); b.setAttribute('aria-selected', on ? 'true' : 'false'); }
     if (p) p.hidden = !on;
   });
+  if (t === 'contract' && typeof ctRoomInit === 'function') ctRoomInit();
 }
 function tnrReopen(){ openRoom(TNR.room, TNR.tab); load({ quiet: true }); }
 
@@ -267,7 +269,7 @@ function tnrContractPane(L){
   var btns = '<div class="row mb12">' + (canEdit() ? '<button type="button" class="btn sm" id="tnrEditC" onclick="tnrFormContract()">✏️ แก้ไขข้อมูลสัญญา</button>' +
     '<button type="button" class="btn sm" id="tnrRenew" onclick="tnrFormRenew()">🔁 ต่อสัญญา</button>' : '') +
     (tnIsAdmin() ? '<button type="button" class="btn sm dgr" id="tnrEnd" onclick="tnrFormEnd()">🚪 บันทึกวันย้ายออก</button>' : '') + '</div>';
-  return btns + '<div class="card"><div class="card-b">' + kv + terms + '</div></div>';
+  return btns + '<div class="card"><div class="card-b">' + kv + terms + '</div></div>' + (typeof ctRoomPane === 'function' ? ctRoomPane(a) : '');
 }
 
 function tnrPayPane(T){

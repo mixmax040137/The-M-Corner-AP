@@ -223,6 +223,7 @@ function tenancyView_(t, tenants, role, today, warnDays) {
     moveInDate: t.moveInDate || '', contractStart: t.contractStart || '', contractMonths: t.contractMonths === '' ? null : t.contractMonths, contractEnd: t.contractEnd || '',
     depositSatang: t.depositSatang === '' ? null : t.depositSatang, depositDocNo: t.depositDocNo || '', meterElecIn: t.meterElecIn || '', meterWaterIn: t.meterWaterIn || '',
     moveOutDate: t.moveOutDate || '', endReason: t.endReason || '', note: canEdit ? (t.note || '') : '', source: t.source || '', horgaTenantId: t.horgaTenantId || '',
+    templateId: t.templateId || '', hasRoomText: !contractIsBlank_(t.contractHtml), contractHtmlAt: t.contractHtmlAt || '',
     terms: billInvParse_(t.terms, []), createdAt: t.createdAt || '', updatedAt: t.updatedAt || '',
     tenant: tenantView_(tenants[String(t.tenantId)], admin),
     coTenants: coIds.map(function (id) { return tenantView_(tenants[String(id)], admin); }).filter(function (x) { return !!x; }),

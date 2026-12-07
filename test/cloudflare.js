@@ -1115,7 +1115,7 @@ function makeCtx(db) {
       await pg.click('#nav-billSettings', { timeout: 5000 }).catch(() => {});
       const opened = await pg.waitForSelector('#view .bs-tabs', { timeout: 15000 }).then(() => true, () => false);
       check(name + ': กดเมนู "ตั้งค่าหอพัก" แล้วเห็นแถบแท็บ', [opened, await pg.innerText('#pageTitle')], [true, 'ตั้งค่าหอพัก']);
-      check(name + ': ตั้งค่าหอพัก — ลำดับแท็บเหมือน Horga', await pg.$$eval('#bsTabs .bs-tab', e => e.map(x => x.innerText.trim())), ['ข้อมูลหอพัก', 'บิล', 'ค่าน้ำ-ค่าไฟ', 'ค่าเช่าห้อง', 'ค่าบริการ-ส่วนลด', 'ค่าปรับ', 'บัญชีธนาคาร', 'บิลไฟ-ประปา']);
+      check(name + ': ตั้งค่าหอพัก — ลำดับแท็บเหมือน Horga', await pg.$$eval('#bsTabs .bs-tab', e => e.map(x => x.innerText.trim())), ['ข้อมูลหอพัก', 'บิล', 'ค่าน้ำ-ค่าไฟ', 'ค่าเช่าห้อง', 'ค่าบริการ-ส่วนลด', 'ค่าปรับ', 'บัญชีธนาคาร', 'บิลไฟ-ประปา', 'สัญญาเช่า']);
       check(name + ': ตั้งค่าหอพัก — "ข้อมูลหอพัก" มีวันทำบิล/วันสิ้นสุดชำระ · แท็บ "บิล" มีผู้ออกบิล/เลข Horga', [await pg.$$eval('#view dt', e => e.map(x => x.innerText)).then(a => a.some(t => /วันทำบิล/.test(t)) && a.some(t => /วันสิ้นสุดชำระ/.test(t))), await (async () => { await pg.click('.bs-tab[data-bs-tab="bill"]'); return pg.$$eval('#view dt', e => e.map(x => x.innerText)).then(a => a.some(t => /ชื่อที่แสดงบนบิล/.test(t)) && a.some(t => /Horga/.test(t))); })()], [true, true]);
       await pg.click('.bs-tab[data-bs-tab="info"]').catch(() => {});
       await pg.click('.bs-tab[data-bs-tab="rent"]').catch(() => {});
@@ -2745,13 +2745,221 @@ function makeCtx(db) {
         await mp.evaluate(() => closeModal());
 
         // ตั้งค่าหอพัก: จำนวนวันแจ้งเตือนใกล้หมดสัญญา
-        await mp.evaluate(() => go('billSettings')); await mp.waitForFunction(() => S.page === 'billSettings' && typeof BS !== 'undefined' && BS.data && document.querySelector('#view .bs-tab[data-bs-tab="info"]'), null, { timeout: 45000 }).catch(() => {}); await mp.evaluate(() => bsTab('info')); await mp.waitForSelector('[data-bs-edit="tenancy"]', { timeout: 45000 }).catch(() => {});
-        check(name + ': 2a — ตั้งค่าหอพัก › ข้อมูลหอพัก: มีช่อง "จำนวนวันการแจ้งเตือนใกล้หมดสัญญา" = 60 วัน', [/จำนวนวันการแจ้งเตือนใกล้หมดสัญญา/.test(await mp.innerText('#view')), /60 วัน/.test(await mp.innerText('#view'))], [true, true]);
+        await mp.evaluate(() => go('billSettings')); await mp.waitForFunction(() => S.page === 'billSettings' && typeof BS !== 'undefined' && BS.data && document.querySelector('#view .bs-tab[data-bs-tab="info"]'), null, { timeout: 45000 }).catch(() => {}); await mp.evaluate(() => bsTab('info'));
+        check(name + ': 2b — ตั้งค่าหอพัก › ข้อมูลหอพัก: ช่องจำนวนวันแจ้งเตือนใกล้หมดสัญญาย้ายไปแท็บ "สัญญาเช่า" แล้ว', [await mp.$$eval('#view [data-bs-edit="tenancy"]', e => e.length), /จำนวนวันการแจ้งเตือนใกล้หมดสัญญา/.test(await mp.innerText('#view'))], [0, false]);
+        await mp.evaluate(() => bsTab('contract')); await mp.waitForSelector('[data-bs-edit="tenancy"]', { timeout: 45000 }).catch(() => {});
+        check(name + ': 2a — ตั้งค่าหอพัก › สัญญาเช่า: มีช่อง "จำนวนวันการแจ้งเตือนใกล้หมดสัญญา" = 60 วัน', [/จำนวนวันการแจ้งเตือนใกล้หมดสัญญา/.test(await mp.innerText('#view')), /60 วัน/.test(await mp.innerText('#view'))], [true, true]);
         await mp.click('[data-bs-edit="tenancy"]', { timeout: 30000 }); await mp.waitForSelector('#f_tenancy_expiry_warn_days', { timeout: 5000 }).catch(() => {});
         await mp.fill('#f_tenancy_expiry_warn_days', '45'); await mp.click('#bsSave');
         await mp.waitForFunction(() => !document.getElementById('f_tenancy_expiry_warn_days'), null, { timeout: 15000 }).catch(() => {});
         check(name + ': 2a — บันทึกจำนวนวันแจ้งเตือนจากหน้าเว็บ → ค่าตั้งเปลี่ยนเป็น 45', (cf.app.readRows('Settings').filter(r => r.key === 'tenancy_expiry_warn_days')[0] || {}).value, '45');
         await capi('billBuilding.save', { _session: ses2, values: { tenancy_expiry_warn_days: '60' } });
+
+        // ===== 2b: แท็บ "สัญญาเช่า" ในตั้งค่าหอพัก · ตัวแก้ข้อความ · หน้าพิมพ์ · แท็บสัญญาเช่าในหน้าต่างห้อง =====
+        {
+          await mp.waitForSelector('#ctEd-tpl', { timeout: 45000 }).catch(() => {});
+          await mp.waitForFunction(() => CT.ready === true, null, { timeout: 30000 }).catch(() => {});
+          const ed = '#ctEd-tpl';
+          check(name + ': 2b — แท็บ "สัญญาเช่า" ในตั้งค่าหอพัก: อยู่ในแถบแท็บ · ข้อความเตือน สคบ. 2568 · แม่แบบเริ่มต้นของระบบ (ยังไม่บันทึก)',
+            [(await mp.$$eval('#bsTabs .bs-tab', e => e.map(x => x.innerText.trim()))).pop(), /สคบ\. 2568/.test(await mp.innerText('#view')), await mp.$$eval('#ctVirtual', e => e.length), /สัญญาเช่าห้องพัก/.test(await mp.innerText(ed)), cf.app.readRows('ContractTemplates').length],
+            ['สัญญาเช่า', true, 1, true, 0]);
+          const fcount = await mp.$$eval('#ctFields-tpl .ct-fld', e => e.length);
+          check(name + ': 2b — กล่อง "คลิกเพื่อใส่ข้อมูล": ปุ่มช่องมาจากรายการของเซิร์ฟเวอร์ (31 ช่อง) · ช่องแรกตามลำดับ Horga', [fcount, await mp.$eval('#ctFields-tpl .ct-fld', e => e.innerText.trim())], [31, 'ชื่อหอพัก']);
+          check(name + ': 2b — แท็บสัญญาเช่า: จอไม่ล้นด้านข้าง · แถบเครื่องมือห่อบรรทัด', [await noOverflow(mp), await mp.$eval('#ctBar-tpl', e => e.scrollWidth <= e.clientWidth + 1)], [0, true]);
+          // พิมพ์ข้อความใหม่ + แทรกช่อง ณ เคอร์เซอร์
+          await mp.click(ed); await mp.keyboard.press('Control+A'); await mp.keyboard.type('ข้อตกลงทดสอบ ');
+          await mp.click('[data-ct-field="ชื่อผู้พักร่วม"]');
+          check(name + ': 2b — กดปุ่มช่อง: แทรก {ชื่อผู้พักร่วม} ที่ตำแหน่งเคอร์เซอร์ (ต่อท้ายข้อความที่พิมพ์)', (await mp.innerText(ed)).replace(/\s+/g, ' ').trim(), 'ข้อตกลงทดสอบ {ชื่อผู้พักร่วม}');
+          // ตัวหนา (เลือกทั้งหมด) — ข้อความที่พิมพ์ทับอยู่ใน <h2> (หนาอยู่แล้ว) จึงตั้งเป็นย่อหน้าธรรมดาก่อน ไม่งั้นปุ่มจะสลับปิดตัวหนา
+          await mp.evaluate(() => { const el = document.getElementById('ctEd-tpl'); el.innerHTML = '<p>' + el.textContent + '</p>'; });
+          await mp.evaluate(() => { const el = document.getElementById('ctEd-tpl'), r = document.createRange(); r.selectNodeContents(el); const s = getSelection(); s.removeAllRanges(); s.addRange(r); ctSaveRange('tpl'); });
+          await mp.click('[data-ct-cmd="bold"]');
+          check(name + ': 2b — ปุ่มตัวหนา: ข้อความที่เลือกกลายเป็นตัวหนา', /<b[ >]|font-weight:\s*(bold|700)/.test(await mp.$eval(ed, e => e.innerHTML)), true);
+          // ตาราง: แทรก 2×2 · เพิ่ม/ลบแถว (เคอร์เซอร์ในช่อง)
+          await mp.evaluate(() => { const el = document.getElementById('ctEd-tpl'), r = document.createRange(); r.selectNodeContents(el); r.collapse(false); const s = getSelection(); s.removeAllRanges(); s.addRange(r); ctSaveRange('tpl'); });
+          await mp.click('#ctTbl-tpl');
+          const rows = () => mp.$$eval('#ctEd-tpl table.ct-tbl tr', e => e.length);
+          check(name + ': 2b — แทรกตาราง 2×2', await rows(), 2);
+          const toCell = () => mp.evaluate(() => { const td = document.querySelector('#ctEd-tpl table td'), r = document.createRange(); r.selectNodeContents(td); r.collapse(true); const s = getSelection(); s.removeAllRanges(); s.addRange(r); ctSaveRange('tpl'); });
+          await toCell(); await mp.click('#ctRowAdd-tpl'); const r3 = await rows();
+          await toCell(); await mp.click('#ctRowDel-tpl'); const r2 = await rows();
+          check(name + ': 2b — ปุ่ม + แถว / − แถว: 3 แถว แล้วกลับเป็น 2 แถว', [r3, r2], [3, 2]);
+          // วาง (paste): ไม่เหลือสคริปต์/ลิงก์/รูป/ตัวจัดวางแปลก ๆ ที่ฝั่งหน้าเว็บ
+          await mp.evaluate(() => {
+            const el = document.getElementById('ctEd-tpl'); el.focus();
+            const r = document.createRange(); r.selectNodeContents(el); r.collapse(false); const s = getSelection(); s.removeAllRanges(); s.addRange(r); ctSaveRange('tpl');
+            const dt = new DataTransfer();
+            dt.setData('text/html', '<p onclick="window.__xss=1" style="text-align:center;position:fixed">วางข้อความ<script>window.__xss=2<\/script><img src=x onerror="window.__xss=3"><a href="javascript:window.__xss=4">ลิงก์</a><b style="font-weight:bold;color:red">หนา</b></p>');
+            dt.setData('text/plain', 'วางข้อความ');
+            el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+          });
+          const ph = await mp.$eval(ed, e => e.innerHTML);
+          check(name + ': 2b — วางจากที่อื่น: ตัด script/img/ลิงก์/onclick/position ออก เก็บข้อความและการจัดวางพื้นฐาน · ไม่มีโค้ดรัน', [/onclick|<script|<img|href|position|color/.test(ph), /วางข้อความ/.test(ph), /หนา/.test(ph), /text-align:\s*center/.test(ph), await mp.evaluate(() => typeof window.__xss)], [false, true, true, true, 'undefined']);
+          await mp.evaluate(() => { const el = document.getElementById('ctEd-tpl'); const ps = el.querySelectorAll('p'); const last = ps[ps.length - 1]; if (last && /วางข้อความ/.test(last.textContent)) last.parentNode.removeChild(last); });
+          // วางตาราง: ตารางที่วางได้ class ct-tbl (มีเส้นขอบเหมือนตารางที่แทรกเอง)
+          await mp.evaluate(() => {
+            const el = document.getElementById('ctEd-tpl'); el.focus();
+            const r = document.createRange(); r.selectNodeContents(el); r.collapse(false); const s = getSelection(); s.removeAllRanges(); s.addRange(r); ctSaveRange('tpl');
+            const dt = new DataTransfer(); dt.setData('text/html', '<table><tr><td>PASTEDCELL</td></tr></table>'); dt.setData('text/plain', 'PASTEDCELL');
+            el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+          });
+          check(name + ': 2b — วางตาราง: ตารางที่วางได้ class ct-tbl', await mp.evaluate(() => { const td = [].filter.call(document.querySelectorAll('#ctEd-tpl td'), x => /PASTEDCELL/.test(x.textContent))[0]; const tb = td && td.closest('table'); const c = tb ? tb.className : 'none'; if (tb) tb.parentNode.removeChild(tb); return c; }), 'ct-tbl');
+          // บันทึกแม่แบบแรก (สร้างจากแม่แบบเริ่มต้น → เป็นค่าเริ่มต้น)
+          await mp.fill('#ctName', 'แม่แบบทดสอบ UI'); await mp.click('#ctSave');
+          await mp.waitForFunction(() => { const o = document.querySelector('#ctSel option:checked'); return o && /แม่แบบทดสอบ UI/.test(o.textContent) && !document.getElementById('ctVirtual'); }, null, { timeout: 20000 }).catch(() => {});
+          const tr1 = cf.app.readRows('ContractTemplates');
+          check(name + ': 2b — บันทึกสัญญา: เก็บแม่แบบแรกเป็นค่าเริ่มต้น · มีช่อง/ตาราง · เซิร์ฟเวอร์กรองแล้ว (ไม่มีสคริปต์)', [tr1.length, tr1[0] && tr1[0].name, tr1[0] && tr1[0].isDefault, /\{ชื่อผู้พักร่วม\}/.test((tr1[0] || {}).html || ''), /ct-tbl/.test((tr1[0] || {}).html || ''), /<script|onclick|<img|href/i.test((tr1[0] || {}).html || '')],
+            [1, 'แม่แบบทดสอบ UI', true, true, true, false]);
+          // โหลดกลับ: เปลี่ยนแท็บแล้วกลับมา ข้อความยังอยู่
+          await mp.evaluate(() => bsTab('info')); await mp.evaluate(() => bsTab('contract')); await mp.waitForFunction(() => CT.ready === true && document.querySelector('#ctSel option:checked'), null, { timeout: 20000 }).catch(() => {});
+          await mp.waitForFunction(() => /ข้อตกลงทดสอบ/.test((document.getElementById('ctEd-tpl') || {}).innerText || ''), null, { timeout: 15000 }).catch(() => {});
+          check(name + ': 2b — โหลดกลับ: ข้อความ/ช่อง/ตารางที่บันทึกไว้อยู่ครบ', [/ข้อตกลงทดสอบ/.test(await mp.innerText(ed)), /\{ชื่อผู้พักร่วม\}/.test(await mp.innerText(ed)), await rows()], [true, true, 2]);
+          // ตัวอย่าง: ข้อมูลสมมติ · หัวหน้าต่างไม่มีข้อมูลส่วนตัว
+          await mp.click('#ctPreview'); await mp.waitForSelector('#ctSheet', { timeout: 15000 }).catch(() => {});
+          const pvt = await mp.innerText('#ctSheet'), titleOpen = await mp.title();
+          check(name + ': 2b — ดูตัวอย่าง: เติมด้วยข้อมูลตัวอย่างปลอม · ขึ้นข้อความว่าเป็นข้อมูลสมมติ · หัวหน้าต่างเป็น "สัญญาเช่า"', [/นางสาวตัวอย่าง ร่วมพัก/.test(pvt), pvt.indexOf('{ชื่อผู้พักร่วม}') < 0, await mp.$$eval('#ctPrevNote', e => e.length), titleOpen], [true, true, 1, 'สัญญาเช่า']);
+          if (isPhone) check(name + ': 2b — หน้าตัวอย่างบนจอแคบ: แผ่น A4 ย่อพอดีจอ ไม่ล้น', await mp.$eval('#ctSheet', e => e.getBoundingClientRect().right <= innerWidth + 1 && document.getElementById('ctRoot').scrollWidth <= innerWidth + 1), true);
+          await mp.click('#ctClose');
+          check(name + ': 2b — ปิดหน้าตัวอย่าง: หน้าต่างกลับเป็นชื่อเดิม', [await mp.$$eval('#ctRoot', e => e.length), (await mp.title()) === titleOpen], [0, false]);
+          // ประวัติรุ่นก่อน: บันทึกอีกครั้ง → มี 1 รุ่น · ดู · กู้คืน
+          await mp.click(ed); await mp.keyboard.press('Control+End'); await mp.keyboard.type(' ท้ายเอกสารรุ่นสอง');
+          await mp.click('#ctSave'); await mp.waitForSelector('#ctHist', { timeout: 20000 }).catch(() => {});
+          check(name + ': 2b — บันทึกรอบสอง: มีปุ่ม "ประวัติรุ่นก่อน (1)"', (await mp.innerText('#ctHist').catch(() => '')).replace(/\s+/g, ' '), '🕘 ประวัติรุ่นก่อน (1)');
+          await mp.click('#ctHist'); await mp.waitForSelector('[data-ct-hview="0"]', { timeout: 10000 }).catch(() => {});
+          await mp.click('[data-ct-hview="0"]'); await mp.waitForSelector('#ctHView:not([hidden])', { timeout: 10000 }).catch(() => {});
+          const hv = await mp.innerText('#ctHView').catch(() => '');
+          check(name + ': 2b — ประวัติ › ดู: เห็นข้อความรุ่นก่อน (ไม่มีท้ายเอกสารรุ่นสอง)', [/ข้อตกลงทดสอบ/.test(hv), /ท้ายเอกสารรุ่นสอง/.test(hv)], [true, false]);
+          await mp.click('[data-ct-hrest="0"]');
+          await mp.waitForFunction(() => !document.getElementById('ctHView') && document.getElementById('ctStatus') && /ยังไม่ได้บันทึก/.test(document.getElementById('ctStatus').textContent), null, { timeout: 10000 }).catch(() => {});
+          check(name + ': 2b — ประวัติ › กู้คืน: ข้อความรุ่นก่อนกลับมาในตัวแก้ (ยังไม่บันทึก)', [/ท้ายเอกสารรุ่นสอง/.test(await mp.innerText(ed)), /ยังไม่ได้บันทึก/.test(await mp.innerText('#ctStatus'))], [false, true]);
+          // เพิ่ม Template · ตั้งค่าเริ่มต้น · ลบ
+          await mp.click('#ctAdd'); await mp.waitForSelector('#ctSel option[value="__new"]', { timeout: 10000 }).catch(() => {});
+          const nm = await mp.inputValue('#ctName');
+          await mp.click('#ctSave');
+          await mp.waitForFunction(() => !document.querySelector('#ctSel option[value="__new"]'), null, { timeout: 20000 }).catch(() => {});
+          const tr2 = cf.app.readRows('ContractTemplates');
+          check(name + ': 2b — เพิ่ม Template: สร้างชุดที่สอง (ไม่แย่งค่าเริ่มต้น) ชื่อเริ่มต้น "Template ที่ 2"', [tr2.length, nm, tr2.filter(r => r.isDefault === true).length], [2, 'Template ที่ 2', 1]);
+          await mp.click('#ctDefault'); await mp.waitForFunction(() => !document.getElementById('ctDefault'), null, { timeout: 15000 }).catch(() => {});
+          const tr3 = cf.app.readRows('ContractTemplates'), newId = tr3.filter(r => r.name === 'Template ที่ 2')[0].id, oldId = tr3.filter(r => r.name === 'แม่แบบทดสอบ UI')[0].id;
+          check(name + ': 2b — ตั้งเป็นค่าเริ่ม: ค่าเริ่มต้นย้ายมาที่ชุดใหม่ (ชุดเดียวเสมอ)', [tr3.filter(r => r.isDefault === true).map(r => r.id)], [[newId]]);
+          check(name + ': 2b — แถบเลือก Template แสดง "(ค่าเริ่มต้น)" ที่ชุดใหม่', (await mp.$$eval('#ctSel option', e => e.map(x => x.textContent))).filter(t => /ค่าเริ่มต้น/.test(t)), ['Template ที่ 2 (ค่าเริ่มต้น)']);
+          // เปลี่ยนแม่แบบตอนมีข้อความที่ยังไม่บันทึก แล้วกด "ยกเลิก": ตัวแก้คงเดิม ช่องเลือกกลับมาเป็นชุดเดิม
+          await mp.click(ed); await mp.keyboard.press('Control+End'); await mp.keyboard.type(' DRAFTZ');
+          await mp.selectOption('#ctSel', oldId); await mp.waitForSelector('#cfmNo', { timeout: 10000 }).catch(() => {});
+          await mp.click('#cfmNo'); await mp.waitForFunction(() => !document.getElementById('cfmNo'), null, { timeout: 5000 }).catch(() => {});
+          check(name + ': 2b — เปลี่ยนแม่แบบแล้วกดยกเลิก: ข้อความที่พิมพ์ไม่หาย · ช่องเลือกกลับเป็นชุดเดิม · ยังนับว่าไม่ได้บันทึก', [/DRAFTZ/.test(await mp.innerText(ed)), await mp.$eval('#ctSel', e => e.value), await mp.evaluate(() => CT.dirty)], [true, newId, true]);
+          // แม่แบบใหม่ที่ยังไม่บันทึก: สลับแท็บไปมาแล้วต้องกลับมา (ไม่หาย)
+          await mp.click('#ctAdd'); await mp.waitForSelector('#ctSel option[value="__new"]', { timeout: 10000 }).catch(() => {});
+          await mp.fill('#ctName', 'ร่างที่ยังไม่บันทึก');
+          await mp.evaluate(() => bsTab('info')); await mp.evaluate(() => bsTab('contract'));
+          await mp.waitForFunction(() => CT.ready === true && document.querySelector('#ctSel option[value="__new"]'), null, { timeout: 20000 }).catch(() => {});
+          check(name + ': 2b — แม่แบบใหม่ที่ยังไม่บันทึก: สลับแท็บแล้วกลับมา ชื่อและข้อความยังอยู่', [await mp.$eval('#ctName', e => e.value), /DRAFTZ/.test(await mp.innerText(ed)), await mp.evaluate(() => CT.cur.isNew === true && CT.dirty === true)], ['ร่างที่ยังไม่บันทึก', true, true]);
+          await mp.selectOption('#ctSel', newId); await mp.click('#cfmBtn');
+          await mp.waitForFunction((id) => document.getElementById('ctSel') && document.getElementById('ctSel').value === id && !document.querySelector('#ctSel option[value="__new"]'), newId, { timeout: 15000 }).catch(() => {});
+          check(name + ': 2b — ทิ้งร่างแล้วกลับชุดเดิม: ข้อความ DRAFTZ หาย · ไม่เหลือร่างค้าง', [/DRAFTZ/.test(await mp.innerText(ed)), await mp.evaluate(() => CT.dirty === false && CT.draft === null)], [false, true]);
+          // ไม่มีค่าเริ่มต้นในรายการ: ใช้ชุดแรกในรายการ ไม่เรียก get โดยไม่มี id · แท็บยังมีปุ่ม เพิ่ม Template
+          const fb = await mp.evaluate(async () => {
+            const orig = window.callApi, gets = [];
+            window.callApi = function(a, p){
+              if (a === 'contractTpl.get') gets.push(p && p.id);
+              const r = orig.apply(this, arguments);
+              return a === 'contractTpl.list' ? r.then(x => Object.assign({}, x, { defaultId: '' })) : r;
+            };
+            try { CT.curId = null; CT.draft = null; ctAfter(); await new Promise(res => { const t0 = Date.now(), iv = setInterval(() => { if (CT.ready === true || Date.now() - t0 > 15000) { clearInterval(iv); res(); } }, 50); }); }
+            finally { window.callApi = orig; }
+            return { gets: gets, first: CT.list[0].id, add: !!document.getElementById('ctAdd'), err: !!document.getElementById('ctErr') };
+          });
+          check(name + ': 2b — ไม่มีค่าเริ่มต้น: โหลดชุดแรกในรายการ (get มี id เสมอ) · มีปุ่ม + เพิ่ม Template · ไม่ขึ้นข้อผิดพลาด', [fb.gets.length > 0 && fb.gets.every(x => !!x), fb.gets[0] === fb.first, fb.add, fb.err], [true, true, true, false]);
+          // ห้อง: เลือกแม่แบบ + พิมพ์ + แก้ข้อความเฉพาะห้อง (ชุดเก่า "แม่แบบทดสอบ UI" ถูกห้อง 515 เลือกใช้)
+          await mp.evaluate(() => openRoom('515', 'contract')); await mp.waitForSelector('#ctRoomSel', { timeout: 20000 }).catch(() => {});
+          check(name + ': 2b — หน้าต่างห้อง › สัญญาเช่า: มีส่วนเลือกแม่แบบ + ปุ่ม พิมพ์สัญญาเช่า · แก้ไขข้อความสัญญาห้อง 515 (ผู้ดูแล)',
+            [await mp.$$eval('#ctRoomSel option', e => e.length), (await mp.innerText('#ctRoomPrint')).trim(), (await mp.innerText('#ctRoomEdit')).replace(/\s+/g, ' ').trim()], [3, '🖨️ พิมพ์สัญญาเช่า', '✏️ แก้ไขข้อความสัญญาห้อง 515']);
+          for (const w of [360, 1280]) { await mp.setViewportSize({ width: w, height: 800 }); check(name + ' ' + w + 'px: 2b — แท็บสัญญาเช่าในหน้าต่างห้องไม่ล้นด้านข้าง', await noOverflow(mp), 0); }
+          await mp.setViewportSize(vp2);
+          await mp.selectOption('#ctRoomSel', oldId);
+          await mp.waitForFunction(() => { const s = document.getElementById('ctRoomSel'); return s && !s.closest('[hidden]'); }, null, { timeout: 15000 }).catch(() => {});
+          await mp.waitForSelector('#ctRoomPrint', { timeout: 15000 }).catch(() => {});
+          const tn515 = () => cf.app.readRows('Tenancies').filter(r => r.room === '515' && r.status === 'active')[0] || {};
+          check(name + ': 2b — เลือกแม่แบบของห้อง: บันทึกที่การเข้าพัก', tn515().templateId, oldId);
+          await mp.click('#ctRoomEdit'); await mp.waitForSelector('#ctEd-room', { timeout: 15000 }).catch(() => {});
+          check(name + ': 2b — แก้ไขข้อความสัญญาห้อง: ตั้งต้นจากแม่แบบที่เลือก (ยังเป็นช่อง {…})', /ข้อตกลงทดสอบ/.test(await mp.innerText('#ctEd-room')), true);
+          await mp.click('#ctEd-room'); await mp.keyboard.press('Control+A');
+          await mp.keyboard.type('สัญญาห้อง {หมายเลขห้องพัก} ผู้เช่า {ชื่อผู้เช่า} {ช่องไม่มีจริง}');
+          const bu = () => mp.evaluate(() => { const e = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(e); return e.defaultPrevented; });
+          check(name + ': 2b — ข้อความห้องที่ยังไม่บันทึก: มีคำเตือนก่อนปิดแท็บ/รีเฟรช (beforeunload)', await bu(), true);
+          await mp.keyboard.press('Escape');
+          check(name + ': 2b — แก้ข้อความห้องแล้วกด Esc: ถามก่อน ไม่ปิดเงียบ ๆ (ตัวแก้ยังอยู่)', [await mp.$$eval('#ctRoomAsk', e => e.length), await mp.$$eval('#ctEd-room', e => e.length)], [1, 1]);
+          await mp.click('#ctRoomKeep');
+          await mp.evaluate(() => document.querySelector('#modalRoot .ov').click());
+          check(name + ': 2b — คลิกพื้นหลังตอนยังไม่บันทึก: ถามก่อนเช่นกัน · "แก้ต่อ" ปิดแถบถาม ข้อความยังอยู่', [await mp.$$eval('#ctRoomAsk', e => e.length), await mp.$$eval('#ctEd-room', e => e.length)], [1, 1]);
+          await mp.click('#ctRoomKeep');
+          check(name + ': 2b — กด "แก้ต่อ": แถบถามหาย ข้อความที่พิมพ์ยังอยู่', [await mp.$$eval('#ctRoomAsk', e => e.length), /ช่องไม่มีจริง/.test(await mp.innerText('#ctEd-room'))], [0, true]);
+          await mp.click('#ctRoomSave');
+          await mp.waitForSelector('#ctRoomBadge', { timeout: 20000 }).catch(() => {});
+          check(name + ': 2b — บันทึกแล้ว: ไม่มีคำเตือนก่อนปิดหน้า', await bu(), false);
+          check(name + ': 2b — บันทึกข้อความเฉพาะห้อง: เก็บที่การเข้าพัก · ขึ้นป้าย "ใช้ข้อความเฉพาะห้องนี้" + ปุ่ม กลับไปใช้แม่แบบ', [/\{หมายเลขห้องพัก\}/.test(tn515().contractHtml || ''), (await mp.innerText('#ctRoomBadge').catch(() => '')).trim(), await mp.$$eval('#ctRoomReset', e => e.length)], [true, 'ใช้ข้อความเฉพาะห้องนี้', 1]);
+          // พิมพ์สัญญาห้อง: เติมข้อมูลจริง (ผู้ดูแล) · รายการไม่รู้จักช่องขึ้นบนจอ แต่ไม่ถูกพิมพ์
+          await mp.click('#ctRoomPrint'); await mp.waitForSelector('#ctSheet', { timeout: 15000 }).catch(() => {});
+          const sh = await mp.innerText('#ctSheet'), tt = await mp.title();
+          check(name + ': 2b — พิมพ์สัญญาห้อง 515: เติมเลขห้อง/ชื่อผู้เช่า · ช่องที่ไม่รู้จักคงเดิม + เตือนบนจอ', [/สัญญาห้อง 515/.test(sh), sh.indexOf(FULL) >= 0, sh.indexOf('{ช่องไม่มีจริง}') >= 0, /ไม่รู้จักช่อง/.test(await mp.innerText('#ctUnk').catch(() => ''))], [true, true, true, true]);
+          check(name + ': 2b — หัวหน้าต่างตอนพิมพ์ไม่มีชื่อ/เลขบัตร/ที่อยู่ของผู้เช่า', [tt, tt.indexOf(FULL) < 0, /\d{10}/.test(tt)], ['สัญญาเช่า', true, false]);
+          await mp.emulateMedia({ media: 'print' });
+          const pr = await mp.evaluate(() => {
+            const g = (sel, p) => { const e = document.querySelector(sel); return e ? getComputedStyle(e).getPropertyValue(p) : 'none-el'; };
+            return { notes: g('#ctRoot .ct-notes', 'display'), bar: g('#ctRoot .ct-pbar', 'display'), app: g('.app', 'display'), pad: g('#ctSheet', 'padding-top'), page: g('#ctSheet', 'page'), sign: g('#ctSheet table', 'break-inside') };
+          });
+          await mp.emulateMedia({ media: null });
+          check(name + ': 2b — โหมดพิมพ์: ซ่อนรายการช่องที่ไม่มีข้อมูล/แถบปุ่ม/หน้าเว็บ · แผ่นไม่มีขอบในตัว (ใช้ขอบ 2 ซม. ของหน้ากระดาษ A4 แนวตั้ง) · ตารางไม่ขาดกลางหน้า',
+            [pr.notes, pr.bar, pr.app, pr.pad, pr.page], ['none', 'none', 'none', '0px', 'ctpage']);
+          check(name + ': 2b — หน้าพิมพ์: ตารางไม่ถูกตัดกลางหน้า (break-inside)', pr.sign === 'avoid' || pr.sign === 'none-el', true);
+          const ps = await mp.evaluate(() => {
+            let seen = null; window.print = function(){ const s = document.getElementById('ctPageStyle'); seen = s ? s.textContent : null; };
+            ctDoPrint(); const during = document.getElementById('ctPageStyle') ? 1 : 0;
+            window.dispatchEvent(new Event('afterprint')); const after = document.getElementById('ctPageStyle') ? 1 : 0;
+            ctDoPrint(); ctPrintClose(); const closed = document.getElementById('ctPageStyle') ? 1 : 0;
+            delete window.print; document.title = document.title;
+            return { seen, during, after, closed };
+          });
+          check(name + ': 2b — สั่งพิมพ์สัญญา: ใส่กฎ @page A4 แนวตั้ง ขอบ 2 ซม. ชั่วคราว (ไม่พึ่ง named page) · ลบออกหลังพิมพ์/ปิดหน้า', [/A4 portrait/.test(ps.seen || ''), /2cm/.test(ps.seen || ''), ps.during, ps.after, ps.closed], [true, true, 1, 0, 0]);
+          await mp.click('#ctRoomPrint'); await mp.waitForSelector('#ctSheet', { timeout: 15000 }).catch(() => {});
+          await mp.setViewportSize({ width: 360, height: 800 });
+          check(name + ' 360px: 2b — หน้าพิมพ์สัญญาไม่ล้นด้านข้าง', [await noOverflow(mp), await mp.$eval('#ctSheet', e => e.getBoundingClientRect().right <= innerWidth + 1)], [0, true]);
+          await mp.setViewportSize(vp2);
+          await mp.keyboard.press('Escape');
+          check(name + ': 2b — กด Esc ในหน้าพิมพ์: ปิดเฉพาะหน้าพิมพ์ หน้าต่างห้องข้างล่างยังเปิดอยู่', [await mp.$$eval('#ctRoot', e => e.length), await mp.$$eval('#ctRoomPrint', e => e.length)], [0, 1]);
+          // ผู้ที่ไม่ใช่ผู้ดูแล: เห็นแค่ปุ่มพิมพ์ (ไม่มีเลือกแม่แบบ/แก้ข้อความ)
+          await mp.evaluate(() => { S.boot.isAdmin = false; ctRoomInit(); });
+          await mp.waitForFunction(() => document.getElementById('ctRoomPrint') && !document.getElementById('ctRoomSel'), null, { timeout: 10000 }).catch(() => {});
+          check(name + ': 2b — ผู้แก้ไข (ไม่ใช่ผู้ดูแล): ไม่มีเลือกแม่แบบ/แก้ข้อความห้อง/กลับไปใช้แม่แบบ · พิมพ์ได้', [await mp.$$eval('#ctRoomSel, #ctRoomEdit, #ctRoomReset', e => e.length), await mp.$$eval('#ctRoomPrint', e => e.length)], [0, 1]);
+          await mp.evaluate(() => { S.boot.isAdmin = true; ctRoomInit(); });
+          await mp.waitForSelector('#ctRoomReset', { timeout: 10000 }).catch(() => {});
+          // กลับไปใช้แม่แบบ
+          await mp.click('#ctRoomReset'); await mp.click('#cfmBtn');
+          await mp.waitForFunction(() => !document.getElementById('ctRoomBadge') && document.getElementById('ctRoomPrint'), null, { timeout: 20000 }).catch(() => {});
+          check(name + ': 2b — กลับไปใช้แม่แบบ: ล้างข้อความเฉพาะห้อง ป้ายหาย', [tn515().contractHtml || '', await mp.$$eval('#ctRoomBadge', e => e.length)], ['', 0]);
+          await mp.evaluate(() => closeModal());
+          // ลบแม่แบบ: ชุดที่ห้อง 515 เลือกใช้ → ซ่อนแทน · ชุดที่ไม่มีใครใช้ → ลบจริง
+          await capi('contract.setTemplate', { _session: ses2, tenancyId: tn515().id, templateId: '' });
+          await mp.evaluate(() => go('billSettings')); await mp.waitForFunction(() => S.page === 'billSettings' && typeof BS !== 'undefined' && BS.data, null, { timeout: 45000 }).catch(() => {});
+          await mp.evaluate(() => bsTab('contract')); await mp.waitForFunction(() => CT.ready === true && document.querySelector('#ctSel option:checked'), null, { timeout: 20000 }).catch(() => {});
+          await mp.selectOption('#ctSel', oldId); await mp.waitForFunction((id) => document.getElementById('ctSel') && document.getElementById('ctSel').value === id && document.getElementById('ctRemove'), oldId, { timeout: 15000 }).catch(() => {});
+          await mp.click('#ctRemove'); await mp.click('#cfmBtn');
+          await mp.waitForFunction(() => !/แม่แบบทดสอบ UI/.test((document.getElementById('ctSel') || { innerText: '' }).innerText), null, { timeout: 20000 }).catch(() => {});
+          check(name + ': 2b — ลบแม่แบบที่ไม่มีห้องใช้: ลบจริง · เหลือชุดค่าเริ่มต้นชุดเดียว', [cf.app.readRows('ContractTemplates').map(r => r.name)], [['Template ที่ 2']]);
+          check(name + ': 2b — แท็บสัญญาเช่าหลังทดสอบ: จอไม่ล้นด้านข้าง', await noOverflow(mp), 0);
+          // ซ่อนชุดสุดท้ายที่มองเห็นไม่ได้ (มีชุดซ่อนอยู่อีกชุด): ขึ้นข้อความชัดเจน · แท็บยังมีปุ่ม + เพิ่ม Template
+          const hidId = (await capi('contractTpl.save', { _session: ses2, name: 'ชุดซ่อนทดสอบ', html: '<p>h</p>' })).data.template.id;
+          await capi('contractTpl.save', { _session: ses2, id: hidId, name: 'ชุดซ่อนทดสอบ', html: '<p>h</p>', archived: true });
+          await mp.evaluate(() => bsTab('info')); await mp.evaluate(() => bsTab('contract'));
+          await mp.waitForFunction(() => CT.ready === true && document.getElementById('ctRemove'), null, { timeout: 20000 }).catch(() => {});
+          await mp.click('#ctRemove'); await mp.click('#cfmBtn');
+          await mp.waitForFunction(() => [].some.call(document.querySelectorAll('.toast'), t => /อย่างน้อย 1 ชุด/.test(t.textContent)), null, { timeout: 10000 }).catch(() => {});
+          check(name + ': 2b — ลบ/ซ่อนชุดสุดท้ายที่มองเห็น (มีชุดซ่อนอยู่): ถูกปฏิเสธพร้อมข้อความ · ข้อมูลไม่เปลี่ยน · ยังมีปุ่ม + เพิ่ม Template',
+            [await mp.evaluate(() => [].some.call(document.querySelectorAll('.toast'), t => /อย่างน้อย 1 ชุด/.test(t.textContent))), cf.app.readRows('ContractTemplates').length, await mp.$$eval('#ctAdd', e => e.length)], [true, 2, 1]);
+          for (const r of cf.app.readRows('ContractTemplates').sort((a, b) => (b.archived === true) - (a.archived === true))) await capi('contractTpl.remove', { _session: ses2, id: r.id });
+          check(name + ': 2b — ล้างแม่แบบหลังทดสอบ (ให้รอบถัดไปเริ่มจากแม่แบบเริ่มต้นของระบบ)', cf.app.readRows('ContractTemplates').length, 0);
+        }
+
 
         // จ่ายบิล: ตัวเลือก "ชำระในนาม" แยกตามการเข้าพัก (ชื่อ + ช่วงวันที่) และส่ง payerTenancyId
         await mp.evaluate(() => go('payments')); await mp.waitForSelector('#view .bs-tabs', { timeout: 15000 }).catch(() => {});
@@ -2833,6 +3041,7 @@ function makeCtx(db) {
         await vp.evaluate(() => go('billSettings')); await vp.waitForSelector('#view .bs-tabs', { timeout: 15000 }).catch(() => {});
         check('ผู้ดูอย่างเดียว: เปิดตั้งค่าบิลได้ ไม่มีปุ่มแก้ไข และเลขผู้เสียภาษีโชว์แค่ 4 ตัวท้าย',
           [(await vp.$$('#view [data-bs-edit]')).length, /•••• 4324/.test(vinfo), vinfo.indexOf('0000000004324') >= 0], [0, true, false]);
+        check('ผู้ดูอย่างเดียว: ไม่เห็นแท็บ "สัญญาเช่า" ในตั้งค่าหอพัก', (await vp.$$('.bs-tab[data-bs-tab="contract"]')).length, 0);
         await vp.click('.bs-tab[data-bs-tab="rent"]').catch(() => {});
         await vp.waitForSelector('#view .bs-grid .room', { timeout: 10000 }).catch(() => {});
         await roomCard(vp, '111').click({ timeout: 5000 }).catch(() => {});

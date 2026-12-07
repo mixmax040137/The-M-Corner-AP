@@ -11,7 +11,7 @@
  * และการล้างรายการหมดอายุตอนล็อกอินก็ลบแถวเหมือนกัน — ให้รอคิวกันทีละคน
  * (คำสั่งอ่านไม่ต้องรอ หน้าเว็บจึงไม่ช้าลง)
  */
-var WRITE_ACTIONS = /\.(save|delete|savePayment|deletePayment|reconcile|setStatus|bulkBook|toggle|import|backupNow|rotateToken|send|login|unlock|logout|setPin|forgetDevice|forgetAllDevices|changePassword|resetPin|signOutAll|saveDraft|issue|cancel|markSent|record|confirm|reject|edit|setLate|applyDocSeeds|applyRoom|renew|addCo|end|remove|migrateApply|syncRoom)$/;
+var WRITE_ACTIONS = /\.(save|delete|savePayment|deletePayment|reconcile|setStatus|bulkBook|toggle|import|backupNow|rotateToken|send|login|unlock|logout|setPin|forgetDevice|forgetAllDevices|changePassword|resetPin|signOutAll|saveDraft|issue|cancel|markSent|record|confirm|reject|edit|setLate|applyDocSeeds|applyRoom|renew|addCo|end|remove|migrateApply|syncRoom|setDefault|saveRoomText|resetRoomText|setTemplate)$/;
 
 function api(action, payload) {
   payload = payload || {};
@@ -296,6 +296,17 @@ var API_ROUTES = {
   'tenancy.end': function (p, role) { return tenancyEnd_({ id: p.id, moveOutDate: p.moveOutDate, reason: p.reason }, role, actorUsername_(p)); },
   'tenancy.remove': function (p, role) { return tenancyRemove_({ id: p.id, reason: p.reason }, role, actorUsername_(p)); },
   'tenancy.syncRoom': function (p, role) { return tenancySyncRoom_({ room: p.room }, role, actorUsername_(p)); },
+  'contractTpl.list': function (p, role) { return contractTplList_(role); },
+  'contractTpl.get': function (p, role) { return contractTplGet_({ id: p.id, historyIndex: p.historyIndex }, role); },
+  'contractTpl.fields': function (p, role) { return contractFields_(role); },
+  'contractTpl.preview': function (p, role) { return contractTplPreview_({ id: p.id, html: p.html }, role); },
+  'contractTpl.save': function (p, role) { return contractTplSave_({ id: p.id, name: p.name, html: p.html, isDefault: p.isDefault, archived: p.archived }, role, actorUsername_(p)); },
+  'contractTpl.remove': function (p, role) { return contractTplRemove_({ id: p.id }, role, actorUsername_(p)); },
+  'contractTpl.setDefault': function (p, role) { return contractTplSetDefault_({ id: p.id }, role, actorUsername_(p)); },
+  'contract.render': function (p, role) { return contractRender_({ tenancyId: p.tenancyId }, role); },
+  'contract.saveRoomText': function (p, role) { return contractSaveRoomText_({ tenancyId: p.tenancyId, html: p.html }, role, actorUsername_(p)); },
+  'contract.resetRoomText': function (p, role) { return contractResetRoomText_({ tenancyId: p.tenancyId }, role, actorUsername_(p)); },
+  'contract.setTemplate': function (p, role) { return contractSetTemplate_({ tenancyId: p.tenancyId, templateId: p.templateId }, role, actorUsername_(p)); },
   'tenancy.migratePreview': function () { return tenancyMigratePreview_(); },
   'tenancy.migrateApply': function (p, role) { return tenancyMigrateApply_({ acceptDifferences: p.acceptDifferences, previewKey: p.previewKey }, role, actorUsername_(p)); },
 

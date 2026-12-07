@@ -1357,6 +1357,61 @@ button.sync-pill:active{transform:translateY(1px)}
   @page{size:A4;margin:0}
 }
 
+/* ============ แม่แบบสัญญาเช่า (Contract.html) ============ -----------------------
+   ตัวแก้ข้อความ (แถบเครื่องมือห่อบรรทัด) · หน้าพิมพ์ A4 แนวตั้ง ขอบ 2 ซม. · ตาราง/บรรทัดเซ็นชื่อไม่ขาดกลางหน้า
+------------------------------------------------------------------ */
+.ct-top{display:flex;align-items:flex-end;gap:8px 12px;flex-wrap:wrap;margin-bottom:10px}
+.ct-l{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted);min-width:0}
+.ct-l .sel,.ct-l .inp{min-width:200px;max-width:100%}
+.ct-grow{flex:1 1 220px}.ct-grow .inp{width:100%}
+.ct-btns{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.ct-badges{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:0 0 8px}
+.ct-bar{display:flex;flex-wrap:wrap;gap:4px 6px;align-items:center;padding:6px;border:1px solid var(--line);border-bottom:0;border-radius:var(--r-sm) var(--r-sm) 0 0;background:var(--surface-2,#f6f8fa)}
+.ct-tb{min-width:34px;padding-left:8px;padding-right:8px}
+.ct-size{width:auto;min-width:84px;padding:4px 6px}
+.ct-tbl-box{display:inline-flex;flex-wrap:wrap;gap:4px 6px;align-items:center;margin-left:4px}
+.ct-n{width:56px;padding:4px 6px}
+.ct-edit{min-height:260px;max-height:60vh;overflow:auto;padding:14px 16px;border:1px solid var(--line);border-radius:0 0 var(--r-sm) var(--r-sm);background:#fff;color:#1f2733;
+  font-family:'Sarabun','IBM Plex Sans Thai','Noto Sans Thai',sans-serif;font-size:14.5px;line-height:1.55;overflow-wrap:anywhere;max-width:100%;box-sizing:border-box}
+.ct-edit.ro{border-radius:var(--r-sm);background:var(--surface-2,#f6f8fa)}
+.ct-edit:focus{outline:2px solid var(--brand,#2b6cb0);outline-offset:-2px}
+.ct-edit table,.ct-sheet table{border-collapse:collapse;max-width:100%}
+.ct-edit table{width:100%;table-layout:fixed}
+.ct-edit td,.ct-edit th{min-width:24px;padding:3px 5px;vertical-align:top}
+.ct-tbl td,.ct-tbl th{border:1px solid #444;padding:4px 7px}
+.ct-edit blockquote,.ct-sheet blockquote{margin:0 0 0 2em}
+.ct-edit p,.ct-sheet p{margin:0 0 .6em}
+.ct-edit h1,.ct-edit h2,.ct-edit h3,.ct-edit h4,.ct-sheet h1,.ct-sheet h2,.ct-sheet h3,.ct-sheet h4{margin:.4em 0 .5em;line-height:1.3}
+.ct-fields{margin-top:10px;padding:10px;border:1px dashed var(--line);border-radius:var(--r-sm);background:var(--surface)}
+.ct-fields-h{font-size:13px;font-weight:600;margin-bottom:6px}
+.ct-fld-row{display:flex;flex-wrap:wrap;gap:6px}
+.ct-fld{max-width:100%;white-space:normal;text-align:left;height:auto}
+.ct-warn{margin-top:8px}
+.ct-foot{display:flex;align-items:center;justify-content:space-between;gap:8px 12px;flex-wrap:wrap;margin-top:12px}
+.ct-hview{margin-top:12px;padding:12px;border:1px solid var(--line);border-radius:var(--r-sm);background:#fff;color:#1f2733;max-height:40vh;overflow:auto;overflow-wrap:anywhere}
+.ct-ov{position:fixed;inset:0;z-index:310;background:#e9edf2;display:flex;flex-direction:column;overflow:hidden}
+.ct-pbar{display:flex;align-items:center;gap:8px 10px;flex-wrap:wrap;padding:8px 12px;background:var(--surface);border-bottom:1px solid var(--line)}
+.ct-pt{font-family:var(--font-display);font-size:15px;min-width:0;overflow-wrap:anywhere}
+.ct-psp{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap}
+.ct-notes{padding:8px 12px;display:grid;gap:6px;max-height:30vh;overflow:auto}
+.ct-pbody{flex:1;min-height:0;overflow:auto;padding:12px 8px;display:flex;flex-direction:column;align-items:center}
+.ct-sheet{width:210mm;min-height:297mm;box-sizing:border-box;padding:20mm;background:#fff;color:#111;box-shadow:0 2px 12px rgba(0,0,0,.18);flex:none;
+  font-family:'Sarabun','IBM Plex Sans Thai','Noto Sans Thai',sans-serif;font-size:14px;line-height:1.55;overflow-wrap:anywhere}
+.ct-sheet .ct-sign{display:inline-block;text-align:center;break-inside:avoid;page-break-inside:avoid;margin-top:10mm}
+.ct-sheet .ct-sigimg{display:block;margin:0 auto 2px;max-height:18mm;max-width:50mm}
+.ct-sheet table,.ct-sheet tr{break-inside:avoid;page-break-inside:avoid}
+.ct-sheet h1,.ct-sheet h2,.ct-sheet h3,.ct-sheet h4{break-after:avoid;page-break-after:avoid}
+@media (max-width:900px){.ct-psp{margin-left:0;width:100%}}
+@media print{
+  body.ct-open{overflow:visible!important;background:#fff!important}
+  body.ct-open > *:not(#ctRoot){display:none!important}
+  body.ct-open #ctRoot{position:static;display:block;background:#fff;overflow:visible}
+  #ctRoot > :not(.ct-pbody){display:none!important}
+  .ct-pbody{display:block;overflow:visible;padding:0}
+  .ct-sheet{zoom:1!important;width:auto;min-height:0;padding:0;box-shadow:none;margin:0;page:ctpage}
+  @page ctpage{size:A4 portrait;margin:2cm}
+}
+
 /* ============ รายงานสรุป (Reports.html) ============ -----------------------
    ตารางกว้างเลื่อนในกรอบ (.rp-scroll) ไม่ให้หน้าล้น · ตอนพิมพ์ซ่อนแถบเครื่องมือ
 ------------------------------------------------------------------ */
@@ -6357,13 +6412,13 @@ ROUTES.billSettings = {
       (d.canEdit ? '' : '<div class="bs-note mb12">🔒 บัญชีนี้ดูได้อย่างเดียว — แก้ค่าตั้งบิลได้เฉพาะผู้ดูแลและผู้ที่แก้ไขได้</div>') +
       BS_VIEWS[BS.tab](d);
   },
-  after: function(){ bsCenterTab(); bsFillImages(); bsWaterLoad(); }
+  after: function(){ bsCenterTab(); bsFillImages(); bsWaterLoad(); if (typeof ctAfter === 'function') ctAfter(); }
 };
 
 /* ---------------- แท็บ ---------------- */
 
 function bsTabList(){
-  return BS_TABS.filter(function(t){ return typeof BS_VIEWS[t.id] === 'function'; });
+  return BS_TABS.filter(function(t){ return typeof BS_VIEWS[t.id] === 'function' && (!t.needEdit || bsCanEdit()); });
 }
 
 function bsTabStrip(tabs){
@@ -6616,7 +6671,7 @@ BS_VIEWS.info = function(d){
     }).join('') + '</dl>',
     d.canEdit ? '<button type="button" class="btn sm" data-bs-edit="' + esc(g.id) + '" onclick="bsFormInfo(' + jsq(g.id) + ')">✏️ แก้ไข</button>' : '');
   };
-  return '<div class="grid g2 mb12">' + bsBillHeadPreview(b) + cardOf(groups[1]) + cardOf(groups[4]) + '</div>';
+  return '<div class="grid g2 mb12">' + bsBillHeadPreview(b) + cardOf(groups[1]) + '</div>';
 };
 
 /** แท็บ "บิล": ผู้ออกบิล · ข้อความท้ายบิล · เลขล่าสุดจาก Horga · โลโก้/ลายเซ็น (การ์ดเดิม ย้ายมาจากแท็บข้อมูลหอ) */
@@ -11882,6 +11937,7 @@ function tnRoomWrap(room, T, roomHtml, tab){
     return '<button type="button" class="bs-tab' + (on ? ' on' : '') + '" role="tab" aria-selected="' + on + '" id="tnrTab-' + t[0] + '" onclick="tnrTab(' + jsq(t[0]) + ')">' + esc(t[1]) + '</button>';
   }).join('') + '</div>';
   var pane = function(id, html){ return '<div class="tnr-pane" id="tnrPane-' + id + '" role="tabpanel"' + (TNR.tab === id ? '' : ' hidden') + '>' + html + '</div>'; };
+  if (TNR.tab === 'contract' && typeof ctRoomInit === 'function') setTimeout(ctRoomInit, 0);
   return bar + pane('room', roomHtml) + pane('tenant', tnrTenantPane(T.L)) + pane('contract', tnrContractPane(T.L)) + pane('pay', tnrPayPane(T));
 }
 function tnrTab(t){
@@ -11891,6 +11947,7 @@ function tnrTab(t){
     if (b) { b.classList.toggle('on', on); b.setAttribute('aria-selected', on ? 'true' : 'false'); }
     if (p) p.hidden = !on;
   });
+  if (t === 'contract' && typeof ctRoomInit === 'function') ctRoomInit();
 }
 function tnrReopen(){ openRoom(TNR.room, TNR.tab); load({ quiet: true }); }
 
@@ -11943,7 +12000,7 @@ function tnrContractPane(L){
   var btns = '<div class="row mb12">' + (canEdit() ? '<button type="button" class="btn sm" id="tnrEditC" onclick="tnrFormContract()">✏️ แก้ไขข้อมูลสัญญา</button>' +
     '<button type="button" class="btn sm" id="tnrRenew" onclick="tnrFormRenew()">🔁 ต่อสัญญา</button>' : '') +
     (tnIsAdmin() ? '<button type="button" class="btn sm dgr" id="tnrEnd" onclick="tnrFormEnd()">🚪 บันทึกวันย้ายออก</button>' : '') + '</div>';
-  return btns + '<div class="card"><div class="card-b">' + kv + terms + '</div></div>';
+  return btns + '<div class="card"><div class="card-b">' + kv + terms + '</div></div>' + (typeof ctRoomPane === 'function' ? ctRoomPane(a) : '');
 }
 
 function tnrPayPane(T){
@@ -12067,6 +12124,580 @@ function tnrFormEnd(){
     return callApi('tenancy.end', { id: a.id, moveOutDate: data.moveOutDate, reason: data.reason || '' });
   }, 'บันทึกวันย้ายออก');
 }
+</script>
+<script>
+/* =========================================================
+   Contract.html — แม่แบบสัญญาเช่า + พิมพ์สัญญา (เฟส 2b · มีเฉพาะตอนรันบน Cloudflare)
+
+   ข้อมูลทั้งหมดมาจากเซิร์ฟเวอร์ (contractTpl.* / contract.*) — ตัวกรอง HTML และการเติมช่อง {…} ทำที่เซิร์ฟเวอร์เท่านั้น
+   หน้านี้ไม่เชื่อข้อความที่พิมพ์/วางเอง: ส่ง innerHTML ของตัวแก้ไปให้เซิร์ฟเวอร์กรองเสมอ และวาดกลับด้วยข้อความที่เซิร์ฟเวอร์ส่งคืนเท่านั้น
+   ค่าของช่อง (ชื่อ เลขบัตร ฯลฯ) ถูกเติมที่เซิร์ฟเวอร์ (escape แล้ว) — ฝั่งนี้ไม่แทรกค่าเอง · ชื่อช่องที่ปุ่มแทรกมาจาก contractTpl.fields
+
+     ctEditorHtml(ctx)        ตัวแก้ข้อความ (แถบเครื่องมือ + contenteditable) · ctx = 'tpl' (แท็บตั้งค่า) | 'room' (หน้าต่างห้อง)
+     ctPrintOpen(opts)        หน้าพิมพ์ A4 (ใช้ทั้งพิมพ์จริง/ตัวอย่าง)
+     ctRoomPane(a)            ส่วน "พิมพ์/แก้ข้อความสัญญา" ในแท็บสัญญาเช่าของหน้าต่างห้อง (เรียกจาก Tenants.html)
+   ========================================================= */
+
+var CT = { ready: false, list: null, fields: null, defaultId: '', cur: null, curId: null, unknown: [], dirty: false, draft: null, err: '', last: 'tpl', ranges: {}, rm: null };
+
+function ctIsAdmin(){ return !!(S.boot && S.boot.isAdmin); }
+
+/* ---------------- ตัวแก้ข้อความ ---------------- */
+
+var CT_SIZES = [['', 'ขนาด'], ['2', 'เล็ก'], ['3', 'ปกติ'], ['4', 'ใหญ่'], ['5', 'ใหญ่มาก'], ['6', 'หัวเรื่อง']];
+
+function ctBtn(cmd, label, title, extra){
+  return '<button type="button" class="btn sm ct-tb" data-ct-cmd="' + esc(cmd) + '" title="' + esc(title) + '" aria-label="' + esc(title) + '" ' +
+    'onmousedown="event.preventDefault()" onclick="ctCmd(' + jsq(cmd) + ')"' + (extra || '') + '>' + label + '</button>';
+}
+
+function ctToolbarHtml(ctx){
+  return '<div class="ct-bar" id="ctBar-' + esc(ctx) + '" role="toolbar" aria-label="เครื่องมือจัดข้อความ">' +
+    ctBtn('bold', '<b>B</b>', 'ตัวหนา') + ctBtn('italic', '<i>I</i>', 'ตัวเอียง') + ctBtn('underline', '<u>U</u>', 'ขีดเส้นใต้') +
+    '<select class="sel ct-size" id="ctSize-' + esc(ctx) + '" aria-label="ขนาดตัวอักษร" onchange="ctSize(this)">' +
+      CT_SIZES.map(function(s){ return '<option value="' + s[0] + '">' + esc(s[1]) + '</option>'; }).join('') + '</select>' +
+    ctBtn('justifyLeft', '⇤', 'ชิดซ้าย') + ctBtn('justifyCenter', '↔', 'กึ่งกลาง') + ctBtn('justifyRight', '⇥', 'ชิดขวา') + ctBtn('justifyFull', '☰', 'เต็มแนว') +
+    ctBtn('insertUnorderedList', '• รายการ', 'รายการจุด') + ctBtn('insertOrderedList', '1. รายการ', 'รายการตัวเลข') +
+    ctBtn('indent', '→|', 'เยื้องเข้า') + ctBtn('outdent', '|←', 'เยื้องออก') +
+    ctBtn('insertHorizontalRule', '―', 'เส้นคั่น') + ctBtn('removeFormat', 'ล้างรูปแบบ', 'ล้างรูปแบบ') +
+    ctBtn('undo', '↶', 'ย้อนกลับ') + ctBtn('redo', '↷', 'ทำซ้ำ') +
+    '<span class="ct-tbl-box"><label class="faint">ตาราง</label>' +
+      '<input class="inp ct-n" type="number" min="1" max="20" value="2" id="ctTr-' + esc(ctx) + '" aria-label="จำนวนแถว"> × ' +
+      '<input class="inp ct-n" type="number" min="1" max="8" value="2" id="ctTc-' + esc(ctx) + '" aria-label="จำนวนคอลัมน์">' +
+      '<button type="button" class="btn sm ct-tb" id="ctTbl-' + esc(ctx) + '" onmousedown="event.preventDefault()" onclick="ctInsertTable(' + jsq(ctx) + ')">แทรกตาราง</button>' +
+      '<button type="button" class="btn sm ct-tb" id="ctRowAdd-' + esc(ctx) + '" onmousedown="event.preventDefault()" onclick="ctTableRow(' + jsq(ctx) + ',1)">+ แถว</button>' +
+      '<button type="button" class="btn sm ct-tb" id="ctRowDel-' + esc(ctx) + '" onmousedown="event.preventDefault()" onclick="ctTableRow(' + jsq(ctx) + ',-1)">− แถว</button>' +
+    '</span></div>';
+}
+
+/** กล่อง "คลิกเพื่อใส่ข้อมูล" — ชื่อช่องมาจากเซิร์ฟเวอร์ (CT.fields) · ปุ่มอ้างด้วยลำดับ ไม่ฝังชื่อใน onclick */
+function ctFieldsBoxHtml(ctx){
+  var f = CT.fields || [];
+  if (!f.length) return '';
+  var one = function(group){
+    return f.map(function(x, i){ return { x: x, i: i }; }).filter(function(o){ return o.x.group === group; }).map(function(o){
+      return '<button type="button" class="btn sm ct-fld" data-ct-field="' + esc(o.x.name) + '" onmousedown="event.preventDefault()" onclick="ctInsertField(' + jsq(ctx) + ',' + o.i + ')">' + esc(o.x.name) + '</button>';
+    }).join('');
+  };
+  return '<div class="ct-fields" id="ctFields-' + esc(ctx) + '"><div class="ct-fields-h">คลิกเพื่อใส่ข้อมูล <span class="faint">(แทรกที่ตำแหน่งเคอร์เซอร์)</span></div>' +
+    '<div class="ct-fld-row">' + one('main') + '</div>' +
+    (f.some(function(x){ return x.group === 'extra'; }) ? '<div class="ct-fields-h mt8">ช่องเพิ่มเติม</div><div class="ct-fld-row">' + one('extra') + '</div>' : '') + '</div>';
+}
+
+function ctEditorHtml(ctx, editable){
+  return (editable ? ctToolbarHtml(ctx) : '') +
+    '<div class="ct-edit' + (editable ? '' : ' ro') + '" id="ctEd-' + esc(ctx) + '" ' + (editable ? 'contenteditable="true" ' : '') + 'role="textbox" aria-multiline="true" aria-label="ข้อความสัญญาเช่า" spellcheck="false"></div>' +
+    (editable ? ctFieldsBoxHtml(ctx) : '');
+}
+
+/** ใส่ข้อความที่เซิร์ฟเวอร์กรองแล้วลงตัวแก้ + ผูกเหตุการณ์ */
+function ctEditorLoad(ctx, html){
+  var el = document.getElementById('ctEd-' + ctx);
+  if (!el) return;
+  el.innerHTML = html || '';                       // html = ข้อความที่เซิร์ฟเวอร์กรองแล้วเท่านั้น
+  CT.ranges[ctx] = null;
+  var keep = function(){ ctSaveRange(ctx); };
+  ['keyup', 'mouseup', 'focus', 'blur'].forEach(function(ev){ el.addEventListener(ev, keep); });
+  el.addEventListener('input', function(){ ctChanged(ctx); });
+  el.addEventListener('focus', function(){ CT.last = ctx; });
+  el.addEventListener('paste', ctPaste);
+  try { document.execCommand('styleWithCSS', false, true); } catch (e) {}
+}
+
+function ctEd(ctx){ return document.getElementById('ctEd-' + (ctx || CT.last)); }
+
+function ctSaveRange(ctx){
+  var el = ctEd(ctx), sel = window.getSelection && window.getSelection();
+  if (!el || !sel || !sel.rangeCount) return;
+  var r = sel.getRangeAt(0);
+  if (el.contains(r.commonAncestorContainer)) CT.ranges[ctx] = r.cloneRange();
+}
+
+/** เอาเคอร์เซอร์กลับที่เดิม (ไม่มี → ท้ายข้อความ) */
+function ctRestore(ctx){
+  var el = ctEd(ctx);
+  if (!el) return null;
+  el.focus();
+  var sel = window.getSelection(), r = CT.ranges[ctx];
+  sel.removeAllRanges();
+  if (r && el.contains(r.commonAncestorContainer)) sel.addRange(r);
+  else { r = document.createRange(); r.selectNodeContents(el); r.collapse(false); sel.addRange(r); }
+  CT.last = ctx;
+  return el;
+}
+
+function ctCmd(cmd){
+  if (!ctRestore(CT.last)) return;
+  try { document.execCommand(cmd, false, null); } catch (e) {}
+  ctSaveRange(CT.last);
+  ctChanged(CT.last);
+}
+
+function ctSize(sel){
+  var v = sel.value; if (!v) return;
+  if (ctRestore(CT.last)) { try { document.execCommand('fontSize', false, v); } catch (e) {} ctSaveRange(CT.last); ctChanged(CT.last); }
+  sel.value = '';
+}
+
+/** แทรกช่องข้อมูล {ชื่อ} ณ เคอร์เซอร์ — เป็นข้อความธรรมดา (insertText) ไม่ผ่าน HTML */
+function ctInsertField(ctx, i){
+  var f = CT.fields && CT.fields[i];
+  if (!f || !ctRestore(ctx)) return;
+  try { document.execCommand('insertText', false, f.token); } catch (e) {}
+  ctSaveRange(ctx);
+  ctChanged(ctx);
+}
+
+function ctInsertTable(ctx){
+  var r = Math.max(1, Math.min(20, parseInt((document.getElementById('ctTr-' + ctx) || {}).value, 10) || 2));
+  var c = Math.max(1, Math.min(8, parseInt((document.getElementById('ctTc-' + ctx) || {}).value, 10) || 2));
+  var row = '<tr>' + new Array(c + 1).join('<td><br></td>') + '</tr>';
+  var html = '<table class="ct-tbl"><tbody>' + new Array(r + 1).join(row) + '</tbody></table><p><br></p>';
+  if (!ctRestore(ctx)) return;
+  try { document.execCommand('insertHTML', false, html); } catch (e) {}
+  ctSaveRange(ctx);
+  ctChanged(ctx);
+}
+
+/** เพิ่ม (+1) / ลบ (−1) แถวที่เคอร์เซอร์อยู่ในตาราง */
+function ctTableRow(ctx, dir){
+  var el = ctRestore(ctx);
+  if (!el) return;
+  var sel = window.getSelection(), n = sel.rangeCount ? sel.getRangeAt(0).startContainer : null;
+  while (n && n !== el && !(n.nodeType === 1 && n.tagName === 'TR')) n = n.parentNode;
+  if (!n || n === el) { toast('วางเคอร์เซอร์ในช่องของตารางก่อน', 'err'); return; }
+  var tr = n, table = tr; while (table && table.tagName !== 'TABLE') table = table.parentNode;
+  if (dir > 0) {
+    var copy = tr.cloneNode(true);
+    Array.prototype.forEach.call(copy.querySelectorAll('td,th'), function(td){ td.innerHTML = '<br>'; });
+    tr.parentNode.insertBefore(copy, tr.nextSibling);
+  } else {
+    var rows = table ? table.querySelectorAll('tr').length : 0;
+    if (rows <= 1 && table) table.parentNode.removeChild(table); else tr.parentNode.removeChild(tr);
+  }
+  ctChanged(ctx);
+}
+
+/* ---------------- วาง (paste): ทำความสะอาดเบื้องต้น — ความปลอดภัยจริงอยู่ที่ตัวกรองเซิร์ฟเวอร์ ---------------- */
+
+var CT_PASTE_TAGS = /^(P|BR|B|STRONG|I|EM|U|S|H1|H2|H3|H4|UL|OL|LI|TABLE|THEAD|TBODY|TR|TH|TD|SPAN|DIV|BLOCKQUOTE|HR)$/;
+var CT_PASTE_SKIP = /^(SCRIPT|STYLE|IFRAME|OBJECT|SVG|MATH|A|FORM|TEXTAREA|SELECT|BUTTON|HEAD|TITLE|NOSCRIPT|TEMPLATE|META|LINK)$/;
+
+function ctPasteStyle(st){
+  var out = '';
+  ['text-align', 'font-weight', 'font-style', 'text-decoration'].forEach(function(k){
+    var v = st && st.getPropertyValue(k);
+    if (v && /^[a-z -]{1,30}$/.test(v)) out += k + ':' + v + ';';
+  });
+  return out;
+}
+
+function ctPasteWalk(node){
+  var out = '';
+  Array.prototype.forEach.call(node.childNodes, function(c){
+    if (c.nodeType === 3) { out += esc(c.nodeValue); return; }
+    if (c.nodeType !== 1) return;
+    var tag = c.tagName;
+    if (CT_PASTE_SKIP.test(tag)) return;
+    var inner = ctPasteWalk(c);
+    if (!CT_PASTE_TAGS.test(tag)) { out += inner; return; }
+    var low = tag.toLowerCase();
+    if (low === 'br' || low === 'hr') { out += '<' + low + '>'; return; }
+    var st = ctPasteStyle(c.style), attrs = st ? ' style="' + st + '"' : '';
+    if (low === 'table') attrs += ' class="ct-tbl"';
+    if ((low === 'td' || low === 'th')) {
+      var cs = parseInt(c.getAttribute('colspan'), 10), rs = parseInt(c.getAttribute('rowspan'), 10);
+      if (cs > 1 && cs < 20) attrs += ' colspan="' + cs + '"';
+      if (rs > 1 && rs < 20) attrs += ' rowspan="' + rs + '"';
+    }
+    out += '<' + low + attrs + '>' + inner + '</' + low + '>';
+  });
+  return out;
+}
+
+/** วางจาก Word/Horga/เว็บ: ใช้แค่โครงสร้างพื้นฐาน (ไม่ใช้ HTML ดิบจากคลิปบอร์ด) */
+function ctPaste(e){
+  var cd = e.clipboardData;
+  if (!cd) return;
+  e.preventDefault();
+  var html = cd.getData('text/html'), text = cd.getData('text/plain');
+  try {
+    if (html) {
+      var doc = new DOMParser().parseFromString(html, 'text/html');
+      var clean = ctPasteWalk(doc.body);
+      if (clean.replace(/<[^>]*>/g, '').trim() || /<(hr|br|table)/.test(clean)) { document.execCommand('insertHTML', false, clean); return; }
+    }
+    document.execCommand('insertText', false, text || '');
+  } catch (err) { try { document.execCommand('insertText', false, text || ''); } catch (e2) {} }
+}
+
+/** มีการแก้ในตัวแก้ — นับ "ยังไม่บันทึก" เฉพาะตัวแก้แม่แบบ (ตัวแก้ข้อความห้องเปิดในหน้าต่างแยก) */
+function ctChanged(ctx){ if (ctx === 'tpl') { CT.dirty = true; ctMarkDirty(); } else if (ctx === 'room') CT.roomDirty = true; }
+
+function ctMarkDirty(){
+  var s = document.getElementById('ctStatus');
+  if (s) s.textContent = 'ยังไม่ได้บันทึก';
+  var ed = ctEd('tpl');
+  if (ed && CT.cur) CT.draft = { id: CT.cur.id, isNew: CT.cur.isNew === true, html: ed.innerHTML, name: (document.getElementById('ctName') || {}).value };
+}
+
+/* ---------------- แท็บ "สัญญาเช่า" ในตั้งค่าหอพัก ---------------- */
+
+if (typeof BS_TABS !== 'undefined') BS_TABS.push({ id: 'contract', label: 'สัญญาเช่า', needEdit: true });
+
+function ctWarnCard(d){
+  var g = bsInfoGroups(d).filter(function(x){ return x.id === 'tenancy'; })[0];
+  var b = d.building || {};
+  return card(g.title, '<dl class="bs-kv">' + g.fields.map(function(f){
+    var v = b[f.key], txt = (v == null || String(v).trim() === '') ? '<span class="faint">–</span>' : esc(f.show ? f.show(v) : v);
+    return '<dt>' + esc(f.label) + '</dt><dd data-bs-k="' + esc(f.key) + '">' + txt + '</dd>';
+  }).join('') + '</dl>', d.canEdit ? '<button type="button" class="btn sm" data-bs-edit="tenancy" onclick="bsFormInfo(\'tenancy\')">✏️ แก้ไข</button>' : '');
+}
+
+if (typeof BS_VIEWS !== 'undefined') {
+  BS_VIEWS.contract = function(d){
+    return '<div class="grid g2 mb12">' + ctWarnCard(d) + '</div>' +
+      '<div class="bs-note mb12">สัญญาต้องเป็นไปตามประกาศ สคบ. 2568 (แบบ ก) — ตรวจข้อความเองก่อนใช้</div>' +
+      '<div class="card" id="ctCard"><div class="card-h"><h3>📄 แม่แบบสัญญาเช่า</h3></div><div class="card-b" id="ctBody"><div class="faint">กำลังโหลด…</div></div></div>';
+  };
+}
+
+/** เรียกจาก ROUTES.billSettings.after — โหลดข้อมูลแท็บนี้ */
+function ctAfter(){
+  if (typeof BS === 'undefined' || BS.tab !== 'contract') return;
+  CT.err = ''; CT.ready = false;
+  if (!CT.draft) CT.dirty = false;
+  Promise.all([callApi('contractTpl.list'), callApi('contractTpl.fields')]).then(function(r){
+    CT.list = r[0].templates || []; CT.defaultId = r[0].defaultId || ''; CT.fields = r[1].fields || []; CT.virtual = r[0].virtual === true;
+    if (CT.draft && CT.draft.isNew) {                 // แม่แบบใหม่ที่ยังไม่บันทึก — กู้กลับมา (ไม่หายตอนสลับแท็บ)
+      CT.cur = { id: '', isNew: true, name: CT.draft.name || 'Template ใหม่', html: CT.draft.html, history: [], isDefault: false, archived: false };
+      CT.curId = ''; CT.unknown = []; CT.dirty = true; ctDraw(); return;
+    }
+    var has = function(id){ return CT.list.some(function(t){ return t.id === id; }); };
+    var want = CT.curId && has(CT.curId) ? CT.curId : (CT.defaultId && has(CT.defaultId) ? CT.defaultId : (CT.list.length ? CT.list[0].id : ''));
+    if (!want && !CT.virtual) throw new Error('ยังไม่มีแม่แบบสัญญา — กด "+ เพิ่ม Template"');
+    return ctPick(want, true);
+  }).catch(function(e){
+    CT.err = (e && e.message) || String(e);
+    var b = document.getElementById('ctBody');
+    if (b) b.innerHTML = '<div class="bs-note warn" id="ctErr">' + esc(CT.err) + '</div>' +
+      (ctIsAdmin() ? '<div class="mt8"><button type="button" class="btn sm" id="ctAdd" onclick="ctNew()">+ เพิ่ม Template</button></div>' : '');
+    CT.ready = true;
+  });
+}
+
+/** เลือก/โหลดแม่แบบมาแสดง (force = ข้ามการถามเรื่องข้อความที่ยังไม่บันทึก) */
+function ctPick(id, force){
+  if (!force && CT.dirty) { confirmAction('มีข้อความที่ยังไม่ได้บันทึก — ทิ้งการแก้ไขแล้วเปลี่ยนแม่แบบ?', function(){ CT.dirty = false; CT.draft = null; ctPick(id, true); }, function(){ var s = document.getElementById('ctSel'); if (s) s.value = (CT.cur && CT.cur.isNew) ? '__new' : (CT.cur ? CT.cur.id : ''); }); return Promise.resolve(); }
+  return callApi('contractTpl.get', id ? { id: id } : {}).then(function(r){
+    CT.cur = r.template; CT.curId = r.template.id; CT.unknown = r.unknownFields || [];
+    if (CT.draft && CT.draft.id === CT.cur.id) { CT.cur = Object.assign({}, CT.cur, { html: CT.draft.html, name: CT.draft.name || CT.cur.name }); CT.dirty = true; }
+    else { CT.dirty = false; CT.draft = null; }
+    ctDraw();
+  });
+}
+
+function ctDraw(){
+  var body = document.getElementById('ctBody');
+  if (!body || !CT.cur) return;
+  var admin = ctIsAdmin(), cur = CT.cur, isNew = cur.isNew === true, virtual = cur.virtual === true;
+  var opts = CT.list.map(function(t){
+    return '<option value="' + esc(t.id) + '"' + (!isNew && t.id === cur.id ? ' selected' : '') + '>' + esc(t.name) + (t.isDefault ? ' (ค่าเริ่มต้น)' : '') + (t.archived ? ' (ซ่อน)' : '') + '</option>';
+  }).join('') + (isNew ? '<option value="__new" selected>' + esc(cur.name || 'Template ใหม่') + ' (ยังไม่บันทึก)</option>' : '');
+  body.innerHTML =
+    '<div class="ct-top">' +
+      '<label class="ct-l">เลือก Template<select class="sel" id="ctSel" onchange="ctSelChange(this.value)">' + opts + '</select></label>' +
+      (admin ? '<button type="button" class="btn sm" id="ctAdd" onclick="ctNew()">+ เพิ่ม Template</button>' : '') +
+    '</div>' +
+    '<div class="ct-top">' +
+      '<label class="ct-l ct-grow">ชื่อแม่แบบ<input class="inp" id="ctName" maxlength="80" value="' + esc(cur.name || '') + '"' + (admin ? '' : ' readonly') + ' oninput="ctMarkDirty();CT.dirty=true"></label>' +
+      (admin ? '<span class="ct-btns">' +
+        (isNew || virtual || cur.isDefault || cur.archived ? '' : '<button type="button" class="btn sm" id="ctDefault" onclick="ctSetDefault()">ตั้งเป็นค่าเริ่มต้น</button>') +
+        (cur.archived ? '<button type="button" class="btn sm" id="ctUnarchive" onclick="ctSave({ archived: false })">เลิกซ่อน</button>' : '') +
+        (isNew || virtual ? '' : '<button type="button" class="btn sm dgr" id="ctRemove" onclick="ctRemove()">ลบ/ซ่อน</button>') +
+      '</span>' : '') +
+    '</div>' +
+    (cur.isDefault ? '<div class="ct-badges"><span class="b ok">ค่าเริ่มต้น</span></div>' : '') +
+    (cur.archived ? '<div class="bs-note warn mb8" id="ctArch">แม่แบบนี้ถูกซ่อนไว้ — เลือกใช้กับห้องใหม่ไม่ได้ (ห้องที่ใช้อยู่เดิมยังพิมพ์ได้)</div>' : '') +
+    (virtual ? '<div class="bs-note mb8" id="ctVirtual">นี่คือแม่แบบเริ่มต้นของระบบ (ยังไม่ได้บันทึก) — แก้ข้อความแล้วกด "บันทึกสัญญา" เพื่อเริ่มใช้</div>' : '') +
+    (admin ? '' : '<div class="bs-note mb8" id="ctRo">ดูได้อย่างเดียว — แก้แม่แบบได้เฉพาะผู้ดูแล</div>') +
+    ctEditorHtml('tpl', admin) +
+    '<div class="ct-warn" id="ctWarn"></div>' +
+    '<div class="ct-foot"><span class="faint" id="ctStatus">' + (CT.dirty ? 'ยังไม่ได้บันทึก' : (cur.updatedAt ? 'บันทึกล่าสุด ' + esc(String(cur.updatedAt).slice(0, 16).replace('T', ' ')) : '')) + '</span>' +
+      '<span class="ct-btns">' +
+        (!isNew && !virtual && (cur.history || []).length ? '<button type="button" class="btn sm" id="ctHist" onclick="ctHistory()">🕘 ประวัติรุ่นก่อน (' + cur.history.length + ')</button>' : '') +
+        '<button type="button" class="btn sm" id="ctPreview" onclick="ctPreview()">👁️ ดูตัวอย่าง</button>' +
+        (admin ? '<button type="button" class="btn pri" id="ctSave" onclick="ctSave()">💾 บันทึกสัญญา</button>' : '') +
+      '</span></div>';
+  ctEditorLoad('tpl', cur.html);
+  ctWarnShow(CT.unknown);
+  CT.ready = true;
+}
+
+function ctWarnShow(list){
+  var w = document.getElementById('ctWarn');
+  if (!w) return;
+  w.innerHTML = (list && list.length) ? '<div class="bs-note warn" id="ctUnknown">⚠️ ' + list.map(function(x){ return esc(x); }).join(' · ') + '</div>' : '';
+}
+
+function ctSelChange(v){
+  if (v === '__new') return;
+  ctPick(v, false);
+}
+
+function ctNew(){
+  var go2 = function(){
+    var base = CT.cur || { name: 'Template', html: '' }; CT.list = CT.list || [];
+    var ed = ctEd('tpl');
+    CT.cur = { id: '', isNew: true, name: 'Template ที่ ' + (CT.list.length + 1), html: ed ? ed.innerHTML : base.html, history: [], isDefault: false, archived: false };
+    CT.curId = ''; CT.unknown = []; CT.dirty = true; CT.draft = null;
+    ctDraw(); ctMarkDirty();
+    var n = document.getElementById('ctName'); if (n) { n.focus(); n.select(); }
+  };
+  go2();
+}
+
+function ctSave(extra){
+  var cur = CT.cur, ed = ctEd('tpl'), name = document.getElementById('ctName');
+  if (!cur || !ed) return;
+  var payload = { name: name ? name.value : cur.name, html: ed.innerHTML };
+  if (!cur.isNew && !cur.virtual) payload.id = cur.id;
+  if (extra && extra.archived === false) payload.archived = false;
+  var btn = document.getElementById('ctSave'); if (btn) btn.disabled = true;
+  callApi('contractTpl.save', payload).then(function(r){
+    CT.dirty = false; CT.draft = null; CT.curId = r.template.id; CT.unknown = r.warnings || [];
+    toast('บันทึกสัญญาแล้ว', 'ok');
+    return Promise.all([callApi('contractTpl.list')]).then(function(x){
+      CT.list = x[0].templates || []; CT.defaultId = x[0].defaultId || '';
+      CT.cur = r.template; ctDraw(); ctWarnShow(CT.unknown);
+    });
+  }).catch(function(e){ if (btn) btn.disabled = false; toast((e && e.message) || String(e), 'err'); });
+}
+
+function ctSetDefault(){
+  if (!CT.cur || !CT.cur.id) return;
+  callApi('contractTpl.setDefault', { id: CT.cur.id }).then(function(){ toast('ตั้งเป็นค่าเริ่มต้นแล้ว', 'ok'); CT.dirty = false; ctAfter(); })
+    .catch(function(e){ toast((e && e.message) || String(e), 'err'); });
+}
+
+function ctRemove(){
+  var cur = CT.cur;
+  if (!cur || !cur.id) return;
+  confirmAction('ลบแม่แบบ "' + cur.name + '" ? ถ้ามีห้องเลือกใช้อยู่ ระบบจะซ่อนแทน (ห้องเดิมยังพิมพ์ได้)', function(){
+    callApi('contractTpl.remove', { id: cur.id }).then(function(r){
+      toast(r.removed ? 'ลบแม่แบบแล้ว' : 'ซ่อนแม่แบบแล้ว (มีห้องใช้อยู่)', 'ok');
+      CT.dirty = false; CT.draft = null; CT.curId = null; ctAfter();
+    }).catch(function(e){ toast((e && e.message) || String(e), 'err'); });
+  });
+}
+
+/* ---------------- ประวัติรุ่นก่อน ---------------- */
+
+function ctHistory(){
+  var cur = CT.cur;
+  if (!cur || !cur.id) return;
+  var rows = (cur.history || []).map(function(h, i){
+    return '<tr><td>' + esc(String(h.at || '').slice(0, 16).replace('T', ' ')) + '</td><td>' + esc(h.by || '–') + '</td><td>' + Math.round((h.size || 0) / 1024 * 10) / 10 + ' KB</td>' +
+      '<td class="nowrap"><button type="button" class="btn sm" data-ct-hview="' + i + '" onclick="ctHistView(' + i + ')">ดู</button> ' +
+      '<button type="button" class="btn sm" data-ct-hrest="' + i + '" onclick="ctHistRestore(' + i + ')">กู้คืน</button></td></tr>';
+  }).reverse().join('');
+  openModal('🕘 ประวัติรุ่นก่อน — ' + cur.name,
+    '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>เมื่อ</th><th>โดย</th><th>ขนาด</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+    '<div class="ct-hview" id="ctHView" hidden></div>',
+    '<button class="btn" onclick="closeModal()">ปิด</button>', true);
+}
+
+function ctHistFetch(i){
+  return callApi('contractTpl.get', { id: CT.cur.id, historyIndex: i }).then(function(r){ return r.historyHtml || ''; });
+}
+function ctHistView(i){
+  ctHistFetch(i).then(function(html){
+    var box = document.getElementById('ctHView');
+    if (!box) return;
+    box.hidden = false;
+    box.innerHTML = html;                          // ข้อความที่เซิร์ฟเวอร์กรองแล้ว
+  }).catch(function(e){ toast((e && e.message) || String(e), 'err'); });
+}
+function ctHistRestore(i){
+  ctHistFetch(i).then(function(html){
+    closeModal();
+    CT.cur = Object.assign({}, CT.cur, { html: html }); CT.dirty = true;
+    ctDraw(); ctMarkDirty();
+    toast('นำรุ่นก่อนหน้ามาใส่ในตัวแก้แล้ว — กด "บันทึกสัญญา" เพื่อใช้', 'ok');
+  }).catch(function(e){ toast((e && e.message) || String(e), 'err'); });
+}
+
+/* ---------------- ตัวอย่าง + หน้าพิมพ์ ---------------- */
+
+function ctPreview(){
+  var ed = ctEd('tpl');
+  if (!ed) return;
+  callApi('contractTpl.preview', { html: ed.innerHTML }).then(function(r){
+    ctPrintOpen({ html: r.html, title: 'ตัวอย่างสัญญาเช่า (ข้อมูลตัวอย่าง)', preview: true, unknown: r.unknown || [] });
+  }).catch(function(e){ toast((e && e.message) || String(e), 'err'); });
+}
+
+/** พิมพ์สัญญาของการเข้าพัก (EDITOR ขึ้นไป · ผู้ที่ไม่ใช่ผู้ดูแลเห็นค่าปิดบัง) */
+function ctPrintRoom(tenancyId, room){
+  callApi('contract.render', { tenancyId: tenancyId }).then(function(r){
+    ctPrintOpen({ html: r.html, title: 'สัญญาเช่า ห้อง ' + room, missing: r.missing || [], unknown: r.unknown || [], masked: !!r.masked, templateName: r.templateName, overridden: !!r.overridden });
+  }).catch(function(e){ toast((e && e.message) || String(e), 'err'); });
+}
+
+var CT_TITLE = null;
+
+function ctPrintOpen(o){
+  ctPrintClose();
+  CT_TITLE = document.title;
+  document.title = 'สัญญาเช่า';                    // ไม่ใส่ชื่อ/เลขบัตร/ที่อยู่ในหัวหน้าต่าง (ชื่อไฟล์ PDF)
+  var root = document.createElement('div');
+  root.id = 'ctRoot'; root.className = 'ct-ov';
+  var miss = o.missing || [], unk = o.unknown || [];
+  root.innerHTML =
+    '<div class="ct-pbar"><b class="ct-pt" id="ctPTitle">' + esc(o.title || 'สัญญาเช่า') + '</b>' +
+      '<span class="ct-psp"><button type="button" class="btn pri" id="ctPrint" onclick="ctDoPrint()">🖨️ พิมพ์</button><button type="button" class="btn" id="ctClose" onclick="ctPrintClose()">ปิด</button></span></div>' +
+    '<div class="ct-notes">' +
+      (o.preview ? '<div class="bs-note" id="ctPrevNote">ตัวอย่างนี้ใช้ข้อมูลสมมติ ไม่ใช่ข้อมูลของผู้เช่าจริง</div>' : '') +
+      (o.masked ? '<div class="bs-note warn" id="ctMaskNote">ข้อมูลส่วนบุคคลของผู้เช่า (ชื่อ เลขบัตร โทร ที่อยู่) ถูกปิดบัง — ให้ผู้ดูแลพิมพ์ฉบับจริง</div>' : '') +
+      (miss.length ? '<div class="bs-note warn ct-miss" id="ctMissing">ช่องที่ยังไม่มีข้อมูล (จะเป็นจุดไข่ปลาให้เขียนมือ): ' + miss.map(function(x){ return esc(x); }).join(' · ') + '</div>' : '') +
+      (unk.length ? '<div class="bs-note warn ct-miss" id="ctUnk">ไม่รู้จักช่อง: ' + unk.map(function(x){ return esc('{' + x + '}'); }).join(' · ') + ' (แสดงตามที่พิมพ์)</div>' : '') +
+    '</div>' +
+    '<div class="ct-pbody" id="ctPBody"><div class="ct-sheet" id="ctSheet"></div></div>';
+  document.body.appendChild(root);
+  document.getElementById('ctSheet').innerHTML = o.html || '';     // ข้อความที่เซิร์ฟเวอร์กรอง+เติมค่า (escape) แล้วเท่านั้น
+  document.body.classList.add('ct-open');
+  document.body.style.overflow = 'hidden';
+  ctFit();
+}
+
+function ctFit(){
+  var body = document.getElementById('ctPBody'), sheet = document.getElementById('ctSheet');
+  if (!body || !sheet) return;
+  sheet.style.zoom = Math.min(1, Math.max(0.3, (body.clientWidth - 16) / 794));
+}
+window.addEventListener('resize', function(){ if (document.getElementById('ctRoot')) ctFit(); });
+
+function ctPrintClose(){
+  var root = document.getElementById('ctRoot');
+  if (root) root.parentNode.removeChild(root);
+  document.body.classList.remove('ct-open');
+  if (!document.getElementById('idocRoot')) document.body.style.overflow = '';
+  if (CT_TITLE !== null) { document.title = CT_TITLE; CT_TITLE = null; }
+  ctPageStyleOff();
+}
+/* Esc ในหน้าพิมพ์ปิดเฉพาะหน้าพิมพ์ (ดักก่อน — ไม่ให้หน้าต่างที่เปิดค้างอยู่ข้างล่างถูกปิดตาม) */
+window.addEventListener('keydown', function(e){ if (e.key === 'Escape' && document.getElementById('ctRoot')) { e.stopPropagation(); e.preventDefault(); ctPrintClose(); } }, true);
+
+/** กำหนด @page A4 แนวตั้ง ขอบ 2 ซม. เฉพาะตอนพิมพ์สัญญา (เบราว์เซอร์ที่ไม่รู้จัก named page จะไม่ตกไปใช้กฎแนวนอนของรายงาน) */
+function ctPageStyleOn(){
+  ctPageStyleOff();
+  var st = document.createElement('style');
+  st.id = 'ctPageStyle'; st.textContent = '@page{size:A4 portrait;margin:2cm}';
+  document.head.appendChild(st);
+}
+function ctPageStyleOff(){ var o = document.getElementById('ctPageStyle'); if (o && o.parentNode) o.parentNode.removeChild(o); }
+window.addEventListener('afterprint', ctPageStyleOff);
+
+function ctDoPrint(){
+  var sheet = document.getElementById('ctSheet');
+  if (sheet) sheet.style.zoom = 1;
+  ctPageStyleOn();
+  try { window.print(); } catch (e) { ctPageStyleOff(); toast('เครื่องนี้สั่งพิมพ์ไม่ได้', 'err'); }
+  ctFit();
+}
+
+/* ---------------- หน้าต่างห้อง › แท็บสัญญาเช่า ---------------- */
+
+/** ส่วนพิมพ์/แก้ข้อความสัญญาของห้อง — ใส่ต่อท้ายแท็บสัญญาเช่า (a = การเข้าพักปัจจุบัน) · ตัวเลือกแม่แบบโหลดตามหลัง (ctRoomInit) */
+function ctRoomPane(a){
+  if (!a || !canEdit()) return '';
+  return '<div class="card mt12" id="ctRoomCard" data-tenancy="' + esc(a.id) + '"><div class="card-h"><h3>📄 สัญญาเช่า (เอกสารพิมพ์)</h3></div><div class="card-b" id="ctRoomBox"><div class="faint">กำลังโหลด…</div></div></div>';
+}
+
+function ctRoomInit(){
+  var card2 = document.getElementById('ctRoomCard'), box = document.getElementById('ctRoomBox');
+  if (!card2 || !box) return;
+  var a = TNR.cache && TNR.cache.active;
+  if (!a) return;
+  callApi('contractTpl.list').then(function(r){
+    var admin = ctIsAdmin(), list = r.templates || [];
+    var selId = a.templateId || '';
+    var def = list.filter(function(t){ return t.id === r.defaultId; })[0];
+    var opts = '<option value=""' + (!selId ? ' selected' : '') + '>ใช้ค่าเริ่มต้น' + (def ? ' (' + esc(def.name) + ')' : '') + '</option>' +
+      list.filter(function(t){ return !t.archived || t.id === selId; }).map(function(t){
+        return '<option value="' + esc(t.id) + '"' + (t.id === selId ? ' selected' : '') + '>' + esc(t.name) + (t.archived ? ' (ซ่อน)' : '') + '</option>'; }).join('');
+    box.innerHTML =
+      (a.hasRoomText ? '<div class="ct-badges"><span class="b warn" id="ctRoomBadge">ใช้ข้อความเฉพาะห้องนี้</span>' +
+        (admin ? ' <button type="button" class="btn sm" id="ctRoomReset" onclick="ctRoomReset()">กลับไปใช้แม่แบบ</button>' : '') + '</div>' : '') +
+      (admin && !r.virtual ? '<label class="ct-l">แม่แบบของห้องนี้<select class="sel" id="ctRoomSel" onchange="ctRoomSetTpl(this.value)">' + opts + '</select></label>' : '') +
+      '<div class="row mt8">' +
+        '<button type="button" class="btn pri" id="ctRoomPrint" onclick="ctPrintRoom(' + jsq(a.id) + ',' + jsq(TNR.room) + ')">🖨️ พิมพ์สัญญาเช่า</button>' +
+        (admin ? '<button type="button" class="btn" id="ctRoomEdit" onclick="ctRoomEditOpen()">✏️ แก้ไขข้อความสัญญาห้อง ' + esc(TNR.room) + '</button>' : '') +
+      '</div>' +
+      (admin ? '' : '<div class="hint mt8">ข้อมูลส่วนบุคคลในสัญญาจะถูกปิดบัง — ให้ผู้ดูแลพิมพ์ฉบับจริง</div>');
+  }).catch(function(e){ box.innerHTML = '<div class="bs-note warn">' + esc((e && e.message) || String(e)) + '</div>'; });
+}
+
+function ctRoomSetTpl(id){
+  var a = TNR.cache && TNR.cache.active;
+  if (!a) return;
+  callApi('contract.setTemplate', { tenancyId: a.id, templateId: id }).then(function(){ toast('เลือกแม่แบบของห้องนี้แล้ว', 'ok'); tnrReopen(); })
+    .catch(function(e){ toast((e && e.message) || String(e), 'err'); });
+}
+
+function ctRoomReset(){
+  var a = TNR.cache && TNR.cache.active;
+  if (!a) return;
+  confirmAction('ล้างข้อความเฉพาะห้องนี้ แล้วกลับไปใช้แม่แบบ? (ข้อความเฉพาะห้องจะหาย)', function(){
+    callApi('contract.resetRoomText', { tenancyId: a.id }).then(function(){ toast('กลับไปใช้แม่แบบแล้ว', 'ok'); tnrReopen(); })
+      .catch(function(e){ toast((e && e.message) || String(e), 'err'); });
+  });
+}
+
+/** แก้ข้อความสัญญาเฉพาะห้อง: ตั้งต้นจากข้อความที่ห้องนี้ใช้อยู่ (ข้อความเฉพาะห้อง หรือแม่แบบ) — ยังเป็นช่อง {…} ไม่ใช่ข้อมูลจริง */
+function ctRoomEditOpen(){
+  var a = TNR.cache && TNR.cache.active;
+  if (!a) return;
+  Promise.all([callApi('contract.render', { tenancyId: a.id }), CT.fields ? Promise.resolve({ fields: CT.fields }) : callApi('contractTpl.fields')]).then(function(r){
+    CT.fields = r[1].fields || [];
+    CT.rm = { tenancyId: a.id, room: TNR.room };
+    openModal('✏️ แก้ไขข้อความสัญญาห้อง ' + TNR.room,
+      '<div class="bs-note mb8">แก้เฉพาะห้องนี้ — ไม่กระทบแม่แบบและห้องอื่น · ' + (r[0].overridden ? 'ตอนนี้ใช้ข้อความเฉพาะห้องอยู่' : 'ตั้งต้นจากแม่แบบ "' + esc(r[0].templateName || '') + '"') + '</div>' +
+      ctEditorHtml('room', true) + '<div class="ct-warn" id="ctRoomWarn"></div>',
+      '<button class="btn" id="ctRoomCancel" onclick="ctRoomCancel()">ยกเลิก</button><button class="btn pri" id="ctRoomSave" onclick="ctRoomSave()">💾 บันทึกข้อความห้องนี้</button>', true, ctRoomBeforeClose);
+    CT.roomDirty = false;
+    ctEditorLoad('room', r[0].source || '');
+    CT.last = 'room';
+  }).catch(function(e){ toast((e && e.message) || String(e), 'err'); });
+}
+
+/** ปิดหน้าต่างแก้ข้อความห้อง (พื้นหลัง/Esc/×/ยกเลิก): ถ้ายังไม่บันทึก ถามก่อนด้วยแถบในหน้าต่างเดิม (ไม่เปิดหน้าต่างซ้อน) */
+function ctRoomBeforeClose(){
+  if (!CT.roomDirty) { CT.roomDirty = false; return true; }
+  if (document.getElementById('ctRoomAsk')) return false;
+  var w = document.getElementById('ctRoomWarn');
+  if (w) w.insertAdjacentHTML('beforebegin', '<div class="bs-note warn mb8" id="ctRoomAsk">ข้อความที่แก้ยังไม่ได้บันทึก ' +
+    '<button type="button" class="btn sm dgr" id="ctRoomDiscard" onclick="ctRoomDiscard()">ปิดโดยไม่บันทึก</button> ' +
+    '<button type="button" class="btn sm" id="ctRoomKeep" onclick="ctRoomKeep()">แก้ต่อ</button></div>');
+  return false;
+}
+function ctRoomKeep(){ var a = document.getElementById('ctRoomAsk'); if (a && a.parentNode) a.parentNode.removeChild(a); }
+function ctRoomDiscard(){ CT.roomDirty = false; tnrReopen2(); }
+function ctRoomCancel(){ if (ctRoomBeforeClose()) tnrReopen2(); }
+
+function ctRoomSave(){
+  var ed = ctEd('room');
+  if (!ed || !CT.rm) return;
+  var btn = document.getElementById('ctRoomSave'); if (btn) btn.disabled = true;
+  callApi('contract.saveRoomText', { tenancyId: CT.rm.tenancyId, html: ed.innerHTML }).then(function(r){
+    CT.roomDirty = false;
+    toast('บันทึกข้อความสัญญาห้องนี้แล้ว' + ((r.warnings || []).length ? ' · มีช่องที่ไม่รู้จัก' : ''), 'ok');
+    tnrReopen();
+  }).catch(function(e){ if (btn) btn.disabled = false; toast((e && e.message) || String(e), 'err'); });
+}
+window.addEventListener('beforeunload', function(e){
+  if (CT.dirty || CT.roomDirty) { e.preventDefault(); e.returnValue = ''; return ''; }
+});
 </script>
 <script>
 /* =========================================================

@@ -49,13 +49,13 @@ ROUTES.billSettings = {
       (d.canEdit ? '' : '<div class="bs-note mb12">🔒 บัญชีนี้ดูได้อย่างเดียว — แก้ค่าตั้งบิลได้เฉพาะผู้ดูแลและผู้ที่แก้ไขได้</div>') +
       BS_VIEWS[BS.tab](d);
   },
-  after: function(){ bsCenterTab(); bsFillImages(); bsWaterLoad(); }
+  after: function(){ bsCenterTab(); bsFillImages(); bsWaterLoad(); if (typeof ctAfter === 'function') ctAfter(); }
 };
 
 /* ---------------- แท็บ ---------------- */
 
 function bsTabList(){
-  return BS_TABS.filter(function(t){ return typeof BS_VIEWS[t.id] === 'function'; });
+  return BS_TABS.filter(function(t){ return typeof BS_VIEWS[t.id] === 'function' && (!t.needEdit || bsCanEdit()); });
 }
 
 function bsTabStrip(tabs){
@@ -308,7 +308,7 @@ BS_VIEWS.info = function(d){
     }).join('') + '</dl>',
     d.canEdit ? '<button type="button" class="btn sm" data-bs-edit="' + esc(g.id) + '" onclick="bsFormInfo(' + jsq(g.id) + ')">✏️ แก้ไข</button>' : '');
   };
-  return '<div class="grid g2 mb12">' + bsBillHeadPreview(b) + cardOf(groups[1]) + cardOf(groups[4]) + '</div>';
+  return '<div class="grid g2 mb12">' + bsBillHeadPreview(b) + cardOf(groups[1]) + '</div>';
 };
 
 /** แท็บ "บิล": ผู้ออกบิล · ข้อความท้ายบิล · เลขล่าสุดจาก Horga · โลโก้/ลายเซ็น (การ์ดเดิม ย้ายมาจากแท็บข้อมูลหอ) */

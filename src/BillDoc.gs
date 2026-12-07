@@ -195,3 +195,53 @@ function billPayDoc_(p) {
   if (!String(vals.bill_tax_id || '').trim()) warnings.push('ยังไม่ได้ตั้ง "เลขประจำตัวผู้เสียภาษี" ในตั้งค่าหอพัก — ใบเสร็จต้องมีเลขผู้ออก (ม.105 ทวิ)');
   return { header: header, receipts: receipts, skipped: skipped, warnings: warnings };
 }
+
+/**
+ * ใบเสร็จแรกเข้า RI / ใบรับเงินประกัน RD (เฟส 2c) — p = { ids:[รหัสใบ MoveInReceipts], role } · ผู้แก้ไขขึ้นไปเท่านั้น (เหมือน billPay.doc)
+ * ใบที่ออกแล้ว/ยกเลิกที่เคยมีเลข → เอกสารมีเลขที่ · ร่าง "รอชำระ" → ใบแจ้งยอดแรกเข้า (notice) ไม่มีเลขที่ มี QR พร้อมเพย์ตามยอดรวม (บัญชีของห้อง)
+ * ร่างที่ยกเลิกโดยไม่เคยมีเลข → ข้าม · ยอดรวมเป็นสตางค์ · บรรทัดติดลบ (หักค่าจอง) ส่งมาตามจริง
+ */
+function moveInDoc_(p) {
+  requireBillHost_();
+  p = p || {};
+  if (roleRank_(p.role) < roleRank_(ROLE.EDITOR)) throw new Error('ดูใบสำหรับพิมพ์ได้เฉพาะผู้แก้ไขขึ้นไป');
+  if (!Array.isArray(p.ids) || !p.ids.length) throw new Error('ต้องระบุใบที่จะดู');
+  if (p.ids.length > 100) throw new Error('ดูใบได้ครั้งละไม่เกิน 100 ใบ');
+  var vals = billBuildingValues_();
+  var accounts = readRows_(SHEETS.BILL_ACCOUNTS);
+  var billRooms = {};
+  readRows_(SHEETS.BILL_ROOMS).forEach(function (r) { billRooms[String(r.room)] = r; });
+  var receipts = [], skipped = [], warnings = [];
+  p.ids.forEach(function (id) {
+    var r = findRow_(SHEETS.MOVEIN_RECEIPTS, String(id));
+    if (!r) { skipped.push({ id: String(id), reason: 'ไม่พบใบนี้' }); return; }
+    if (r.status === 'ยกเลิก' && !r.docNo) { skipped.push({ id: r.id, reason: 'ร่างที่ยกเลิกแล้ว ไม่มีเลขที่' }); return; }
+    var notice = r.status === 'รอชำระ';
+    var amount = Math.round(billNum_(r.amountSatang));
+    var lines = billInvParse_(r.lines, []).map(function (l) { return { key: String(l.key || ''), label: String(l.label || ''), satang: Math.round(billNum_(l.satang)) }; });
+    var acc = null;
+    accounts.forEach(function (a) { if (r.accountId && String(a.id) === String(r.accountId)) acc = a; });
+    var pay = null;
+    if (notice) {
+      pay = billDocPay_(billDocPickAccount_(accounts, billRooms[String(r.room)] ? billRooms[String(r.room)].accountId : ''), amount, String(r.room), false, false);
+      if (pay.warning) warnings.push(pay.warning);
+    }
+    var room = findRow_(SHEETS.ROOMS, String(r.room), 'room');
+    receipts.push({
+      id: r.id, kind: r.kind, docNo: String(r.docNo || ''), status: r.status, cancelled: r.status === 'ยกเลิก', notice: notice,
+      title: notice ? 'ใบแจ้งยอดแรกเข้า' : (r.kind === 'RD' ? 'ใบรับเงินประกัน' : 'ใบเสร็จรับเงิน (แรกเข้า)'),
+      room: String(r.room), tenant: room ? String(room.tenant || room.name || '') : '', payer: String(r.payer || ''),
+      payDate: String(r.payDate || ''), forMonth: String(r.forMonth || ''), lines: lines, amount: amount, amountText: billBahtText_(amount),
+      remainingSatang: amount, paidSatang: 0, pay: pay,
+      channel: String(r.channel || ''), accountName: acc ? String(acc.accountName || '') : '', bank: acc ? String(acc.bank || '') : '',
+      replacesDocNo: String(r.replacesDocNo || ''),
+      cancelReason: r.status === 'ยกเลิก' ? String(r.cancelReason || '') : '', cancelledAt: r.status === 'ยกเลิก' ? String(r.cancelledAt || '') : '',
+      note: String(r.note || ''), receiver: String(vals.bill_signer || '')
+    });
+  });
+  var header = billDocHeader_(vals);
+  header.footer = vals.bill_footer_receipt;
+  if (!String(vals.bill_name || '').trim()) warnings.push('ยังไม่ได้ตั้ง "ชื่อผู้ออกบิล" ในตั้งค่าหอพัก — ใบเสร็จต้องมีชื่อผู้ออก (ม.105 ทวิ)');
+  if (!String(vals.bill_tax_id || '').trim()) warnings.push('ยังไม่ได้ตั้ง "เลขประจำตัวผู้เสียภาษี" ในตั้งค่าหอพัก — ใบเสร็จต้องมีเลขผู้ออก (ม.105 ทวิ)');
+  return { header: header, receipts: receipts, skipped: skipped, warnings: warnings };
+}

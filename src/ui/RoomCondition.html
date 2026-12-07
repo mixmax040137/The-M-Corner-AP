@@ -1,0 +1,199 @@
+<script>
+/* =========================================================
+   RoomCondition.html — บันทึกสภาพห้อง (แนบท้ายสัญญา) (เฟส 2c ส่วน E · มีเฉพาะตอนรันบน Cloudflare)
+   ชิ้นส่วนใช้ซ้ำ (วิซาร์ดเข้าพัก / หน้าเซ็นออนไลน์ / ย้ายออกในเฟส 2e):
+     rmcMount(host, tenancyId, phase, opts)  วางตัวแก้ไขลงใน element ใดก็ได้ (opts.onSaved(record) หลังบันทึก)
+     rmcOpen(tenancyId, phase)               เปิดเป็นหน้าต่างแก้ไข (ใช้ rmcMount)
+     rmcA4Html(data, photos)                 A4 หนึ่งแผ่น "บันทึกสภาพห้อง (แนบท้ายสัญญา)" เป็น HTML ล้วน (ไม่เรียกเซิร์ฟเวอร์ — หน้าเซ็นออนไลน์ใช้ได้)
+                                             data = ผลของ roomCond.get · photos = { รหัสรูป: data URL }
+     rmcPrintOpen(tenancyId, phase)          เปิดหน้าพิมพ์ A4 (โหลดรูปก่อน)
+     rmcItemsToLines(v)                      ค่าตั้ง room_asset_items (JSON) → ข้อความหนึ่งบรรทัดต่อหนึ่งรายการ (ใช้ในตั้งค่าหอพัก)
+   รูปถ่าย: ย่อในเบราว์เซอร์ไม่เกิน 400 KB (bsUploadImage) แล้วเก็บในที่เก็บรูปเดิม — ข้อความจากข้อมูลผ่าน esc() ทุกจุด
+   ========================================================= */
+
+var RMC = { data: null, items: [], tenancyId: '', phase: 'in', host: null, opts: {}, busy: false };
+var RMC_PHOTO_MAX = 5;
+var RMC_PHOTO_BYTES = 400 * 1024;
+
+function rmcItemsToLines(v){
+  var s = String(v == null ? '' : v), list;
+  if (s.replace(/^\s+/, '').charAt(0) === '[') { try { list = JSON.parse(s); } catch (e) { list = null; } }
+  if (!Array.isArray(list)) return s;
+  return list.map(function(x){ return String(x); }).join('\n');
+}
+
+function rmcStyleOnce(){
+  if (document.getElementById('rmcStyle')) return;
+  var st = document.createElement('style');
+  st.id = 'rmcStyle';
+  st.textContent =
+    '.rmc-list{display:flex;flex-direction:column;gap:8px}' +
+    '.rmc-it{border:1px solid var(--line,#d5dae1);border-radius:10px;padding:8px 10px;display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center}' +
+    '.rmc-it.off{opacity:.65}' +
+    '.rmc-n{font-weight:700;flex:1 1 180px;min-width:0;overflow-wrap:anywhere}' +
+    '.rmc-ck{display:inline-flex;gap:4px;align-items:center;white-space:nowrap}' +
+    '.rmc-note{flex:1 1 100%;min-width:0;max-width:100%}' +
+    '.rmc-ph{flex:1 1 100%;display:flex;flex-wrap:wrap;gap:6px;align-items:center}' +
+    '.rmc-ph .th{position:relative;width:64px;height:64px;border-radius:8px;overflow:hidden;background:#eef1f5}' +
+    '.rmc-ph img{width:100%;height:100%;object-fit:cover;display:block}' +
+    '.rmc-ph .x{position:absolute;top:0;right:0;border:0;background:rgba(0,0,0,.6);color:#fff;width:22px;height:22px;cursor:pointer;line-height:1}' +
+    '.rmc-ov{position:fixed;inset:0;z-index:9000;background:#e9edf2;overflow:auto;padding:12px;display:flex;flex-direction:column;align-items:center;gap:10px}' +
+    '.rmc-bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;max-width:100%}' +
+    '.rmc-sheet{width:210mm;max-width:100%;min-height:296mm;box-sizing:border-box;background:#fff;color:#1f2733;padding:14mm 14mm;box-shadow:0 2px 12px rgba(0,0,0,.18);font-size:13px;line-height:1.5}' +
+    '.rmc-sheet h2{margin:6px 0 2px;font-size:20px;text-align:center}' +
+    '.rmc-sheet table{width:100%;border-collapse:collapse;margin-top:10px}' +
+    '.rmc-sheet th,.rmc-sheet td{border:1px solid #9aa4b2;padding:4px 6px;vertical-align:top;text-align:left}' +
+    '.rmc-sheet th{background:#f1f4f8}' +
+    '.rmc-sheet .c{text-align:center;white-space:nowrap}' +
+    '.rmc-sheet .ph img{width:60px;height:60px;object-fit:cover;margin:2px 4px 0 0;border:1px solid #ccd}' +
+    '.rmc-sign{display:flex;gap:24px;justify-content:space-around;margin-top:34px;text-align:center}' +
+    '.rmc-sign div{flex:1;border-top:1px solid #1f2733;padding-top:4px}' +
+    '@media print{body.rmc-open > *:not(#rmcPrintRoot){display:none!important}' +
+    'body.rmc-open #rmcPrintRoot{position:static;display:block;background:#fff;padding:0;overflow:visible}' +
+    '#rmcPrintRoot .rmc-bar{display:none!important}#rmcPrintRoot .rmc-sheet{box-shadow:none;width:auto;min-height:0;padding:0}}';
+  document.head.appendChild(st);
+}
+
+/* ---------------- ตัวแก้ไข ---------------- */
+
+function rmcMount(host, tenancyId, phase, opts){
+  rmcStyleOnce();
+  RMC.host = host; RMC.tenancyId = String(tenancyId); RMC.phase = phase || 'in'; RMC.opts = opts || {};
+  host.innerHTML = '<div class="empty">กำลังโหลด…</div>';
+  return callApi('roomCond.get', { tenancyId: RMC.tenancyId, phase: RMC.phase }).then(function(d){
+    RMC.data = d;
+    RMC.items = JSON.parse(JSON.stringify(d.items || []));
+    rmcRender();
+    return d;
+  }, function(e){ host.innerHTML = '<div class="empty">โหลดไม่สำเร็จ: ' + esc(e && e.message || e) + '</div>'; });
+}
+
+function rmcEditable(){ return !!(RMC.data && RMC.data.header); }   // เซิร์ฟเวอร์ส่งหัวเอกสารให้เฉพาะผู้แก้ไขขึ้นไป
+
+function rmcRender(){
+  var host = RMC.host, d = RMC.data;
+  if (!host || !d) return;
+  var ed = rmcEditable();
+  var rows = RMC.items.map(function(it, i){
+    var photos = (it.photos || []).map(function(r, k){
+      return '<span class="th"><img alt="รูป ' + esc(it.label) + '" data-rmc-img="' + esc(r) + '">' + (ed ? '<button type="button" class="x" aria-label="ลบรูป" onclick="rmcDelPhoto(' + i + ',' + k + ')">×</button>' : '') + '</span>';
+    }).join('');
+    return '<div class="rmc-it' + (it.present ? '' : ' off') + '" data-rmc-i="' + i + '">' +
+      '<span class="rmc-n">' + esc(it.label) + '</span>' +
+      '<label class="rmc-ck"><input type="checkbox" ' + (it.present ? 'checked ' : '') + (ed ? '' : 'disabled ') + 'onchange="rmcSet(' + i + ',\'present\',this.checked)"> มีในห้อง</label>' +
+      '<label class="rmc-ck"><input type="checkbox" ' + (it.ok ? 'checked ' : '') + (ed && it.present ? '' : 'disabled ') + 'onchange="rmcSet(' + i + ',\'ok\',this.checked)"> สภาพดี</label>' +
+      (ed ? '<input class="inp rmc-note" maxlength="200" placeholder="หมายเหตุ (เช่น รอยขีดข่วน)" value="' + esc(it.note || '') + '" oninput="rmcSet(' + i + ',\'note\',this.value)" aria-label="หมายเหตุ ' + esc(it.label) + '">'
+           : (it.note ? '<span class="rmc-note muted">' + esc(it.note) + '</span>' : '')) +
+      (ed ? '<div class="rmc-ph">' + photos + ((it.photos || []).length < RMC_PHOTO_MAX ? '<button type="button" class="btn sm" onclick="document.getElementById(\'rmcFile' + i + '\').click()">📷 เพิ่มรูป</button><input type="file" id="rmcFile' + i + '" accept="image/*" hidden onchange="rmcAddPhoto(' + i + ',this)">' : '') + '</div>' : '') +
+    '</div>';
+  }).join('');
+  host.innerHTML =
+    '<div class="fs12 muted mb8">ห้อง ' + esc(d.room) + (d.tenant ? ' · ' + esc(d.tenant) : '') + (d.saved ? ' · บันทึกแล้ว' : ' · ยังไม่ได้บันทึก (รายการกลางจากตั้งค่าหอพัก)') + '</div>' +
+    '<div class="rmc-list" id="rmcList">' + rows + '</div>' +
+    (ed ? '<div class="rmc-bar mt12"><button type="button" class="btn pri" id="rmcSave" onclick="rmcSave()">บันทึก</button><button type="button" class="btn" id="rmcPrint" onclick="rmcPrintOpen(RMC.tenancyId, RMC.phase)">🖨️ พิมพ์ A4</button></div>' : '<div class="fs12 muted mt8">ผู้ดูอย่างเดียว — แก้ไขไม่ได้</div>');
+  [].forEach.call(host.querySelectorAll('img[data-rmc-img]'), function(img){
+    bsImgSrc(img.getAttribute('data-rmc-img')).then(function(u){ img.src = u; }, function(){ img.alt = 'เปิดรูปไม่ได้'; });
+  });
+}
+
+function rmcSet(i, k, v){
+  var it = RMC.items[i];
+  if (!it) return;
+  it[k] = v;
+  if (k === 'present' && !v) it.ok = false;
+  if (k === 'present') rmcRender();
+}
+
+function rmcAddPhoto(i, input){
+  var f = input.files && input.files[0], it = RMC.items[i];
+  input.value = '';
+  if (!f || !it || (it.photos || []).length >= RMC_PHOTO_MAX) return;
+  toast('กำลังย่อและอัปโหลดรูป…', 'ok');
+  bsUploadImage(f, RMC_PHOTO_BYTES).then(function(r){
+    it.photos = (it.photos || []).concat([r.id]);
+    rmcRender();
+  }, function(e){ toast(e && e.message || e, 'err'); });
+}
+function rmcDelPhoto(i, k){
+  var it = RMC.items[i];
+  if (!it) return;
+  it.photos.splice(k, 1);
+  rmcRender();
+}
+
+function rmcSave(){
+  if (RMC.busy || !RMC.data) return;
+  RMC.busy = true;
+  var rec = RMC.data.record;
+  callApi('roomCond.save', { tenancyId: RMC.tenancyId, phase: RMC.phase, items: RMC.items, expectUpdatedAt: rec ? rec.updatedAt : undefined }).then(function(r){
+    RMC.busy = false;
+    RMC.data.record = r.record; RMC.data.saved = true; RMC.items = JSON.parse(JSON.stringify(r.record.items));
+    toast('บันทึกสภาพห้องแล้ว', 'ok');
+    rmcRender();
+    if (RMC.opts.onSaved) RMC.opts.onSaved(r.record);
+  }, function(e){ RMC.busy = false; toast(e && e.message || e, 'err'); });
+}
+
+function rmcOpen(tenancyId, phase){
+  openModal('บันทึกสภาพห้อง', '<div id="rmcHost"></div>', '<button type="button" class="btn" onclick="closeModal()">ปิด</button>');
+  return rmcMount(document.getElementById('rmcHost'), tenancyId, phase);
+}
+
+/* ---------------- A4 ---------------- */
+
+function rmcA4Html(d, photos){
+  photos = photos || {};
+  var h = d.header || {};
+  var items = (d.record ? d.record.items : d.items) || [];
+  var rows = items.map(function(it, i){
+    var ph = (it.photos || []).map(function(r){ return photos[r] ? '<img alt="" src="' + esc(photos[r]) + '">' : ''; }).join('');
+    return '<tr><td class="c">' + (i + 1) + '</td><td>' + esc(it.label) + '</td><td class="c">' + (it.present ? '✓' : '–') + '</td><td class="c">' + (it.present ? (it.ok ? '✓' : '✗') : '–') + '</td>' +
+      '<td>' + esc(it.note || '') + (ph ? '<div class="ph">' + ph + '</div>' : '') + '</td></tr>';
+  }).join('');
+  var when = d.record && d.record.recordedAt ? ivDateLabel(String(d.record.recordedAt).slice(0, 10)) : '';
+  return '<div class="rmc-sheet">' +
+    (h.name ? '<div><b>' + esc(h.name) + '</b>' + (h.address ? ' · ' + esc(h.address).replace(/\n/g, ' ') : '') + '</div>' : '') +
+    '<h2>บันทึกสภาพห้อง (แนบท้ายสัญญา)</h2>' +
+    '<div class="c" style="text-align:center">' + (d.phase === 'out' ? 'ตอนย้ายออก' : 'ตอนเข้าพัก') + '</div>' +
+    '<div style="margin-top:8px">ห้อง <b>' + esc(d.room) + '</b>' + (d.tenant ? ' · ผู้เช่า <b>' + esc(d.tenant) + '</b>' : '') + (d.moveInDate ? ' · วันที่เข้าพัก ' + esc(ivDateLabel(d.moveInDate)) : '') + (when ? ' · บันทึกเมื่อ ' + esc(when) : '') + '</div>' +
+    '<table><thead><tr><th class="c">ลำดับ</th><th>รายการ</th><th class="c">มีในห้อง</th><th class="c">สภาพดี</th><th>หมายเหตุ / รูป</th></tr></thead><tbody>' + rows + '</tbody></table>' +
+    '<div class="rmc-sign"><div>ผู้ให้เช่า' + (h.signer ? '<br>(' + esc(h.signer) + ')' : '') + '</div><div>ผู้เช่า' + (d.tenant ? '<br>(' + esc(d.tenant) + ')' : '') + '</div></div>' +
+  '</div>';
+}
+
+function rmcPrintOpen(tenancyId, phase){
+  rmcStyleOnce();
+  return callApi('roomCond.get', { tenancyId: String(tenancyId), phase: phase || 'in' }).then(function(d){
+    var refs = [];
+    (d.items || []).forEach(function(it){ (it.photos || []).forEach(function(r){ refs.push(r); }); });
+    var map = {};
+    return Promise.all(refs.map(function(r){ return bsImgSrc(r).then(function(u){ map[r] = u; }, function(){}); })).then(function(){
+      var old = document.getElementById('rmcPrintRoot');
+      if (old) old.parentNode.removeChild(old);
+      var root = document.createElement('div');
+      root.id = 'rmcPrintRoot'; root.className = 'rmc-ov';
+      root.innerHTML = '<div class="rmc-bar"><button type="button" class="btn pri" id="rmcDoPrint" onclick="rmcDoPrint()">🖨️ พิมพ์</button><button type="button" class="btn" id="rmcPrintClose" onclick="rmcPrintClose()">ปิด</button></div>' + rmcA4Html(d, map);
+      document.body.appendChild(root);
+      document.body.classList.add('rmc-open');
+    });
+  }, function(e){ toast(e && e.message || e, 'err'); });
+}
+function rmcPrintClose(){
+  var root = document.getElementById('rmcPrintRoot');
+  if (root) root.parentNode.removeChild(root);
+  document.body.classList.remove('rmc-open');
+  rmcPageStyleOff();
+}
+function rmcPageStyleOn(){
+  rmcPageStyleOff();
+  var st = document.createElement('style');
+  st.id = 'rmcPageStyle'; st.textContent = '@page{size:A4 portrait;margin:12mm}';
+  document.head.appendChild(st);
+}
+function rmcPageStyleOff(){ var o = document.getElementById('rmcPageStyle'); if (o && o.parentNode) o.parentNode.removeChild(o); }
+window.addEventListener('afterprint', rmcPageStyleOff);
+function rmcDoPrint(){
+  rmcPageStyleOn();
+  try { window.print(); } catch (e) { rmcPageStyleOff(); toast('เครื่องนี้สั่งพิมพ์ไม่ได้', 'err'); }
+}
+</script>

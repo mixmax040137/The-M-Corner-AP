@@ -20,13 +20,13 @@ var PUBLIC_ACTIONS = /^auth\.(login|unlock|me|ping)$/;
  * รวม upload/trash ด้วย เพราะเป็นการเขียนและลบไฟล์ใน Google Drive ของเจ้าของ
  * และ ocr.read ที่สร้างไฟล์ชั่วคราวใน Drive ทุกครั้งที่เรียก
  */
-var MUTATING_ACTIONS = /^ocr\.read$|\.(save|delete|savePayment|deletePayment|bulkBook|import|send|rotateToken|backupNow|upload|trash|toggle|setStatus|setCooling|reconcile|saveDraft|issue|markSent|record|confirm|reject|cancel|edit|setLate|applyDocSeeds|applyRoom|renew|addCo|end|remove|migrateApply|syncRoom|setDefault|saveRoomText|resetRoomText|setTemplate)$/;
+var MUTATING_ACTIONS = /^ocr\.read$|\.(save|delete|savePayment|deletePayment|bulkBook|import|send|rotateToken|backupNow|upload|trash|toggle|setStatus|setCooling|reconcile|saveDraft|issue|markSent|record|confirm|reject|cancel|edit|setLate|applyDocSeeds|applyRoom|renew|addCo|end|remove|migrateApply|syncRoom|setDefault|saveRoomText|resetRoomText|setTemplate|openLogged)$/;
 
 /**
  * คำสั่งที่เฉพาะผู้ดูแลเท่านั้น
  * backup.* ทั้งหมดอยู่ในนี้เพราะไฟล์สำรองมีข้อมูลบัญชีผู้ใช้ติดไปด้วย
  */
-var ADMIN_ONLY_ACTIONS = /^(user\.|share\.|billInv\.cancel|billPay\.cancel|billReport\.|horga\.|tenancy\.(end|remove|migrate|syncRoom)|contractTpl\.(save|remove|setDefault)|contract\.(saveRoomText|resetRoomText|setTemplate)|settings\.save|backup\.|sync\.|auth\.forgetAllDevices)/;
+var ADMIN_ONLY_ACTIONS = /^(user\.|share\.|billInv\.cancel|billPay\.cancel|movein\.(confirm|cancel)|billReport\.|horga\.|tenancy\.(end|remove|migrate|syncRoom)|contractTpl\.(save|remove|setDefault)|tenantDoc\.|signLink\.|contract\.(saveRoomText|resetRoomText|setTemplate)|settings\.save|backup\.|sync\.|auth\.forgetAllDevices)/;
 
 /** ระดับสิทธิ์ ยิ่งมากยิ่งทำได้เยอะ */
 function roleRank_(role) {

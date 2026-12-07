@@ -6644,7 +6644,11 @@ function bsInfoGroups(d){
       { key:'bill_inv_horga_last', label:'เลขใบแจ้งหนี้ล่าสุดจาก Horga', full:true,
         hint:'กรอกเฉพาะตอนย้ายมาออกบิลกลางเดือน เพื่อให้เลขต่อจากที่ Horga ออกไปแล้ว เช่น INV202612000005 (ใช้กับเดือนนั้นเท่านั้น) · ถ้าเริ่มใช้ตั้งแต่ต้นเดือนหรือไม่เคยออกที่ Horga เว้นว่างไว้' },
       { key:'bill_rc_horga_last', label:'เลขใบเสร็จล่าสุดจาก Horga', full:true,
-        hint:'กรอกเฉพาะตอนย้ายมารับเงินกลางเดือน เพื่อให้เลขใบเสร็จต่อจากที่ Horga ออกไปแล้ว เช่น RC202612000005 (ใช้กับเดือนที่รับเงินเดือนนั้นเท่านั้น) · ถ้าเริ่มตั้งแต่ต้นเดือนหรือไม่เคยออกที่ Horga เว้นว่างไว้' }
+        hint:'กรอกเฉพาะตอนย้ายมารับเงินกลางเดือน เพื่อให้เลขใบเสร็จต่อจากที่ Horga ออกไปแล้ว เช่น RC202612000005 (ใช้กับเดือนที่รับเงินเดือนนั้นเท่านั้น) · ถ้าเริ่มตั้งแต่ต้นเดือนหรือไม่เคยออกที่ Horga เว้นว่างไว้' },
+      { key:'bill_ri_horga_last', label:'เลขใบเสร็จแรกเข้า (RI) ล่าสุดจาก Horga', full:true,
+        hint:'กรอกเฉพาะตอนย้ายมารับเงินแรกเข้ากลางเดือน เช่น RI202612000005 (ใช้กับเดือนที่รับเงินเดือนนั้นเท่านั้น) · ไม่เคยออกที่ Horga เว้นว่างไว้' },
+      { key:'bill_rd_horga_last', label:'เลขใบรับเงินประกัน (RD) ล่าสุดจาก Horga', full:true,
+        hint:'กรอกเฉพาะตอนย้ายมารับเงินประกันกลางเดือน เช่น RD202612000005 (ใช้กับเดือนที่รับเงินเดือนนั้นเท่านั้น) · ไม่เคยออกที่ Horga เว้นว่างไว้' }
     ] },
     { id:'text', title:'📝 ข้อความบนบิล', fields:[
       { key:'bill_copy_mode',      label:'รูปแบบต้นฉบับ/สำเนา', type:'select', options: (d && d.copyModes) || [], blank:false, full:true },
@@ -6656,6 +6660,11 @@ function bsInfoGroups(d){
       { key:'tenancy_expiry_warn_days', label:'จำนวนวันการแจ้งเตือนใกล้หมดสัญญา', type:'number', full:true,
         hint:'0–365 · ห้องที่สัญญาจะหมดภายในจำนวนวันนี้จะขึ้นป้าย "ใกล้หมดสัญญา" ในหน้าผู้เช่าและผังห้อง · ค่าเริ่ม 60',
         show: function(v){ return v + ' วัน'; } }
+    ] },
+    { id:'assets', title:'🛏️ รายการทรัพย์สินในห้อง', fields:[
+      { key:'room_asset_items', label:'รายการทรัพย์สิน (หนึ่งรายการต่อหนึ่งบรรทัด)', type:'textarea', full:true,
+        hint:'ใช้ในบันทึกสภาพห้องแนบท้ายสัญญา · เพิ่ม/ลบ/แก้ชื่อได้เอง · ใบที่บันทึกไปแล้วไม่เปลี่ยนตาม',
+        show: function(v){ return rmcItemsToLines(v).split('\n').filter(Boolean).length + ' รายการ: ' + rmcItemsToLines(v).split('\n').filter(Boolean).join(' · '); } }
     ] }
   ];
 }
@@ -6671,7 +6680,8 @@ BS_VIEWS.info = function(d){
     }).join('') + '</dl>',
     d.canEdit ? '<button type="button" class="btn sm" data-bs-edit="' + esc(g.id) + '" onclick="bsFormInfo(' + jsq(g.id) + ')">✏️ แก้ไข</button>' : '');
   };
-  return '<div class="grid g2 mb12">' + bsBillHeadPreview(b) + cardOf(groups[1]) + '</div>';
+  return '<div class="grid g2 mb12">' + bsBillHeadPreview(b) + cardOf(groups[1]) + '</div>' +
+         '<div class="grid g2 mb12">' + cardOf(groups[5]) + '</div>';
 };
 
 /** แท็บ "บิล": ผู้ออกบิล · ข้อความท้ายบิล · เลขล่าสุดจาก Horga · โลโก้/ลายเซ็น (การ์ดเดิม ย้ายมาจากแท็บข้อมูลหอ) */
@@ -6721,7 +6731,9 @@ function bsFormInfo(id){
     }
     return spec;
   });
-  openModal(g.title, fieldsHtml(specs, d.building || {}), bsFormFoot('บันทึก'));
+  var formVals = Object.assign({}, d.building || {});
+  if (formVals.room_asset_items != null) formVals.room_asset_items = rmcItemsToLines(formVals.room_asset_items);     // JSON → หนึ่งบรรทัดต่อรายการ (เซิร์ฟเวอร์รับได้ทั้งสองแบบ)
+  openModal(g.title, fieldsHtml(specs, formVals), bsFormFoot('บันทึก'));
   document.getElementById('bsSave').onclick = function(){
     var values = {}, bad = [];
     specs.forEach(function(f){
@@ -10260,6 +10272,24 @@ function idocOpenReceipts(ids){
   }).then(function(){ idocShow(); });
 }
 
+/** แปลงข้อมูล movein.doc → รูปแบบเดียวกับใบเสร็จ RC (room = รหัสใบ ใช้เป็นกุญแจเลือก/แคชรูป) */
+function idocMoveInBills(receipts){
+  return (receipts || []).map(function(r){
+    return Object.assign({ allocations: [], creditAdded: 0 }, r, { isRcpt: true, isMoveIn: true, isDraft: false, room: r.id, roomNo: r.room, invoiceId: '', note: r.note || '' });
+  });
+}
+
+/** เปิดใบเสร็จแรกเข้า RI / ใบรับเงินประกัน RD / ใบแจ้งยอดแรกเข้า (movein.doc) */
+function idocOpenMoveIn(ids){
+  return callApi('movein.doc', { ids: ids }).then(function(d){
+    var bills = idocMoveInBills(d.receipts);
+    IDOC.kind = 'rcpt'; IDOC.data = { month: '', header: d.header, bills: bills, skipped: d.skipped || [], warnings: d.warnings || [] };
+    IDOC.mode = 'a4'; IDOC.pngs = {}; IDOC.queue = null; IDOC.blobs = {}; IDOC.blobReady = {};
+    IDOC.pick = bills.length ? bills[0].room : '';
+    return idocPreload(IDOC.data);
+  }).then(function(){ idocShow(); });
+}
+
 /** โหลดรูป (โลโก้ ลายเซ็น รูป QR ของบัญชี) เป็น data URL ไว้ล่วงหน้า — รูปหายไม่ทำให้บิลพัง */
 function idocImg(id){
   if (!id) return Promise.resolve('');
@@ -10311,7 +10341,7 @@ function idocCopyPlan(b){
   var mode0 = (IDOC.data.header.copyMode || '');
   if (b.isRcpt) {
     if (mode0 === 'ต้นฉบับอย่างเดียว') return { kind: 'one', labels: ['ต้นฉบับ'] };
-    if (mode0 !== 'ต้นฉบับและสำเนาแยกแผ่น' && b.allocations.length <= 4 && String(b.note || '').length <= 120) return { kind: 'half', labels: ['ต้นฉบับ', 'สำเนา'] };
+    if (mode0 !== 'ต้นฉบับและสำเนาแยกแผ่น' && (b.isMoveIn ? b.lines.length : b.allocations.length) <= 4 && String(b.note || '').length <= 120) return { kind: 'half', labels: ['ต้นฉบับ', 'สำเนา'] };
     return { kind: 'sep', labels: ['ต้นฉบับ', 'สำเนา'] };
   }
   var mode = (IDOC.data.header.copyMode || '');
@@ -10433,7 +10463,7 @@ function idocRender(){
   var picker = '';
   if (d.bills.length > 1 && !q) {
     picker = '<select class="sel idoc-pick" id="idocPick" aria-label="เลือกห้อง" onchange="idocSetPick(this.value)">' +
-      d.bills.map(function(b){ return '<option value="' + esc(b.room) + '"' + (b.room === IDOC.pick ? ' selected' : '') + '>' + (b.isRcpt ? esc(b.docNo) + ' · ห้อง ' + esc(b.roomNo) : 'ห้อง ' + esc(b.room)) + '</option>'; }).join('') + '</select>';
+      d.bills.map(function(b){ return '<option value="' + esc(b.room) + '"' + (b.room === IDOC.pick ? ' selected' : '') + '>' + (b.isRcpt ? esc(b.docNo || b.title || 'ใบแจ้งยอด') + ' · ห้อง ' + esc(b.roomNo) : 'ห้อง ' + esc(b.room)) + '</option>'; }).join('') + '</select>';
   }
   var cur = idocBill(IDOC.pick);
   var notes = idocNotes(d);
@@ -10679,7 +10709,7 @@ function idocFillPng(){
     var w = document.getElementById('idocPngWrap');
     if (!w || IDOC.mode !== 'png') return;
     IDOC.pngs[b.room] = cv;
-    w.innerHTML = '<img class="idoc-png" id="idocPngImg" alt="' + (b.isRcpt ? 'รูปใบเสร็จ ' + esc(b.docNo) : 'รูปบิลห้อง ' + esc(b.room)) + '" src="' + cv.toDataURL('image/png') + '">';
+    w.innerHTML = '<img class="idoc-png" id="idocPngImg" alt="' + (b.isRcpt ? 'รูปใบเสร็จ ' + esc(b.docNo || b.title) : 'รูปบิลห้อง ' + esc(b.room)) + '" src="' + cv.toDataURL('image/png') + '">';
   });
 }
 
@@ -10691,7 +10721,7 @@ function idocCanShare(){
 function idocCanCopy(){ return !!(window.ClipboardItem && navigator.clipboard && navigator.clipboard.write); }
 function idocIsLine(){ return /\bLine\//i.test(navigator.userAgent || ''); }
 /** ส่ง/คัดลอก/ดาวน์โหลดได้เฉพาะบิลที่ออกแล้ว (ร่างยังไม่มีเลขที่ ห้ามส่งให้ผู้เช่า) */
-function idocCanSend(b){ return !!(b && (b.isRcpt ? (b.status === 'ยืนยันแล้ว' && !b.cancelled) : (!b.isDraft && b.invoiceId && b.status === 'ออกแล้ว'))); }
+function idocCanSend(b){ return !!(b && (b.isRcpt ? (!b.cancelled && (b.notice || b.status === 'ยืนยันแล้ว' || b.status === 'ออกแล้ว')) : (!b.isDraft && b.invoiceId && b.status === 'ออกแล้ว'))); }
 
 function idocSentLabel(iso){
   var d = new Date(iso);
@@ -10736,7 +10766,7 @@ function idocBlobFor(b){
   }
   return IDOC.blobs[k];
 }
-function idocFileName(b){ return (b.docNo || ('บิล-' + b.room)) + '.png'; }
+function idocFileName(b){ return (b.docNo || (b.isMoveIn ? 'ใบแจ้งยอดแรกเข้า-' + b.roomNo : 'บิล-' + b.room)) + '.png'; }
 
 /** รับข้อมูลเดือนที่เซิร์ฟเวอร์ส่งกลับ → อัปเดตป้ายในหน้านี้และหน้าออกบิล */
 function idocApplyMonth(m){
@@ -10772,7 +10802,7 @@ function idocShare(){
   if (!idocCanSend(b) || IDOC.busy) return;
   IDOC.busy = true;
   var ready = IDOC.blobReady[b.room + '|' + b.docNo];
-  var go = function(bl){ return navigator.share({ files: [new File([bl], idocFileName(b), { type: 'image/png' })], title: (b.isRcpt ? 'ใบเสร็จรับเงิน ' : 'ใบแจ้งหนี้ ') + (b.docNo || b.room) }); };
+  var go = function(bl){ return navigator.share({ files: [new File([bl], idocFileName(b), { type: 'image/png' })], title: (b.isMoveIn ? b.title + ' ' : (b.isRcpt ? 'ใบเสร็จรับเงิน ' : 'ใบแจ้งหนี้ ')) + (b.docNo || b.room) }); };
   var p;
   // รูปพร้อมแล้ว → เรียก share ทันทีในจังหวะที่กด (iOS Safari ไม่ให้เรียกหลังรอนาน) · ยังไม่พร้อม → รอรูปแล้วลอง (บางเบราว์เซอร์อาจไม่ยอม)
   try { p = ready ? go(ready) : idocBlobFor(b).then(go); } catch (e) { p = Promise.reject(e); }
@@ -10839,6 +10869,7 @@ function idocRcptMethod(b){
 }
 /** รายการในตารางใบเสร็จ: [{label, satang}] — ชำระบิล INV… (เดือน…) ต่อ allocation + เครดิตคงเหลือยกไป */
 function idocRcptRows(b){
+  if (b.isMoveIn) return (b.lines || []).map(function(l){ return { label: l.label, satang: l.satang }; });
   var rows = (b.allocations || []).map(function(a){
     return { label: 'ชำระบิล ' + (a.docNo || a.invId) + (a.month ? ' ประจำเดือน ' + ivMonthLabel(a.month) : ''), satang: a.satang };
   });
@@ -10853,22 +10884,22 @@ function idocRcptHtml(b, label){
     (h.address ? '<div>' + esc(h.address).replace(/\n/g, '<br>') + '</div>' : '') +
     (h.taxId ? '<div>เลขประจำตัวผู้เสียภาษี ' + esc(h.taxId) + '</div>' : '') +
     ((h.phone || h.email) ? '<div>' + [h.phone ? 'โทร ' + esc(h.phone) : '', h.email ? esc(h.email) : ''].filter(Boolean).join(' · ') + '</div>' : '') + '</div>';
-  var meta = '<div class="idoc-meta"><div class="idoc-title">ใบเสร็จรับเงิน (Receipt)</div><span class="idoc-tag">' + esc(label) + '</span>' +
+  var meta = '<div class="idoc-meta"><div class="idoc-title">' + (b.isMoveIn ? esc(b.title) : 'ใบเสร็จรับเงิน (Receipt)') + '</div><span class="idoc-tag">' + esc(label) + '</span>' +
     '<table class="idoc-mt">' +
-      '<tr><td>เลขที่</td><td><b>' + esc(b.docNo) + '</b></td></tr>' +
-      '<tr><td>วันที่รับเงิน</td><td>' + esc(ivDateLabel(b.payDate)) + '</td></tr>' +
+      '<tr><td>เลขที่</td><td><b>' + (b.docNo ? esc(b.docNo) : 'ยังไม่ออกเลขที่') + '</b></td></tr>' +
+      '<tr><td>' + (b.notice ? 'วันที่' : 'วันที่รับเงิน') + '</td><td>' + (b.payDate ? esc(ivDateLabel(b.payDate)) : '-') + '</td></tr>' +
       '<tr><td>ห้อง</td><td><b>' + esc(b.roomNo) + '</b></td></tr>' +
     '</table></div>';
   var rows = idocRcptRows(b).map(function(r, i){
-    return '<tr><td class="c">' + (i + 1) + '</td><td>' + esc(r.label) + '</td><td class="r">' + idocSign(r.satang) + '</td></tr>';
+    return '<tr><td class="c">' + (i + 1) + '</td><td>' + esc(r.label) + '</td><td class="r' + (r.satang < 0 ? ' neg' : '') + '">' + idocSign(r.satang) + '</td></tr>';
   }).join('');
   return '<div class="idoc-bill idoc-rc">' +
     '<div class="idoc-top">' + (logo ? '<img class="idoc-logo" alt="โลโก้" src="' + esc(logo) + '">' : '') + issuer + meta + '</div>' +
-    '<div class="idoc-cust"><span>ได้รับเงินจาก</span> <b>' + esc(idocRcptWho(b)) + '</b> · ห้อง ' + esc(b.roomNo) + '</div>' +
+    '<div class="idoc-cust"><span>' + (b.notice ? 'ผู้ชำระเงิน' : 'ได้รับเงินจาก') + '</span> <b>' + esc(idocRcptWho(b)) + '</b> · ห้อง ' + esc(b.roomNo) + '</div>' +
     '<table class="idoc-tbl"><thead><tr><th class="c">ลำดับ</th><th>รายการ</th><th class="r">จำนวนเงิน (บาท)</th></tr></thead><tbody>' + rows + '</tbody>' +
-    '<tfoot><tr class="idoc-tot"><td colspan="2" class="r">รวมรับเงินทั้งสิ้น (บาท)</td><td class="r">' + idocSign(b.amount) + '</td></tr></tfoot></table>' +
+    '<tfoot><tr class="idoc-tot"><td colspan="2" class="r">' + (b.notice ? 'ยอดที่ต้องชำระทั้งสิ้น (บาท)' : 'รวมรับเงินทั้งสิ้น (บาท)') + '</td><td class="r">' + idocSign(b.amount) + '</td></tr></tfoot></table>' +
     '<div class="idoc-words">(' + esc(b.amountText) + ')</div>' +
-    '<div class="idoc-due">ชำระโดย <b>' + esc(idocRcptMethod(b)) + '</b></div>' +
+    (b.notice ? idocPayHtml(b) : '<div class="idoc-due">ชำระโดย <b>' + esc(idocRcptMethod(b)) + '</b></div>') +
     (b.replacesDocNo ? '<div class="idoc-note"><b>ออกแทนใบเลขที่ ' + esc(b.replacesDocNo) + '</b></div>' : '') +
     (b.cancelled ? '<div class="idoc-note idoc-prev"><b>ใบเสร็จนี้ถูกยกเลิกแล้ว</b>' + (b.cancelReason ? ' เหตุผล: ' + esc(b.cancelReason) : '') + '</div>' : '') +
     (b.note ? '<div class="idoc-note"><b>หมายเหตุ:</b> ' + esc(b.note).replace(/\n/g, '<br>') + '</div>' : '') +
@@ -10877,6 +10908,38 @@ function idocRcptHtml(b, label){
     '<div class="idoc-sign">' + (sig ? '<img class="idoc-sigimg" alt="ลายเซ็น" src="' + esc(sig) + '">' : '<div class="idoc-sigsp"></div>') +
       '<div class="idoc-sigl">' + ((b.receiver || h.signer) ? '(' + esc(b.receiver || h.signer) + ')' : '') + '</div><div class="idoc-sigl">ผู้รับเงิน</div></div>' +
   '</div>';
+}
+
+/** กล่องช่องทางชำระเงิน (QR พร้อมเพย์/รูป QR/เลขบัญชี) บนผ้าใบ — ใช้กับใบแจ้งยอดแรกเข้า · คืนค่า y ใหม่ */
+function idocPaintPayBox(ctx, p, imgs, y, draw, c){
+  if (!p.mode || p.mode === 'none') return y;
+  function setF(w, s, col){ ctx.font = idocFont(w, s); ctx.fillStyle = col || c.INK; }
+  function txt(s, x, yy, align){ if (draw) { ctx.textAlign = align || 'left'; ctx.fillText(s, x, yy); } }
+  setF(700, 30, c.BRAND); y += 40; txt('ช่องทางชำระเงิน', c.M, y);
+  if (p.mode === 'promptpay' && p.qr) {
+    var n = p.qr.matrix.length, mod = Math.max(6, Math.floor(600 / (n + 8))), qrPx = mod * (n + 8), qx = Math.round((c.W - qrPx) / 2);
+    y += 16;
+    if (draw) {
+      ctx.fillStyle = '#fff'; ctx.fillRect(qx, y, qrPx, qrPx);
+      ctx.strokeStyle = c.LINE; ctx.lineWidth = 2; ctx.strokeRect(qx, y, qrPx, qrPx);
+      ctx.fillStyle = '#000';
+      for (var r = 0; r < n; r++) for (var cc = 0; cc < n; cc++) if (p.qr.matrix[r][cc]) ctx.fillRect(qx + (cc + 4) * mod, y + (r + 4) * mod, mod, mod);
+    }
+    y += qrPx + 8;
+    setF(400, 26, c.MUTE); y += 34; txt('สแกนด้วยแอปธนาคารเพื่อชำระผ่านพร้อมเพย์', c.W / 2, y, 'center');
+  } else if (p.mode === 'image' && imgs.qr) {
+    var qw = 520, ih = Math.round(qw * imgs.qr.height / imgs.qr.width);
+    y += 16; if (draw) ctx.drawImage(imgs.qr, Math.round((c.W - qw) / 2), y, qw, ih);
+    y += ih + 8;
+  }
+  if (p.hint) { setF(700, 28, c.INK); y += 40; txt(p.hint, c.W / 2, y, 'center'); }
+  if (p.placeholder) { setF(700, 28, c.MUTE); y += 44; txt(p.placeholder, c.W / 2, y, 'center'); }
+  var rows = [];
+  if (p.bank) rows.push('ธนาคาร ' + p.bank + (p.branch ? ' สาขา' + p.branch : ''));
+  if (p.accountName) rows.push('ชื่อบัญชี ' + p.accountName);
+  if (p.accountNo) rows.push('เลขที่บัญชี ' + p.accountNo);
+  rows.forEach(function(x, i){ setF(i === rows.length - 1 && p.accountNo ? 700 : 400, 30, c.INK); y += 42; txt(x, c.W / 2, y, 'center'); });
+  return y + 24;
 }
 
 /** วาดใบเสร็จลงผ้าใบ (โครงเดียวกับ idocPaint แต่ไม่มี QR/วันครบกำหนด) */
@@ -10900,11 +10963,11 @@ function idocPaintRcpt(ctx, b, h, imgs, draw){
   if (contact) { setF(400, 25, MUTE); y += 34; txt(contact, left, y); }
   y = Math.max(y, save) + 26;
   rule(); y += 14;
-  setF(700, 48, BRAND); y += 48; txt('ใบเสร็จรับเงิน (Receipt)', M, y);
+  setF(700, 48, BRAND); y += 48; txt(b.isMoveIn ? b.title : 'ใบเสร็จรับเงิน (Receipt)', M, y);
   setF(400, 26, MUTE); txt('ต้นฉบับ', R, y, 'right');
-  setF(400, 28); y += 44; txt('เลขที่  ' + b.docNo, M, y);
-  txt('วันที่รับเงิน ' + ivDateLabel(b.payDate), R, y, 'right');
-  y += 40; setF(400, 28); txt('ได้รับเงินจาก  ' + idocRcptWho(b), M, y); setF(700, 28); txt('ห้อง ' + b.roomNo, R, y, 'right');
+  setF(400, 28); y += 44; txt('เลขที่  ' + (b.docNo || 'ยังไม่ออกเลขที่'), M, y);
+  txt((b.notice ? 'วันที่ ' : 'วันที่รับเงิน ') + (b.payDate ? ivDateLabel(b.payDate) : '-'), R, y, 'right');
+  y += 40; setF(400, 28); txt((b.notice ? 'ผู้ชำระเงิน  ' : 'ได้รับเงินจาก  ') + idocRcptWho(b), M, y); setF(700, 28); txt('ห้อง ' + b.roomNo, R, y, 'right');
   y += 22; rule(); y += 8;
   setF(700, 26, MUTE); y += 40; txt('รายการ', M, y); txt('จำนวนเงิน (บาท)', R, y, 'right');
   y += 14; rule();
@@ -10917,11 +10980,12 @@ function idocPaintRcpt(ctx, b, h, imgs, draw){
     setF(400, 30); txt(idocSign(l.satang), R, yy + 12 + 40, 'right');
     y += 14; rule();
   });
-  y += 8; y += 56; setF(700, 40); txt('รวมรับเงินทั้งสิ้น', R - amtW - 160, y, 'right'); txt(idocSign(b.amount) + ' บาท', R, y, 'right');
+  y += 8; y += 56; setF(700, 40); txt(b.notice ? 'ยอดที่ต้องชำระ' : 'รวมรับเงินทั้งสิ้น', R - amtW - 160, y, 'right'); txt(idocSign(b.amount) + ' บาท', R, y, 'right');
   y += 8;
   block('(' + b.amountText + ')', M, R - M, 400, 26, MUTE, 36);
   y += 20;
-  block('ชำระโดย ' + idocRcptMethod(b), M, R - M, 700, 28, INK, 40);
+  if (b.notice) { y = idocPaintPayBox(ctx, b.pay || {}, imgs, y, draw, { W: W, M: M, R: R, INK: INK, MUTE: MUTE, LINE: LINE, BRAND: BRAND }); }
+  else block('ชำระโดย ' + idocRcptMethod(b), M, R - M, 700, 28, INK, 40);
   if (b.replacesDocNo) { block('ออกแทนใบเลขที่ ' + b.replacesDocNo, M, R - M, 700, 28, INK, 40); }
   if (b.cancelled) { block('ใบเสร็จนี้ถูกยกเลิกแล้ว' + (b.cancelReason ? ' เหตุผล: ' + b.cancelReason : ''), M, R - M, 700, 26, '#c0392b', 36); }
   y += 12;
@@ -11543,7 +11607,13 @@ function rpUtilityHtml(d){
 
 function rpCashHtml(d){
   var wn = (d.warnings || []).map(function(w){ return '<div class="bs-note warn mb12" id="rpFinWarn">⚠️ ' + esc(w) + '</div>'; }).join('');
-  if (d.empty) return wn + '<div class="empty">ไม่มีรายการรับ-จ่ายในเดือนนี้<br><span class="fs12">บันทึกที่หน้ารายรับ-รายจ่าย หรือรับเงินที่หน้าจ่ายบิล</span></div>';
+  var dp = d.deposits, depHtml = '';
+  if (dp && dp.items && dp.items.length) {
+    depHtml = '<div class="card mt12" id="rpDeposits"><div class="card-b"><b>เงินประกันรับ (ไม่นับเป็นรายรับ)</b> <span class="muted fs12">— ข้อมูลประกอบ ไม่รวมในยอดรับ-จ่ายและคงเหลือด้านบน</span>' +
+      dp.items.map(function(x){ return '<div class="fs12">' + esc(rpDayLabel(x.date)) + ' · ' + esc(x.docNo) + ' · ห้อง ' + esc(x.room) + ' · ' + rpMoney(x.satang) + ' บาท</div>'; }).join('') +
+      '<div><b>รวม ' + rpMoney(dp.total) + ' บาท</b></div></div></div>';
+  }
+  if (d.empty) return wn + '<div class="empty">ไม่มีรายการรับ-จ่ายในเดือนนี้<br><span class="fs12">บันทึกที่หน้ารายรับ-รายจ่าย หรือรับเงินที่หน้าจ่ายบิล</span></div>' + depHtml;
   var head = '<th>วันที่</th><th>รายการ</th><th class="r">รับ</th><th class="r">จ่าย</th><th class="r">คงเหลือสะสม</th>';
   var rows = '';
   d.days.forEach(function(day){
@@ -11552,7 +11622,7 @@ function rpCashHtml(d){
     });
   });
   var foot = '<tr><td colspan="2"><b>รวมทั้งเดือน</b></td><td class="r"><b>' + rpMoney(d.totalIn) + '</b></td><td class="r"><b>' + rpMoney(d.totalOut) + '</b></td><td class="r"><b>' + rpMoney(d.balance) + '</b></td></tr>';
-  return wn + rpTable(head, rows, foot) + '<div class="fs12 muted mt8">' + esc(d.keepNote || '') + ' · เริ่มนับคงเหลือจาก 0 ทุกต้นเดือน</div>';
+  return wn + rpTable(head, rows, foot) + '<div class="fs12 muted mt8">' + esc(d.keepNote || '') + ' · เริ่มนับคงเหลือจาก 0 ทุกต้นเดือน</div>' + depHtml;
 }
 
 /* ---------------- แท็บ ภาษี ---------------- */
@@ -11574,7 +11644,12 @@ function rpTaxHtml(d){
   };
   var rows = d.months.map(function(m, i){ return '<tr>' + line(TH_MON[i], m, false) + '</tr>'; }).join('');
   var foot = '<tr>' + line('ครึ่งปี ม.ค.–มิ.ย. (ภ.ง.ด.94)', d.half, true) + '</tr><tr>' + line('ทั้งปี (ภ.ง.ด.90)', d.full, true) + '</tr>';
-  return vat + exNote + (d.warnings || []).map(function(w){ return '<div class="bs-note warn mb12">⚠️ ' + esc(w) + '</div>'; }).join('') +
+  var dr = d.depositReceived, depNote = '';
+  if (dr && dr.total) {
+    depNote = '<div class="card mb12" id="rpDepTax"><div class="card-b"><b>เงินประกันรับ (ไม่นับเป็นรายรับ)</b> <span class="muted fs12">— ใบรับเงินประกัน RD ที่ออกแล้ว ไม่นับในตารางรายได้และเกณฑ์ VAT · รวม ' + rpMoney(dr.total) + ' บาท</span>' +
+      dr.months.map(function(s, i){ return s ? '<div class="fs12">' + esc(TH_MON[i]) + ' ' + rpMoney(s) + ' บาท</div>' : ''; }).join('') + '</div></div>';
+  }
+  return vat + exNote + depNote + (d.warnings || []).map(function(w){ return '<div class="bs-note warn mb12">⚠️ ' + esc(w) + '</div>'; }).join('') +
     '<div class="bs-note mb12">นับตามวันที่รับเงิน (เกณฑ์เงินสด) · เงินที่จ่ายบางส่วนแบ่งตามสัดส่วนรายการในบิล · <b>' + esc(d.disclaimer || '') + '</b></div>' + rpTable(head, rows, foot) + (d.notes || []).map(function(n){ return '<div class="fs12 muted mt8">• ' + esc(n) + '</div>'; }).join('');
 }
 
@@ -11607,6 +11682,11 @@ function rpCsvRows(){
     out.push(['วันที่', 'รายการ', 'รับ', 'จ่าย', 'คงเหลือสะสม']);
     d.days.forEach(function(day){ day.items.forEach(function(it){ out.push([day.date, it.desc, rpBaht(it.inSatang), rpBaht(it.outSatang), rpBaht(it.balance)]); }); });
     out.push(['รวมทั้งเดือน', '', rpBaht(d.totalIn), rpBaht(d.totalOut), rpBaht(d.balance)]);
+    if (d.deposits && d.deposits.items.length) {
+      out.push(['เงินประกันรับ (ไม่นับเป็นรายรับ — ไม่รวมในยอดข้างบน)']);
+      d.deposits.items.forEach(function(x){ out.push([x.date, x.docNo + ' ห้อง ' + x.room, rpBaht(x.satang)]); });
+      out.push(['รวมเงินประกันรับ', '', rpBaht(d.deposits.total)]);
+    }
     out.push([d.keepNote || '']);
   } else {
     out.push(['เดือน'].concat(d.groups, ['รวมรับ', 'นับเข้าเกณฑ์ VAT']));
@@ -11614,6 +11694,7 @@ function rpCsvRows(){
     d.months.forEach(function(m, i){ out.push(row(TH_MON[i], m)); });
     out.push(row('ครึ่งปี ม.ค.–มิ.ย. (ภ.ง.ด.94)', d.half)); out.push(row('ทั้งปี (ภ.ง.ด.90)', d.full));
     if (d.horgaExcluded && d.horgaExcluded.total) out.push(['ไม่นับ (ตรวจกับนักบัญชี)'].concat(Object.keys(d.horgaExcluded.byPrefix).sort().map(function(k){ return k + ' ' + rpBaht(d.horgaExcluded.byPrefix[k]); })));
+    if (d.depositReceived && d.depositReceived.total) out.push(['เงินประกันรับ (ไม่นับเป็นรายรับ)'].concat(d.depositReceived.months.map(rpBaht), [rpBaht(d.depositReceived.total)]));
     out.push(['เกณฑ์ VAT (บาท)', rpBaht(d.vat.thresholdSatang), 'ยอดสะสมที่นับ', rpBaht(d.vat.counted)]);
     out.push([d.disclaimer || '']);
   }
@@ -11902,6 +11983,12 @@ var TN_TENANT_KV = [['prefix', 'คำนำหน้า'], ['name', 'ชื่�
   ['address', 'ที่อยู่'], ['email', 'อีเมล'], ['facebook', 'Facebook'], ['lineId', 'LINE ID'], ['workplace', 'ที่ทำงาน/สถานศึกษา'], ['faculty', 'คณะ/แผนก'], ['department', 'ภาควิชา'], ['yearPosition', 'ชั้นปี/ตำแหน่ง'], ['studentId', 'รหัสนักศึกษา/พนักงาน'],
   ['emergencyName', 'ผู้ติดต่อฉุกเฉิน'], ['emergencyPhone', 'เบอร์ผู้ติดต่อฉุกเฉิน'], ['emergencyRelation', 'ความสัมพันธ์'], ['vehicles', 'ยานพาหนะ'], ['keycard', 'คีย์การ์ด'], ['note', 'หมายเหตุ']];
 
+/** เลขบัตรประชาชนแสดงแค่ 4 ตัวท้าย (เห็นเต็มเฉพาะในฟอร์มแก้ไขของผู้ดูแล) */
+function tnMaskId(v){
+  var d = String(v == null ? '' : v).replace(/\s|-/g, '');
+  if (!d) return '';
+  return d.length <= 4 ? d : new Array(d.length - 3).join('x') + 'x' + d.slice(-4);
+}
 function tnIsAdmin(){ return !!(S.boot && S.boot.isAdmin); }
 function tnVehText(v){
   if (!v) return '';
@@ -11924,8 +12011,9 @@ function tnRoomLoad(room){
   if (!(S.boot && S.boot.billSettings)) return Promise.resolve(null);
   return Promise.all([
     callApi('tenancy.listRoom', { room: room }),
-    callApi('billPay.list', { room: room }).then(function(r){ return r.payments || []; }).catch(function(){ return []; })
-  ]).then(function(r){ return { L: r[0], pays: r[1] }; }).catch(function(){ return null; });
+    callApi('billPay.list', { room: room }).then(function(r){ return r.payments || []; }).catch(function(){ return []; }),
+    callApi('movein.list', { room: room }).then(function(r){ return r.receipts || []; }).catch(function(){ return []; })
+  ]).then(function(r){ return { L: r[0], pays: r[1], mi: r[2] }; }).catch(function(){ return null; });
 }
 
 /** ครอบเนื้อหาห้องเดิมด้วยแท็บ — ใช้ใน openRoom */
@@ -11968,10 +12056,12 @@ function tnrTenantPane(L){
   var a = L.active, h = tnrMismatch(L);
   if (!a) {
     h += '<div class="empty">ห้องนี้ยังไม่มีผู้เข้าพักในทะเบียน</div>' +
-      (canEdit() ? '<div class="row mb12"><button type="button" class="btn pri" id="tnrNew" onclick="tnrFormNew()">บันทึกผู้เข้าพัก (ยังไม่ออกใบเสร็จ)</button></div>' : '');
+      (canEdit() ? '<div class="row mb12"><button type="button" class="btn pri" id="tnrMoveIn" onclick="miwOpen(' + jsq(TNR.room) + ')">🏠 เข้าพักรายเดือน</button>' +
+        '<button type="button" class="btn" id="tnrNew" onclick="tnrFormNew()">บันทึกผู้เข้าพัก (ยังไม่ออกใบเสร็จ)</button></div>' : '');
   } else {
     var t = a.tenant || {}, admin = tnIsAdmin();
-    var rows = TN_TENANT_KV.filter(function(k){ return admin || k[0] in t; }).map(function(k){ return [k[1], k[0] === 'vehicles' ? tnVehText(t[k[0]]) : t[k[0]]]; });
+    var rows = TN_TENANT_KV.filter(function(k){ return admin || k[0] in t; }).map(function(k){ return [k[1], k[0] === 'vehicles' ? tnVehText(t[k[0]]) : (k[0] === 'idCard' ? tnMaskId(t[k[0]]) : t[k[0]])]; });
+    if (canEdit()) h += '<div class="row mb12"><button type="button" class="btn" id="tnrMoveInResume" onclick="miwOpen(' + jsq(TNR.room) + ')">🏠 ขั้นตอนเข้าพัก (มิเตอร์ · สภาพห้อง · รับเงิน)</button></div>';
     h += '<div class="card mb12"><div class="card-h"><h3>👤 ผู้เช่า</h3>' + (admin ? '<button type="button" class="btn sm" id="tnrEditTenant" onclick="tnrFormTenant(' + jsq(t.id) + ')">✏️ แก้ไขข้อมูลผู้เช่า</button>' : '') + '</div><div class="card-b">' +
       tnKv(rows) + (admin ? '' : '<div class="hint">ข้อมูลส่วนบุคคลถูกปิดบัง — ดูเต็มได้เฉพาะผู้ดูแล</div>') + '</div></div>';
     h += '<div class="card mb12"><div class="card-h"><h3>👥 ผู้พักร่วม (' + (a.coTenants || []).length + ')</h3>' +
@@ -12000,7 +12090,8 @@ function tnrContractPane(L){
   var btns = '<div class="row mb12">' + (canEdit() ? '<button type="button" class="btn sm" id="tnrEditC" onclick="tnrFormContract()">✏️ แก้ไขข้อมูลสัญญา</button>' +
     '<button type="button" class="btn sm" id="tnrRenew" onclick="tnrFormRenew()">🔁 ต่อสัญญา</button>' : '') +
     (tnIsAdmin() ? '<button type="button" class="btn sm dgr" id="tnrEnd" onclick="tnrFormEnd()">🚪 บันทึกวันย้ายออก</button>' : '') + '</div>';
-  return btns + '<div class="card"><div class="card-b">' + kv + terms + '</div></div>' + (typeof ctRoomPane === 'function' ? ctRoomPane(a) : '');
+  if (tnIsAdmin()) setTimeout(function(){ sgnMount(document.getElementById('sgnHost'), a.id); }, 0);
+  return btns + '<div class="card"><div class="card-b">' + kv + terms + '</div></div>' + (tnIsAdmin() ? '<div class="card mb12"><div class="card-b" id="sgnHost"></div></div>' : '') + (typeof ctRoomPane === 'function' ? ctRoomPane(a) : '');
 }
 
 function tnrPayPane(T){
@@ -12015,9 +12106,22 @@ function tnrPayPane(T){
   });
   h += '<h4 class="tn-h">การรับเงินของผู้เช่าปัจจุบัน</h4>' + tnMigTable(['เลขที่ใบเสร็จ', 'วันที่รับ', 'ยอด', 'ช่องทาง', 'สถานะ'], mine.map(function(p){
     return [p.docNo || '–', p.payDate ? thDateShort(p.payDate) : '–', tnSat(p.amount), p.channel || '', p.status]; }));
+  h += tnrMoveInPay(T, a);
   if (typeof PAGES !== 'undefined' && PAGES.some(function(p){ return p.id === 'payments'; })) h += '<div class="mt12"><button type="button" class="btn sm" onclick="closeModal();go(\'payments\')">ไปหน้าจ่ายบิล →</button></div>';
   return h;
 }
+
+/** ใบเสร็จแรกเข้า (RI) / ใบรับเงินประกัน (RD) ของการเข้าพักปัจจุบัน — ร่างเปิดเป็นใบแจ้งยอด+QR · ออกแล้วเปิดเป็นใบเสร็จ */
+function tnrMoveInPay(T, a){
+  var list = (T.mi || []).filter(function(r){ return r.tenancyId === a.id && r.status !== 'ยกเลิก'; });
+  if (!list.length) return '<h4 class="tn-h">ใบเสร็จแรกเข้า / เงินประกัน</h4><div class="faint" id="tnrMiNone">ยังไม่มีใบ' + (canEdit() ? ' — เปิด "ขั้นตอนเข้าพัก" ที่แท็บผู้เช่า' : '') + '</div>';
+  return '<h4 class="tn-h">ใบเสร็จแรกเข้า / เงินประกัน</h4><div class="tw"><table class="t" id="tnrMiTable"><thead><tr><th>เลขที่</th><th>ชนิด</th><th>ยอด</th><th>วันที่รับ</th><th>สถานะ</th><th></th></tr></thead><tbody>' + list.map(function(r){
+    return '<tr><td data-l="เลขที่">' + esc(r.docNo || 'ยังไม่ออกเลข') + '</td><td data-l="ชนิด">' + (r.kind === 'RI' ? 'แรกเข้า (RI)' : 'เงินประกัน (RD)') + '</td><td data-l="ยอด">' + tnSat(r.amountSatang) + '</td>' +
+      '<td data-l="วันที่รับ">' + (r.payDate ? thDateShort(r.payDate) : '–') + '</td><td data-l="สถานะ">' + esc(r.status) + '</td>' +
+      '<td class="t-actions"><button type="button" class="btn sm" data-mi-open="' + esc(r.id) + '" onclick="tnrMiOpen(' + jsq(r.id) + ')">' + (r.status === 'ออกแล้ว' ? '🧾 ใบเสร็จ' : '📄 ใบแจ้งยอด') + '</button></td></tr>';
+  }).join('') + '</tbody></table></div>';
+}
+function tnrMiOpen(id){ idocOpenMoveIn([id]).catch(function(e){ toast(e.message || e, 'err'); }); }
 
 /* ---------------- ฟอร์ม ---------------- */
 
@@ -12091,7 +12195,100 @@ function tnrFormTenant(id){
     tnFixTenant(data); data.id = id;
     return callApi('tenant.save', { record: data });
   });
+  if (tnIsAdmin()) { var mb = document.querySelector('#modalRoot .modal-b'); if (mb) { var th = document.createElement('div'); th.className = 'mt12'; mb.appendChild(th); tdiMount(th, id); } }
 }
+
+
+/* ---------- ลิงก์เซ็นสัญญาออนไลน์ (เฟส 2c ส่วน G) — ผู้ดูแลเท่านั้น · เห็นกุญแจครั้งเดียวตอนสร้าง ---------- */
+var SGN = { host: null, tenancyId: '', url: '' };
+function sgnMount(host, tenancyId){
+  if (!host) return;
+  SGN.host = host; SGN.tenancyId = tenancyId; SGN.url = '';
+  sgnLoad();
+}
+function sgnStateText(l){
+  if (!l) return 'ยังไม่เคยสร้างลิงก์';
+  var m = { active: 'ลิงก์ใช้งานได้ · หมดอายุ ' + String(l.expiresAt || '').slice(0, 10), signed: 'เซ็นแล้ว ' + String(l.usedAt || '').slice(0, 10) + (l.signerName ? ' · ' + l.signerName : ''), revoked: 'ลิงก์ถูกยกเลิก', expired: 'ลิงก์หมดอายุ' };
+  return m[l.state] || l.state;
+}
+function sgnLoad(){
+  var host = SGN.host; if (!host || !document.body.contains(host)) return;
+  callApi('signLink.status', { tenancyId: SGN.tenancyId }).then(function(r){
+    var l = r.link, active = l && l.state === 'active';
+    var h = '<div class="sgn"><b>✍️ เซ็นสัญญาออนไลน์</b> <span class="faint">(ผู้เช่าเปิดลิงก์ในมือถือ อ่านสัญญา + สภาพห้อง แล้วเซ็น · ลิงก์ใช้ได้ครั้งเดียว อายุ 7 วัน)</span>' +
+      '<div class="mt8" id="sgnState">' + esc(sgnStateText(l)) + (r.signed && (!l || l.id !== r.signed.id) ? ' · เซ็นไว้ก่อนหน้า ' + esc(String(r.signed.usedAt || '').slice(0, 10)) : '') + '</div>';
+    if (SGN.url) h += '<div class="mt8"><input class="inp" id="sgnUrl" readonly value="' + esc(SGN.url) + '" aria-label="ลิงก์เซ็นสัญญา" onfocus="this.select()"><div class="row mt8">' +
+      '<button type="button" class="btn sm" id="sgnCopy" onclick="sgnCopy()">คัดลอกลิงก์</button><button type="button" class="btn sm" id="sgnShare" onclick="sgnShare()">ส่งทาง LINE</button></div>' +
+      '<div class="hint">ลิงก์นี้แสดงครั้งเดียว — ถ้าปิดหน้าไปแล้ว ให้สร้างลิงก์ใหม่ (อันเก่าจะถูกยกเลิก)</div></div>';
+    h += '<div class="row mt8"><button type="button" class="btn sm pri" id="sgnNew" onclick="sgnIssue()">' + (active || r.signed ? '🔁 สร้างลิงก์ใหม่' : '🔗 สร้างลิงก์เซ็นออนไลน์') + '</button>' +
+      (active ? '<button type="button" class="btn sm dgr" id="sgnRevoke" onclick="sgnRevoke()">ยกเลิกลิงก์</button>' : '') + '</div></div>';
+    host.innerHTML = h;
+  }).catch(function(e){ host.innerHTML = '<div class="faint">โหลดสถานะลิงก์เซ็นไม่ได้: ' + esc(e.message || e) + '</div>'; });
+}
+function sgnIssue(){
+  callApi('signLink.issue', { tenancyId: SGN.tenancyId }).then(function(r){ SGN.url = location.origin + '/sign/' + r.token; toast('สร้างลิงก์แล้ว', 'ok'); sgnLoad(); })
+    .catch(function(e){ toast(e.message || e, 'err'); });
+}
+function sgnRevoke(){
+  callApi('signLink.cancel', { tenancyId: SGN.tenancyId }).then(function(){ SGN.url = ''; toast('ยกเลิกลิงก์แล้ว', 'ok'); sgnLoad(); })
+    .catch(function(e){ toast(e.message || e, 'err'); });
+}
+function sgnCopy(){
+  var i = document.getElementById('sgnUrl'); if (!i) return;
+  i.select();
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(SGN.url).then(function(){ toast('คัดลอกแล้ว', 'ok'); }, function(){ try { document.execCommand('copy'); toast('คัดลอกแล้ว', 'ok'); } catch (e) {} });
+  else { try { document.execCommand('copy'); toast('คัดลอกแล้ว', 'ok'); } catch (e2) {} }
+}
+function sgnShare(){
+  var msg = 'เซ็นสัญญาเช่าออนไลน์ (ลิงก์ใช้ได้ครั้งเดียว อายุ 7 วัน): ' + SGN.url;
+  if (navigator.share) { navigator.share({ text: msg }).catch(function(){}); return; }
+  window.open('https://line.me/R/share?text=' + encodeURIComponent(msg), '_blank', 'noopener,noreferrer');
+}
+function miwSignMount(host, tenancyId){ sgnMount(host, tenancyId); }
+
+/* ---------- รูปบัตรประชาชน (เฟส 2c ส่วน F) — ผู้ดูแลเท่านั้น · ไม่แสดงอัตโนมัติ · เปิดดูทุกครั้งมีบันทึก ---------- */
+var TDI = { host: null, tenantId: '', shown: '', shownData: null, delArm: '' };
+function tdiMount(host, tenantId){
+  if (!host) return;
+  if (!tnIsAdmin()) { host.innerHTML = '<div class="faint">รูปบัตรประชาชน: ดู/แนบได้เฉพาะผู้ดูแล</div>'; return; }
+  TDI.host = host; TDI.tenantId = tenantId; TDI.shown = ''; TDI.shownData = null; TDI.delArm = '';
+  host.innerHTML = '<div class="faint">กำลังโหลดรูปบัตร…</div>';
+  tdiLoad();
+}
+function tdiLoad(){
+  var host = TDI.host; if (!host || !document.body.contains(host)) return;
+  callApi('tenantDoc.list', { tenantId: TDI.tenantId }).then(function(r){
+    var docs = r.docs || [];
+    var h = '<div class="tdi"><div><b>🪪 รูปบัตรประชาชน</b> <span class="faint">(เห็นเฉพาะผู้ดูแล · ไม่ส่งไปสำรองบน Drive · เปิดดูทุกครั้งมีบันทึก)</span></div>';
+    h += docs.length ? '<ul class="tn-list">' + docs.map(function(d, i){
+      return '<li>รูปที่ ' + (i + 1) + ' <span class="faint">· แนบ ' + esc(String(d.uploadedAt || '').slice(0, 10)) + ' · ' + Math.round((d.size || 0) / 1024) + ' KB</span> ' +
+        '<button type="button" class="btn sm tdi-view" onclick="tdiView(' + jsq(d.id) + ')">' + (TDI.shown === d.id ? 'ซ่อน' : 'เปิดดู') + '</button> ' +
+        '<button type="button" class="btn sm dgr tdi-del" onclick="tdiDelete(' + jsq(d.id) + ')">' + (TDI.delArm === d.id ? 'กดอีกครั้งเพื่อลบถาวร' : 'ลบ') + '</button>' +
+        (TDI.shown === d.id && TDI.shownData ? '<div class="tdi-img"><img alt="รูปบัตรประชาชน" style="max-width:100%" src="data:' + esc(TDI.shownData.mime) + ';base64,' + esc(TDI.shownData.data) + '"></div>' : '') + '</li>'; }).join('') + '</ul>' : '<div class="faint">ยังไม่มีรูป</div>';
+    if (docs.length < (r.max || 4)) h += '<div class="mt8"><label class="btn sm">+ แนบรูปบัตร<input type="file" accept="image/*" class="tdi-file" style="display:none" onchange="tdiPick(this)"></label></div>';
+    else h += '<div class="hint">แนบครบ ' + (r.max || 4) + ' รูปแล้ว — ลบรูปเก่าก่อนถึงแนบเพิ่มได้</div>';
+    host.innerHTML = h + '</div>';
+  }).catch(function(e){ host.innerHTML = '<div class="faint">โหลดรูปบัตรไม่ได้: ' + esc(e.message || e) + '</div>'; });
+}
+function tdiPick(inp){
+  var f = inp.files && inp.files[0]; if (!f) return;
+  inp.disabled = true;
+  bsShrinkImage(f, 380 * 1024, 1600).then(function(u){ return callApi('tenantDoc.save', { tenantId: TDI.tenantId, dataUrl: u }); })
+    .then(function(){ toast('แนบรูปบัตรแล้ว', 'ok'); tdiLoad(); })
+    .catch(function(e){ inp.disabled = false; toast(e.message || e, 'err'); });
+}
+function tdiView(id){
+  if (TDI.shown === id) { TDI.shown = ''; TDI.shownData = null; tdiLoad(); return; }
+  callApi('tenantDoc.openLogged', { id: id }).then(function(r){ TDI.shown = id; TDI.shownData = r; TDI.delArm = ''; tdiLoad(); })
+    .catch(function(e){ toast(e.message || e, 'err'); });
+}
+function tdiDelete(id){
+  if (TDI.delArm !== id) { TDI.delArm = id; tdiLoad(); return; }
+  TDI.delArm = ''; TDI.shown = ''; TDI.shownData = null;
+  callApi('tenantDoc.delete', { id: id }).then(function(){ toast('ลบรูปบัตรแล้ว', 'ok'); tdiLoad(); }).catch(function(e){ toast(e.message || e, 'err'); });
+}
+/** จุดต่อของหน้าต่างเข้าพักรายเดือน (MoveInWizard.html เรียกถ้ามี) */
+function miwIdPhotoMount(host, tenantId){ tdiMount(host, tenantId); }
 function tnrFormCo(tenancyId){
   var specs = tnTenantSpecs().filter(function(f){ return ['prefix', 'name', 'nickname', 'phone', 'idCard', 'note'].indexOf(f.key) >= 0; });
   tnForm('เพิ่มผู้พักร่วม ห้อง ' + TNR.room, specs, {}, function(data){
@@ -12121,8 +12318,16 @@ function tnrFormEnd(){
   var a = TNR.cache && TNR.cache.active; if (!a) return;
   var specs = [{ key: 'moveOutDate', label: 'วันที่ย้ายออก', type: 'date', required: true }, { key: 'reason', label: 'เหตุผล', full: true }];
   tnForm('บันทึกวันย้ายออก ห้อง ' + TNR.room, specs, {}, function(data){
-    return callApi('tenancy.end', { id: a.id, moveOutDate: data.moveOutDate, reason: data.reason || '' });
+    return callApi('tenancy.end', { id: a.id, moveOutDate: data.moveOutDate, reason: data.reason || '' }).then(function(r){
+      if (r && r.cancelledDrafts) toast('ยกเลิกร่างใบแรกเข้า/เงินประกัน ' + r.cancelledDrafts + ' ใบอัตโนมัติ', 'ok');
+      return r;
+    });
   }, 'บันทึกวันย้ายออก');
+  // ร่าง RI/RD ที่ยังไม่ออกเลข จะถูกยกเลิกอัตโนมัติเมื่อจบการเข้าพัก — เตือนก่อนกดบันทึก
+  callApi('movein.list', { tenancyId: a.id, status: 'รอชำระ' }).then(function(r){
+    var n = (r.receipts || []).length, mb = document.querySelector('#modalRoot .modal-b');
+    if (n && mb) { var w = document.createElement('div'); w.id = 'tnrEndDraftWarn'; w.className = 'bs-note warn mb12'; w.textContent = 'มีร่างใบแรกเข้า/เงินประกันที่ยังไม่ออกเลข ' + n + ' ใบ — จะถูกยกเลิกอัตโนมัติเมื่อบันทึกวันย้ายออก (ใบที่ออกเลขแล้วไม่แตะ)'; mb.insertBefore(w, mb.firstChild); }
+  }).catch(function(){});
 }
 </script>
 <script>
@@ -12698,6 +12903,668 @@ function ctRoomSave(){
 window.addEventListener('beforeunload', function(e){
   if (CT.dirty || CT.roomDirty) { e.preventDefault(); e.returnValue = ''; return ''; }
 });
+</script>
+<script>
+/* =========================================================
+   RoomCondition.html — บันทึกสภาพห้อง (แนบท้ายสัญญา) (เฟส 2c ส่วน E · มีเฉพาะตอนรันบน Cloudflare)
+   ชิ้นส่วนใช้ซ้ำ (วิซาร์ดเข้าพัก / หน้าเซ็นออนไลน์ / ย้ายออกในเฟส 2e):
+     rmcMount(host, tenancyId, phase, opts)  วางตัวแก้ไขลงใน element ใดก็ได้ (opts.onSaved(record) หลังบันทึก)
+     rmcOpen(tenancyId, phase)               เปิดเป็นหน้าต่างแก้ไข (ใช้ rmcMount)
+     rmcA4Html(data, photos)                 A4 หนึ่งแผ่น "บันทึกสภาพห้อง (แนบท้ายสัญญา)" เป็น HTML ล้วน (ไม่เรียกเซิร์ฟเวอร์ — หน้าเซ็นออนไลน์ใช้ได้)
+                                             data = ผลของ roomCond.get · photos = { รหัสรูป: data URL }
+     rmcPrintOpen(tenancyId, phase)          เปิดหน้าพิมพ์ A4 (โหลดรูปก่อน)
+     rmcItemsToLines(v)                      ค่าตั้ง room_asset_items (JSON) → ข้อความหนึ่งบรรทัดต่อหนึ่งรายการ (ใช้ในตั้งค่าหอพัก)
+   รูปถ่าย: ย่อในเบราว์เซอร์ไม่เกิน 400 KB (bsUploadImage) แล้วเก็บในที่เก็บรูปเดิม — ข้อความจากข้อมูลผ่าน esc() ทุกจุด
+   ========================================================= */
+
+var RMC = { data: null, items: [], tenancyId: '', phase: 'in', host: null, opts: {}, busy: false };
+var RMC_PHOTO_MAX = 5;
+var RMC_PHOTO_BYTES = 400 * 1024;
+
+function rmcItemsToLines(v){
+  var s = String(v == null ? '' : v), list;
+  if (s.replace(/^\s+/, '').charAt(0) === '[') { try { list = JSON.parse(s); } catch (e) { list = null; } }
+  if (!Array.isArray(list)) return s;
+  return list.map(function(x){ return String(x); }).join('\n');
+}
+
+function rmcStyleOnce(){
+  if (document.getElementById('rmcStyle')) return;
+  var st = document.createElement('style');
+  st.id = 'rmcStyle';
+  st.textContent =
+    '.rmc-list{display:flex;flex-direction:column;gap:8px}' +
+    '.rmc-it{border:1px solid var(--line,#d5dae1);border-radius:10px;padding:8px 10px;display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center}' +
+    '.rmc-it.off{opacity:.65}' +
+    '.rmc-n{font-weight:700;flex:1 1 180px;min-width:0;overflow-wrap:anywhere}' +
+    '.rmc-ck{display:inline-flex;gap:4px;align-items:center;white-space:nowrap}' +
+    '.rmc-note{flex:1 1 100%;min-width:0;max-width:100%}' +
+    '.rmc-ph{flex:1 1 100%;display:flex;flex-wrap:wrap;gap:6px;align-items:center}' +
+    '.rmc-ph .th{position:relative;width:64px;height:64px;border-radius:8px;overflow:hidden;background:#eef1f5}' +
+    '.rmc-ph img{width:100%;height:100%;object-fit:cover;display:block}' +
+    '.rmc-ph .x{position:absolute;top:0;right:0;border:0;background:rgba(0,0,0,.6);color:#fff;width:22px;height:22px;cursor:pointer;line-height:1}' +
+    '.rmc-ov{position:fixed;inset:0;z-index:9000;background:#e9edf2;overflow:auto;padding:12px;display:flex;flex-direction:column;align-items:center;gap:10px}' +
+    '.rmc-bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;max-width:100%}' +
+    '.rmc-sheet{width:210mm;max-width:100%;min-height:296mm;box-sizing:border-box;background:#fff;color:#1f2733;padding:14mm 14mm;box-shadow:0 2px 12px rgba(0,0,0,.18);font-size:13px;line-height:1.5}' +
+    '.rmc-sheet h2{margin:6px 0 2px;font-size:20px;text-align:center}' +
+    '.rmc-sheet table{width:100%;border-collapse:collapse;margin-top:10px}' +
+    '.rmc-sheet th,.rmc-sheet td{border:1px solid #9aa4b2;padding:4px 6px;vertical-align:top;text-align:left}' +
+    '.rmc-sheet th{background:#f1f4f8}' +
+    '.rmc-sheet .c{text-align:center;white-space:nowrap}' +
+    '.rmc-sheet .ph img{width:60px;height:60px;object-fit:cover;margin:2px 4px 0 0;border:1px solid #ccd}' +
+    '.rmc-sign{display:flex;gap:24px;justify-content:space-around;margin-top:34px;text-align:center}' +
+    '.rmc-sign div{flex:1;border-top:1px solid #1f2733;padding-top:4px}' +
+    '@media print{body.rmc-open > *:not(#rmcPrintRoot){display:none!important}' +
+    'body.rmc-open #rmcPrintRoot{position:static;display:block;background:#fff;padding:0;overflow:visible}' +
+    '#rmcPrintRoot .rmc-bar{display:none!important}#rmcPrintRoot .rmc-sheet{box-shadow:none;width:auto;min-height:0;padding:0}}';
+  document.head.appendChild(st);
+}
+
+/* ---------------- ตัวแก้ไข ---------------- */
+
+function rmcMount(host, tenancyId, phase, opts){
+  rmcStyleOnce();
+  RMC.host = host; RMC.tenancyId = String(tenancyId); RMC.phase = phase || 'in'; RMC.opts = opts || {};
+  host.innerHTML = '<div class="empty">กำลังโหลด…</div>';
+  return callApi('roomCond.get', { tenancyId: RMC.tenancyId, phase: RMC.phase }).then(function(d){
+    RMC.data = d;
+    RMC.items = JSON.parse(JSON.stringify(d.items || []));
+    rmcRender();
+    return d;
+  }, function(e){ host.innerHTML = '<div class="empty">โหลดไม่สำเร็จ: ' + esc(e && e.message || e) + '</div>'; });
+}
+
+function rmcEditable(){ return !!(RMC.data && RMC.data.header); }   // เซิร์ฟเวอร์ส่งหัวเอกสารให้เฉพาะผู้แก้ไขขึ้นไป
+
+function rmcRender(){
+  var host = RMC.host, d = RMC.data;
+  if (!host || !d) return;
+  var ed = rmcEditable();
+  var rows = RMC.items.map(function(it, i){
+    var photos = (it.photos || []).map(function(r, k){
+      return '<span class="th"><img alt="รูป ' + esc(it.label) + '" data-rmc-img="' + esc(r) + '">' + (ed ? '<button type="button" class="x" aria-label="ลบรูป" onclick="rmcDelPhoto(' + i + ',' + k + ')">×</button>' : '') + '</span>';
+    }).join('');
+    return '<div class="rmc-it' + (it.present ? '' : ' off') + '" data-rmc-i="' + i + '">' +
+      '<span class="rmc-n">' + esc(it.label) + '</span>' +
+      '<label class="rmc-ck"><input type="checkbox" ' + (it.present ? 'checked ' : '') + (ed ? '' : 'disabled ') + 'onchange="rmcSet(' + i + ',\'present\',this.checked)"> มีในห้อง</label>' +
+      '<label class="rmc-ck"><input type="checkbox" ' + (it.ok ? 'checked ' : '') + (ed && it.present ? '' : 'disabled ') + 'onchange="rmcSet(' + i + ',\'ok\',this.checked)"> สภาพดี</label>' +
+      (ed ? '<input class="inp rmc-note" maxlength="200" placeholder="หมายเหตุ (เช่น รอยขีดข่วน)" value="' + esc(it.note || '') + '" oninput="rmcSet(' + i + ',\'note\',this.value)" aria-label="หมายเหตุ ' + esc(it.label) + '">'
+           : (it.note ? '<span class="rmc-note muted">' + esc(it.note) + '</span>' : '')) +
+      (ed ? '<div class="rmc-ph">' + photos + ((it.photos || []).length < RMC_PHOTO_MAX ? '<button type="button" class="btn sm" onclick="document.getElementById(\'rmcFile' + i + '\').click()">📷 เพิ่มรูป</button><input type="file" id="rmcFile' + i + '" accept="image/*" hidden onchange="rmcAddPhoto(' + i + ',this)">' : '') + '</div>' : '') +
+    '</div>';
+  }).join('');
+  host.innerHTML =
+    '<div class="fs12 muted mb8">ห้อง ' + esc(d.room) + (d.tenant ? ' · ' + esc(d.tenant) : '') + (d.saved ? ' · บันทึกแล้ว' : ' · ยังไม่ได้บันทึก (รายการกลางจากตั้งค่าหอพัก)') + '</div>' +
+    '<div class="rmc-list" id="rmcList">' + rows + '</div>' +
+    (ed ? '<div class="rmc-bar mt12"><button type="button" class="btn pri" id="rmcSave" onclick="rmcSave()">บันทึก</button><button type="button" class="btn" id="rmcPrint" onclick="rmcPrintOpen(RMC.tenancyId, RMC.phase)">🖨️ พิมพ์ A4</button></div>' : '<div class="fs12 muted mt8">ผู้ดูอย่างเดียว — แก้ไขไม่ได้</div>');
+  [].forEach.call(host.querySelectorAll('img[data-rmc-img]'), function(img){
+    bsImgSrc(img.getAttribute('data-rmc-img')).then(function(u){ img.src = u; }, function(){ img.alt = 'เปิดรูปไม่ได้'; });
+  });
+}
+
+function rmcSet(i, k, v){
+  var it = RMC.items[i];
+  if (!it) return;
+  it[k] = v;
+  if (k === 'present' && !v) it.ok = false;
+  if (k === 'present') rmcRender();
+}
+
+function rmcAddPhoto(i, input){
+  var f = input.files && input.files[0], it = RMC.items[i];
+  input.value = '';
+  if (!f || !it || (it.photos || []).length >= RMC_PHOTO_MAX) return;
+  toast('กำลังย่อและอัปโหลดรูป…', 'ok');
+  bsUploadImage(f, RMC_PHOTO_BYTES).then(function(r){
+    it.photos = (it.photos || []).concat([r.id]);
+    rmcRender();
+  }, function(e){ toast(e && e.message || e, 'err'); });
+}
+function rmcDelPhoto(i, k){
+  var it = RMC.items[i];
+  if (!it) return;
+  it.photos.splice(k, 1);
+  rmcRender();
+}
+
+function rmcSave(){
+  if (RMC.busy || !RMC.data) return;
+  RMC.busy = true;
+  var rec = RMC.data.record;
+  callApi('roomCond.save', { tenancyId: RMC.tenancyId, phase: RMC.phase, items: RMC.items, expectUpdatedAt: rec ? rec.updatedAt : undefined }).then(function(r){
+    RMC.busy = false;
+    RMC.data.record = r.record; RMC.data.saved = true; RMC.items = JSON.parse(JSON.stringify(r.record.items));
+    toast('บันทึกสภาพห้องแล้ว', 'ok');
+    rmcRender();
+    if (RMC.opts.onSaved) RMC.opts.onSaved(r.record);
+  }, function(e){ RMC.busy = false; toast(e && e.message || e, 'err'); });
+}
+
+function rmcOpen(tenancyId, phase){
+  openModal('บันทึกสภาพห้อง', '<div id="rmcHost"></div>', '<button type="button" class="btn" onclick="closeModal()">ปิด</button>');
+  return rmcMount(document.getElementById('rmcHost'), tenancyId, phase);
+}
+
+/* ---------------- A4 ---------------- */
+
+function rmcA4Html(d, photos){
+  photos = photos || {};
+  var h = d.header || {};
+  var items = (d.record ? d.record.items : d.items) || [];
+  var rows = items.map(function(it, i){
+    var ph = (it.photos || []).map(function(r){ return photos[r] ? '<img alt="" src="' + esc(photos[r]) + '">' : ''; }).join('');
+    return '<tr><td class="c">' + (i + 1) + '</td><td>' + esc(it.label) + '</td><td class="c">' + (it.present ? '✓' : '–') + '</td><td class="c">' + (it.present ? (it.ok ? '✓' : '✗') : '–') + '</td>' +
+      '<td>' + esc(it.note || '') + (ph ? '<div class="ph">' + ph + '</div>' : '') + '</td></tr>';
+  }).join('');
+  var when = d.record && d.record.recordedAt ? ivDateLabel(String(d.record.recordedAt).slice(0, 10)) : '';
+  return '<div class="rmc-sheet">' +
+    (h.name ? '<div><b>' + esc(h.name) + '</b>' + (h.address ? ' · ' + esc(h.address).replace(/\n/g, ' ') : '') + '</div>' : '') +
+    '<h2>บันทึกสภาพห้อง (แนบท้ายสัญญา)</h2>' +
+    '<div class="c" style="text-align:center">' + (d.phase === 'out' ? 'ตอนย้ายออก' : 'ตอนเข้าพัก') + '</div>' +
+    '<div style="margin-top:8px">ห้อง <b>' + esc(d.room) + '</b>' + (d.tenant ? ' · ผู้เช่า <b>' + esc(d.tenant) + '</b>' : '') + (d.moveInDate ? ' · วันที่เข้าพัก ' + esc(ivDateLabel(d.moveInDate)) : '') + (when ? ' · บันทึกเมื่อ ' + esc(when) : '') + '</div>' +
+    '<table><thead><tr><th class="c">ลำดับ</th><th>รายการ</th><th class="c">มีในห้อง</th><th class="c">สภาพดี</th><th>หมายเหตุ / รูป</th></tr></thead><tbody>' + rows + '</tbody></table>' +
+    '<div class="rmc-sign"><div>ผู้ให้เช่า' + (h.signer ? '<br>(' + esc(h.signer) + ')' : '') + '</div><div>ผู้เช่า' + (d.tenant ? '<br>(' + esc(d.tenant) + ')' : '') + '</div></div>' +
+  '</div>';
+}
+
+function rmcPrintOpen(tenancyId, phase){
+  rmcStyleOnce();
+  return callApi('roomCond.get', { tenancyId: String(tenancyId), phase: phase || 'in' }).then(function(d){
+    var refs = [];
+    (d.items || []).forEach(function(it){ (it.photos || []).forEach(function(r){ refs.push(r); }); });
+    var map = {};
+    return Promise.all(refs.map(function(r){ return bsImgSrc(r).then(function(u){ map[r] = u; }, function(){}); })).then(function(){
+      var old = document.getElementById('rmcPrintRoot');
+      if (old) old.parentNode.removeChild(old);
+      var root = document.createElement('div');
+      root.id = 'rmcPrintRoot'; root.className = 'rmc-ov';
+      root.innerHTML = '<div class="rmc-bar"><button type="button" class="btn pri" id="rmcDoPrint" onclick="rmcDoPrint()">🖨️ พิมพ์</button><button type="button" class="btn" id="rmcPrintClose" onclick="rmcPrintClose()">ปิด</button></div>' + rmcA4Html(d, map);
+      document.body.appendChild(root);
+      document.body.classList.add('rmc-open');
+    });
+  }, function(e){ toast(e && e.message || e, 'err'); });
+}
+function rmcPrintClose(){
+  var root = document.getElementById('rmcPrintRoot');
+  if (root) root.parentNode.removeChild(root);
+  document.body.classList.remove('rmc-open');
+  rmcPageStyleOff();
+}
+function rmcPageStyleOn(){
+  rmcPageStyleOff();
+  var st = document.createElement('style');
+  st.id = 'rmcPageStyle'; st.textContent = '@page{size:A4 portrait;margin:12mm}';
+  document.head.appendChild(st);
+}
+function rmcPageStyleOff(){ var o = document.getElementById('rmcPageStyle'); if (o && o.parentNode) o.parentNode.removeChild(o); }
+window.addEventListener('afterprint', rmcPageStyleOff);
+function rmcDoPrint(){
+  rmcPageStyleOn();
+  try { window.print(); } catch (e) { rmcPageStyleOff(); toast('เครื่องนี้สั่งพิมพ์ไม่ได้', 'err'); }
+}
+</script>
+<script>
+/* =========================================================
+   MoveInWizard.html — หน้าต่าง "เข้าพักรายเดือน" (เฟส 2c ขั้น D · มีเฉพาะตอนรันบน Cloudflare)
+   ห้องว่าง → ผู้เช่า → สัญญา (+เงินประกัน) → มิเตอร์แรกเข้า → สภาพห้อง → รับเงิน (ใบ RI/RD)
+   ไม่มีข้อมูลค้างในเครื่อง: ความคืบหน้าอ่านจากเซิร์ฟเวอร์ (movein.prefill) จึงเปิดห้องใหม่แล้วทำต่อได้
+   ขั้นผู้เช่าไม่บันทึกอะไร — คนใหม่ถูกสร้างพร้อมการเข้าพักในขั้นสัญญา (กันแถวผู้เช่ากำพร้า)
+   ขั้นสัญญาบันทึกเงินประกันเป็นร่างใบ RD ด้วย (จึงเปิดกลับมาแก้ได้) · ขั้นรับเงินสร้างร่าง RI จากค่าห้อง/ค่าบริการ
+   จุดต่อรูปบัตร (ส่วน F): ถ้ามีฟังก์ชัน miwIdPhotoMount(host, tenantId) ระบบเรียกในขั้นผู้เช่า
+   เปิด: miwOpen(room) · ทุกข้อความจากข้อมูลผ่าน esc()
+   ========================================================= */
+
+var MIW = { room: '', step: 1, pre: null, mode: 'new', tenantDraft: null, pick: null, found: [], depLines: null, bk: { baht: '', note: '' }, accounts: null, tpls: null, rc: { RI: null, RD: null }, busy: false, q: '' };
+var MIW_STEPS = [['tenant', 'ผู้เช่า'], ['contract', 'สัญญา'], ['meter', 'มิเตอร์แรกเข้า'], ['cond', 'สภาพห้อง'], ['pay', 'รับเงิน']];
+var MIW_KIND = { RI: 'ใบเสร็จแรกเข้า (RI)', RD: 'ใบรับเงินประกัน (RD)' };
+
+function miwStyleOnce(){
+  if (document.getElementById('miwStyle')) return;
+  var st = document.createElement('style');
+  st.id = 'miwStyle';
+  st.textContent =
+    '.miw-sts{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}' +
+    '.miw-st{flex:1 1 90px;min-width:0;border:1px solid var(--line,#d5dae1);border-radius:10px;background:var(--surface,#fff);padding:6px 8px;font:inherit;cursor:pointer;text-align:center;overflow-wrap:anywhere}' +
+    '.miw-st.on{border-color:var(--pri,#2563eb);box-shadow:0 0 0 2px rgba(37,99,235,.18);font-weight:700}' +
+    '.miw-st.done{background:#eaf7ee}' +
+    '.miw-st[disabled]{opacity:.5;cursor:not-allowed}' +
+    '.miw-nav{display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;margin-top:14px}' +
+    '.miw-nav .grow{flex:1 1 auto}' +
+    '.miw-ln{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:6px}' +
+    '.miw-ln .l{flex:1 1 160px;min-width:0}' +
+    '.miw-ln .a{flex:0 1 120px;min-width:0;text-align:right}' +
+    '.miw-tot{font-weight:700;text-align:right;margin:6px 0}' +
+    '.miw-card{border:1px solid var(--line,#d5dae1);border-radius:12px;padding:10px 12px;margin-bottom:12px;min-width:0}' +
+    '.miw-card h4{margin:0 0 8px;overflow-wrap:anywhere}' +
+    '.miw-pay{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin-top:8px}' +
+    '.miw-pay label{display:flex;flex-direction:column;gap:2px;font-size:12px;min-width:0}' +
+    '.miw-pick{display:flex;flex-direction:column;gap:6px;max-height:240px;overflow:auto;margin-top:8px}' +
+    '.miw-pick button{text-align:left;overflow-wrap:anywhere}' +
+    '.miw-mode{display:flex;flex-wrap:wrap;gap:12px;margin-bottom:10px}';
+  document.head.appendChild(st);
+}
+
+/* ---------------- ตัวช่วย ---------------- */
+
+/** "1,234.50" → 123450 สตางค์ · รับเครื่องหมายลบ · ผิดรูปแบบ/ว่าง = null */
+function miwSat(v){
+  var s = String(v == null ? '' : v).replace(/[,\s]/g, '');
+  var m = /^(-?)(\d+)(?:\.(\d{1,2}))?$/.exec(s);
+  if (!m) return null;
+  var n = Number(m[2]) * 100 + Number(((m[3] || '') + '00').slice(0, 2));
+  return m[1] ? -n : n;
+}
+function miwBaht(sat){ return sat == null || sat === '' ? '' : (Number(sat) / 100).toFixed(2); }
+function miwMoney(sat){ return money(Number(sat || 0) / 100, 2); }
+function miwToday(){ var d = new Date(), p = function(n){ return (n < 10 ? '0' : '') + n; }; return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()); }
+function miwErr(e){ toast((e && e.message) || String(e), 'err'); }
+function miwEl(id){ return document.getElementById(id); }
+function miwVal(id){ var e = miwEl(id); return e ? e.value : ''; }
+function miwTn(){ return MIW.pre && MIW.pre.tenancy; }
+function miwLive(kind){ return ((MIW.pre && MIW.pre.receipts) || []).filter(function(r){ return r.kind === kind && r.status !== 'ยกเลิก'; })[0] || null; }
+
+/* ---------------- เปิด / ปิด ---------------- */
+
+function miwOpen(room){
+  miwStyleOnce();
+  MIW.room = String(room); MIW.pre = null; MIW.tpls = null;   // ล้างข้อมูลของห้องก่อนหน้า ไม่งั้น miwReload อ่านการเข้าพักห้องเก่า
+  MIW.tenantDraft = null; MIW.pick = null; MIW.found = []; MIW.mode = 'new'; MIW.depLines = null; MIW.bk = { baht: '', note: '' }; MIW.rc = { RI: null, RD: null }; MIW.q = '';
+  openModal('🏠 เข้าพักรายเดือน · ห้อง ' + room, '<div class="empty"><span class="spin"></span> กำลังโหลด…</div>', '<button type="button" class="btn" id="miwClose" onclick="miwClose()">ปิด</button>', true);
+  return miwReload().then(function(){
+    var s = MIW.pre.steps;
+    MIW.step = !miwTn() ? 1 : (!s.meter ? 3 : (!s.condition ? 4 : 5));
+    miwRender();
+  }).catch(function(e){ miwErr(e); closeModal(); });
+}
+function miwReload(){
+  var tn = miwTn();
+  return callApi('movein.prefill', tn ? { tenancyId: tn.id } : { room: MIW.room }).then(function(d){ MIW.pre = d; return d; });
+}
+function miwClose(){
+  var room = MIW.room;
+  openRoom(room, 'tenant');
+  if (typeof load === 'function') load({ quiet: true });
+}
+
+/* ---------------- โครงหน้า ---------------- */
+
+function miwDone(i){
+  var s = MIW.pre && MIW.pre.steps; if (!s) return false;
+  return [s.tenant, s.contract, s.meter, s.condition, s.riIssued && (s.rdIssued || !miwLive('RD'))][i];
+}
+function miwRender(){
+  var root = document.querySelector('#modalRoot .modal-b');
+  if (!root) return;
+  var tn = miwTn();
+  var bar = '<div class="miw-sts" id="miwStepper" role="tablist" aria-label="ขั้นตอนเข้าพัก">' + MIW_STEPS.map(function(s, i){
+    var n = i + 1, off = n > 2 && !tn;
+    return '<button type="button" class="miw-st' + (MIW.step === n ? ' on' : '') + (miwDone(i) ? ' done' : '') + '" id="miwS' + n + '" role="tab" aria-selected="' + (MIW.step === n) + '"' + (off ? ' disabled' : '') + ' onclick="miwGo(' + n + ')">' +
+      (miwDone(i) ? '✓ ' : '') + n + '. ' + esc(s[1]) + '</button>';
+  }).join('') + '</div>';
+  root.innerHTML = bar + '<div id="miwBody"></div>';
+  var body = miwEl('miwBody');
+  ({ 1: miwStep1, 2: miwStep2, 3: miwStep3, 4: miwStep4, 5: miwStep5 })[MIW.step](body);
+}
+function miwGo(n){
+  if (MIW.busy) return;
+  if (n > 2 && !miwTn()) return;
+  MIW.step = n; miwRender();
+}
+function miwNav(prev, nextLabel, nextId, extra){
+  return '<div class="miw-nav">' + (prev ? '<button type="button" class="btn" id="miwBack" onclick="miwGo(' + prev + ')">‹ ย้อนกลับ</button>' : '<span></span>') + '<span class="grow"></span>' + (extra || '') +
+    (nextLabel ? '<button type="button" class="btn pri" id="' + (nextId || 'miwNext') + '">' + esc(nextLabel) + '</button>' : '') + '</div>';
+}
+function miwBusy(on){
+  MIW.busy = !!on;
+  [].forEach.call(document.querySelectorAll('#miwBody .btn, #miwStepper .miw-st'), function(b){ if (on) b.setAttribute('data-miw-off', b.disabled ? '1' : '0'); if (on) b.disabled = true; else if (b.getAttribute('data-miw-off') === '0') b.disabled = false; });
+}
+
+/* ---------------- ขั้น 1 ผู้เช่า ---------------- */
+
+function miwStep1(host){
+  var tn = miwTn();
+  if (tn) {
+    var t = tn.tenant || {};
+    host.innerHTML = '<div class="bs-note mb12">ห้องนี้มีผู้เข้าพักแล้ว: <b>' + esc(t.name || '–') + '</b>' + (t.phone ? ' · ' + esc(t.phone) : '') + ' — แก้ข้อมูลผู้เช่าที่แท็บ "ผู้เช่า" ของห้อง</div>' +
+      '<div id="miwIdSlot" class="faint"></div>' + miwNav(0, 'ถัดไป ›');
+    miwEl('miwNext').onclick = function(){ miwGo(2); };
+    miwIdSlot(t.id);
+    return;
+  }
+  var isNew = MIW.mode === 'new';
+  host.innerHTML =
+    '<div class="miw-mode"><label><input type="radio" name="miwMode" id="miwModeNew" ' + (isNew ? 'checked ' : '') + 'onchange="miwSetMode(\'new\')"> ผู้เช่าใหม่</label>' +
+    '<label><input type="radio" name="miwMode" id="miwModeOld" ' + (!isNew ? 'checked ' : '') + 'onchange="miwSetMode(\'old\')"> เลือกจากทะเบียนผู้เช่า</label></div>' +
+    (isNew ? fieldsHtml(tnTenantSpecs(), MIW.tenantDraft || {}) :
+      '<input class="inp" id="miwQ" placeholder="ค้นหาชื่อผู้เช่า/ห้อง" value="' + esc(MIW.q) + '" oninput="miwSearch(this.value)" aria-label="ค้นหาผู้เช่า">' +
+      '<div class="miw-pick" id="miwPick">' + miwPickHtml() + '</div>' +
+      (MIW.pick ? '<div class="bs-note mt8" id="miwPicked">เลือกแล้ว: <b>' + esc(MIW.pick.name) + '</b></div>' : '')) +
+    '<div id="miwIdSlot" class="faint mt8"></div>' + miwNav(0, 'ถัดไป ›');
+  miwIdSlot(MIW.pick ? MIW.pick.tenantId : '');
+  miwEl('miwNext').onclick = miwStep1Next;
+  if (!isNew && !MIW.found.length) miwSearch(MIW.q, true);
+}
+function miwIdSlot(tenantId){
+  var h = miwEl('miwIdSlot');
+  if (!h) return;
+  if (typeof miwIdPhotoMount === 'function' && tenantId) { miwIdPhotoMount(h, tenantId); return; }
+  h.textContent = tenantId ? '' : 'รูปบัตรประชาชน: แนบได้หลังบันทึกผู้เช่า';
+}
+function miwSetMode(m){ MIW.mode = m; if (m === 'new') MIW.pick = null; miwRender(); }
+function miwPickHtml(){
+  if (!MIW.found.length) return '<div class="faint">ไม่พบผู้เช่า</div>';
+  return MIW.found.map(function(r, i){
+    return '<button type="button" class="btn sm" data-miw-pick="' + i + '" onclick="miwPickTenant(' + i + ')">' + esc(r.name || '–') + (r.phone ? ' · ' + esc(r.phone) : '') + ' <span class="faint">· เคยอยู่ห้อง ' + esc(r.room) + '</span></button>';
+  }).join('');
+}
+var MIW_QT = null;
+function miwSearch(q, now){
+  MIW.q = q;
+  clearTimeout(MIW_QT);
+  var run = function(){
+    callApi('tenant.list', { scope: 'all', q: q }).then(function(d){
+      var seen = {};
+      MIW.found = (d.rows || []).filter(function(r){ if (!r.tenantId || seen[r.tenantId]) return false; seen[r.tenantId] = true; return true; }).slice(0, 30);
+      var h = miwEl('miwPick'); if (h) h.innerHTML = miwPickHtml();
+    }).catch(miwErr);
+  };
+  if (now) run(); else MIW_QT = setTimeout(run, 300);
+}
+function miwPickTenant(i){
+  MIW.pick = MIW.found[i] || null;
+  miwRender();
+}
+function miwStep1Next(){
+  if (MIW.mode === 'old') {
+    if (!MIW.pick) return toast('เลือกผู้เช่าจากทะเบียนก่อน', 'err');
+    MIW.tenantDraft = null; return miwGo(2);
+  }
+  readForm(tnTenantSpecs(), 'misc').then(function(data){
+    if (!String(data.name || '').trim()) throw new Error('กรุณากรอก: ชื่อ-นามสกุล');
+    MIW.tenantDraft = data; MIW.pick = null;
+    miwGo(2);
+  }).catch(miwErr);
+}
+
+/* ---------------- ขั้น 2 สัญญา ---------------- */
+
+function miwContractSpecs(){
+  return tnContractSpecs().filter(function(f){ return ['moveInDate', 'contractStart', 'contractMonths', 'contractEnd'].indexOf(f.key) >= 0; });
+}
+function miwInitDep(){
+  var rd = miwLive('RD');
+  if (rd) {
+    var dep = [], bk = null;
+    (rd.lines || []).forEach(function(l){ if (l.key === 'booking_deduct') bk = l; else dep.push({ label: l.label, baht: miwBaht(l.satang) }); });
+    MIW.depLines = dep.length ? dep : [{ label: 'เงินประกัน', baht: '' }];
+    if (bk) { var m = /^หักค่าจองห้องพัก(?: \((.*)\))?$/.exec(bk.label || ''); MIW.bk = { baht: miwBaht(-bk.satang), note: m && m[1] ? m[1] : '' }; }
+  } else if (!MIW.depLines) MIW.depLines = [{ label: 'เงินประกัน', baht: '' }];
+}
+function miwStep2(host){
+  var tn = miwTn(), rd = miwLive('RD'), locked = !!(rd && rd.status === 'ออกแล้ว');
+  miwInitDep();
+  var rec = tn ? { moveInDate: tn.moveInDate, contractStart: tn.contractStart, contractMonths: tn.contractMonths, contractEnd: tn.contractEnd }
+    : { moveInDate: miwToday(), contractStart: miwToday(), contractMonths: 12 };
+  var who = tn ? (tn.tenant && tn.tenant.name) : (MIW.pick ? MIW.pick.name : (MIW.tenantDraft && MIW.tenantDraft.name));
+  host.innerHTML = '<div class="bs-note mb12">ผู้เช่า: <b>' + esc(who || '–') + '</b> · ห้อง ' + esc(MIW.room) + (tn ? '' : ' — กด "บันทึกและต่อไป" แล้วระบบจะบันทึกผู้เช่าและการเข้าพักพร้อมกัน') + '</div>' +
+    fieldsHtml(miwContractSpecs(), rec) +
+    '<div class="f mt8"><label for="miwTpl">แม่แบบสัญญา</label><select class="sel" id="miwTpl" aria-label="แม่แบบสัญญา"><option value="">ใช้ค่าเริ่มต้น</option></select><div class="hint" id="miwTplHint"></div></div>' +
+    '<h4 class="tn-h">เงินประกัน</h4>' + (locked ? '<div class="bs-note warn mb8" id="miwDepLocked">ออกใบรับเงินประกัน ' + esc(rd.docNo || '') + ' แล้ว — แก้ที่ขั้นรับเงิน (ยกเลิกใบแล้วออกใหม่)</div>' : '') +
+    '<div id="miwDep">' + miwDepHtml(locked) + '</div>' +
+    '<h4 class="tn-h">หักค่าจองห้องพัก (ถ้ามี)</h4>' +
+    '<div class="miw-ln"><input class="inp a" id="miwBkAmt" inputmode="decimal" placeholder="จำนวนเงิน (บาท)" value="' + esc(MIW.bk.baht) + '"' + (locked ? ' disabled' : '') + ' oninput="MIW.bk.baht=this.value;miwDepTot()" aria-label="หักค่าจองห้องพัก (บาท)">' +
+    '<input class="inp l" id="miwBkNote" maxlength="40" placeholder="วันที่/เลขอ้างอิงการจอง (ไม่บังคับ)" value="' + esc(MIW.bk.note) + '"' + (locked ? ' disabled' : '') + ' oninput="MIW.bk.note=this.value" aria-label="อ้างอิงการจอง"></div>' +
+    '<div id="miwSignSlot" class="mt12"></div>' + miwNav(1, 'บันทึกและต่อไป ›');
+  miwEl('miwNext').onclick = miwStep2Save;
+  if (tn && tnIsAdmin() && typeof miwSignMount === 'function') miwSignMount(miwEl('miwSignSlot'), tn.id);
+  miwTplFill();
+  miwDepTot();
+}
+function miwDepHtml(locked){
+  return MIW.depLines.map(function(l, i){
+    return '<div class="miw-ln"><input class="inp l" id="miwDepL' + i + '" maxlength="80" placeholder="รายการ เช่น เงินประกัน" value="' + esc(l.label) + '"' + (locked ? ' disabled' : '') + ' oninput="MIW.depLines[' + i + '].label=this.value" aria-label="ชื่อรายการเงินประกัน ' + (i + 1) + '">' +
+      '<input class="inp a" id="miwDepA' + i + '" inputmode="decimal" placeholder="บาท" value="' + esc(l.baht) + '"' + (locked ? ' disabled' : '') + ' oninput="MIW.depLines[' + i + '].baht=this.value;miwDepTot()" aria-label="จำนวนเงินประกัน ' + (i + 1) + '">' +
+      (locked || MIW.depLines.length < 2 ? '' : '<button type="button" class="btn sm" aria-label="ลบบรรทัด" onclick="miwDepDel(' + i + ')">×</button>') + '</div>';
+  }).join('') + (locked ? '' : '<button type="button" class="btn sm" id="miwDepAdd" onclick="miwDepAdd()">+ เพิ่มบรรทัดเงินประกัน</button>') + '<div class="miw-tot" id="miwDepTot"></div>';
+}
+function miwDepAdd(){ MIW.depLines.push({ label: '', baht: '' }); var h = miwEl('miwDep'); if (h) h.innerHTML = miwDepHtml(false); miwDepTot(); }
+function miwDepDel(i){ MIW.depLines.splice(i, 1); var h = miwEl('miwDep'); if (h) h.innerHTML = miwDepHtml(false); miwDepTot(); }
+function miwDepSum(){
+  var sum = 0;
+  MIW.depLines.forEach(function(l){ var s = miwSat(l.baht); if (s) sum += s; });
+  return sum;
+}
+function miwDepTot(){
+  var h = miwEl('miwDepTot'); if (!h) return;
+  var bk = miwSat(MIW.bk.baht) || 0, dep = miwDepSum();
+  h.textContent = 'รวมเงินประกัน ' + miwMoney(dep) + ' บาท' + (bk > 0 ? ' · หักค่าจอง ' + miwMoney(bk) + ' · ต้องรับจริง ' + miwMoney(dep - bk) + ' บาท' : '');
+}
+function miwTplFill(){
+  var tn = miwTn(), sel = miwEl('miwTpl');
+  var done = function(r){
+    if (!sel) return;
+    var list = (r.templates || []).filter(function(t){ return !t.archived || (tn && t.id === tn.templateId); });
+    var def = (r.templates || []).filter(function(t){ return t.id === r.defaultId; })[0];
+    sel.innerHTML = '<option value="">ใช้ค่าเริ่มต้น' + (def ? ' (' + esc(def.name) + ')' : '') + '</option>' + list.map(function(t){ return '<option value="' + esc(t.id) + '"' + (tn && t.id === tn.templateId ? ' selected' : '') + '>' + esc(t.name) + '</option>'; }).join('');
+    if (!(S.boot && S.boot.isAdmin)) { sel.disabled = true; var h = miwEl('miwTplHint'); if (h) h.textContent = 'ผู้ดูแลเป็นผู้เลือกแม่แบบสัญญา — ถ้าไม่เลือกจะใช้ค่าเริ่มต้น'; }
+  };
+  (MIW.tpls ? Promise.resolve(MIW.tpls) : callApi('contractTpl.list').then(function(r){ MIW.tpls = r; return r; })).then(done).catch(function(){ if (sel) sel.disabled = true; });
+}
+function miwStep2Save(){
+  if (MIW.busy) return;
+  var tn = miwTn(), data, depSat = 0, lines = [];
+  readForm(miwContractSpecs(), 'misc').then(function(d){
+    data = d;
+    if (!data.moveInDate) throw new Error('กรุณากรอก: วันที่เข้าพัก');
+    var rd = miwLive('RD'), locked = !!(rd && rd.status === 'ออกแล้ว');
+    if (!locked) {
+      MIW.depLines.forEach(function(l, i){
+        var a = String(l.baht || '').trim();
+        if (!a && !String(l.label || '').trim()) return;
+        var s = miwSat(a);
+        if (s === null || s <= 0) throw new Error('เงินประกันบรรทัดที่ ' + (i + 1) + ': ใส่จำนวนเงินเป็นบาท มากกว่า 0 (ทศนิยมไม่เกิน 2 ตำแหน่ง)');
+        lines.push({ key: 'deposit', label: String(l.label || '').trim() || 'เงินประกัน', satang: s }); depSat += s;
+      });
+      var bkTxt = String(MIW.bk.baht || '').trim();
+      if (bkTxt) {
+        var bk = miwSat(bkTxt);
+        if (bk === null || bk <= 0) throw new Error('หักค่าจองห้องพัก: ใส่จำนวนเงินเป็นบาท มากกว่า 0');
+        if (bk > depSat) throw new Error('หักค่าจองห้องพัก: มากกว่าเงินประกันรวม');
+        var note = String(MIW.bk.note || '').trim();
+        lines.push({ key: 'booking_deduct', label: 'หักค่าจองห้องพัก' + (note ? ' (' + note + ')' : ''), satang: -bk });
+      }
+    } else depSat = tn ? Number(tn.depositSatang || 0) : 0;
+    var rec = { room: MIW.room, moveInDate: data.moveInDate, contractStart: data.contractStart || data.moveInDate, contractMonths: data.contractMonths == null ? '' : data.contractMonths };
+    if (!locked) rec.depositSatang = depSat > 0 ? depSat : null;
+    if (data.contractEnd) rec.contractEnd = data.contractEnd;
+    if (tn) {
+      rec.id = tn.id; delete rec.room;
+      var changed = String(rec.contractStart || '') !== String(tn.contractStart || '') || String(rec.contractMonths == null ? '' : rec.contractMonths) !== String(tn.contractMonths == null ? '' : tn.contractMonths);
+      if (changed && String(data.contractEnd || '') === String(tn.contractEnd || '')) delete rec.contractEnd;
+    } else if (MIW.pick) rec.tenantId = MIW.pick.tenantId;
+    else { var t = {}; tnTenantSpecs().forEach(function(f){ if (MIW.tenantDraft && f.key in MIW.tenantDraft) t[f.key] = MIW.tenantDraft[f.key]; }); rec.tenant = tnFixTenant(t); }
+    miwBusy(true);
+    return callApi('tenancy.save', { record: rec });
+  }).then(function(r){
+    var id = r.tenancy.id;
+    if (r.warnings && r.warnings.length) toast(r.warnings[0], 'ok');
+    var steps = [];
+    var want = miwVal('miwTpl');
+    if (S.boot && S.boot.isAdmin && !miwEl('miwTpl').disabled && want !== String(r.tenancy.templateId || '')) steps.push(callApi('contract.setTemplate', { tenancyId: id, templateId: want }));
+    var rd = miwLive('RD');
+    if (lines.length && !(rd && rd.status === 'ออกแล้ว')) {
+      var rec2 = { tenancyId: id, kind: 'RD', lines: lines };
+      if (rd) { rec2.id = rd.id; steps.push(callApi('movein.draft.save', { record: rec2, expectUpdatedAt: rd.updatedAt })); }
+      else { var rep = miwLastCancelled('RD'); if (rep) rec2.replacesDocNo = rep; steps.push(callApi('movein.draft.save', { record: rec2 })); }
+    } else if (!lines.length && rd && rd.status === 'รอชำระ') {      // ล้างรายการเงินประกันทั้งหมด = ไม่เก็บเงินประกันแล้ว → ยกเลิกร่าง RD
+      steps.push(callApi('movein.cancel', { id: rd.id, reason: 'ล้างรายการเงินประกันในขั้นสัญญา — ยกเลิกร่าง RD' }));
+    }
+    return Promise.all(steps).then(function(){ MIW.pre = Object.assign({}, MIW.pre, { tenancy: r.tenancy }); MIW.tpls = null; return callApi('movein.prefill', { tenancyId: id }); });
+  }).then(function(pre){
+    MIW.pre = pre; MIW.tenantDraft = null; MIW.pick = null; MIW.depLines = null;
+    toast('บันทึกสัญญาแล้ว', 'ok');
+    miwBusy(false); MIW.step = 3; miwRender();
+  }).catch(function(e){ miwBusy(false); miwErr(e); });
+}
+
+/* ---------------- ขั้น 3 มิเตอร์แรกเข้า ---------------- */
+
+function miwStep3(host){
+  var tn = miwTn(), m = MIW.pre.meters || {}, cfg = MIW.pre.cfg;
+  host.innerHTML = '<div class="bs-note mb12">เลขบนมิเตอร์วันที่เข้าพัก (' + (tn.moveInDate ? esc(thDateShort(tn.moveInDate)) : '–') + ') — ใช้เป็นเลขตั้งต้นของรอบ ' + esc(MIW.pre.month || '') + ' · ไม่บังคับ ข้ามได้แล้วจดทีหลังที่หน้าจดมิเตอร์</div>' +
+    '<div class="fgrid"><div class="f"><label for="miwElec">เลขมิเตอร์ไฟฟ้า</label><input class="inp" id="miwElec" inputmode="numeric" value="' + esc(m.elec && m.elec.value != null ? m.elec.value : '') + '"></div>' +
+    '<div class="f"><label for="miwWater">เลขมิเตอร์น้ำ</label><input class="inp" id="miwWater" inputmode="numeric" value="' + esc(m.water && m.water.value != null ? m.water.value : '') + '">' +
+    '<div class="hint">' + (cfg && cfg.waterUnits ? 'ห้องนี้คิดค่าน้ำตามหน่วย — ควรจดเลขน้ำ' : 'ห้องนี้ไม่ได้คิดค่าน้ำตามหน่วย — เว้นว่างได้') + '</div></div></div>' +
+    miwNav(2, 'บันทึกและต่อไป ›', 'miwNext', '<button type="button" class="btn" id="miwSkip" onclick="miwGo(4)">ข้ามขั้นนี้</button>');
+  miwEl('miwNext').onclick = miwStep3Save;
+}
+function miwStep3Save(){
+  if (MIW.busy) return;
+  var e = miwVal('miwElec').trim(), w = miwVal('miwWater').trim();
+  if (!e && !w) return toast('ใส่เลขมิเตอร์อย่างน้อย 1 ชนิด หรือกด "ข้ามขั้นนี้"', 'err');
+  miwBusy(true);
+  callApi('movein.meter.save', { tenancyId: miwTn().id, elec: e, water: w }).then(function(){ return miwReload(); }).then(function(){
+    toast('บันทึกเลขมิเตอร์แรกเข้าแล้ว', 'ok'); miwBusy(false); MIW.step = 4; miwRender();
+  }).catch(function(er){ miwBusy(false); miwErr(er); });
+}
+
+/* ---------------- ขั้น 4 สภาพห้อง ---------------- */
+
+function miwStep4(host){
+  host.innerHTML = '<div id="miwCondHost"></div>' + miwNav(3, 'ถัดไป ›', 'miwNext', '<button type="button" class="btn" id="miwCondPrint" onclick="rmcPrintOpen(' + jsq(miwTn().id) + ',\'in\')">🖨️ พิมพ์ A4</button>');
+  miwEl('miwNext').onclick = function(){ miwReload().then(function(){ MIW.step = 5; miwRender(); }).catch(miwErr); };
+  rmcMount(miwEl('miwCondHost'), miwTn().id, 'in', { onSaved: function(){ if (MIW.pre) MIW.pre.steps.condition = true; } });
+}
+
+/* ---------------- ขั้น 5 รับเงิน ---------------- */
+
+function miwLinesOf(rec, kind){
+  var src = rec ? rec.lines : (kind === 'RI' ? MIW.pre.cfg.lines : []);
+  return (src || []).map(function(l){ return { key: l.key || 'other', label: l.label, baht: miwBaht(l.satang) }; });
+}
+function miwStep5(host){
+  host.innerHTML = '<div class="empty"><span class="spin"></span> กำลังเตรียมใบ…</div>';
+  var acc = MIW.accounts ? Promise.resolve(MIW.accounts) : callApi('billset.get').then(function(r){ MIW.accounts = r.accounts || []; return MIW.accounts; }).catch(function(){ MIW.accounts = []; return []; });
+  acc.then(function(){ return miwReload(); }).then(function(){
+    // ร่าง RI สร้างให้เองครั้งแรกจากค่าห้อง/ค่าบริการ (ถ้ามีรายการ) · ใบที่มีอยู่ใช้ต่อ
+    var ri = miwLive('RI');
+    if (!ri && MIW.pre.cfg.lines.length) {
+      return callApi('movein.draft.save', { record: { tenancyId: miwTn().id, kind: 'RI', lines: MIW.pre.cfg.lines, replacesDocNo: miwLastCancelled('RI') } }).then(function(){ return miwReload(); }).catch(function(e){ miwErr(e); });
+    }
+  }).then(function(){
+    ['RI', 'RD'].forEach(function(k){
+      var rec = miwLive(k), cur = MIW.rc[k];      // ใบที่ยังตรงกับเซิร์ฟเวอร์ = เก็บบรรทัดที่กำลังแก้ไว้ · ไม่ตรง = โหลดใหม่
+      if (cur && ((cur.rec && cur.rec.id) || '') === ((rec && rec.id) || '') && ((cur.rec && cur.rec.updatedAt) || '') === ((rec && rec.updatedAt) || '')) return;
+      MIW.rc[k] = { rec: rec, lines: miwLinesOf(rec, k) };
+    });
+    miwStep5Paint();
+  }).catch(miwErr);
+}
+function miwStep5Paint(){
+  var host = miwEl('miwBody'); if (!host || MIW.step !== 5) return;
+  host.innerHTML = miwRcHtml('RI') + miwRcHtml('RD') + miwNav(4, '');
+}
+function miwRcHtml(kind){
+  var rc = MIW.rc[kind], rec = rc.rec, admin = !!(S.boot && S.boot.isAdmin);
+  var head = '<h4>' + esc(MIW_KIND[kind]) + ' ' + (rec ? (rec.status === 'ออกแล้ว' ? '<span class="b ok">ออกแล้ว ' + esc(rec.docNo) + '</span>' : '<span class="b warn">ร่าง · รอชำระ</span>') : '<span class="b">ยังไม่มีใบ</span>') + '</h4>';
+  if (rec && rec.status === 'ออกแล้ว') {
+    return '<div class="miw-card" id="miwCard_' + kind + '">' + head + (rec.lines || []).map(function(l){ return '<div class="miw-ln"><span class="l">' + esc(l.label) + '</span><span class="a">' + (l.satang < 0 ? '−' : '') + miwMoney(Math.abs(l.satang)) + '</span></div>'; }).join('') +
+      '<div class="miw-tot">รวม ' + miwMoney(rec.amountSatang) + ' บาท · รับเมื่อ ' + esc(thDateShort(rec.payDate)) + ' (' + esc(rec.channel) + ')</div>' +
+      '<button type="button" class="btn sm" id="miwOpenDoc_' + kind + '" onclick="miwOpenDoc(' + jsq(kind) + ')">🧾 เปิดใบเสร็จ</button></div>';
+  }
+  var rows = rc.lines.map(function(l, i){
+    return '<div class="miw-ln"><input class="inp l" id="miwL_' + kind + '_' + i + '" maxlength="80" value="' + esc(l.label) + '" oninput="miwLineSet(' + jsq(kind) + ',' + i + ',\'label\',this.value)" aria-label="ชื่อรายการ ' + (i + 1) + '">' +
+      '<input class="inp a" id="miwA_' + kind + '_' + i + '" inputmode="decimal" value="' + esc(l.baht) + '" oninput="miwLineSet(' + jsq(kind) + ',' + i + ',\'baht\',this.value)" aria-label="จำนวนเงิน ' + (i + 1) + ' (บาท · ติดลบได้)">' +
+      '<button type="button" class="btn sm" aria-label="ลบบรรทัด" onclick="miwLineDel(' + jsq(kind) + ',' + i + ')">×</button></div>';
+  }).join('');
+  var accs = (MIW.accounts || []).map(function(a){ return '<option value="' + esc(a.id) + '"' + (a.id === MIW.pre.cfg.accountId ? ' selected' : '') + '>' + esc(a.bank + ' · ' + a.accountName) + '</option>'; }).join('');
+  var pay = admin
+    ? '<div class="miw-pay"><label>วันที่รับเงิน<input type="date" class="inp" id="miwDate_' + kind + '" value="' + esc(miwToday()) + '"></label>' +
+      '<label>ช่องทาง<select class="sel" id="miwChan_' + kind + '" onchange="miwChanSet(' + jsq(kind) + ')"><option>เงินสด</option><option>โอน</option></select></label>' +
+      '<label>บัญชีที่รับเงิน<select class="sel" id="miwAcc_' + kind + '" disabled><option value="">— เลือกบัญชี —</option>' + accs + '</select></label>' +
+      '<label>สลิป (ถ้ามี)<input type="file" class="inp" id="miwSlip_' + kind + '" accept="image/*"></label></div>' +
+      '<div class="row mt8"><button type="button" class="btn pri" id="miwConfirm_' + kind + '" onclick="miwConfirmRc(' + jsq(kind) + ')">✅ ยืนยันรับเงิน</button></div>'
+    : '<div class="bs-note mt8">ผู้ดูแลเป็นผู้ยืนยันรับเงินและออกเลขที่ใบเสร็จ — บันทึกร่างไว้ให้ได้</div>';
+  return '<div class="miw-card" id="miwCard_' + kind + '">' + head + (rec ? '' : '<div class="hint mb8">' + (kind === 'RD' ? 'ยังไม่มีเงินประกัน — เพิ่มบรรทัดด้านล่างได้ หรือกลับไปใส่ที่ขั้นสัญญา' : 'ยังไม่ได้ตั้งค่าเช่าห้อง — เพิ่มบรรทัดเอง') + '</div>') +
+    '<div id="miwLines_' + kind + '">' + rows + '</div>' +
+    '<button type="button" class="btn sm" id="miwAdd_' + kind + '" onclick="miwLineAdd(' + jsq(kind) + ')">+ เพิ่มบรรทัด</button>' +
+    '<div class="miw-tot" id="miwTot_' + kind + '">' + miwRcTotText(kind) + '</div>' +
+    '<div class="row"><button type="button" class="btn" id="miwSave_' + kind + '" onclick="miwSaveClick(' + jsq(kind) + ')">💾 บันทึกร่าง</button>' +
+    '<button type="button" class="btn" id="miwQr_' + kind + '" onclick="miwOpenDoc(' + jsq(kind) + ')">📄 ใบแจ้งยอด/QR</button></div>' + pay + '</div>';
+}
+function miwRcTotText(kind){
+  var sum = 0, bad = false;
+  MIW.rc[kind].lines.forEach(function(l){ if (!String(l.baht).trim()) return; var s = miwSat(l.baht); if (s === null) bad = true; else sum += s; });
+  return 'รวม ' + miwMoney(sum) + ' บาท' + (bad ? ' (มีจำนวนเงินที่อ่านไม่ได้)' : '');
+}
+function miwLineSet(kind, i, f, v){ MIW.rc[kind].lines[i][f] = v; var t = miwEl('miwTot_' + kind); if (t) t.textContent = miwRcTotText(kind); }
+function miwLineAdd(kind){ MIW.rc[kind].lines.push({ key: 'other', label: '', baht: '' }); miwStep5Paint(); }
+function miwLineDel(kind, i){ MIW.rc[kind].lines.splice(i, 1); miwStep5Paint(); }
+function miwChanSet(kind){ var c = miwVal('miwChan_' + kind), a = miwEl('miwAcc_' + kind); if (a) a.disabled = c !== 'โอน'; }
+
+/** บันทึกร่าง → คืน Promise ของใบที่บันทึกแล้ว (ใบใหม่/แก้ร่าง) */
+function miwSaveRc(kind){
+  var rc = MIW.rc[kind], lines = [];
+  try {
+    rc.lines.forEach(function(l, i){
+      var a = String(l.baht || '').trim();
+      if (!a && !String(l.label || '').trim()) return;
+      var s = miwSat(a);
+      if (s === null || s === 0) throw new Error(MIW_KIND[kind] + ' บรรทัดที่ ' + (i + 1) + ': ใส่จำนวนเงินเป็นบาท (ติดลบได้ แต่ห้ามเป็น 0)');
+      if (!String(l.label || '').trim()) throw new Error(MIW_KIND[kind] + ' บรรทัดที่ ' + (i + 1) + ': กรุณาใส่ชื่อรายการ');
+      lines.push({ key: l.key || 'other', label: String(l.label).trim(), satang: s });
+    });
+    if (!lines.length) throw new Error(MIW_KIND[kind] + ': ต้องมีอย่างน้อย 1 บรรทัด');
+  } catch (e) { return Promise.reject(e); }
+  var rec = { tenancyId: miwTn().id, kind: kind, lines: lines };
+  var p = { record: rec };
+  if (rc.rec) { rec.id = rc.rec.id; p.expectUpdatedAt = rc.rec.updatedAt; }
+  else { var rep = miwLastCancelled(kind); if (rep) rec.replacesDocNo = rep; }      // ออกใหม่หลังยกเลิก = ระบุว่าออกแทนใบเลขที่เดิม
+  return callApi('movein.draft.save', p).then(function(r){ rc.rec = r.receipt; rc.lines = miwLinesOf(r.receipt, kind); return r.receipt; });
+}
+/** เลขที่ใบล่าสุดที่ยกเลิกแล้วของชนิดนี้ (การเข้าพักนี้) — ใช้เป็น replacesDocNo ตอนออกใบใหม่แทน */
+function miwLastCancelled(kind){
+  var list = ((MIW.pre && MIW.pre.receipts) || []).filter(function(r){ return r.kind === kind && r.status === 'ยกเลิก' && r.docNo; });
+  list.sort(function(a, b){ return String(b.cancelledAt || '').localeCompare(String(a.cancelledAt || '')); });
+  return list.length ? list[0].docNo : '';
+}
+function miwSaveClick(kind){
+  if (MIW.busy) return;
+  miwBusy(true);
+  miwSaveRc(kind).then(function(){ return miwReload(); }).then(function(){ toast('บันทึกร่างแล้ว', 'ok'); miwBusy(false); miwStep5Paint(); }).catch(function(e){ miwBusy(false); miwErr(e); });
+}
+function miwOpenDoc(kind){
+  if (MIW.busy) return;
+  var rc = MIW.rc[kind], go = rc.rec && rc.rec.status === 'ออกแล้ว' ? Promise.resolve(rc.rec) : miwSaveRc(kind);
+  miwBusy(true);
+  go.then(function(rec){ miwBusy(false); miwStep5Paint(); return idocOpenMoveIn([rec.id]); }).catch(function(e){ miwBusy(false); miwErr(e); });
+}
+function miwConfirmRc(kind){
+  if (MIW.busy) return;
+  var date = miwVal('miwDate_' + kind), chan = miwVal('miwChan_' + kind), acc = miwVal('miwAcc_' + kind), fileEl = miwEl('miwSlip_' + kind);
+  if (!date) return toast('เลือกวันที่รับเงินก่อน', 'err');
+  if (chan === 'โอน' && !acc) return toast('เลือกบัญชีที่รับเงินโอนก่อน', 'err');
+  if (kind === 'RD') {          // ยอดสุทธิ 0 (เงินประกันถูกหักค่าจองหมด) ออกได้ แต่ถามก่อน เพราะใช้เลขใบเสร็จ 1 เลข
+    var tot = 0; ((MIW.rc.RD && MIW.rc.RD.lines) || []).forEach(function(l){ var s = miwSat(l.baht); if (s) tot += s; });
+    if (tot === 0 && !window.confirm('ยอด 0 บาท จะใช้เลขใบเสร็จ 1 เลข ยืนยัน?')) return;
+  }
+  miwBusy(true);
+  var receipt = null;
+  miwSaveRc(kind).then(function(rec){
+    receipt = rec;
+    return fileEl && fileEl.files && fileEl.files.length ? uploadFiles(fileEl, 'misc') : [];
+  }).then(function(refs){
+    return callApi('movein.confirm', { id: receipt.id, payDate: date, channel: chan, accountId: chan === 'โอน' ? acc : '', slips: refs.map(function(r){ return r.url; }), expectUpdatedAt: receipt.updatedAt });
+  }).then(function(r){
+    receipt = r.receipt;
+    toast('ออกใบ ' + receipt.docNo + ' แล้ว', 'ok');
+    return miwReload();
+  }).then(function(){
+    MIW.rc[kind] = null;
+    miwBusy(false); miwRender();
+    return idocOpenMoveIn([receipt.id]);
+  }).catch(function(e){ miwBusy(false); miwErr(e); });
+}
 </script>
 <script>
 /* =========================================================

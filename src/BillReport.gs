@@ -28,6 +28,7 @@ function billReportSources_() {
     services: readRows_(SHEETS.BILL_SERVICES),
     finance: readRows_(SHEETS.FINANCE),
     horgaReceipts: readRows_(SHEETS.HORGA_RECEIPTS),
+    moveIns: readRows_(SHEETS.MOVEIN_RECEIPTS),
     rooms: readRows_(SHEETS.ROOMS),
     building: billBuildingValues_()
   };
@@ -222,9 +223,10 @@ function billReportUtility_(p) {
  * ยกเลิกใบเสร็จ = ลบแถว Finance (billPayCancel_) · กันตกค้างอีกชั้น: ข้ามแถวที่รหัสตรงกับ financeId ของใบที่ยกเลิก
  * (ใบที่ไม่มี financeId ใช้เลข RC ต้นหมายเหตุ + ต้องเป็นรายรับค่าเช่า) · รายรับที่พิมพ์เองและหมายเหตุขึ้นต้นเลข RC ไม่ถูกข้าม
  */
-function billReportCashCalc_(month, finRows, payRows) {
+function billReportCashCalc_(month, finRows, payRows, moveIns) {
   var cancelledFin = {}, cancelledNoFin = {};
-  payRows.forEach(function (r) {
+  // RI (เฟส 2c) ลงชีต Finance เหมือน RC → ใช้กฎเดียวกัน (ใบ RI ที่ยกเลิก = ข้ามแถวรายรับของมัน) · ไม่อ่าน MoveInReceipts มานับเป็นรายรับซ้ำ
+  payRows.concat((moveIns || []).filter(function (m) { return m.kind === 'RI'; })).forEach(function (r) {
     if (r.status !== 'ยกเลิก' || !r.docNo) return;
     if (r.financeId) cancelledFin[String(r.financeId)] = true;       // รู้รหัสรายรับ → ข้ามเฉพาะแถวนั้น
     else cancelledNoFin[String(r.docNo)] = true;                     // ไม่มีรหัส → ใช้เลข RC ในหมายเหตุ + ต้องเป็นรายรับค่าเช่า
@@ -233,7 +235,7 @@ function billReportCashCalc_(month, finRows, payRows) {
   finRows.forEach(function (f) {
     var d = String(f.date || '').slice(0, 10);
     if (d.slice(0, 7) !== month) return;
-    var m = /^(RC\d{12})\b/.exec(String(f.note || ''));
+    var m = /^(R[CI]\d{12})\b/.exec(String(f.note || ''));
     if (cancelledFin[String(f.id)] || (m && cancelledNoFin[m[1]] && f.flow === 'รายรับ' && f.kind === 'รายรับค่าเช่า')) { skipped++; return; }
     var amt = bahtToSatang_(f.amount), isIn = f.flow === 'รายรับ';
     items.push({ id: f.id, date: d, desc: String(f.kind || '') + (f.note ? ' · ' + String(f.note) : ''), flow: isIn ? 'in' : 'out', inSatang: isIn ? amt : 0, outSatang: isIn ? 0 : amt });
@@ -246,14 +248,23 @@ function billReportCashCalc_(month, finRows, payRows) {
     if (!cur || cur.date !== it.date) { cur = { date: it.date, items: [], inSatang: 0, outSatang: 0, balance: 0 }; days.push(cur); }
     cur.items.push(it); cur.inSatang += it.inSatang; cur.outSatang += it.outSatang; cur.balance = bal;
   });
-  return { month: month, days: days, totalIn: tin, totalOut: tout, balance: bal, skippedCancelled: skipped, empty: items.length === 0 };
+  // เงินประกันที่รับ (RD ที่ออกแล้ว ไม่ยกเลิก) — ข้อมูลประกอบเท่านั้น ไม่ลง Finance และไม่นับในยอดรวม/ยอดคงเหลือ
+  var dep = [], depTotal = 0;
+  (moveIns || []).forEach(function (r) {
+    if (r.kind !== 'RD' || r.status !== 'ออกแล้ว' || String(r.payDate || '').slice(0, 7) !== month) return;
+    var a = Math.round(billNum_(r.amountSatang));
+    dep.push({ date: String(r.payDate).slice(0, 10), docNo: String(r.docNo), room: String(r.room), satang: a });
+    depTotal += a;
+  });
+  dep.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : (a.docNo < b.docNo ? -1 : 1); });
+  return { month: month, days: days, totalIn: tin, totalOut: tout, balance: bal, skippedCancelled: skipped, empty: items.length === 0, deposits: { items: dep, total: depTotal, note: 'เงินประกันรับ (ไม่นับเป็นรายรับ — ไม่รวมในยอดข้างบน)' } };
 }
 
 function billReportCash_(p) {
   var month = billReportMonth_(p && p.month), s = billReportSources_();
-  var out = billReportCashCalc_(month, s.finance, s.payments);
+  var out = billReportCashCalc_(month, s.finance, s.payments, s.moveIns);
   // ใบเสร็จของเดือนนี้ที่แถวรายรับถูกแก้/ลบนอกระบบ (ซิงก์จาก Apps Script รุ่นเก่า) → เตือน ไม่ปฏิเสธ
-  var drift = billPayFinanceDriftCalc_(s.payments, s.finance).filter(function (d) { return d.payDate.slice(0, 7) === month; });
+  var drift = billPayFinanceDriftCalc_(s.payments, s.finance, s.moveIns).filter(function (d) { return d.payDate.slice(0, 7) === month; });
   out.financeDrift = drift;
   out.warnings = drift.length ? [billPayFinanceDriftText_(drift)] : [];
   out.head = billReportHead_(s.building);
@@ -298,7 +309,7 @@ function billReportTagOf_(line, svcMap, tagOpts) {
 }
 
 /** แบ่งเงินที่รับ (ใบเสร็จที่ยืนยันแล้ว ตามวันที่รับเงิน) เข้ากลุ่มป้ายภาษี · ฟังก์ชันบริสุทธิ์ */
-function billReportTaxCalc_(year, invRows, payRows, services, threshold, horgaReceipts) {
+function billReportTaxCalc_(year, invRows, payRows, services, threshold, horgaReceipts, moveIns) {
   var tagOpts = fieldOptions_(SHEETS.BILL_SERVICES, 'taxTag'), exempt = tagOpts[tagOpts.length - 1];
   var svcMap = billReportServiceMap_(services), invById = {}, groups = [], months = [], mi;
   billReportIssued_(invRows).forEach(function (r) { invById[r.id] = r; });
@@ -329,6 +340,29 @@ function billReportTaxCalc_(year, invRows, payRows, services, threshold, horgaRe
     });
     var cr = Math.round(billNum_(pay.creditAdded));
     if (cr) put(m, BILL_RPT_CREDIT_GROUP, cr);
+  });
+  // ใบแรกเข้า (เฟส 2c): RI ที่ออกแล้ว = รายได้ตามวันที่รับเงิน แบ่งตามบรรทัด (ค่าเช่า=ยกเว้น · เฟอร์ฯ · ค่าบริการตามป้าย · บรรทัดอื่น/ติดลบ = ไม่ระบุป้าย)
+  // RD = เงินประกัน ไม่นับเป็นรายรับ → รวมเป็นยอดรายเดือนแยกให้ตรวจ (ใบที่ยกเลิกไม่นับ)
+  var dep = { total: 0, months: [] };
+  for (mi = 0; mi < 12; mi++) dep.months.push(0);
+  (moveIns || []).forEach(function (mv) {
+    if (mv.status !== 'ออกแล้ว') return;
+    var pd = String(mv.payDate || '');
+    if (pd.slice(0, 4) !== year) return;
+    var m = Number(pd.slice(5, 7)) - 1;
+    if (!(m >= 0 && m < 12)) return;
+    if (mv.kind === 'RD') { var da = Math.round(billNum_(mv.amountSatang)); dep.total += da; dep.months[m] += da; return; }
+    if (mv.kind !== 'RI') return;
+    var mlines = billInvParse_(mv.lines, []);
+    if (!Array.isArray(mlines)) mlines = [];
+    mlines.forEach(function (l) {
+      if (!l) return;
+      var sat = Math.round(billNum_(l.satang));
+      if (!sat) return;
+      var key = String(l.key || '').replace(/^svc:/, 'svc-');
+      var t = l.taxTag && tagOpts.indexOf(l.taxTag) >= 0 ? l.taxTag : billReportTagOf_({ key: key }, svcMap, tagOpts);
+      put(m, t, sat);
+    });
   });
   // ใบเสร็จ Horga ตามวันที่ในใบ: RC ที่ไม่ยกเลิก = รายได้ (กลุ่มแยก นับเข้าเกณฑ์) · RD ไม่นับ · RI/RO/RB ไม่นับ แต่แสดงยอดแยกให้ตรวจ
   var exc = { total: 0, byPrefix: {}, months: [] };
@@ -373,15 +407,15 @@ function billReportTaxCalc_(year, invRows, payRows, services, threshold, horgaRe
     year: year, groups: groups, months: months, half: half, full: full, countedGroups: groups.filter(counted),
     vat: { counted: full.vat, thresholdSatang: thrSatang, pct: pct, level: thrSatang > 0 && pct >= 1 ? 'over' : thrSatang > 0 && pct >= 0.8 ? 'warn' : 'ok',
       message: thrSatang > 0 && pct >= 1 ? 'ยอดนับเข้าเกณฑ์เกินแล้ว — ต้องจด VAT ภายใน 30 วันนับจากวันที่เกิน' : '' },
-    horgaExcluded: exc, warnings: warnings, empty: full.total === 0 && exc.total === 0
+    horgaExcluded: exc, depositReceived: dep, warnings: warnings, empty: full.total === 0 && exc.total === 0 && dep.total === 0
   };
 }
 
 function billReportTax_(p) {
   var year = billReportYear_(p && p.year), s = billReportSources_();
-  var out = billReportTaxCalc_(year, s.invoices, s.payments, s.services, s.building.bill_vat_threshold, s.horgaReceipts);
+  var out = billReportTaxCalc_(year, s.invoices, s.payments, s.services, s.building.bill_vat_threshold, s.horgaReceipts, s.moveIns);
   out.head = billReportHead_(s.building);
   out.disclaimer = 'ตัวเลขเพื่อเตรียมให้นักบัญชี ไม่ใช่คำแนะนำภาษี';
-  out.notes = ['ใบเสร็จ RC จากประวัติ Horga นับเป็นรายได้ตามวันที่ในใบ (ใบที่ยกเลิกไม่นับ) แบ่งตามรายการในใบ — ค่าเช่าห้อง (ยกเว้น VAT) แสดงแยกและไม่นับเข้าเกณฑ์ VAT · รายการอื่นนับ · RD (เงินประกัน) ไม่นับ · RI/RO/RB ไม่นับ แสดงยอดแยกไว้ให้ตรวจกับนักบัญชี','เงินรับล่วงหน้า (เครดิต) นับเข้าเกณฑ์ VAT ไว้ก่อนเพื่อความปลอดภัย', 'ค่าปรับชำระล่าช้าไม่นับเข้าเกณฑ์ VAT — ให้นักบัญชียืนยัน'];
+  out.notes = ['ใบเสร็จ RC จากประวัติ Horga นับเป็นรายได้ตามวันที่ในใบ (ใบที่ยกเลิกไม่นับ) แบ่งตามรายการในใบ — ค่าเช่าห้อง (ยกเว้น VAT) แสดงแยกและไม่นับเข้าเกณฑ์ VAT · รายการอื่นนับ · RD (เงินประกัน) ไม่นับ · RI/RO/RB ไม่นับ แสดงยอดแยกไว้ให้ตรวจกับนักบัญชี','เงินรับล่วงหน้า (เครดิต) นับเข้าเกณฑ์ VAT ไว้ก่อนเพื่อความปลอดภัย', 'ค่าปรับชำระล่าช้าไม่นับเข้าเกณฑ์ VAT — ให้นักบัญชียืนยัน', 'ใบเสร็จแรกเข้า (RI) นับเป็นรายได้ตามวันที่รับเงิน แบ่งตามรายการในใบ · เงินประกัน (RD) ไม่นับเป็นรายรับ แสดงยอดแยกไว้ในหัวข้อ "เงินประกันรับ" (ยึด/หักตอนย้ายออกจึงนับเป็นรายได้ — เฟส 2e)'];
   return out;
 }

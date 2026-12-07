@@ -82,6 +82,7 @@ function importAll_(payload) {
   Object.keys(data.sheets).forEach(function (name) {
     if (!SCHEMA[name]) return;
     if (hostSheets_().indexOf(name) < 0) return;   // ตาราง Bill* ไม่รับบนฝั่งที่ไม่ใช่ Cloudflare
+    if (name === SHEETS.TENANT_DOCS || name === SHEETS.SIGN_LINKS) { stat[name] = 'ข้าม — ข้อมูลส่วนตัว/กุญแจ กู้คืนจากไฟล์ไม่ได้ (ของเดิมไม่ถูกแตะ)'; return; }   // ไม่ว่าแบบเพิ่มหรือแทนที่: ไม่แตะรูปบัตร/ลิงก์เซ็น
     if (!exportable_(name)) return;      // ไม่ยอมให้ยัดรหัสอ้างอิงปลอมเข้ามาทางไฟล์สำรอง
     var incoming = (data.sheets[name] || []).filter(function (r) { return r && !isSecretRow_(name, r); });
     // แทนที่บัญชีผู้ใช้ทั้งชุดด้วยไฟล์ที่ไม่มีผู้ดูแลที่ใช้งานได้ = ล็อกทุกคนออกจากระบบ ไม่ยอม
@@ -250,9 +251,11 @@ function isBillSettingKey_(key) {
 function billBackupDump_() {
   var out = { app: APP.NAME, version: APP.VERSION, kind: 'bill', exportedAt: nowStamp_(), sheets: {}, billSettings: [] };
   BILL_SHEETS.forEach(function (name) {
-    out.sheets[name] = readRows_(name).map(function (r) {
+    if (name === SHEETS.TENANT_DOCS) return;   // รูปบัตรประชาชน (เฟส 2c F): ทั้งตารางไม่ไปกับไฟล์สำรองที่ส่ง Drive (ไม่ใส่คีย์ — กู้แบบแทนที่จะได้ไม่ล้างตารางจริง)
+    out.sheets[name] = readRows_(name).filter(function (r) { return !(name === SHEETS.BILL_FILES && billBlobIsPrivate_(r.id)); }).map(function (r) {   // รูปบัตร (PID-) ไม่ติดไฟล์สำรองแม้อยู่ในชีตรุ่นเก่า
       var c = {};
       Object.keys(r).forEach(function (key) { if (key !== '_row') c[key] = r[key]; });
+      if (name === SHEETS.SIGN_LINKS) { c.tokenHash = ''; return c; }   // ลิงก์เซ็นออนไลน์ (2c G): ไม่เอาแฮชกุญแจไปกับไฟล์สำรอง
       if (name === SHEETS.TENANTS) return tenantBackupRow_(c);   // ทะเบียนผู้เช่า (เฟส 2a): ข้อมูลส่วนบุคคลอยู่ Cloudflare เท่านั้น
       return name === SHEETS.HORGA_TENANTS ? horgaTenantBackupRow_(c) : c;   // ไฟล์ที่ไปอยู่ Drive: ข้อมูลส่วนบุคคลของผู้เช่าจาก Horga อยู่บน Cloudflare เท่านั้น
     });
@@ -260,6 +263,8 @@ function billBackupDump_() {
   out.privacy = {};
   out.privacy[SHEETS.HORGA_TENANTS] = 'stripped';
   out.privacy[SHEETS.TENANTS] = 'stripped';
+  out.privacy[SHEETS.TENANT_DOCS] = 'excluded';
+  out.privacy[SHEETS.SIGN_LINKS] = 'stripped';
   readRows_(SHEETS.SETTINGS).forEach(function (r) {
     if (!isBillSettingKey_(r.key) || isSecretRow_(SHEETS.SETTINGS, r)) return;
     var c = {};

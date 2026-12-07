@@ -285,6 +285,15 @@ function billInvDraft_(month, role) {
   var roomServices = readRows_(SHEETS.BILL_ROOM_SERVICES);
   var invRows = readRows_(SHEETS.BILL_INVOICES);
   var payRows = readRows_(SHEETS.BILL_PAYMENTS);
+  // ใบแรกเข้า RI (เฟส 2c) ที่ออกแล้ว เก็บค่าเช่าเดือนเข้าพักไปแล้ว (ร่างยังไม่ถือ — แค่เตือน) → ห้องนั้นไม่ออก INV ของเดือนนั้น
+  var riCover = {}, riDraftBy = {};
+  if (hostSheets_().indexOf(SHEETS.MOVEIN_RECEIPTS) >= 0) {
+    readRows_(SHEETS.MOVEIN_RECEIPTS).forEach(function (m) {
+      if (m.kind !== 'RI' || String(m.forMonth) !== month || !m.tenancyId) return;
+      if (m.status === 'ออกแล้ว') riCover[String(m.tenancyId)] = m;           // ใบ RI ที่ออกแล้วเท่านั้นที่ถือว่าเก็บค่าเช่าเดือนนี้แล้ว
+      else if (m.status === 'รอชำระ') riDraftBy[String(m.tenancyId)] = m;    // ร่างยังไม่ชำระ: ห้องยังออกบิลได้ — แค่เตือน
+    });
+  }
   var parties = billCurrentParties_();      // ห้อง → ผู้เช่าปัจจุบันตามการเข้าพัก (ว่าง = ใช้ชื่อใน Rooms แบบเดิม)
   var elecRound = billMeterRound_('ไฟ', usageMonth, role);
   var elecBy = {};
@@ -334,6 +343,13 @@ function billInvDraft_(month, role) {
       }
     }
     if (!out.occupied) { out.status = BILL_INV_VACANT; summary.vacant++; return out; }
+    var cover = out.tenancyId ? riCover[String(out.tenancyId)] : null;
+    if (cover) {                                  // ไม่นับเป็น "ไม่สมบูรณ์" — ไม่ใช่ความผิดพลาดที่ต้องแก้
+      out.status = BILL_INV_INCOMPLETE; out.reasons.push('เก็บในใบ RI แล้ว'); out.coveredByRi = String(cover.docNo || cover.id);
+      summary.coveredRi = (summary.coveredRi || 0) + 1;
+      return out;
+    }
+    if (out.tenancyId && riDraftBy[String(out.tenancyId)]) out.warnings.push('ห้อง ' + room + ': มีร่าง RI ยังไม่ชำระ (เดือน ' + month + ') — ห้องนี้ยังออกบิลได้ ถ้าเก็บค่าเช่าเดือนนี้ในบิลนี้ ให้ยกเลิกร่าง RI');
     if (out.prevDue.length && out.extras.some(function (x) { return x && x.kind === 'carry'; })) {
       out.warnings.push('ห้อง ' + room + ': มีรายการ "ยอดค้างยกมา" ที่กรอกเอง แต่ระบบพบบิลเดิมที่ยังค้างอยู่ (' + out.prevDueText + ') — ระวังเก็บเงินซ้ำ');
     }
@@ -580,6 +596,7 @@ function billInvIssue_(p) {
     var d = byRoom[room];
     try {
       if (d.status === 'ออกแล้ว') return { room: room, ok: false, error: 'ห้อง ' + room + ': ออกบิลไปแล้ว (เลขที่ ' + d.invoice.docNo + ')' };
+      if (d.coveredByRi) return { room: room, ok: false, error: 'ห้อง ' + room + ': เก็บในใบ RI แล้ว (' + d.coveredByRi + ') เดือน ' + month + ' — ออกบิล INV ซ้ำไม่ได้ · ยกเลิกใบ RI ก่อนถ้าจะออกบิลแทน' };
       if (d.status !== BILL_INV_READY) return { room: room, ok: false, error: 'ห้อง ' + room + ': ออกบิลไม่ได้ — ' + (d.reasons.join(' · ') || d.status), reasons: d.reasons };
       // ยืนยันยอดที่เจ้าของเห็นบนจอ: ยอดคำนวณใหม่ต้องตรงเป๊ะ ไม่งั้นไม่ออกเลข
       if (!billHasKey_(expect, room) || Math.round(Number(expect[room])) !== d.total) {

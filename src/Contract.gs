@@ -418,7 +418,7 @@ function contractSignBlock_(role, name, img) {
 }
 
 /** ค่าของการเข้าพักหนึ่ง (admin = เห็นเต็ม · คนอื่น = ปิดบังตามกติกา 2a) */
-function contractValues_(t, admin) {
+function contractValues_(t, admin, forSigning) {
   var tenants = tenantMap_(), tn = tenants[String(t.tenantId)] || null, b = billBuildingValues_();
   var roomRow = findRow_(SHEETS.ROOMS, t.room, 'room'), br = findRow_(SHEETS.BILL_ROOMS, t.room, 'room');
   var coIds = billInvParse_(t.coTenantIds, []);
@@ -451,7 +451,7 @@ function contractValues_(t, admin) {
   T('ค่าเช่าห้องไม่รวมค่าเฟอร์นิเจอร์', rent === null ? '' : contractMoney_(rent)); T('ค่าเช่าห้องไม่รวมค่าเฟอร์นิเจอร์ภาษาไทย', rent === null ? '' : billBahtText_(rent));
   T('วันที่สิ้นสุดการชำระเงิน', dueDay >= 1 && dueDay <= 31 ? 'วันที่ ' + dueDay + ' ของทุกเดือน' : '');
   T('เลขมิเตอร์ไฟฟ้าเข้าพัก', t.meterElecIn); T('เลขมิเตอร์น้ำเข้าพัก', t.meterWaterIn);
-  v['ลายเซ็นผู้เช่า'] = { h: contractSignBlock_('ผู้เช่า', tenantName) };
+  v['ลายเซ็นผู้เช่า'] = { h: signTenantBlock_(t.id, tenantName, forSigning) };   // เซ็นออนไลน์แล้ว = รูปลายเซ็น + วันที่ (Sign.gs)
   T('ชื่อผู้พักร่วม', coNames.length ? coNames.join(', ') : '-');
   T('ค่าไฟต่อหน่วย', contractUtilText_(br, 'elec')); T('ค่าน้ำ', contractUtilText_(br, 'water'));
   v['ค่าบริการรายเดือน'] = { h: contractServicesHtml_(String(t.room)) };

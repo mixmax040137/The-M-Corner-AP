@@ -6,7 +6,7 @@ const SRC = path.join(__dirname, '..', 'src');
 const order = ['Config.gs','Util.gs','Setup.gs','Users.gs','Auth.gs','Settings.gs','Drive.gs','Ocr.gs',
                'Seed.gs','Finance.gs','Backup.gs','Migrate.gs',
                'Debt.gs','Purchase.gs','Maintenance.gs','Building.gs','Dashboard.gs',
-               'BillCalc.gs','BillSettings.gs','BillMeterCalc.gs','BillMeters.gs','BillInvoices.gs','BillPayments.gs','BillReport.gs','BillPromptPay.gs','BillDoc.gs','HorgaImport.gs','Tenancy.gs','Contract.gs','Api.gs','Sync.gs','Web.gs','Notify.gs'];
+               'BillCalc.gs','BillSettings.gs','BillMeterCalc.gs','BillMeters.gs','BillInvoices.gs','BillPayments.gs','BillReport.gs','BillPromptPay.gs','BillDoc.gs','HorgaImport.gs','Tenancy.gs','Contract.gs','MoveIn.gs','MoveInWizard.gs','RoomCondition.gs','TenantDocs.gs','Sign.gs','Api.gs','Sync.gs','Web.gs','Notify.gs'];
 order.forEach(f => vm.runInThisContext(fs.readFileSync(path.join(SRC, f), 'utf8'), { filename: f }));
 
 let pass = 0, fail = 0;
@@ -40,7 +40,7 @@ check('ทะเบียนห้อง 24 แถว', readRows_(SHEETS.ROOMS).
 check('setupSystem ซ้ำไม่สร้างห้องเกิน', (setupSystem(), readRows_(SHEETS.ROOMS).length), 24);
 
 console.log('\n── 2b. ตาราง Bill เก็บบน Cloudflare อย่างเดียว ──');
-check('BILL_SHEETS มี 15 ตาราง', BILL_SHEETS.length, 15);
+check('BILL_SHEETS มี 19 ตาราง', BILL_SHEETS.length, 19);
 check('ตาราง Bill ไม่ซิงก์', BILL_SHEETS.every(n => !syncable_(n)), true);
 check('Apps Script ไม่สร้างตาราง Bill', BILL_SHEETS.some(n => !!SpreadsheetApp.getActiveSpreadsheet().getSheetByName(n)), false);
 check('ส่งออกให้อีกฝั่งไม่มีตาราง Bill', BILL_SHEETS.some(n => n in syncExport_().sheets), false);
@@ -458,7 +458,7 @@ check('api bootstrap สำเร็จ', boot.ok, true);
 check('bootstrap ส่ง 24 ห้อง', boot.data.rooms.length, 24);
 check('bootstrap ส่งตัวเลือกหมวดหมู่', boot.data.schema.purchaseCategories.length > 5, true);
 check('api คำสั่งผิดคืน error', api('ไม่มีจริง').ok, false);
-check("api ทุก route เรียกได้", Object.keys(API_ROUTES).length, 150);
+check("api ทุก route เรียกได้", Object.keys(API_ROUTES).length, 166);
 
 console.log('\n── 10. รายรับ-รายจ่ายรายเดือน ──');
 check('นำเข้า 32 รายการ', readRows_(SHEETS.FINANCE).length, 32);
@@ -2398,7 +2398,7 @@ onCloudflare_ = () => true;
   const filesIn = n => (mock.folders.get(n) || []);
   setSetting_('backup_keep', '30');
   const dump = billBackupDump_();
-  check('ไฟล์สำรองบิล: ชนิด bill และมีครบทุกตาราง BILL_SHEETS', dump.kind === 'bill' && BILL_SHEETS.every(n => Array.isArray(dump.sheets[n])), true);
+  check('ไฟล์สำรองบิล: ชนิด bill และมีครบทุกตาราง BILL_SHEETS', dump.kind === 'bill' && BILL_SHEETS.filter(n => n !== SHEETS.TENANT_DOCS).every(n => Array.isArray(dump.sheets[n])), true);
   check('ไฟล์สำรองบิล: ไม่มีตารางอื่น (ไม่มี Users/Sessions/Settings ใน sheets)', Object.keys(dump.sheets).every(n => BILL_SHEETS.indexOf(n) >= 0), true);
   check('ไฟล์สำรองบิล: ค่าตั้งบิลมี bill_name', dump.billSettings.some(r => r.key === 'bill_name'), true);
   check('ไฟล์สำรองบิล: ไม่มีแถวลับ (admin_token ฯลฯ)', dump.billSettings.every(r => SECRET_SETTINGS.indexOf(r.key) < 0) && JSON.stringify(dump).indexOf(getSetting_('admin_token', 'x')) < 0, true);
@@ -2445,7 +2445,7 @@ onCloudflare_ = () => true;
   setSetting_('backup_keep', '30');
   const bigDump = JSON.parse(JSON.stringify(dump));
   let imp; try { imp = importAll_({ data: bigDump, mode: 'merge' }); } catch (e) { imp = String(e); }
-  check('importAll_ รับไฟล์สำรองบิลได้ (ตารางบิล)', typeof imp === 'object' && BILL_SHEETS.every(n => n in imp), true);
+  check('importAll_ รับไฟล์สำรองบิลได้ (ตารางบิล)', typeof imp === 'object' && BILL_SHEETS.filter(n => n !== SHEETS.TENANT_DOCS).every(n => n in imp), true);
 }
 onCloudflare_ = _cfHost;
 
@@ -4945,6 +4945,705 @@ onCloudflare_ = () => true;
 }
 onCloudflare_ = _cfHost;
 
+
+console.log('\n── 2c-1. ใบเสร็จแรกเข้า RI/RD: เลขเอกสารทั่วไป · ตาราง MoveInReceipts · ร่าง/ยืนยัน/ยกเลิก ──');
+onCloudflare_ = () => true;
+{
+  const as = (action, p) => api(action, Object.assign({ _key: adminKey }, p || {}));
+  const login = u => api('auth.login', { username: u, password: 'TestPass#2026' }).data.session;
+  const edS = login('invedit'), vwS = login('rptview');
+  const ed = (action, p) => api(action, Object.assign({ _session: edS }, p || {}));
+  const vw = (action, p) => api(action, Object.assign({ _session: vwS }, p || {}));
+  [SHEETS.MOVEIN_RECEIPTS, SHEETS.TENANCIES, SHEETS.TENANTS, SHEETS.HORGA_RECEIPTS].forEach(clearSheet_);
+  PropertiesService.getScriptProperties().deleteProperty('TENANCY_MIGRATED_AT');
+  const props = PropertiesService.getScriptProperties();
+  ['RI', 'RD', 'RC'].forEach(pf => ['202503', '202504', '202506', '202507'].forEach(m => props.deleteProperty('BILL_' + pf + '_HW_' + m)));
+  ['bill_rc_horga_last', 'bill_ri_horga_last', 'bill_rd_horga_last'].forEach(k => setSetting_(k, ''));
+  horgaSeqReset_();
+
+  // ---- ตาราง/สิทธิ์/เส้นทาง ----
+  check('MoveInReceipts อยู่ใน BILL_SHEETS · ไม่ซิงก์ · มีช่องครบตามสเปก', [BILL_SHEETS.indexOf('MoveInReceipts') >= 0, syncable_('MoveInReceipts'),
+    ['id', 'kind', 'status', 'docNo', 'tenancyId', 'room', 'payer', 'payDate', 'lines', 'amountSatang', 'forMonth', 'channel', 'accountId', 'slips', 'financeId', 'replacesDocNo', 'note', 'confirmedBy', 'confirmedAt', 'cancelledBy', 'cancelledAt', 'cancelReason', 'history', 'updatedAt'].every(k => SCHEMA.MoveInReceipts.some(c => c.key === k))],
+    [true, false, true]);
+  const acts = ['movein.draft.save', 'movein.confirm', 'movein.cancel', 'movein.list'];
+  check('คำสั่ง movein มีครบทุกเส้นทาง · ยืนยัน/ยกเลิก = ADMIN_ONLY · ร่าง/รายการไม่ใช่ · เขียน = WRITE+MUTATING', [acts.filter(a => typeof API_ROUTES[a] !== 'function').length,
+    acts.map(a => ADMIN_ONLY_ACTIONS.test(a)), acts.map(a => WRITE_ACTIONS.test(a) && MUTATING_ACTIONS.test(a))],
+    [0, [false, true, true, false], [true, true, true, false]]);
+  check('ใช้ไม่ได้นอก Cloudflare', (() => { onCloudflare_ = _cfHost; const r = [as('movein.list').ok, as('movein.draft.save', { record: {} }).ok]; onCloudflare_ = () => true; return r; })(), [false, false]);
+
+  // ---- ค่าตั้งเลขล่าสุดจาก Horga ----
+  const sv = (k, v) => as('billBuilding.save', { values: { [k]: v } }).ok;
+  check('ค่าตั้ง bill_ri/rd_horga_last: รูปแบบผิดถูกปฏิเสธ · ว่างรับได้', [sv('bill_ri_horga_last', 'RC202504000007'), sv('bill_ri_horga_last', 'RI20250400007'), sv('bill_rd_horga_last', 'RD202513000001'), sv('bill_rd_horga_last', 'RI202504000001'),
+    sv('bill_ri_horga_last', 'RI202504000007'), sv('bill_rd_horga_last', 'RD202504000003'), sv('bill_ri_horga_last', ''), sv('bill_rd_horga_last', '')], [false, false, false, false, true, true, true, true]);
+
+  // ---- ตัวช่วยสร้างการเข้าพัก ----
+  const mkTen = (room, name, moveIn) => as('tenancy.save', { record: { room: room, tenant: { name: name, phone: '08' + room + '00000' }, moveInDate: moveIn || '2025-03-01', contractStart: moveIn || '2025-03-01', contractMonths: 12 } }).data.tenancy.id;
+  const T = {}; ['111', '112', '113', '114', '115', '116', '117', '118'].forEach(r => { T[r] = mkTen(r, 'ผู้เช่าทดสอบ ' + r); });
+  const L = (satang, label, key) => ({ key: key || 'other', label: label || 'ค่าเช่า', satang: satang });
+  const draft = (tid, kind, lines, extra) => as('movein.draft.save', { record: Object.assign({ tenancyId: tid, kind: kind, lines: lines }, extra || {}) });
+  const rows = () => readRows_(SHEETS.MOVEIN_RECEIPTS);
+  const fresh = id => { const r = findRow_(SHEETS.MOVEIN_RECEIPTS, id); return r ? r.updatedAt : undefined; };
+  const conf = (id, extra) => as('movein.confirm', Object.assign({ id: id, payDate: '2025-03-10', channel: 'เงินสด', expectUpdatedAt: fresh(id) }, extra || {}));
+
+  // ---- ร่าง ----
+  const d1 = draft(T['111'], 'RI', [L(350000, 'ค่าเช่าเดือนแรก', 'rent'), L(50000, 'ค่าส่วนกลาง', 'svc:1')]);
+  check('สร้างร่าง RI: รอชำระ · ไม่มีเลข · ยอด = ผลรวมสตางค์ · forMonth = เดือนเข้าพัก · ชื่อผู้จ่ายมาจากผู้เช่า', [d1.ok, d1.data.receipt.status, d1.data.receipt.docNo, d1.data.receipt.amountSatang, d1.data.receipt.forMonth, d1.data.receipt.payer, d1.data.receipt.room, d1.data.receipt.lines.length],
+    [true, 'รอชำระ', '', 400000, '2025-03', 'ผู้เช่าทดสอบ 111', '111', 2]);
+  const d1id = d1.data.receipt.id;
+  check('ร่างยังไม่ออกเลข/ยังไม่ขยับ high-water', [billDocNextNo_('RI', '2025-03'), props.getProperty('BILL_RI_HW_202503')], ['RI202503000001', null]);
+  check('ซ้ำ: การเข้าพักเดียวกันมี RI ที่ไม่ยกเลิกอยู่แล้ว → ปฏิเสธ · RD ได้แยกต่างหาก', [draft(T['111'], 'RI', [L(100)]).ok, draft(T['111'], 'RD', [L(350000, 'เงินประกัน', 'deposit')]).ok], [false, true]);
+  const d1b = as('movein.draft.save', { record: { id: d1id, lines: [L(360000, 'ค่าเช่าเดือนแรก', 'rent')], note: 'แก้ยอด' }, expectUpdatedAt: d1.data.receipt.updatedAt });
+  check('แก้ร่างได้ (ยอด/หมายเหตุ/ประวัติ) · รหัสเดิม', [d1b.ok, d1b.data.receipt.id, d1b.data.receipt.amountSatang, d1b.data.receipt.note, d1b.data.receipt.history.length], [true, d1id, 360000, 'แก้ยอด', 2]);
+  check('แก้ร่างด้วย updatedAt เก่า (มีคนแก้ไปแล้ว) → ปฏิเสธ · ตารางไม่เปลี่ยน', [(r => [r.ok, /ถูกแก้ไขไปแล้ว/.test(r.error || '')])(as('movein.draft.save', { record: { id: d1id, lines: [L(1)] }, expectUpdatedAt: '1999-01-01T00:00:00.000Z' })), findRow_(SHEETS.MOVEIN_RECEIPTS, d1id).amountSatang], [[false, true], 360000]);
+  const noExp = as('movein.draft.save', { record: { id: d1id, lines: [L(1)] } }), noExpC = as('movein.confirm', { id: d1id, payDate: '2025-03-10', channel: 'เงินสด' });
+  check('ต้องส่ง expectUpdatedAt: แก้ร่างที่มีอยู่/ยืนยัน ไม่ส่ง → ปฏิเสธ · ตารางไม่เปลี่ยน · สร้างร่างใหม่ไม่ต้องส่ง', [noExp.ok, /expectUpdatedAt/.test(noExp.error || ''), noExpC.ok, /expectUpdatedAt/.test(noExpC.error || ''), as('movein.confirm', { id: d1id, payDate: '2025-03-10', channel: 'เงินสด', expectUpdatedAt: '' }).ok, findRow_(SHEETS.MOVEIN_RECEIPTS, d1id).status, findRow_(SHEETS.MOVEIN_RECEIPTS, d1id).amountSatang], [false, true, false, true, false, 'รอชำระ', 360000]);
+  const bad = (lines, tid, kind) => as('movein.draft.save', { record: { tenancyId: tid || T['112'], kind: kind || 'RI', lines: lines } });
+  check('ตรวจบรรทัด: ว่าง · เศษสตางค์ · 0 · ข้อความ · ผลรวมติดลบ · ไม่มีชื่อ · เกิน 30 บรรทัด · ไม่พบการเข้าพัก · ชนิดผิด',
+    [bad([]).ok, bad([L(10.5)]).ok, bad([L(0)]).ok, bad([L('abc')]).ok, bad([L(100), L(-200, 'หัก')]).ok, bad([{ satang: 100 }]).ok, bad(Array.from({ length: 31 }, () => L(1))).ok, bad([L(1)], 'TC-none').ok, bad([L(1)], T['112'], 'RC').ok],
+    [false, false, false, false, false, false, false, false, false]);
+  check('จำนวนสตางค์เข้มงวด: เลขเต็ม/สตริงเลขเต็มผ่าน · 1e3, 0x10, อาเรย์, วัตถุ, boolean, ว่าง, ช่องว่างกลาง, ทศนิยม, +5 → ปฏิเสธ', [['100', ' -100 ', 100, -7].map(v => moveInCleanSatang_(v, 'x')), ['1e3', '0x10', [5], { a: 1 }, true, '', '1 0', '1.5', '--5', '+5', 1e3 + 0.5, NaN].map(v => { try { moveInCleanSatang_(v, 'x'); return true; } catch (e) { return false; } })], [[100, -100, 100, -7], Array(12).fill(false)]);
+  check('บรรทัดติดลบได้เมื่อผลรวม ≥ 0 (หักค่าจอง) · ยอดรวมเป็น 0 ได้ที่ร่าง RD', [(r => [r.ok, r.ok && r.data.receipt.amountSatang])(draft(T['112'], 'RD', [L(300000, 'เงินประกัน', 'deposit'), L(-300000, 'หักค่าจองห้องพัก', 'booking_deduct')])), rows().length], [[true, 0], 3]);
+  check('ไม่มีวันที่เข้าพัก → ร่าง RI ไม่ได้', (() => { const t = findRow_(SHEETS.TENANCIES, T['113']); updateRow_(SHEETS.TENANCIES, t._row, Object.assign({}, t, { moveInDate: '' })); const r = draft(T['113'], 'RI', [L(1000)]); updateRow_(SHEETS.TENANCIES, findRow_(SHEETS.TENANCIES, T['113'])._row, Object.assign({}, findRow_(SHEETS.TENANCIES, T['113']), { moveInDate: '2025-03-01' })); return [r.ok, /วันที่เข้าพัก/.test(r.error || '')]; })(), [false, true]);
+
+  // ---- สิทธิ์ ----
+  const e1 = ed('movein.draft.save', { record: { tenancyId: T['113'], kind: 'RI', lines: [L(500000, 'ค่าเช่า', 'rent')] } });
+  check('ผู้แก้ไข: สร้าง/แก้ร่างได้ · ยืนยัน/ยกเลิกไม่ได้ · ผู้ดูอย่างเดียวสร้างไม่ได้', [e1.ok, ed('movein.confirm', { id: e1.data.receipt.id, payDate: '2025-03-10', channel: 'เงินสด' }).ok, ed('movein.cancel', { id: e1.data.receipt.id, reason: 'ทดสอบสิทธิ์' }).ok, vw('movein.draft.save', { record: { tenancyId: T['114'], kind: 'RI', lines: [L(1)] } }).ok, findRow_(SHEETS.MOVEIN_RECEIPTS, e1.data.receipt.id).status],
+    [true, false, false, false, 'รอชำระ']);
+  const vl = vw('movein.list', { tenancyId: T['113'] });
+  check('ผู้ดูอย่างเดียว: อ่านรายการได้ แต่ชื่อผู้จ่าย/หมายเหตุ/สลิปถูกซ่อน', [vl.ok, vl.data.receipts.length, vl.data.receipts[0].payer, vl.data.receipts[0].amountSatang, vl.data.receipts[0].slips], [true, 1, '', 500000, []]);
+
+  // ---- ยืนยัน: เลขเอกสาร ----
+  const rcBefore = billRcNextNo_('2025-03');
+  const bc1 = conf(d1id, { channel: 'หุ้น' }), bc2 = conf(d1id, { payDate: '2999-01-01' }), bc3 = conf(d1id, { channel: 'โอน' });
+  check('ยืนยันไม่สำเร็จ (ช่องทางผิด/วันอนาคต/โอนไม่มีบัญชี): ไม่ออกเลข · ไม่ขยับ high-water · ร่างยังแก้ได้', [bc1.ok, bc2.ok, bc3.ok, findRow_(SHEETS.MOVEIN_RECEIPTS, d1id).status, findRow_(SHEETS.MOVEIN_RECEIPTS, d1id).docNo, props.getProperty('BILL_RI_HW_202503')], [false, false, false, 'รอชำระ', '', null]);
+  const c1 = conf(d1id);
+  check('ยืนยัน RI: เลข RI + 202503 + 000001 · ออกแล้ว · high-water ขยับหลังเขียนแถว · ยอดคงเดิม', [c1.ok, c1.data.receipt.docNo, c1.data.receipt.status, c1.data.receipt.amountSatang, c1.data.receipt.confirmedBy, props.getProperty('BILL_RI_HW_202503')], [true, 'RI202503000001', 'ออกแล้ว', 360000, '', '1']);
+  const rd1 = rows().filter(r => r.kind === 'RD' && String(r.tenancyId) === T['111'])[0];
+  const c2 = conf(rd1.id);
+  check('ยืนยัน RD: เลขแยกชุดของตัวเอง เริ่ม 000001 ไม่ชนกับ RI · RC ถัดไปไม่เปลี่ยน', [c2.data.receipt.docNo, props.getProperty('BILL_RD_HW_202503'), billRcNextNo_('2025-03'), rcBefore], ['RD202503000001', '1', rcBefore, 'RC202503000001']);
+  const e2 = ed('movein.draft.save', { record: { id: e1.data.receipt.id, lines: [L(500000, 'ค่าเช่า', 'rent')] }, expectUpdatedAt: fresh(e1.data.receipt.id) });
+  const c3 = conf(e1.data.receipt.id);
+  check('RI ใบที่สองของเดือนเดียวกัน = 000002 (ต่อจากใบแรก)', [e2.ok, c3.data.receipt.docNo], [true, 'RI202503000002']);
+  // ---- Finance (2c ขั้น 2) ----
+  const f1 = findRow_(SHEETS.FINANCE, c1.data.receipt.financeId);
+  check('ยืนยัน RI: ลงรายรับค่าเช่าในชีต Finance (บาท = สตางค์/100) · หมายเหตุขึ้นต้นเลข RI + ห้อง · เก็บ financeId · ช่องทางเงินสด', [!!f1, f1 && f1.kind, f1 && f1.flow, f1 && Number(f1.amount), f1 && f1.note, f1 && f1.channel, c1.data.receipt.financeId === f1.id], [true, 'รายรับค่าเช่า', 'รายรับ', 3600, 'RI202503000001 ห้อง 111', 'เงินสด', true]);
+  check('ยืนยัน RD: ไม่ลง Finance เด็ดขาด (financeId ว่าง · ไม่มีแถวที่หมายเหตุขึ้นต้น RD)', [c2.data.receipt.financeId, readRows_(SHEETS.FINANCE).filter(f => /^RD\d{12}/.test(String(f.note || ''))).length], ['', 0]);
+  check('แถวรายรับของ RI ที่ออกแล้ว แก้/ลบจากหน้ารายรับ-รายจ่ายไม่ได้ (ผูกกับใบ)', [as('finance.delete', { id: f1.id }).ok, /ผูกกับใบเสร็จ RI202503000001/.test(as('finance.delete', { id: f1.id }).error || ''), !!findRow_(SHEETS.FINANCE, f1.id)], [false, true, true]);
+  check('ยืนยัน RI ไม่สำเร็จ (ตารางใบเขียนไม่ได้) → ลบรายรับที่เพิ่งลงคืน · ใบยังรอชำระ ไม่มีเลข', (() => {
+    const dd0 = draft(T['118'], 'RI', [L(123400, 'ค่าเช่า', 'rent')]), id0 = dd0.data.receipt.id, nFin = readRows_(SHEETS.FINANCE).length, orig = updateRow_;
+    updateRow_ = function (sh, row, obj) { if (sh === SHEETS.MOVEIN_RECEIPTS) throw new Error('boom'); return orig.apply(this, arguments); };
+    let r; try { r = conf(id0); } finally { updateRow_ = orig; }
+    const after = findRow_(SHEETS.MOVEIN_RECEIPTS, id0);
+    as('movein.cancel', { id: id0, reason: 'ล้างหลังทดสอบ' });
+    return [r.ok, readRows_(SHEETS.FINANCE).length === nFin, after.status, after.docNo, after.financeId];
+  })(), [false, true, 'รอชำระ', '', '']);
+  check('ยกเลิก RI ไม่สำเร็จ (ตารางใบเขียนไม่ได้) → รายรับที่ลบไปถูกคืน (รหัส/ยอดเดิม) · ใบยังออกแล้ว', (() => {
+    const orig = updateRow_;
+    updateRow_ = function (sh, row, obj) { if (sh === SHEETS.MOVEIN_RECEIPTS) throw new Error('boom'); return orig.apply(this, arguments); };
+    let r; try { r = as('movein.cancel', { id: c3.data.receipt.id, reason: 'ทดสอบคืนรายรับ' }); } finally { updateRow_ = orig; }
+    const fr = findRow_(SHEETS.FINANCE, c3.data.receipt.financeId);
+    return [r.ok, !!fr, fr && Number(fr.amount), findRow_(SHEETS.MOVEIN_RECEIPTS, c3.data.receipt.id).status];
+  })(), [false, true, 5000, 'ออกแล้ว']);
+  check('ใบที่ออกแล้วแก้/ยืนยันซ้ำไม่ได้', [as('movein.draft.save', { record: { id: d1id, lines: [L(1)] } }).ok, conf(d1id).ok, findRow_(SHEETS.MOVEIN_RECEIPTS, d1id).amountSatang], [false, false, 360000]);
+  check('RD ยอดรวม 0 (หักค่าจองเต็ม) ยืนยันได้ · RI ยอด 0 ยืนยันไม่ได้', (() => {
+    const z = rows().filter(r => r.kind === 'RD' && String(r.tenancyId) === T['112'])[0];
+    const ok = conf(z.id);
+    const zi = draft(T['112'], 'RI', [L(100), L(-100, 'หัก')]);
+    const bad2 = conf(zi.data.receipt.id);
+    as('movein.cancel', { id: zi.data.receipt.id, reason: 'ทดสอบยอดศูนย์' });
+    return [ok.ok, ok.ok && ok.data.receipt.amountSatang, bad2.ok, /มากกว่า 0/.test(bad2.error || '')];
+  })(), [true, 0, false, true]);
+
+  // ---- ยกเลิก ----
+  const cx = as('movein.cancel', { id: d1id, reason: 'กรอกยอดผิด' });
+  check('ยกเลิกใบที่ออกแล้ว: เลขคงอยู่ · แถวไม่หาย · เหตุผลถูกบันทึก · ยกเลิกซ้ำไม่ได้', [cx.ok, cx.data.receipt.status, cx.data.receipt.docNo, cx.data.receipt.cancelReason, as('movein.cancel', { id: d1id, reason: 'อีกครั้ง' }).ok], [true, 'ยกเลิก', 'RI202503000001', 'กรอกยอดผิด', false]);
+  check('ยกเลิก RI ที่ออกแล้ว: แถวรายรับของใบนั้นถูกลบ · แถวรายรับของใบอื่นยังอยู่', [!!findRow_(SHEETS.FINANCE, c1.data.receipt.financeId), !!findRow_(SHEETS.FINANCE, c3.data.receipt.financeId)], [false, true]);
+  check('ยกเลิก: เหตุผลสั้นไป/ไม่ใส่ → ปฏิเสธ', [as('movein.cancel', { id: c3.data.receipt.id, reason: 'ก' }).ok, as('movein.cancel', { id: c3.data.receipt.id }).ok], [false, false]);
+  check('ยกเลิกแล้วเลขถัดไปไม่ย้อนกลับมาใช้เลขเดิม (RI → 000003)', billDocNextNo_('RI', '2025-03'), 'RI202503000003');
+  check('ออกแทน: ใบที่ยกเลิกแล้วของการเข้าพักนี้ → สร้างร่างใหม่ได้โดยอ้างเลขเดิม · อ้างเลขที่ไม่ถูกยกเลิก/ไม่มี → ปฏิเสธ', [
+    draft(T['111'], 'RI', [L(1000)], { replacesDocNo: 'RI202503000002' }).ok, draft(T['114'], 'RI', [L(1000)], { replacesDocNo: 'RI202503000001' }).ok,
+    (r => [r.ok, r.ok && r.data.receipt.replacesDocNo])(draft(T['111'], 'RI', [L(380000, 'ค่าเช่า', 'rent')], { replacesDocNo: 'RI202503000001' }))], [false, false, [true, 'RI202503000001']]);
+  const cdr = as('movein.cancel', { id: e1.data.receipt.id, reason: 'ยกเลิกใบ 2' });
+  const nd = draft(T['115'], 'RD', [L(100000, 'เงินประกัน', 'deposit')]);
+  const cnd = as('movein.cancel', { id: nd.data.receipt.id, reason: 'ร่างไม่ใช้แล้ว' });
+  check('ยกเลิกร่างได้ (ไม่มีเลข) · แล้วสร้างร่างใหม่ของการเข้าพักนั้นได้', [cdr.ok, cnd.ok, cnd.data.receipt.docNo, draft(T['115'], 'RD', [L(100000, 'เงินประกัน', 'deposit')]).ok], [true, true, '', true]);
+
+  // ---- รายการ ----
+  const ls = as('movein.list', { tenancyId: T['111'] }), lk = as('movein.list', { kind: 'RD', status: 'ออกแล้ว' });
+  check('รายการ: กรองตามการเข้าพัก/ชนิด/สถานะ · ค่ากรองผิดถูกปฏิเสธ', [ls.data.receipts.every(r => String(r.tenancyId) === T['111']), ls.data.receipts.length, lk.data.receipts.every(r => r.kind === 'RD' && r.status === 'ออกแล้ว'), as('movein.list', { kind: 'XX' }).ok, as('movein.list', { status: 'อะไร' }).ok], [true, 3, true, false, false]);
+
+  // ---- เลขต่อจาก Horga / ค่าตั้ง / high-water ----
+  setSetting_('bill_ri_horga_last', 'RI202504000007');
+  insertRow_(SHEETS.HORGA_RECEIPTS, { id: 'HR-T1', docNo: 'RD202504000012' });
+  insertRow_(SHEETS.HORGA_RECEIPTS, { id: 'HR-T2', docNo: 'RC202504000030' });
+  horgaSeqReset_();
+  check('horgaMaxSeq_: แยกตามคำนำหน้า (ไม่ส่ง = RC) · RI ไม่มีข้อมูล = 0', [horgaMaxSeq_('receipts', '2025-04'), horgaMaxSeq_('receipts', '2025-04', 'RC'), horgaMaxSeq_('receipts', '2025-04', 'RD'), horgaMaxSeq_('receipts', '2025-04', 'RI')], [30, 30, 12, 0]);
+  check('เลขถัดไป: RI ข้ามค่าตั้ง bill_ri_horga_last · RD ข้ามเลข RD ที่นำเข้า (ไม่ปนกับ RC) · RC ข้ามเฉพาะ RC', [billDocNextNo_('RI', '2025-04'), billDocNextNo_('RD', '2025-04'), billRcNextNo_('2025-04'), billDocNextNo_('RI', '2025-05')],
+    ['RI202504000008', 'RD202504000013', 'RC202504000031', 'RI202505000001']);
+  setSetting_('bill_rd_horga_last', 'RD202504000040');
+  const t114d = draft(T['114'], 'RD', [L(200000, 'เงินประกัน', 'deposit')]);
+  const cH = conf(t114d.data.receipt.id, { payDate: '2025-04-05' });
+  check('ยืนยัน RD เดือนที่มีค่าตั้ง = ต่อจากค่าตั้ง (000041)', [cH.ok, cH.data.receipt.docNo], [true, 'RD202504000041']);
+  props.setProperty('BILL_RI_HW_202506', '9');
+  const t116 = draft(T['116'], 'RI', [L(300000, 'ค่าเช่า', 'rent')]);
+  const cHw = conf(t116.data.receipt.id, { payDate: '2025-06-02' });
+  check('high-water ใน script property กันเลขย้อนแม้ไม่มีแถว (RI → 000010) และขยับเป็น 10', [cHw.data.receipt.docNo, props.getProperty('BILL_RI_HW_202506')], ['RI202506000010', '10']);
+  insertRow_(SHEETS.MOVEIN_RECEIPTS, { id: 'MI-full', kind: 'RI', status: 'ยกเลิก', docNo: 'RI202507999999', tenancyId: 'x', room: '118', lines: '[]', history: '[]' });
+  const t117 = draft(T['117'], 'RI', [L(300000, 'ค่าเช่า', 'rent')]);
+  const cFull = conf(t117.data.receipt.id, { payDate: '2025-07-02' });
+  check('เลขเต็ม 999999 → error ชัดเจน · ร่างยังรอชำระ ไม่มีเลข', [cFull.ok, /เต็มแล้ว/.test(cFull.error || ''), findRow_(SHEETS.MOVEIN_RECEIPTS, t117.data.receipt.id).status, findRow_(SHEETS.MOVEIN_RECEIPTS, t117.data.receipt.id).docNo], [false, true, 'รอชำระ', '']);
+
+  // ---- ออกบิล: ข้ามห้องที่เก็บในใบ RI แล้ว (2c ขั้น 2) ----
+  const byTn = tid => rows().filter(r => String(r.tenancyId) === tid && r.kind === 'RI' && r.status === 'รอชำระ')[0];
+  // ร่าง RI ยังไม่ชำระ: ห้องยังออกบิลได้ (ไม่ข้าม) แค่เตือน · ใบ RI ที่ออกแล้วเท่านั้นที่ข้ามห้อง
+  const drD = billInvDraft_('2025-03', ROLE.ADMIN).rooms.filter(x => x.room === '111')[0];
+  check('ร่าง RI ยังไม่ชำระ: ห้อง 111 ไม่ถูกข้าม (ไม่มี coveredByRi) · มีคำเตือน "มีร่าง RI ยังไม่ชำระ"', [!!drD.coveredByRi, drD.reasons.indexOf('เก็บในใบ RI แล้ว') < 0, drD.warnings.some(w => /มีร่าง RI ยังไม่ชำระ/.test(w))], [false, true, true]);
+  check('ร่าง RI ยังไม่ชำระ: ออกบิล INV ให้ห้องนั้นไม่ถูกปฏิเสธด้วยเหตุ RI', (r => !/เก็บในใบ RI แล้ว/.test((r.data.results[0] || {}).error || ''))(as('billInv.issue', { month: '2025-03', rooms: ['111'], expect: {} })), true);
+  const cf111 = conf(byTn(T['111']).id, { payDate: '2025-03-05' });
+  check('ยืนยันใบ RI ห้อง 111 (เตรียมทดสอบข้ามห้อง)', cf111.ok, true);
+  const dr1 = billInvDraft_('2025-03', ROLE.ADMIN).rooms, r111 = dr1.filter(x => x.room === '111')[0], r112 = dr1.filter(x => x.room === '112')[0];
+  check('ร่างบิลเดือน 2025-03: ห้อง 111 มี RI (ร่าง) ของเดือนนั้น → เก็บในใบ RI แล้ว · ไม่นับ "ไม่สมบูรณ์" · ห้องอื่นไม่ถูกข้าม', [r111.reasons, !!r111.coveredByRi, r111.lines.length, r112.coveredByRi || '', billInvDraft_('2025-03', ROLE.ADMIN).summary.coveredRi > 0], [['เก็บในใบ RI แล้ว'], true, 0, '', true]);
+  check('เดือนอื่น (2025-04) ห้อง 111 ไม่ถูกข้าม · ค่าไฟเดือนใช้งานของเดือนเข้าพักเก็บในบิลเดือนถัดไปตามปกติ', [billInvDraft_('2025-04', ROLE.ADMIN).rooms.filter(x => x.room === '111')[0].coveredByRi || ''], ['']);
+  check('ออกบิล INV ให้ห้องที่เก็บในใบ RI แล้ว → ปฏิเสธ', (r => [r.data.results[0].ok, /เก็บในใบ RI แล้ว/.test(r.data.results[0].error || '')])(as('billInv.issue', { month: '2025-03', rooms: ['111'], expect: {} })), [false, true]);
+  as('movein.cancel', { id: cf111.data.receipt.id, reason: 'ทดสอบปลดล็อกห้อง' });
+  check('ยกเลิกใบ RI แล้ว ห้องกลับมาออกบิลเดือนนั้นได้ (ไม่ถูกข้าม)', [billInvDraft_('2025-03', ROLE.ADMIN).rooms.filter(x => x.room === '111')[0].coveredByRi || ''], ['']);
+
+  // ---- RI ซ้อน INV ที่ออกแล้ว (แก้ตามผลตรวจขั้น 2) ----
+  const tn118 = findRow_(SHEETS.TENANCIES, T['118']), mo118 = String(tn118.moveInDate).slice(0, 7);
+  const invSet = st => { const r = findRow_(SHEETS.BILL_INVOICES, 'INV-OVL'); updateRow_(SHEETS.BILL_INVOICES, r._row, Object.assign({}, r, { status: st })); };
+  insertRow_(SHEETS.BILL_INVOICES, { id: 'INV-OVL', docNo: 'INV' + mo118.replace('-', '') + '000777', month: mo118, room: String(tn118.room), tenancyId: T['118'], status: 'ออกแล้ว' });
+  const ovl = draft(T['118'], 'RI', [L(300000, 'ค่าเช่า', 'rent')]);
+  check('บันทึกร่าง RI ที่มีค่าเช่าซ้อน INV ที่ออกแล้วของเดือนเดียวกัน → ปฏิเสธ (บอกให้ยกเลิก INV หรือเอาบรรทัดค่าเช่าออก)', [ovl.ok, /ยกเลิกบิล/.test(ovl.error || ''), /INV\d+000777/.test(ovl.error || '')], [false, true, true]);
+  const ovl2 = draft(T['118'], 'RI', [L(20000, 'ค่าบริการอื่น', 'other')]);
+  check('RI ที่ไม่มีบรรทัดค่าเช่า/เฟอร์ฯ บันทึกได้แม้มี INV เดือนเดียวกัน', [ovl2.ok], [true]);
+  const id2 = ovl2.data.receipt.id;
+  invSet('ยกเลิก');
+  const ovl3 = as('movein.draft.save', { record: { id: id2, lines: [L(300000, 'ค่าเช่า', 'rent')] }, expectUpdatedAt: fresh(id2) });
+  check('INV ที่ยกเลิกแล้วไม่ขวาง RI', [ovl3.ok], [true]);
+  invSet('ออกแล้ว');
+  const ovl3c = conf(id2);
+  check('ยืนยัน RI ที่ค่าเช่าซ้อน INV ที่ออกแล้ว (ออกบิลหลังบันทึกร่าง) → ปฏิเสธ · ร่างยังรอชำระ ไม่มีเลข', [ovl3c.ok, /ยกเลิกบิล/.test(ovl3c.error || ''), findRow_(SHEETS.MOVEIN_RECEIPTS, id2).status, findRow_(SHEETS.MOVEIN_RECEIPTS, id2).docNo], [false, true, 'รอชำระ', '']);
+  invSet('ยกเลิก');
+  as('movein.cancel', { id: id2, reason: 'ล้างทดสอบ' });
+  check('RI ที่ออกแล้วแต่ไม่มีรหัสรายรับ (financeId ว่าง) → เตือน drift ไม่ข้าม', billPayFinanceDriftCalc_([], [], [{ kind: 'RI', status: 'ออกแล้ว', docNo: 'RI202503000051', financeId: '', payDate: '2025-03-10', amountSatang: 100 }]).map(d => d.issue), ['missing']);
+
+  // ---- รายงาน (2c ขั้น 2) ----
+  const tagOpts = fieldOptions_(SHEETS.BILL_SERVICES, 'taxTag'), exempt = tagOpts[tagOpts.length - 1];
+  const svcs = readRows_(SHEETS.BILL_SERVICES), mv = rows();
+  const tx = billReportTaxCalc_('2025', [], [], svcs, 0, [], mv);
+  check('ภาษี: RI ที่ออกแล้ว นับเป็นรายได้ (ค่าเช่า = ยกเว้น VAT) ตามเดือนที่รับเงิน · RI ที่ยกเลิกไม่นับ', [tx.months[5].groups[exempt], tx.months[5].total, tx.months[5].vat, tx.months[2].total, tx.full.total], [300000, 300000, 0, 0, 300000]);
+  check('ภาษี: RD ไม่นับเป็นรายรับ — แสดงเป็นเงินประกันรับรายเดือน (ออกแล้ว ไม่ยกเลิก)', [tx.depositReceived.total, tx.depositReceived.months[2], tx.depositReceived.months[3], tx.depositReceived.months[5]], [550000, 350000, 200000, 0]);
+  const tx2 = billReportTaxCalc_('2025', [], [], svcs, 0, [], [{ kind: 'RI', status: 'ออกแล้ว', payDate: '2025-08-01', lines: JSON.stringify([{ key: 'rent', satang: 300000 }, { key: 'furniture', satang: 50000 }, { key: 'other', satang: 10000 }, { key: 'extra', satang: -2000, taxTag: tagOpts[1] }]) },
+    { kind: 'RD', status: 'ออกแล้ว', payDate: '2025-08-02', amountSatang: 100 }, { kind: 'RD', status: 'ยกเลิก', payDate: '2025-08-02', amountSatang: 999 }]);
+  check('ภาษี: แบ่งตามบรรทัดของ RI — ค่าเช่า=ยกเว้น · เฟอร์ฯ=ป้ายเฟอร์ฯ · taxTag ของบรรทัดใช้ได้ · บรรทัดอื่น=ไม่ระบุป้าย + เตือน · RD ยกเลิกไม่นับ', [tx2.months[7].groups[exempt], tx2.months[7].groups[tagOpts[0]], tx2.months[7].groups[tagOpts[1]], tx2.months[7].groups[BILL_RPT_UNTAGGED], tx2.months[7].total, tx2.warnings.length > 0, tx2.depositReceived.total], [300000, 50000, -2000, 10000, 358000, true, 100]);
+  const finRi = readRows_(SHEETS.FINANCE).filter(f => /^R[CI]\d{12}/.test(String(f.note || '')));
+  const cj = billReportCashCalc_('2025-06', finRi, [], mv), ca = billReportCashCalc_('2025-04', finRi, [], mv);
+  check('เงินสด: รายรับของ RI อ่านจาก Finance ครั้งเดียว (ไม่นับซ้ำกับใบ) · RD ไม่อยู่ในยอดรับ', [cj.totalIn, cj.days.reduce((n, d) => n + d.items.length, 0), cj.deposits.items.length, ca.totalIn, ca.deposits.total, ca.deposits.items.map(x => x.docNo), ca.deposits.items[0].satang], [300000, 1, 0, 0, 200000, ['RD202504000041'], 200000]);
+  const cx1 = billReportCashCalc_('2025-03', [{ id: 'F9', date: '2025-03-10', flow: 'รายรับ', kind: 'รายรับค่าเช่า', amount: 100, note: 'RI202503000099 ห้อง 1' }, { id: 'F8', date: '2025-03-10', flow: 'รายรับ', kind: 'รายรับค่าเช่า', amount: 50, note: 'RI202503000098 ห้อง 2' }], [], [{ kind: 'RI', status: 'ยกเลิก', docNo: 'RI202503000099', financeId: '' }, { kind: 'RI', status: 'ยกเลิก', docNo: 'RI202503000098', financeId: 'F8' }]);
+  check('เงินสด: แถวรายรับของ RI ที่ยกเลิกถูกข้าม (ทั้งแบบมี financeId และอ้างเลขในหมายเหตุ) เหมือน RC', [cx1.skippedCancelled, cx1.totalIn, cx1.empty], [2, 0, true]);
+  const rt = as('billReport.tax', { year: '2025' }), rc = as('billReport.cash', { month: '2025-04' });
+  check('API รายงานส่งหัวข้อเงินประกันรับ (ภาษี/เงินสด)', [rt.ok && rt.data.depositReceived.total, rc.ok && rc.data.deposits.total], [550000, 200000]);
+  check('เตือนรายรับของ RI ถูกแก้/ลบนอกระบบ (drift) ตรวจเหมือน RC', billPayFinanceDriftCalc_([], [], [{ status: 'ออกแล้ว', docNo: 'RI202503000050', financeId: 'FX', payDate: '2025-03-10', amountSatang: 100 }]).map(d => d.issue), ['missing']);
+
+  // ---- เอกสาร movein.doc (2c ขั้น 4) ----
+  as('billBuilding.save', { values: { bill_name: 'หอพักทดสอบ', bill_tax_id: '0105500000003', bill_signer: 'ผู้รับเงินทดสอบ' } });
+  const accD = insertRow_(SHEETS.BILL_ACCOUNTS, { id: 'BA-MIDOC', bank: 'ธนาคารทดสอบ', accountName: 'หอพักทดสอบ', accountNo: '1234566789', promptpayType: 'เบอร์โทร', promptpayId: '0812345678', isDefault: true, hideFromTenant: false });
+  const byT = (tid, kind, st) => rows().filter(r => String(r.tenancyId) === tid && r.kind === kind && r.status === st)[0];
+  const md = (ids, f) => (f || as)('movein.doc', { ids });
+  const zRd = byT(T['112'], 'RD', 'ออกแล้ว'), ccRi = rows().filter(r => r.id === d1id)[0], drRi = draft(T['111'], 'RI', [L(380000, 'ค่าเช่า', 'rent')], { replacesDocNo: 'RI202503000001' }).data.receipt, rdOk = byT(T['111'], 'RD', 'ออกแล้ว'), ccDraft = rows().filter(r => r.status === 'ยกเลิก' && !r.docNo)[0];
+  const dz = md([zRd.id]), dc = md([ccRi.id]), dd = md([drRi.id]), dr = md([rdOk.id]);
+  check('movein.doc RD ที่ออกแล้ว: ชื่อ "ใบรับเงินประกัน" · เลขที่ · บรรทัดสตางค์ · ไม่มี QR (pay=null) · ผู้รับเงินจากค่าตั้ง', [dr.ok, dr.data.receipts[0].title, dr.data.receipts[0].docNo, dr.data.receipts[0].notice, dr.data.receipts[0].pay, dr.data.receipts[0].lines[0].satang, dr.data.receipts[0].receiver, dr.data.warnings],
+    [true, 'ใบรับเงินประกัน', rdOk.docNo, false, null, 350000, 'ผู้รับเงินทดสอบ', []]);
+  check('movein.doc RD ยอด 0 + บรรทัดติดลบ: ส่งบรรทัดติดลบตามจริง · ยอด 0 · ข้อความยอดเงิน', [dz.data.receipts[0].amount, dz.data.receipts[0].lines.map(l => l.satang), dz.data.receipts[0].amountText], [0, [300000, -300000], 'ศูนย์บาทถ้วน']);
+  check('movein.doc ใบที่ยกเลิกแล้ว (มีเลข): cancelled · เหตุผล · ชื่อ "ใบเสร็จรับเงิน (แรกเข้า)"', [dc.data.receipts[0].cancelled, dc.data.receipts[0].cancelReason, dc.data.receipts[0].docNo, dc.data.receipts[0].title], [true, 'กรอกยอดผิด', 'RI202503000001', 'ใบเสร็จรับเงิน (แรกเข้า)']);
+  const nt = dd.data.receipts[0];
+  check('movein.doc ร่าง: "ใบแจ้งยอดแรกเข้า" · ไม่มีเลขที่ · QR พร้อมเพย์ตามยอดรวม (ตารางเป็นเลข) · ยอดคงเหลือ = ยอดรวม', [nt.notice, nt.title, nt.docNo, nt.pay.mode, Array.isArray(nt.pay.qr.matrix) && nt.pay.qr.matrix.length > 20, nt.remainingSatang, nt.amount], [true, 'ใบแจ้งยอดแรกเข้า', '', 'promptpay', true, 380000, 380000]);
+  check('movein.doc ร่างที่ยกเลิกโดยไม่เคยมีเลข → ข้าม · ไม่พบใบ → ข้าม · ไม่ระบุ/เกิน 100 → ปฏิเสธ', [md([ccDraft.id, 'MI-none']).data.receipts.length, md([ccDraft.id, 'MI-none']).data.skipped.length, md([]).ok, md(Array(101).fill('x')).ok], [0, 2, false, false]);
+  check('movein.doc สิทธิ์: ผู้แก้ไขดูได้ · ผู้ดูอย่างเดียวไม่ได้ · ไม่ใช่คำสั่งเขียน/ADMIN', [md([rdOk.id], ed).ok, md([rdOk.id], vw).ok, WRITE_ACTIONS.test('movein.doc'), ADMIN_ONLY_ACTIONS.test('movein.doc'), typeof API_ROUTES['movein.doc']], [true, false, false, false, 'function']);
+  deleteRow_(SHEETS.BILL_ACCOUNTS, findRow_(SHEETS.BILL_ACCOUNTS, 'BA-MIDOC')._row, findRow_(SHEETS.BILL_ACCOUNTS, 'BA-MIDOC'));
+
+  // ---- ไฟล์สำรอง ----
+  const dump = billBackupDump_();
+  check('ไฟล์สำรองบิลมีตาราง MoveInReceipts พร้อมแถว', [Array.isArray(dump.sheets.MoveInReceipts), dump.sheets.MoveInReceipts.length > 5], [true, true]);
+
+  [SHEETS.MOVEIN_RECEIPTS, SHEETS.TENANCIES, SHEETS.TENANTS, SHEETS.HORGA_RECEIPTS].forEach(clearSheet_);
+  ['bill_ri_horga_last', 'bill_rd_horga_last'].forEach(k => setSetting_(k, ''));
+  horgaSeqReset_();
+  ['RI', 'RD'].forEach(pf => ['202503', '202504', '202506', '202507'].forEach(m => props.deleteProperty('BILL_' + pf + '_HW_' + m)));
+}
+onCloudflare_ = _cfHost;
+
+
+console.log('\n── 2c-5. บันทึกสภาพห้อง RoomConditions · room_asset_items ──');
+onCloudflare_ = () => true;
+{
+  const as = (action, p) => api(action, Object.assign({ _key: adminKey }, p || {}));
+  const login = u => api('auth.login', { username: u, password: 'TestPass#2026' }).data.session;
+  const edS = login('invedit'), vwS = login('rptview');
+  const ed = (action, p) => api(action, Object.assign({ _session: edS }, p || {}));
+  const vw = (action, p) => api(action, Object.assign({ _session: vwS }, p || {}));
+  [SHEETS.ROOM_CONDITIONS, SHEETS.TENANCIES, SHEETS.TENANTS].forEach(clearSheet_);
+  PropertiesService.getScriptProperties().deleteProperty('TENANCY_MIGRATED_AT');
+  setSetting_('room_asset_items', '');
+  const HORGA16 = ['แอร์', 'เครื่องทำน้ำอุ่น', 'ซิงค์', 'เก้าอี้', 'โต๊ะ', 'ตู้เสื้อผ้า', 'ตู้เย็น 2 ประตู', 'ผ้าม่าน', 'ชั้นวางห้องน้ำ', 'คีย์การ์ดตึก', 'คีย์การ์ดเครื่องซักผ้า', 'กุญแจห้อง', 'รีโมทแอร์', 'เตียง 5 ฟุต', 'เตียง 3.5 ฟุต', 'พัดลมติดผนัง'];
+  const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+
+  check('RoomConditions อยู่ใน BILL_SHEETS · ไม่ซิงก์ · ช่องครบ', [BILL_SHEETS.indexOf('RoomConditions') >= 0, syncable_('RoomConditions'), ['id', 'tenancyId', 'room', 'phase', 'items', 'recordedAt', 'recordedBy', 'history', 'updatedAt'].every(k => SCHEMA.RoomConditions.some(c => c.key === k))], [true, false, true]);
+  check('คำสั่ง roomCond: มีเส้นทางครบ · save = WRITE+MUTATING ไม่ใช่ ADMIN_ONLY · get ไม่ใช่คำสั่งเขียน', [typeof API_ROUTES['roomCond.get'], typeof API_ROUTES['roomCond.save'], WRITE_ACTIONS.test('roomCond.save') && MUTATING_ACTIONS.test('roomCond.save'), ADMIN_ONLY_ACTIONS.test('roomCond.save'), WRITE_ACTIONS.test('roomCond.get')], ['function', 'function', true, false, false]);
+  check('ใช้ไม่ได้นอก Cloudflare', (() => { onCloudflare_ = _cfHost; const r = [as('roomCond.get', { tenancyId: 'x' }).ok, as('roomCond.save', { tenancyId: 'x', items: [] }).ok]; onCloudflare_ = () => true; return r; })(), [false, false]);
+
+  // ---- ค่าตั้ง room_asset_items ----
+  check('ค่าเริ่มต้น = 16 รายการจาก Horga · ตามลำดับ', roomAssetItems_(), HORGA16);
+  const sv = v => as('billBuilding.save', { values: { room_asset_items: v } });
+  const s1 = sv('  ตู้เสื้อผ้า \n\nเตียง   5 ฟุต\nตู้เสื้อผ้า\r\nทีวี ');
+  check('บันทึกเป็นข้อความหนึ่งบรรทัดต่อรายการ → เก็บเป็น JSON · ตัดช่องว่าง/บรรทัดว่าง/ซ้ำ', [s1.ok, getSetting_('room_asset_items', ''), roomAssetItems_()], [true, JSON.stringify(['ตู้เสื้อผ้า', 'เตียง 5 ฟุต', 'ทีวี']), ['ตู้เสื้อผ้า', 'เตียง 5 ฟุต', 'ทีวี']]);
+  check('บันทึกเป็น JSON อาร์เรย์ก็ได้ · ว่าง/JSON เสีย/ไม่ใช่ข้อความ/ชื่อยาวเกิน/เกิน 80 รายการ → ปฏิเสธ · ค่าเดิมไม่เปลี่ยน', [sv('["ก","ข"]').ok, sv('   ').ok, sv('[').ok, sv('[1,2]').ok, sv('x'.repeat(61)).ok, sv(Array.from({ length: 81 }, (_, i) => 'ร' + i).join('\n')).ok, roomAssetItems_()], [true, false, false, false, false, false, ['ก', 'ข']]);
+  setSetting_('room_asset_items', '');
+  check('ล้างค่า → กลับเป็นค่าเริ่มต้น 16 รายการ', roomAssetItems_().length, 16);
+  check('ผู้ดูอย่างเดียวแก้ค่าตั้งนี้ไม่ได้ · ค่าไม่เปลี่ยน', [vw('billBuilding.save', { values: { room_asset_items: 'ก' } }).ok, roomAssetItems_().length], [false, 16]);
+
+  // ---- สร้างการเข้าพัก ----
+  const mk = (room, name) => as('tenancy.save', { record: { room: room, tenant: { name: name, phone: '0811110000' }, moveInDate: '2026-12-01', contractStart: '2026-12-01', contractMonths: 12 } }).data.tenancy.id;
+  const TA = mk('211', 'ผู้เช่าสภาพห้อง A'), TB = mk('212', 'ผู้เช่าสภาพห้อง B');
+
+  // ---- อ่าน (ยังไม่บันทึก) ----
+  const g0 = as('roomCond.get', { tenancyId: TA });
+  check('อ่านก่อนบันทึก: ยังไม่บันทึก · รายการ = ค่ากลาง (มี/ดี ทุกอัน) · ชื่อผู้เช่า + หัวเอกสารให้ผู้แก้ไขขึ้นไป · ไม่สร้างแถว', [g0.ok, g0.data.saved, g0.data.record, g0.data.items.length, g0.data.items.every(x => x.present && x.ok && x.photos.length === 0), g0.data.tenant, !!g0.data.header, readRows_(SHEETS.ROOM_CONDITIONS).length], [true, false, null, 16, true, 'ผู้เช่าสภาพห้อง A', true, 0]);
+  const gv = vw('roomCond.get', { tenancyId: TA });
+  check('ผู้ดูอย่างเดียวอ่านได้ แต่ไม่มีชื่อผู้เช่า/หัวเอกสาร', [gv.ok, gv.data.tenant, gv.data.header, gv.data.items.length], [true, '', null, 16]);
+  check('อ่าน: ไม่พบการเข้าพัก/ช่วงผิด → ปฏิเสธ', [as('roomCond.get', { tenancyId: 'TC-none' }).ok, as('roomCond.get', { tenancyId: TA, phase: 'mid' }).ok], [false, false]);
+
+  // ---- บันทึก ----
+  const ph1 = saveBillFile_({ dataUrl: PNG }).id, ph2 = saveBillFile_({ dataUrl: PNG }).id;
+  const mkItems = (extra) => HORGA16.slice(0, 3).map((l, i) => Object.assign({ label: l, present: true, ok: true, note: '', photos: [] }, i === 0 ? extra || {} : {}));
+  const sa = as('roomCond.save', { tenancyId: TA, items: mkItems({ ok: false, note: 'มีรอยขีด', photos: [ph1] }) });
+  check('บันทึกครั้งแรก: สร้างแถว (การเข้าพัก+phase in) · เก็บสภาพ/หมายเหตุ/รูป · ห้องมาจากการเข้าพัก', [sa.ok, readRows_(SHEETS.ROOM_CONDITIONS).length, sa.data.record.phase, sa.data.record.room, sa.data.record.items[0].ok, sa.data.record.items[0].note, sa.data.record.items[0].photos, sa.data.record.items.length], [true, 1, 'in', '211', false, 'มีรอยขีด', [ph1], 3]);
+  const recA = sa.data.record;
+  const g1 = as('roomCond.get', { tenancyId: TA });
+  check('อ่านหลังบันทึก: ได้รายการที่บันทึก (ไม่ใช่ค่ากลาง) · saved = true', [g1.data.saved, g1.data.items.length, g1.data.record.id === recA.id], [true, 3, true]);
+  const bad = (items, extra) => as('roomCond.save', Object.assign({ tenancyId: TB, items: items }, extra || {}));
+  check('ตรวจรายการ: ว่าง · ชื่อซ้ำ · ไม่มีชื่อ · รูป > 5 · รหัสรูปผิดรูปแบบ · รหัสรูปที่ไม่มีอยู่ · รูปซ้ำข้ามรายการ · หมายเหตุยาวเกิน · ช่วงผิด · ไม่พบการเข้าพัก',
+    [bad([]).ok, bad([{ label: 'ก' }, { label: 'ก' }]).ok, bad([{ label: '' }]).ok, bad([{ label: 'ก', photos: ['IMG-AAAA', 'IMG-BBBB', 'IMG-CCCC', 'IMG-DDDD', 'IMG-EEEE', 'IMG-FFFF'] }]).ok, bad([{ label: 'ก', photos: ['x y'] }]).ok, bad([{ label: 'ก', photos: ['IMG-NOPE0001'] }]).ok,
+      bad([{ label: 'ก', photos: [ph2] }, { label: 'ข', photos: [ph2] }]).ok, bad([{ label: 'ก', note: 'น'.repeat(201) }]).ok, bad([{ label: 'ก' }], { phase: 'mid' }).ok, as('roomCond.save', { tenancyId: 'TC-none', items: [{ label: 'ก' }] }).ok], Array(10).fill(false));
+  check('การบันทึกที่ถูกปฏิเสธไม่สร้างแถว/ไม่ทำให้รูปหาย', [readRows_(SHEETS.ROOM_CONDITIONS).length, !!billBlobGet_(ph2)], [1, true]);
+  // แก้ไข: ต้องส่ง expectUpdatedAt
+  const noExp = as('roomCond.save', { tenancyId: TA, items: mkItems() });
+  const stale = as('roomCond.save', { tenancyId: TA, items: mkItems(), expectUpdatedAt: '1999-01-01T00:00:00.000Z' });
+  check('แก้บันทึกที่มีอยู่: ไม่ส่ง expectUpdatedAt → ปฏิเสธ · ค่าเก่า → ปฏิเสธ · แถวไม่เปลี่ยน', [noExp.ok, /expectUpdatedAt/.test(noExp.error || ''), stale.ok, /ถูกแก้ไขไปแล้ว/.test(stale.error || ''), findRow_(SHEETS.ROOM_CONDITIONS, recA.id).items.indexOf('มีรอยขีด') >= 0], [false, true, false, true, true]);
+  const sb = ed('roomCond.save', { tenancyId: TA, items: mkItems({ photos: [ph2] }), expectUpdatedAt: recA.updatedAt });
+  check('ผู้แก้ไขบันทึกทับได้ · ไม่เพิ่มแถว · รูปที่เอาออกถูกลบจากที่เก็บ · รูปใหม่อยู่ · ประวัติเพิ่ม', [sb.ok, readRows_(SHEETS.ROOM_CONDITIONS).length, !!billBlobGet_(ph1), !!billBlobGet_(ph2), JSON.parse(findRow_(SHEETS.ROOM_CONDITIONS, recA.id).history).length], [true, 1, false, true, 2]);
+  check('ผู้ดูอย่างเดียวบันทึกไม่ได้', vw('roomCond.save', { tenancyId: TB, items: mkItems() }).ok, false);
+  const sOut = as('roomCond.save', { tenancyId: TA, phase: 'out', items: mkItems() });
+  check('ช่วง out แยกแถวจาก in (การเข้าพักเดียวกัน)', [sOut.ok, readRows_(SHEETS.ROOM_CONDITIONS).length, as('roomCond.get', { tenancyId: TA, phase: 'out' }).data.record.id !== recA.id], [true, 2, true]);
+  const gv2 = vw('roomCond.get', { tenancyId: TA });
+  check('ผู้ดูอย่างเดียว: อ่านบันทึกได้ แต่ไม่เห็นรูป/ผู้บันทึก', [gv2.ok, gv2.data.record.items.length, gv2.data.record.items.every(x => x.photos.length === 0), gv2.data.record.recordedBy], [true, 3, true, '']);
+  check('การสแกนรูปกำพร้านับรหัสรูปในบันทึกสภาพห้อง (รูปที่ใช้อยู่ไม่ถูกมองว่ากำพร้า)', [billImageRefsAmong_([ph2, 'IMG-ORPHAN9'])[ph2] === true, !!billImageRefsAmong_([ph2, 'IMG-ORPHAN9'])['IMG-ORPHAN9']], [true, false]);
+  const dump = billBackupDump_();
+  check('ไฟล์สำรองบิลมีตาราง RoomConditions พร้อมแถว', [Array.isArray(dump.sheets.RoomConditions), dump.sheets.RoomConditions.length], [true, 2]);
+
+  [SHEETS.ROOM_CONDITIONS, SHEETS.TENANCIES, SHEETS.TENANTS].forEach(clearSheet_);
+  setSetting_('room_asset_items', '');
+  PropertiesService.getScriptProperties().deleteProperty('TENANCY_MIGRATED_AT');
+}
+onCloudflare_ = _cfHost;
+
+console.log('\n── 2c-3. ตัวช่วยหน้าต่างเข้าพักรายเดือน: movein.prefill · movein.meter.save ──');
+onCloudflare_ = () => true;
+{
+  const as = (action, p) => api(action, Object.assign({ _key: adminKey }, p || {}));
+  const login = u => api('auth.login', { username: u, password: 'TestPass#2026' }).data.session;
+  const edS = login('invedit'), vwS = login('rptview');
+  const ed = (action, p) => api(action, Object.assign({ _session: edS }, p || {}));
+  const vw = (action, p) => api(action, Object.assign({ _session: vwS }, p || {}));
+  [SHEETS.MOVEIN_RECEIPTS, SHEETS.TENANCIES, SHEETS.TENANTS, SHEETS.ROOM_CONDITIONS, SHEETS.BILL_METERS].forEach(clearSheet_);
+  PropertiesService.getScriptProperties().deleteProperty('TENANCY_MIGRATED_AT');
+  const meterCount = () => readRows_(SHEETS.BILL_METERS).length;
+
+  check('คำสั่งมีเส้นทาง · prefill ไม่ใช่คำสั่งเขียน · meter.save = WRITE+MUTATING ไม่ใช่ ADMIN_ONLY', [typeof API_ROUTES['movein.prefill'], typeof API_ROUTES['movein.meter.save'], WRITE_ACTIONS.test('movein.prefill'), WRITE_ACTIONS.test('movein.meter.save') && MUTATING_ACTIONS.test('movein.meter.save'), ADMIN_ONLY_ACTIONS.test('movein.meter.save')], ['function', 'function', false, true, false]);
+  check('ใช้ไม่ได้นอก Cloudflare', (() => { onCloudflare_ = _cfHost; const r = [as('movein.prefill', { room: '311' }).ok, as('movein.meter.save', { tenancyId: 'x', elec: 1 }).ok]; onCloudflare_ = () => true; return r; })(), [false, false]);
+
+  // ---- ห้องว่าง: บรรทัดตั้งต้นจากตั้งค่าห้อง ----
+  as('billRoom.save', { rooms: ['311'], patch: { rentRoom: 3500, rentFurniture: 500, waterMethod: 'คิดตามจริง', waterRate: 18 } });
+  const svc = saveBillService_({ name: 'ค่าส่วนกลางทดสอบ' });
+  saveBillRoomServices_({ rooms: ['311'], serviceId: svc.id, amount: 200 });
+  const p0 = as('movein.prefill', { room: '311' });
+  check('ห้องว่าง: ไม่มีการเข้าพัก · ค่าเช่า/เฟอร์ฯ ตามตั้งค่าห้อง (สตางค์) · ค่าน้ำเป็นหน่วย = ต้องขอเลขน้ำ', [p0.ok, p0.data.tenancy, p0.data.cfg.configured, p0.data.cfg.rentSatang, p0.data.cfg.furnitureSatang, p0.data.cfg.waterUnits, p0.data.cfg.lines.map(l => l.key + ':' + l.satang)], [true, null, true, 350000, 50000, true, ['rent:350000', 'furniture:50000', 'svc-' + svc.id + ':20000']]);
+  as('billRoom.save', { rooms: ['312'], patch: { rentRoom: 0, rentFurniture: 0 } });
+  check('ห้องที่ยังไม่ตั้งค่าเช่า: ไม่มีบรรทัดตั้งต้น (เจ้าของกรอกเอง)', (r => [r.data.cfg.rentSatang, r.data.cfg.lines.length])(as('movein.prefill', { room: '312' })), [0, 0]);
+  check('ผู้ดูอย่างเดียวเรียก prefill/meter.save ไม่ได้', [vw('movein.prefill', { room: '311' }).ok, vw('movein.meter.save', { tenancyId: 'x', elec: 1 }).ok], [false, false]);
+  check('ห้องไม่มีในทะเบียน → error', as('movein.prefill', { room: '999' }).ok, false);
+
+  // ---- สร้างการเข้าพัก แล้วอ่านสถานะ ----
+  const tn = as('tenancy.save', { record: { room: '311', tenant: { name: 'ผู้เช่าตัวช่วย' }, moveInDate: '2026-12-03', contractStart: '2026-12-03', contractMonths: 12 } }).data.tenancy.id;
+  const p1 = as('movein.prefill', { tenancyId: tn });
+  check('มีการเข้าพัก: เดือน = เดือนวันเข้าพัก · สถานะขั้นตอนยังว่างหมด · บรรทัดมีชื่อห้อง/เดือน', [p1.data.month, p1.data.tenancy.id === tn, p1.data.steps, p1.data.cfg.lines[0].label.indexOf('311') >= 0, p1.data.meters.elec, p1.data.meters.water, p1.data.condition.saved],
+    ['2026-12', true, { tenant: true, contract: true, meter: false, condition: false, riDraft: false, rdDraft: false, riIssued: false, rdIssued: false }, true, null, null, false]);
+  check('prefill ด้วยห้อง (ไม่ส่ง tenancyId) เจอการเข้าพักที่ active', as('movein.prefill', { room: '311' }).data.tenancy.id, tn);
+
+  // ---- มิเตอร์แรกเข้า ----
+  const m0 = meterCount();
+  const m1 = as('movein.meter.save', { tenancyId: tn, elec: '1,234', water: '56' });
+  const mrows = readRows_(SHEETS.BILL_METERS).filter(r => r.room === '311');
+  check('บันทึกมิเตอร์แรกเข้า: จุด "ตั้งต้น" ไฟ+น้ำ เดือน 2026-12 · วันอ่าน = วันเข้าพัก', [m1.ok, meterCount() - m0, mrows.map(r => [r.kind, r.type, r.month, Number(r.value), r.readAt].join('|')).sort()], [true, 2, ['น้ำ|ตั้งต้น|2026-12|56|2026-12-03', 'ไฟ|ตั้งต้น|2026-12|1234|2026-12-03']]);
+  const t1 = readRows_(SHEETS.TENANCIES).filter(r => r.id === tn)[0];
+  check('จดข้อความมิเตอร์ลงการเข้าพัก (meterElecIn/WaterIn) · สถานะขั้นมิเตอร์เป็นแล้ว', [t1.meterElecIn, t1.meterWaterIn, as('movein.prefill', { tenancyId: tn }).data.steps.meter, m1.data.meters.elec.value, m1.data.meters.water.value], ['1234', '56', true, 1234, 56]);
+  const m2 = as('movein.meter.save', { tenancyId: tn, elec: '1240' });
+  check('แก้เลขไฟ → ทับจุดเดิม ไม่เพิ่มแถว · น้ำไม่ถูกแตะ · เก็บประวัติ', [m2.ok, meterCount() - m0, m2.data.meters.elec.value, m2.data.meters.water.value, JSON.parse(readRows_(SHEETS.BILL_METERS).filter(r => r.room === '311' && r.kind === 'ไฟ')[0].history || '[]').length], [true, 2, 1240, 56, 1]);
+  check('เลขผิดรูปแบบ/ว่างทั้งคู่/ไม่มีการเข้าพัก → ปฏิเสธ · ไม่เพิ่มแถว', [as('movein.meter.save', { tenancyId: tn, elec: '12.5' }).ok, as('movein.meter.save', { tenancyId: tn }).ok, as('movein.meter.save', { tenancyId: tn, elec: '-3' }).ok, as('movein.meter.save', { tenancyId: 'TC-none', elec: 5 }).ok, meterCount() - m0], [false, false, false, false, 2]);
+  const tnNoDate = as('tenancy.save', { record: { room: '312', tenant: { name: 'ผู้เช่าไม่มีวัน' } } }).data.tenancy.id;
+  check('การเข้าพักที่ยังไม่มีวันที่เข้าพัก → บอกให้บันทึกสัญญาก่อน', (r => [r.ok, /วันที่เข้าพัก/.test(r.error || '')])(as('movein.meter.save', { tenancyId: tnNoDate, elec: 5 })), [false, true]);
+  check('ผู้แก้ไข (ไม่ใช่ผู้ดูแล) บันทึกมิเตอร์ได้', ed('movein.meter.save', { tenancyId: tn, water: '60' }).ok, true);
+
+  // ---- สภาพห้อง + ใบ RI/RD → สถานะขั้นตอน ----
+  as('roomCond.save', { tenancyId: tn, items: [{ label: 'แอร์', present: true, ok: true }] });
+  const d1 = as('movein.draft.save', { record: { tenancyId: tn, kind: 'RI', lines: p1.data.cfg.lines } });
+  const d2 = as('movein.draft.save', { record: { tenancyId: tn, kind: 'RD', lines: [{ key: 'deposit', label: 'เงินประกัน', satang: 300000 }, { key: 'booking_deduct', label: 'หักค่าจองห้องพัก', satang: -50000 }] } });
+  const p2 = as('movein.prefill', { tenancyId: tn });
+  check('หลังมีสภาพห้อง + ร่าง RI/RD: สถานะขั้นถูกต้อง · ใบในรายการ 2 ใบ', [p2.data.steps.condition, p2.data.steps.riDraft, p2.data.steps.rdDraft, p2.data.steps.riIssued, p2.data.receipts.length, p2.data.receipts.find(r => r.kind === 'RD').amountSatang], [true, true, true, false, 2, 250000]);
+  const cf = as('movein.confirm', { id: d1.data.receipt.id, payDate: '2026-12-03', channel: 'เงินสด', expectUpdatedAt: d1.data.receipt.updatedAt });
+  const p3 = as('movein.prefill', { tenancyId: tn });
+  check('ยืนยัน RI แล้ว: riIssued = true · riDraft = false · RD ยังเป็นร่าง', [cf.ok, p3.data.steps.riIssued, p3.data.steps.riDraft, p3.data.steps.rdDraft], [true, true, false, true]);
+  check('ใบที่ยกเลิกไม่นับเป็นความคืบหน้า', (() => { as('movein.cancel', { id: d2.data.receipt.id, reason: 'ทดสอบยกเลิก' }); const s = as('movein.prefill', { tenancyId: tn }).data.steps; return [s.rdDraft, s.rdIssued]; })(), [false, false]);
+  const pv = vw('movein.prefill', { tenancyId: tn });
+  check('ผู้ดูอย่างเดียวอ่านสถานะไม่ได้ (ปิดทั้งก้อน)', pv.ok, false);
+
+  deleteBillService_(svc.id);
+  [SHEETS.MOVEIN_RECEIPTS, SHEETS.TENANCIES, SHEETS.TENANTS, SHEETS.ROOM_CONDITIONS, SHEETS.BILL_METERS].forEach(clearSheet_);
+  readRows_(SHEETS.FINANCE).filter(f => /^RI\d{12}/.test(String(f.note || ''))).forEach(f => deleteFinance_(f.id));
+  PropertiesService.getScriptProperties().deleteProperty('TENANCY_MIGRATED_AT');
+}
+
+console.log('\n── 2c-6. รูปบัตรประชาชนผู้เช่า TenantDocs (ADMIN เท่านั้น · ไม่ออกนอกระบบ) ──');
+onCloudflare_ = () => true;
+{
+  const as = (action, p) => api(action, Object.assign({ _key: adminKey }, p || {}));
+  const login = u => api('auth.login', { username: u, password: 'TestPass#2026' }).data.session;
+  const edS = login('invedit'), vwS = login('rptview');
+  const ed = (action, p) => api(action, Object.assign({ _session: edS }, p || {}));
+  const vw = (action, p) => api(action, Object.assign({ _session: vwS }, p || {}));
+  [SHEETS.TENANT_DOCS, SHEETS.ROOM_CONDITIONS, SHEETS.TENANCIES, SHEETS.TENANTS].forEach(clearSheet_);
+  PropertiesService.getScriptProperties().deleteProperty('TENANCY_MIGRATED_AT');
+  const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const tn = as('tenancy.save', { record: { room: '211', tenant: { name: 'ผู้เช่าบัตร', phone: '0811110000' }, moveInDate: '2026-12-01', contractStart: '2026-12-01', contractMonths: 12 } }).data.tenancy;
+  const TID = findRow_(SHEETS.TENANCIES, tn.id).tenantId;
+
+  check('TenantDocs อยู่ใน BILL_SHEETS · ไม่ซิงก์ · มีเส้นทางครบ', [BILL_SHEETS.indexOf('TenantDocs') >= 0, syncable_('TenantDocs'), ['list', 'save', 'openLogged', 'delete'].map(v => typeof API_ROUTES['tenantDoc.' + v])], [true, false, ['function', 'function', 'function', 'function']]);
+  check('ทุกคำสั่ง tenantDoc.* = ADMIN_ONLY · openLogged/save/delete = WRITE+MUTATING', [['list', 'save', 'openLogged', 'delete'].map(v => ADMIN_ONLY_ACTIONS.test('tenantDoc.' + v)), ['save', 'openLogged', 'delete'].map(v => WRITE_ACTIONS.test('tenantDoc.' + v) && MUTATING_ACTIONS.test('tenantDoc.' + v))], [[true, true, true, true], [true, true, true]]);
+
+  // ---- ผู้แก้ไข/ผู้ดู ทำอะไรไม่ได้เลย ----
+  const neg = (f) => ['list', 'save', 'openLogged', 'delete'].map(v => f('tenantDoc.' + v, { tenantId: TID, id: 'x', dataUrl: PNG }).ok);
+  check('ผู้แก้ไข/ผู้ดูอย่างเดียว เรียก tenantDoc.* ไม่ได้ทุกคำสั่ง', [neg(ed), neg(vw)], [[false, false, false, false], [false, false, false, false]]);
+  check('ฟังก์ชันภายในตรวจสิทธิ์ซ้ำ (ส่งบทบาทผู้แก้ไข → ปฏิเสธ)', [ROLE.EDITOR, ROLE.VIEWER].map(r => { try { tenantDocList_({ tenantId: TID, role: r }); return 'ok'; } catch (e) { return 'err'; } }), ['err', 'err']);
+
+  // ---- อัปโหลด/รายการ ----
+  const up = as('tenantDoc.save', { tenantId: TID, dataUrl: PNG });
+  check('ผู้ดูแลอัปโหลดได้ · รหัสรูปภายในขึ้นต้น PID- · ไม่ส่งรหัสรูปออกในรายการ', [up.ok, readRows_(SHEETS.TENANT_DOCS).length, /^PID-/.test(readRows_(SHEETS.TENANT_DOCS)[0].blobRef), JSON.stringify(up.data).indexOf('PID-') < 0], [true, 1, true, true]);
+  const ls = as('tenantDoc.list', { tenantId: TID });
+  check('รายการ: มีรูปที่แนบ · ไม่มีข้อมูลรูป · history มี "อัปโหลด"', [ls.ok, ls.data.docs.length, JSON.stringify(ls.data).indexOf('base64') < 0, ls.data.docs[0].history.map(h => h.action)], [true, 1, true, ['อัปโหลด']]);
+  check('ปฏิเสธ: ผู้เช่าไม่มี · ไฟล์ไม่ใช่รูป · ใหญ่เกิน', [as('tenantDoc.save', { tenantId: 'TN-none', dataUrl: PNG }).ok, as('tenantDoc.save', { tenantId: TID, dataUrl: 'data:text/html;base64,PGI+' }).ok, as('tenantDoc.save', { tenantId: TID, dataUrl: 'data:image/png;base64,' + 'A'.repeat(BILL_FILE_MAX_BYTES * 2) }).ok], [false, false, false]);
+  const refId = readRows_(SHEETS.TENANT_DOCS)[0].blobRef;
+
+  // ---- ทางเปิดรูปด้วยรหัสดิบ ต้องปิดทุกบทบาท ----
+  check('billFile.get ด้วยรหัส PID- → ปฏิเสธทุกบทบาท (ผู้ดูแล/ผู้แก้ไข/ผู้ดู)', [as, ed, vw].map(f => f('billFile.get', { id: refId }).ok), [false, false, false]);
+  check('billFileExists_ เป็นเท็จสำหรับ PID- · ใช้เป็นรูปสภาพห้องไม่ได้', [billFileExists_(refId), as('roomCond.save', { tenancyId: tn.id, items: [{ label: 'แอร์', present: true, ok: true, photos: [refId] }] }).ok], [false, false]);
+
+  // ---- เปิดดู (จดประวัติ) ----
+  const op = as('tenantDoc.openLogged', { id: up.data.doc.id });
+  check('เปิดดู: ได้รูป · จดประวัติ "เปิดดู" ลงแถว', [op.ok, op.data.mime, op.data.data.length > 10, findRow_(SHEETS.TENANT_DOCS, up.data.doc.id).history.indexOf('เปิดดู') >= 0], [true, 'image/png', true, true]);
+  check('บันทึกกิจกรรมของระบบไม่มีเลขบัตร/รหัสรูป', readRows_(SHEETS.LOG).every(a => String(a.detail || '').indexOf('PID-') < 0), true);
+
+  // ---- ไฟล์สำรอง ----
+  const dump = billBackupDump_();
+  check('ไฟล์สำรองไป Drive: ไม่มีตาราง TenantDocs · มีป้าย excluded · ไม่มีรหัส PID- ที่ไหนเลย', [SHEETS.TENANT_DOCS in dump.sheets, dump.privacy && dump.privacy[SHEETS.TENANT_DOCS], JSON.stringify(dump).indexOf('PID-') < 0], [false, 'excluded', true]);
+  check('รหัส PID- ที่ยังมีแถวใช้งาน = tenantDocLiveRefs_ นับว่ายังใช้', [tenantDocLiveRefs_([refId, 'PID-zzz']), tenantDocLiveRefs_([])], [{ [refId]: true }, {}]);
+
+  // ---- ลบ = ลบรูปจริง · แถวคงอยู่ ----
+  check('ผู้แก้ไขลบไม่ได้ · รูปยังอยู่', [ed('tenantDoc.delete', { id: up.data.doc.id }).ok, !!billBlobGet_(refId)], [false, true]);
+  const dl = as('tenantDoc.delete', { id: up.data.doc.id });
+  const rowAfter = findRow_(SHEETS.TENANT_DOCS, up.data.doc.id);
+  check('ผู้ดูแลลบ: รูปหายจริง · แถวคงอยู่พร้อม deletedAt · blobRef ว่าง · history มี "ลบ" · รายการว่าง', [dl.ok, billBlobGet_(refId) === null || billBlobGet_(refId) === undefined, !!rowAfter.deletedAt, rowAfter.blobRef, rowAfter.history.indexOf('ลบ') >= 0, as('tenantDoc.list', { tenantId: TID }).data.docs.length], [true, true, true, '', true, 0]);
+  check('หลังลบ: เปิดดู/ลบซ้ำไม่ได้ · รหัสเดิมไม่นับว่ายังใช้', [as('tenantDoc.openLogged', { id: up.data.doc.id }).ok, as('tenantDoc.delete', { id: up.data.doc.id }).ok, tenantDocLiveRefs_([refId])], [false, false, {}]);
+
+  // ---- จำกัดจำนวน ----
+  const many = [1, 2, 3, 4, 5].map(() => as('tenantDoc.save', { tenantId: TID, dataUrl: PNG }).ok);
+  check('แนบได้สูงสุดต่อผู้เช่า (4) · รูปที่ 5 ถูกปฏิเสธ', many, [true, true, true, true, false]);
+
+  [SHEETS.TENANT_DOCS, SHEETS.ROOM_CONDITIONS, SHEETS.TENANCIES, SHEETS.TENANTS].forEach(clearSheet_);
+  PropertiesService.getScriptProperties().deleteProperty('TENANCY_MIGRATED_AT');
+}
+
+console.log('\n── 2c-7. เซ็นสัญญาออนไลน์ SignLinks (สาธารณะ · กุญแจ · ใช้ครั้งเดียว) + แก้ตามรีวิวข้อ F ──');
+onCloudflare_ = () => true;
+{
+  const as = (action, p) => api(action, Object.assign({ _key: adminKey }, p || {}));
+  const login = u => api('auth.login', { username: u, password: 'TestPass#2026' }).data.session;
+  const edS = login('invedit'), vwS = login('rptview');
+  const ed = (action, p) => api(action, Object.assign({ _session: edS }, p || {}));
+  const vw = (action, p) => api(action, Object.assign({ _session: vwS }, p || {}));
+  [SHEETS.SIGN_LINKS, SHEETS.TENANT_DOCS, SHEETS.ROOM_CONDITIONS, SHEETS.TENANCIES, SHEETS.TENANTS].forEach(clearSheet_);
+  PropertiesService.getScriptProperties().deleteProperty('TENANCY_MIGRATED_AT');
+  const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const SIGPNG = 'data:image/png;base64,' + Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(300, 7)]).toString('base64');
+  const mk = (room, name) => as('tenancy.save', { record: { room: room, tenant: { name: name, phone: '0811110000' }, moveInDate: '2026-12-01', contractStart: '2026-12-01', contractMonths: 12 } }).data.tenancy;
+  const TA = mk('211', 'ผู้เช่าเซ็น เอ'), TB = mk('212', 'ผู้เช่าอื่น บี');
+  const photo = saveBillFile_({ dataUrl: PNG }).id;
+  as('roomCond.save', { tenancyId: TA.id, items: [{ label: 'แอร์', present: true, ok: false, note: 'มีรอย', photos: [photo] }, { label: 'ตู้', present: true, ok: true }] });
+  const pub = (p, ip) => signPublic_(p, { ip: ip || '203.0.113.9', ua: 'UA-test' });
+  const resetRate = () => { Object.keys(SIGN_RATE_).forEach(k => delete SIGN_RATE_[k]); };
+  const rows = () => readRows_(SHEETS.SIGN_LINKS);
+
+  // ---- โครงสร้าง/สิทธิ์ ----
+  check('SignLinks อยู่ใน BILL_SHEETS · ไม่ซิงก์ · เส้นทางครบ', [BILL_SHEETS.indexOf('SignLinks') >= 0, syncable_('SignLinks'), ['issue', 'status', 'cancel'].map(v => typeof API_ROUTES['signLink.' + v])], [true, false, ['function', 'function', 'function']]);
+  check('signLink.* = ADMIN_ONLY · issue/cancel = WRITE+MUTATING · status ไม่ใช่คำสั่งเขียน · ไม่มี sign.* ใน API_ROUTES', [['issue', 'status', 'cancel'].map(v => ADMIN_ONLY_ACTIONS.test('signLink.' + v)), ['issue', 'cancel'].map(v => WRITE_ACTIONS.test('signLink.' + v) && MUTATING_ACTIONS.test('signLink.' + v)), WRITE_ACTIONS.test('signLink.status'), Object.keys(API_ROUTES).filter(k => /^sign\./.test(k))], [[true, true, true], [true, true], false, []]);
+  const neg = f => ['issue', 'status', 'cancel'].map(v => f('signLink.' + v, { tenancyId: TA.id }).ok);
+  check('ผู้แก้ไข/ผู้ดูอย่างเดียว เรียก signLink.* ไม่ได้', [neg(ed), neg(vw)], [[false, false, false], [false, false, false]]);
+  check('ฟังก์ชันภายในตรวจสิทธิ์ซ้ำ', [ROLE.EDITOR, ROLE.VIEWER].map(r => { try { signLinkIssue_({ tenancyId: TA.id, role: r }); return 'ok'; } catch (e) { return 'err'; } }), ['err', 'err']);
+  check('ใช้ไม่ได้นอก Cloudflare', (() => { onCloudflare_ = _cfHost; const r = [as('signLink.issue', { tenancyId: TA.id }).ok, pub({ action: 'sign.view', token: 'x'.repeat(32) }).ok]; onCloudflare_ = () => true; return r; })(), [false, false]);
+
+  // ---- สร้างลิงก์ ----
+  const is1 = as('signLink.issue', { tenancyId: TA.id });
+  const tok1 = is1.data.token;
+  check('สร้างลิงก์: กุญแจ 32 ตัวอักษร (≥128 บิต) · อายุ 7 วัน · มีแถวเดียว', [is1.ok, /^[A-Za-z0-9]{32}$/.test(tok1), Math.round((new Date(is1.data.expiresAt).getTime() - new Date().getTime()) / 86400000), rows().length], [true, true, 7, 1]);
+  check('เก็บเฉพาะแฮช: ไม่มีกุญแจจริงในตาราง · tokenHash = SHA-256 ของกุญแจ', [JSON.stringify(readRows_(SHEETS.SIGN_LINKS)).indexOf(tok1) < 0, rows()[0].tokenHash === signHash_(tok1), rows()[0].tokenHash !== tok1], [true, true, true]);
+  check('สถานะ (ผู้ดูแล): active · ไม่มีกุญแจ/แฮชในคำตอบ', (r => [r.data.link.state, JSON.stringify(r.data).indexOf(tok1) < 0, JSON.stringify(r.data).indexOf('tokenHash') < 0])(as('signLink.status', { tenancyId: TA.id })), ['active', true, true]);
+  check('สร้างให้ห้องที่ไม่มี/การเข้าพักที่จบแล้ว → ปฏิเสธ', [as('signLink.issue', { tenancyId: 'TC-none' }).ok], [false]);
+
+  // ---- เปิดดู ----
+  const v1 = pub({ action: 'sign.view', token: tok1 });
+  const vj = JSON.stringify(v1);
+  check('sign.view: พร้อมเซ็น · มีสัญญา+สภาพห้อง+แฮช · ไม่มีข้อมูลผู้เช่า/ห้องอื่น · ไม่มี PID-/แฮชกุญแจ', [v1.ok, v1.data.state, v1.data.room, v1.data.contractHtml.length > 100, v1.data.condition.items.length, vj.indexOf('ผู้เช่าอื่น') < 0, vj.indexOf('PID-') < 0, vj.indexOf(signHash_(tok1)) < 0, /^[A-Za-z0-9+\/]+=*$/.test(v1.data.contractHash)], [true, 'ready', '211', true, 2, true, true, true, true]);
+  check('สัญญาที่เห็นเป็นของผู้เช่านี้ (ชื่อจริงในสัญญา) · ช่องลายเซ็นผู้เช่ายังว่าง', [v1.data.contractHtml.indexOf('ผู้เช่าเซ็น เอ') >= 0, v1.data.contractHtml.indexOf('ct-sigimg') < 0 || v1.data.contractHtml.indexOf('เซ็นออนไลน์เมื่อ') < 0], [true, true]);
+  const ph = pub({ action: 'sign.view', token: tok1, photo: photo });
+  check('รูปสภาพห้องดึงผ่านกุญแจได้ · รูปอื่นที่ไม่อยู่ในบันทึก → ไม่พบ', [ph.ok, ph.data.mime, pub({ action: 'sign.view', token: tok1, photo: saveBillFile_({ dataUrl: PNG }).id }).ok], [true, 'image/png', false]);
+  // ใส่รูปบัตรเข้าบันทึกสภาพห้องตรง ๆ (ข้ามด่านตรวจ) → ต้องไม่หลุดออกหน้าสาธารณะ
+  const pidRef = billBlobPut_('image/png', PNG.split(',')[1], 70, 'PID');
+  const rc = readRows_(SHEETS.ROOM_CONDITIONS)[0], rcItems = JSON.parse(rc.items); rcItems[1].photos = [pidRef];
+  updateRow_(SHEETS.ROOM_CONDITIONS, rc._row, Object.assign({}, rc, { items: JSON.stringify(rcItems) }));
+  const vp = pub({ action: 'sign.view', token: tok1 });
+  check('รูปบัตร PID- ไม่หลุด: ไม่อยู่ในคำตอบ · ดึงรูปด้วยรหัสนั้นไม่ได้', [JSON.stringify(vp).indexOf(pidRef) < 0, pub({ action: 'sign.view', token: tok1, photo: pidRef }).ok], [true, false]);
+  updateRow_(SHEETS.ROOM_CONDITIONS, readRows_(SHEETS.ROOM_CONDITIONS)[0]._row, Object.assign({}, readRows_(SHEETS.ROOM_CONDITIONS)[0], { items: rc.items }));
+  const v1b = pub({ action: 'sign.view', token: tok1 });   // ฉบับเดิมกลับมา
+  check('แก้บันทึกกลับแล้วแฮชกลับเป็นค่าเดิม', v1b.data.conditionHash, v1.data.conditionHash);
+
+  // ---- ทางสาธารณะรับแค่ 2 คำสั่ง ----
+  check('คำสั่งอื่นผ่านทางสาธารณะไม่ได้ (รวมคำสั่งของระบบ)', ['billFile.get', 'auth.login', 'tenancy.list', 'signLink.issue', 'signLink.status', 'tenantDoc.list', 'sign.admin', '', undefined].map(a => pub({ action: a, token: tok1, id: photo, tenancyId: TA.id, username: 'x' }).ok), [false, false, false, false, false, false, false, false, false]);
+  check('กุญแจผิด/รูปแบบผิด/ว่าง → ข้อความกลางเดียวกัน ไม่บอกเหตุ', (() => { const m = ['A'.repeat(32), 'short', '', tok1.slice(0, -1) + (tok1.slice(-1) === 'a' ? 'b' : 'a'), "'; DROP", tok1 + 'x'.repeat(40)].map(t => pub({ action: 'sign.view', token: t }, '198.51.100.7')); return [m.every(r => !r.ok), new Set(m.map(r => r.error)).size]; })(), [true, 1]);
+  resetRate();
+
+  // ---- ปฏิเสธการเซ็นที่ไม่ครบ (ลิงก์ยังไม่ถูกใช้) ----
+  const sub = (o) => pub(Object.assign({ action: 'sign.submit', token: tok1, consent: true, name: 'ผู้เช่าเซ็น เอ', signature: SIGPNG, contractHash: v1.data.contractHash, conditionHash: v1.data.conditionHash }, o || {}));
+  const bigPng = 'data:image/png;base64,' + Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(210 * 1024, 7)]).toString('base64');
+  const bads = [sub({ consent: false }), sub({ consent: 'true' }), sub({ name: 'ก' }), sub({ name: '<b>x</b>' }), sub({ signature: PNG.replace('png', 'jpeg') }), sub({ signature: 'data:image/png;base64,AAAA' }), sub({ signature: 'data:image/png;base64,' + Buffer.from('not a png file at all').toString('base64') }), sub({ signature: bigPng }), sub({ signature: 'x' }), sub({ contractHash: 'zzz' }), sub({ conditionHash: 'zzz' })];
+  check('เซ็นไม่ครบ/ลายเซ็นผิด/ใหญ่เกิน 200KB/แฮชไม่ตรง → ปฏิเสธทุกกรณี · ลิงก์ยังไม่ถูกใช้', [bads.map(r => r.ok), rows()[0].usedAt, readRows_(SHEETS.BILL_FILES).filter(f => /^SIG-/.test(f.id)).length], [bads.map(() => false), '', 0]);
+  check('แฮชไม่ตรง = บอกให้โหลดใหม่ (409)', [sub({ contractHash: 'zzz' }).status], [409]);
+
+  // ---- หมดอายุ / ยกเลิก ----
+  const orig = rows()[0];
+  updateRow_(SHEETS.SIGN_LINKS, orig._row, Object.assign({}, orig, { expiresAt: new Date(new Date().getTime() - 1000).toISOString() }));
+  check('หมดอายุ: view/submit/status', [pub({ action: 'sign.view', token: tok1 }).ok, sub().ok, as('signLink.status', { tenancyId: TA.id }).data.link.state], [false, false, 'expired']);
+  updateRow_(SHEETS.SIGN_LINKS, rows()[0]._row, Object.assign({}, rows()[0], { expiresAt: orig.expiresAt }));
+  check('คืนอายุแล้วใช้ได้อีก (ยืนยันว่าเมื่อกี้ปฏิเสธเพราะหมดอายุจริง)', pub({ action: 'sign.view', token: tok1 }).ok, true);
+  check('ยกเลิกลิงก์: ใช้ไม่ได้ทั้ง view และ submit · ยกเลิกซ้ำ → ไม่มีลิงก์ให้ยกเลิก', [as('signLink.cancel', { tenancyId: TA.id }).ok, pub({ action: 'sign.view', token: tok1 }).ok, sub().ok, as('signLink.cancel', { tenancyId: TA.id }).ok, as('signLink.status', { tenancyId: TA.id }).data.link.state], [true, false, false, false, 'revoked']);
+
+  // ---- ลิงก์ใหม่ยกเลิกลิงก์เก่า · หนึ่งลิงก์ใช้ได้ต่อการเข้าพัก ----
+  const tokB1 = as('signLink.issue', { tenancyId: TB.id }).data.token;
+  const is2 = as('signLink.issue', { tenancyId: TA.id });
+  const tok2 = is2.data.token;
+  const is3 = as('signLink.issue', { tenancyId: TA.id });
+  const tok3 = is3.data.token;
+  check('สร้างใหม่ = ของเก่าใช้ไม่ได้ · ใช้ได้เฉพาะอันล่าสุด · ของห้องอื่นไม่กระทบ', [pub({ action: 'sign.view', token: tok2 }).ok, pub({ action: 'sign.view', token: tok3 }).ok, pub({ action: 'sign.view', token: tokB1 }).ok, rows().filter(r => String(r.tenancyId) === String(TA.id) && !r.revokedAt && !r.usedAt).length], [false, true, true, 1]);
+  check('กุญแจของห้องหนึ่งดูสัญญาของอีกห้องไม่ได้', [pub({ action: 'sign.view', token: tokB1 }).data.room, pub({ action: 'sign.view', token: tokB1 }).data.contractHtml.indexOf('ผู้เช่าเซ็น เอ') < 0], ['212', true]);
+
+  // ---- เซ็นสำเร็จ ----
+  const v3 = pub({ action: 'sign.view', token: tok3 });
+  const ok = pub({ action: 'sign.submit', token: tok3, consent: true, name: '  ผู้เช่าเซ็น   เอ ', signature: SIGPNG, contractHash: v3.data.contractHash, conditionHash: v3.data.conditionHash }, '192.0.2.55');
+  const rw = rows().filter(r => r.usedAt)[0];
+  check('เซ็นสำเร็จ: signed · เก็บชื่อ (ตัดช่องว่าง) · แฮชตรงที่เห็น · UA · ipHash (ไม่ใช่ IP จริง)', [ok.ok, ok.data.state, rw.signerName, rw.contractHash === v3.data.contractHash, rw.conditionHash === v3.data.conditionHash, rw.userAgent, rw.ipHash.length > 10 && rw.ipHash.indexOf('192.0.2.55') < 0], [true, 'signed', 'ผู้เช่าเซ็น เอ', true, true, 'UA-test', true]);
+  const sigBlob = billBlobGet_(rw.signatureBlobRef);
+  check('รูปลายเซ็นเก็บเป็น PNG รหัส SIG- (ไม่ใช่ PID-) และเปิดผ่านระบบสำรองปกติได้', [sigBlob && sigBlob.mime, /^SIG-/.test(rw.signatureBlobRef), billBlobIsPrivate_(rw.signatureBlobRef)], ['image/png', true, false]);
+  const again = pub({ action: 'sign.view', token: tok3 });
+  check('ลิงก์ที่เซ็นแล้ว: แสดงแค่ "เซ็นแล้ว" ไม่มีสัญญา/รูป/ชื่อ', [again.ok, Object.keys(again.data).sort(), JSON.stringify(again).indexOf('ผู้เช่า') < 0], [true, ['signedAt', 'state'], true]);
+  const before = readRows_(SHEETS.BILL_FILES).length;
+  check('ใช้ครั้งเดียว: เซ็นซ้ำไม่สร้างลายเซ็นใหม่ · ขอรูปหลังเซ็นไม่ได้', [pub({ action: 'sign.submit', token: tok3, consent: true, name: 'คนอื่น', signature: SIGPNG, contractHash: v3.data.contractHash, conditionHash: v3.data.conditionHash }).data.state, readRows_(SHEETS.BILL_FILES).length, rows().filter(r => r.usedAt).length, pub({ action: 'sign.view', token: tok3, photo: photo }).data.state], ['signed', before, 1, 'signed']);
+  check('สถานะผู้ดูแล: signed + ชื่อ', (r => [r.data.link.state, r.data.signed.signerName, r.data.signed.hasSignature])(as('signLink.status', { tenancyId: TA.id })), ['signed', 'ผู้เช่าเซ็น เอ', true]);
+  check('เซ็นแล้วยกเลิกไม่ได้ (ไม่มีลิงก์ที่ใช้อยู่)', as('signLink.cancel', { tenancyId: TA.id }).ok, false);
+
+  // ---- ลายเซ็นในสัญญา ----
+  const cr = as('contract.render', { tenancyId: TA.id });
+  const crB = as('contract.render', { tenancyId: TB.id });
+  check('สัญญา: เซ็นแล้วขึ้นรูปลายเซ็น + วันที่เซ็นออนไลน์ · ห้องที่ยังไม่เซ็นเป็นช่องว่างเดิม', [/ct-sigimg" alt="ลายเซ็นผู้เช่า"/.test(cr.data.html), cr.data.html.indexOf('เซ็นออนไลน์เมื่อ') >= 0, crB.data.html.indexOf('เซ็นออนไลน์เมื่อ') < 0, /alt="ลายเซ็นผู้เช่า"/.test(crB.data.html)], [true, true, true, false]);
+  const sigIds = readRows_(SHEETS.SIGN_LINKS).map(r => r.signatureBlobRef).filter(Boolean);
+  check('รูปลายเซ็นอยู่ในที่อ้างถึง (ล้างรูปกำพร้าไม่ลบ)', billImageRefsAmong_(sigIds)[sigIds[0]], true);
+
+  // ---- จำกัดความถี่ต่อ IP ----
+  resetRate();
+  const wrong = n => Array.from({ length: n }, () => pub({ action: 'sign.view', token: 'B'.repeat(32) }, '198.51.100.99'));
+  const w20 = wrong(SIGN_FAIL_MAX);
+  const w21 = pub({ action: 'sign.view', token: 'B'.repeat(32) }, '198.51.100.99');
+  check('เดากุญแจผิดครบ 20 ครั้ง → ครั้งต่อไปถูกบล็อก (429) แม้ใช้กุญแจถูก · IP อื่นยังใช้ได้', [w20.every(r => r.status === 404), w21.status, pub({ action: 'sign.view', token: tokB1 }, '198.51.100.99').status, pub({ action: 'sign.view', token: tokB1 }, '198.51.100.1').ok], [true, 429, 429, true]);
+  resetRate();
+  check('นับถึงหน้าต่างเวลา: ผ่านไป 10 นาทีแล้วใช้ได้อีก', (() => { wrong(SIGN_FAIL_MAX); const e = SIGN_RATE_[Object.keys(SIGN_RATE_)[0]]; e.fail = e.fail.map(x => x - SIGN_RATE_WINDOW_MS - 1); e.req = e.req.map(x => x - SIGN_RATE_WINDOW_MS - 1); return pub({ action: 'sign.view', token: tokB1 }, '198.51.100.99').ok; })(), true);
+  resetRate();
+
+  // ---- ไฟล์สำรอง/กู้คืน ----
+  const dumpS = billBackupDump_();
+  check('สำรอง Drive: SignLinks ไม่มีแฮชกุญแจ · ไม่มีกุญแจ · มีลายเซ็นอ้างอิง', [dumpS.sheets.SignLinks.length > 0, dumpS.sheets.SignLinks.every(r => r.tokenHash === ''), JSON.stringify(dumpS).indexOf(tok3) < 0, JSON.stringify(dumpS).indexOf(signHash_(tok3)) < 0, dumpS.privacy.SignLinks], [true, true, true, true, 'stripped']);
+  const curS = JSON.stringify(readRows_(SHEETS.SIGN_LINKS)), curD0 = readRows_(SHEETS.TENANT_DOCS).length;
+  as('tenantDoc.save', { tenantId: findRow_(SHEETS.TENANCIES, TA.id).tenantId, dataUrl: PNG });
+  const curD = JSON.stringify(readRows_(SHEETS.TENANT_DOCS));
+  const forged = [{ id: 'SGN-forged', tenancyId: TB.id, tokenHash: signHash_('F'.repeat(32)), createdAt: '2026-01-01', expiresAt: '2099-01-01' }];
+  const imp = importAll_({ data: { sheets: { SignLinks: forged, TenantDocs: [{ id: 'TDC-forged', tenantId: 'x', blobRef: 'PID-x' }] }, billSettings: [] }, mode: 'replace' });
+  check('กู้คืนแบบแทนที่ไม่แตะ SignLinks/TenantDocs (ของเดิมอยู่ครบ · ไม่มีแถวปลอม) · ลิงก์ปลอมใช้ไม่ได้', [JSON.stringify(readRows_(SHEETS.SIGN_LINKS)) === curS, JSON.stringify(readRows_(SHEETS.TENANT_DOCS)) === curD, imp.SignLinks.indexOf('ข้าม') === 0, imp.TenantDocs.indexOf('ข้าม') === 0, pub({ action: 'sign.view', token: 'F'.repeat(32) }).ok], [true, true, true, true, false]);
+  const imp2 = importAll_({ data: { sheets: { SignLinks: forged, TenantDocs: [] }, billSettings: [] }, mode: 'merge' });
+  check('กู้คืนแบบเพิ่มก็ไม่เพิ่มแถวลิงก์ปลอม', [JSON.stringify(readRows_(SHEETS.SIGN_LINKS)) === curS, readRows_(SHEETS.TENANT_DOCS).length], [true, curD0 + 1]);
+
+  // ---- รีวิว F ข้อ 3: รูปบัตรต้องเป็นรูปจริงตามชนิดที่ประกาศ ----
+  const tidA = findRow_(SHEETS.TENANCIES, TA.id).tenantId;
+  const jpg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0x10]), Buffer.from('JFIF'), Buffer.alloc(40, 1)]).toString('base64');
+  const webp = Buffer.concat([Buffer.from('RIFF'), Buffer.from([40, 0, 0, 0]), Buffer.from('WEBPVP8 '), Buffer.alloc(40, 1)]).toString('base64');
+  const txt = Buffer.from('<html>not an image at all, just text pretending</html>').toString('base64');
+  const sv = d => as('tenantDoc.save', { tenantId: tidA, dataUrl: d });
+  [SHEETS.TENANT_DOCS].forEach(clearSheet_);
+  check('รูปบัตร: ไฟล์จริง PNG/JPEG/WebP รับ', [sv(PNG).ok, sv('data:image/jpeg;base64,' + jpg).ok, sv('data:image/webp;base64,' + webp).ok], [true, true, true]);
+  check('รูปบัตร: ประกาศชนิดไม่ตรงเนื้อไฟล์ → ปฏิเสธ (ข้อความที่ปลอมเป็นรูป · PNG ประกาศเป็น JPEG · JPEG ประกาศเป็น PNG)', [sv('data:image/png;base64,' + txt).ok, sv('data:image/jpeg;base64,' + PNG.split(',')[1]).ok, sv('data:image/png;base64,' + jpg).ok, sv('data:image/webp;base64,' + jpg).ok], [false, false, false, false]);
+  check('รูปบัตร: base64 ผิดรูป (ความยาวไม่ลงตัว) → ปฏิเสธ · ไม่มีแถว/รูปค้างจากที่ปฏิเสธ', [sv('data:image/png;base64,' + PNG.split(',')[1].slice(0, -3)).ok, readRows_(SHEETS.TENANT_DOCS).length], [false, 3]);
+
+  [SHEETS.SIGN_LINKS, SHEETS.TENANT_DOCS, SHEETS.ROOM_CONDITIONS, SHEETS.TENANCIES, SHEETS.TENANTS].forEach(clearSheet_);
+  PropertiesService.getScriptProperties().deleteProperty('TENANCY_MIGRATED_AT');
+}
+onCloudflare_ = _cfHost;
+
+console.log('\n── 2c-8. รอบแก้สุดท้าย: ย้ายวันเข้าพัก · มิเตอร์ตั้งต้น · จบการเข้าพัก · เลขเงินประกัน · ล้างตารางความถี่ · XSS หน้าเซ็น ──');
+onCloudflare_ = () => true;
+{
+  const as = (action, p) => api(action, Object.assign({ _key: adminKey }, p || {}));
+  [SHEETS.MOVEIN_RECEIPTS, SHEETS.TENANCIES, SHEETS.TENANTS, SHEETS.BILL_METERS, SHEETS.SIGN_LINKS, SHEETS.ROOM_CONDITIONS, SHEETS.BILL_INVOICES, SHEETS.FINANCE].forEach(clearSheet_);
+  PropertiesService.getScriptProperties().deleteProperty('TENANCY_MIGRATED_AT');
+  const props = PropertiesService.getScriptProperties();
+  ['RI', 'RD', 'RC'].forEach(pf => ['202503', '202504', '202505', '202506'].forEach(m => props.deleteProperty('BILL_' + pf + '_HW_' + m)));
+  const mkTen = (room, name, moveIn) => as('tenancy.save', { record: { room: room, tenant: { name: name, phone: '08' + room + '00000' }, moveInDate: moveIn || '2025-03-01', contractStart: moveIn || '2025-03-01', contractMonths: 12 } }).data.tenancy.id;
+  const L = (satang, label, key) => ({ key: key || 'other', label: label || 'ค่าเช่า', satang: satang });
+  const draft = (tid, kind, lines, extra) => as('movein.draft.save', { record: Object.assign({ tenancyId: tid, kind: kind, lines: lines }, extra || {}) });
+  const rows = () => readRows_(SHEETS.MOVEIN_RECEIPTS);
+  const fresh = id => { const r = findRow_(SHEETS.MOVEIN_RECEIPTS, id); return r ? r.updatedAt : undefined; };
+  const conf = (id, extra) => as('movein.confirm', Object.assign({ id: id, payDate: '2025-03-10', channel: 'เงินสด', expectUpdatedAt: fresh(id) }, extra || {}));
+  const tn = id => findRow_(SHEETS.TENANCIES, id);
+  const setDate = (id, d) => as('tenancy.save', { record: { id: id, moveInDate: d } });
+
+  // ---- ข้อ 1: ย้ายเดือนวันเข้าพัก ----
+  const A = mkTen('411', 'ผู้เช่าเอ 411', '2025-03-01');
+  const dA = draft(A, 'RI', [L(400000, 'ค่าเช่า', 'rent')]);
+  const mv1 = setDate(A, '2025-04-05');
+  check('ร่าง RI: ย้ายเดือนวันเข้าพักได้ · forMonth ของร่างตามเดือนใหม่ · มีคำเตือน', [mv1.ok, tn(A).moveInDate, findRow_(SHEETS.MOVEIN_RECEIPTS, dA.data.receipt.id).forMonth, (mv1.data.warnings || []).some(w => /ร่างใบ RI/.test(w))], [true, '2025-04-05', '2025-04', true]);
+  const cA = conf(dA.data.receipt.id, { payDate: '2025-04-06' });
+  check('ยืนยัน RI: forMonth คำนวณจากการเข้าพักเสมอ (2025-04) · เลขตามเดือนที่รับเงิน', [cA.ok, cA.data.receipt.forMonth, cA.data.receipt.docNo], [true, '2025-04', 'RI202504000001']);
+  const mvSame = setDate(A, '2025-04-20'), mvOther = setDate(A, '2025-05-01');
+  check('มี RI ออกแล้ว: เดือนเดิมเปลี่ยนวันได้ · เปลี่ยนเดือน → ปฏิเสธ "ยกเลิกใบ RI ก่อน" · วันที่เดิมไม่เปลี่ยน', [mvSame.ok, mvOther.ok, /ยกเลิกใบ RI ก่อน/.test(mvOther.error || ''), tn(A).moveInDate], [true, false, true, '2025-04-20']);
+  const mvRoom = as('tenancy.save', { record: { id: A, room: '412' } });
+  check('มี RI ออกแล้ว: ย้ายห้องผ่านหน้าแก้ไขไม่ได้/ไม่เปลี่ยนห้อง (ห้องเดิมคงอยู่)', [tn(A).room], ['411']);
+  as('movein.cancel', { id: cA.data.receipt.id, reason: 'ทดสอบ' });
+  check('ยกเลิก RI แล้ว: ย้ายเดือนได้อีก', [setDate(A, '2025-05-01').ok, tn(A).moveInDate], [true, '2025-05-01']);
+
+  // ---- ข้อ 2: มิเตอร์ตั้งต้นของตัวช่วย ----
+  const B = mkTen('412', 'ผู้เช่าบี 412', '2025-03-01');
+  const mm = as('movein.meter.save', { tenancyId: B, elec: 100, water: 50 });
+  const meterRows = room => readRows_(SHEETS.BILL_METERS).filter(m => String(m.room) === room && m.type === 'ตั้งต้น');
+  check('มิเตอร์ตั้งต้นของตัวช่วย: เดือน 2025-03 (ไฟ+น้ำ)', [mm.ok, meterRows('412').map(m => m.month).sort()], [true, ['2025-03', '2025-03']]);
+  const mvB = setDate(B, '2025-04-02');
+  check('ย้ายเดือนเข้าพัก: มิเตอร์ตั้งต้นย้ายตามไปเดือนใหม่ (ค่าเลขคงเดิม) · มีคำเตือน', [mvB.ok, meterRows('412').map(m => m.month).sort(), meterRows('412').map(m => Number(m.value)).sort((x, y) => x - y), (mvB.data.warnings || []).some(w => /มิเตอร์/.test(w))], [true, ['2025-04', '2025-04'], [50, 100], true]);
+  const C = mkTen('414', 'ผู้เช่าซี 413', '2025-03-01');
+  as('movein.meter.save', { tenancyId: C, elec: 10 });
+  insertRow_(SHEETS.BILL_METERS, { id: 'BM-later', room: '414', kind: 'ไฟ', month: '2025-04', type: 'รายเดือน', value: 30, history: '[]' });
+  const mvC = setDate(C, '2025-05-01');
+  check('มีเลขมิเตอร์ของเดือนหลังจากนั้นแล้ว → ปฏิเสธย้ายเดือน (ไม่แตะมิเตอร์ · วันที่ไม่เปลี่ยน)', [mvC.ok, /มิเตอร์/.test(mvC.error || ''), tn(C).moveInDate, meterRows('414').map(m => m.month)], [false, true, '2025-03-01', ['2025-03']]);
+  const D = mkTen('415', 'ผู้เช่าดี 414', '2025-03-01');
+  insertRow_(SHEETS.BILL_METERS, { id: 'BM-manual', room: '415', kind: 'ไฟ', month: '2025-03', type: 'ตั้งต้น', value: 7, note: 'กรอกเอง', history: '[]' });
+  const mvD = setDate(D, '2025-04-01');
+  check('มิเตอร์ตั้งต้นที่ไม่ได้สร้างโดยตัวช่วย → ปฏิเสธย้ายเดือน · ไม่ขยับ', [mvD.ok, /มิเตอร์/.test(mvD.error || ''), meterRows('415').map(m => m.month)], [false, true, ['2025-03']]);
+
+  // ---- ข้อ 4: จบการเข้าพัก ----
+  const E = mkTen('416', 'ผู้เช่าอี 415', '2025-03-01');
+  const dE1 = draft(E, 'RI', [L(100000, 'ค่าเช่า', 'rent')]), dE2 = draft(E, 'RD', [L(100000, 'เงินประกัน', 'deposit')]);
+  const endE = as('tenancy.end', { id: E, moveOutDate: '2025-03-31' });
+  check('จบการเข้าพัก: ร่าง RI/RD ถูกยกเลิกอัตโนมัติ · แจ้งจำนวน', [endE.ok, endE.data.cancelledDrafts, [dE1, dE2].map(d => findRow_(SHEETS.MOVEIN_RECEIPTS, d.data.receipt.id).status)], [true, 2, ['ยกเลิก', 'ยกเลิก']]);
+  const sE = draft(E, 'RI', [L(1000)]);
+  check('การเข้าพักที่จบแล้ว: สร้างร่างใหม่ไม่ได้', [sE.ok], [false]);
+  const F = mkTen('511', 'ผู้เช่าเอฟ 416', '2025-03-01');
+  const dF1 = draft(F, 'RI', [L(100000, 'ค่าเช่า', 'rent')]), dF2 = draft(F, 'RD', [L(100000, 'เงินประกัน', 'deposit')]);
+  const cF = conf(dF1.data.receipt.id);
+  const endF = as('tenancy.end', { id: F, moveOutDate: '2025-03-31' });
+  check('จบการเข้าพัก: ใบที่ออกแล้วไม่ถูกแตะ · เฉพาะร่าง RD ถูกยกเลิก', [cF.ok, endF.data.cancelledDrafts, findRow_(SHEETS.MOVEIN_RECEIPTS, dF1.data.receipt.id).status, findRow_(SHEETS.MOVEIN_RECEIPTS, dF2.data.receipt.id).status], [true, 1, 'ออกแล้ว', 'ยกเลิก']);
+  const G = mkTen('512', 'ผู้เช่าจี 417', '2025-03-01');
+  const dG = draft(G, 'RI', [L(100000, 'ค่าเช่า', 'rent')]);
+  const gRow = tn(G); updateRow_(SHEETS.TENANCIES, gRow._row, Object.assign({}, gRow, { status: TENANCY_ENDED }));
+  const cG = conf(dG.data.receipt.id), sG = as('movein.draft.save', { record: { id: dG.data.receipt.id, lines: [L(5)] }, expectUpdatedAt: fresh(dG.data.receipt.id) });
+  check('การเข้าพักไม่ active: ยืนยัน/แก้ร่างที่เหลืออยู่ไม่ได้ · ไม่ออกเลข', [cG.ok, sG.ok, findRow_(SHEETS.MOVEIN_RECEIPTS, dG.data.receipt.id).docNo || ''], [false, false, '']);
+
+  // ---- ข้อ 5: เลขเงินประกัน ----
+  const H = mkTen('514', 'ผู้เช่าเอช 418', '2025-03-01');
+  const dH = draft(H, 'RD', [L(200000, 'เงินประกัน', 'deposit')]);
+  const cH = conf(dH.data.receipt.id);
+  check('ยืนยัน RD: เขียนเลข RD + ยอดลงข้อมูลเงินประกันของการเข้าพัก', [cH.ok, tn(H).depositDocNo, Number(tn(H).depositSatang)], [true, cH.data.receipt.docNo, 200000]);
+  const xH = as('movein.cancel', { id: cH.data.receipt.id, reason: 'ทดสอบ' });
+  check('ยกเลิก RD: ล้างเลข RD ออกจากการเข้าพัก', [xH.ok, tn(H).depositDocNo || ''], [true, '']);
+
+  // ---- ข้อ 6/9: ออกแทนต่อเนื่อง · จ่ายคนละเดือนกับ forMonth ----
+  const I = mkTen('515', 'ผู้เช่าไอ 421', '2025-03-01');
+  const i1 = draft(I, 'RI', [L(300000, 'ค่าเช่า', 'rent')]);
+  const ci1 = conf(i1.data.receipt.id, { payDate: '2025-04-02' });
+  const fin1 = findRow_(SHEETS.FINANCE, ci1.data.receipt.financeId);
+  check('RI เดือนเข้าพัก 2025-03 จ่ายเดือน 2025-04: เลขตามเดือนที่รับเงิน · Finance วันที่/เดือนบิลถูก', [ci1.ok, ci1.data.receipt.docNo, ci1.data.receipt.forMonth, !!fin1 && fin1.billMonth, !!fin1 && String(fin1.date).slice(0, 10), !!fin1 && Number(fin1.amount)], [true, 'RI202504000002', '2025-03', '2025-03', '2025-04-02', 3000]);
+  as('movein.cancel', { id: ci1.data.receipt.id, reason: 'ผิด 1' });
+  const i2 = draft(I, 'RI', [L(310000, 'ค่าเช่า', 'rent')], { replacesDocNo: ci1.data.receipt.docNo });
+  const ci2 = conf(i2.data.receipt.id, { payDate: '2025-04-03' });
+  as('movein.cancel', { id: ci2.data.receipt.id, reason: 'ผิด 2' });
+  const i3 = draft(I, 'RI', [L(320000, 'ค่าเช่า', 'rent')], { replacesDocNo: ci2.data.receipt.docNo });
+  const ci3 = conf(i3.data.receipt.id, { payDate: '2025-04-04' });
+  check('ยกเลิก+ออกแทนต่อเนื่อง: เลขเดินหน้าไม่ซ้ำ · อ้างเลขล่าสุดที่ยกเลิก · รายรับเหลือใบเดียว', [ci2.data.receipt.docNo, ci3.data.receipt.docNo, i3.data.receipt.replacesDocNo, [ci1, ci2, ci3].map(c => readRows_(SHEETS.FINANCE).filter(f => String(f.note || '').indexOf(c.data.receipt.docNo) === 0).length)], ['RI202504000003', 'RI202504000004', 'RI202504000003', [0, 0, 1]]);
+
+  // ---- ข้อ 9: การเข้าพักที่สองห้องเดิมเดือนถัดไป ----
+  const J1 = mkTen('516', 'ผู้เช่าเจ 422', '2025-03-01');
+  const j1 = conf(draft(J1, 'RI', [L(300000, 'ค่าเช่า', 'rent')]).data.receipt.id, { payDate: '2025-03-02' });
+  as('tenancy.end', { id: J1, moveOutDate: '2025-03-31' });
+  const J2 = mkTen('516', 'ผู้เช่าเคเก่า 422', '2025-06-01');
+  const j2 = conf(draft(J2, 'RI', [L(300000, 'ค่าเช่า', 'rent')]).data.receipt.id, { payDate: '2025-06-02' });
+  check('ห้องเดิมผู้เช่าคนใหม่เข้าเดือนถัดไป: RI ใหม่ออกได้ · forMonth ถูก · ใบของผู้เช่าเก่าไม่ถูกแตะ', [j1.ok, j2.ok, j2.ok && j2.data.receipt.forMonth, j2.ok && j2.data.receipt.docNo, findRow_(SHEETS.MOVEIN_RECEIPTS, j1.data.receipt.id).status], [true, true, '2025-06', 'RI202506000001', 'ออกแล้ว']);
+
+  // ---- ข้อ 7: ตรวจบิลซ้อน ใช้ห้องเป็นตัวสำรองเมื่อชื่อผู้เช่าตรงเท่านั้น ----
+  const K = mkTen('311', 'สมชาย ใจดี', '2025-03-01');
+  insertRow_(SHEETS.BILL_INVOICES, { id: 'INV-old1', room: '311', month: '2025-03', status: 'ออกแล้ว', tenant: 'คนอื่นเลย', docNo: 'INV202503000901', tenancyId: '' });
+  const kOther = draft(K, 'RI', [L(300000, 'ค่าเช่า', 'rent')]), kcOther = conf(kOther.data.receipt.id);
+  check('บิลเก่า (ไม่ผูกการเข้าพัก) ชื่อผู้เช่าไม่ตรง: ไม่ขวางการออก RI', [kcOther.ok], [true]);
+  as('movein.cancel', { id: kcOther.data.receipt.id, reason: 'ทดสอบ' });
+  const bRow = findRow_(SHEETS.BILL_INVOICES, 'INV-old1'); updateRow_(SHEETS.BILL_INVOICES, bRow._row, Object.assign({}, bRow, { tenant: 'สมชาย ใจดี' }));
+  const kSame = draft(K, 'RI', [L(300000, 'ค่าเช่า', 'rent')]);
+  check('บิลเก่าชื่อผู้เช่าตรงกัน: ขวาง RI เดือนเดียวกัน (กันเก็บซ้ำ)', [kSame.ok, /ออกบิลค่าเช่า/.test(kSame.error || '')], [false, true]);
+
+  // ---- ข้อ 10: ล้างตารางความถี่ ----
+  const nowMs = Date.now();
+  SIGN_RATE_ = {};
+  for (let i = 0; i < 250; i++) SIGN_RATE_['old' + i] = { req: [nowMs - 3600e3], fail: [] };
+  signRateOk_('fresh-ip', false);
+  check('ตารางจำกัดความถี่: รายการเก่านอกหน้าต่างเวลาถูกกวาด · รายการใหม่อยู่', [Object.keys(SIGN_RATE_).length, !!SIGN_RATE_['fresh-ip']], [1, true]);
+  SIGN_RATE_ = {};
+  for (let i = 0; i < SIGN_RATE_MAX_KEYS + 50; i++) SIGN_RATE_['ip' + i] = { req: [nowMs], fail: [] };
+  signRateOk_('another', false);
+  check('ตารางจำกัดความถี่: เกินเพดานจำนวน IP → ล้างทั้งหมด ไม่บวมไม่จบ', [Object.keys(SIGN_RATE_).length <= SIGN_RATE_MAX_KEYS], [true]);
+  SIGN_RATE_ = {};
+
+  // ---- ข้อ 11: ชื่อผู้เช่าเป็นโค้ดอันตราย ต้องถูก escape ในหน้าเซ็น ----
+  const X = mkTen('312', 'ผู้เช่าเอ็กซ์ 424', '2026-12-01');
+  const xt = tn(X), xTen = findRow_(SHEETS.TENANTS, xt.tenantId);
+  updateRow_(SHEETS.TENANTS, xTen._row, Object.assign({}, xTen, { name: '<img src=x onerror=alert(1)>' }));
+  const xl = as('signLink.issue', { tenancyId: X });
+  const xv = signPublic_({ action: 'sign.view', token: xl.data.token }, { ip: '203.0.113.77', ua: 'UA-xss' });
+  const xh = JSON.stringify(xv);
+  check('XSS: ชื่อผู้เช่าเป็นแท็ก → สัญญาในหน้าเซ็นไม่มี <img จริง · มี &lt;img (escape) ', [xv.ok, /<img/i.test((xv.data || {}).contractHtml || ''), /&lt;img/.test((xv.data || {}).contractHtml || ''), xh.indexOf('onerror=alert') >= 0 ? /&lt;img[^>]*onerror/.test((xv.data || {}).contractHtml || '') : true], [true, false, true, true]);
+
+  [SHEETS.MOVEIN_RECEIPTS, SHEETS.TENANCIES, SHEETS.TENANTS, SHEETS.BILL_METERS, SHEETS.SIGN_LINKS, SHEETS.ROOM_CONDITIONS, SHEETS.BILL_INVOICES, SHEETS.FINANCE].forEach(clearSheet_);
+  PropertiesService.getScriptProperties().deleteProperty('TENANCY_MIGRATED_AT');
+}
+onCloudflare_ = _cfHost;
 
 console.log('\n════════════════════════════');
 console.log(`ผ่าน ${pass} · ไม่ผ่าน ${fail}`);

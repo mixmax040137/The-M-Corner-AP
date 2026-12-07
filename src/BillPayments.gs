@@ -17,38 +17,56 @@ var BILL_CREDIT_LINE_KEY = 'credit';
 /*  เลขใบเสร็จ (แบบเดียวกับ billInvNextNo_ — ใช้เดือนของวันที่รับเงิน)          */
 /* ------------------------------------------------------------------ */
 
-function billRcSeqOf_(docNo, month) {
-  var m = BILL_RC_NO_RE.exec(String(docNo || ''));
+function billRcSeqOf_(docNo, month) { return billDocSeqOf_('RC', docNo, month); }
+
+/** ลำดับของเลขเอกสารรูปแบบ <P>YYYYMM######  (P = RC/RI/RD) เมื่อเป็นเดือน month ('YYYY-MM') · ไม่ใช่ → null */
+function billDocSeqOf_(prefix, docNo, month) {
+  var m = new RegExp('^' + prefix + '(\\d{4})(0[1-9]|1[0-2])(\\d{6})$').exec(String(docNo || ''));
   if (!m || m[1] + '-' + m[2] !== month) return null;
   return Number(m[3]);
 }
 
-/** ระดับเลขสูงสุดที่เคยออกของเดือน — Script Property ไม่ลดลงแม้กู้ไฟล์สำรองเก่า/ล้างข้อมูลตอนจับคู่ใหม่ */
-function billRcHwKey_(month) { return 'BILL_RC_HW_' + String(month).replace('-', ''); }
-function billRcHwGet_(month) {
-  return Math.max(0, Math.floor(Number(PropertiesService.getScriptProperties().getProperty(billRcHwKey_(month))) || 0));
+/** ระดับเลขสูงสุดที่เคยออกของเดือน — Script Property ไม่ลดลงแม้กู้ไฟล์สำรองเก่า/ล้างข้อมูลตอนจับคู่ใหม่ (แยกตามคำนำหน้า) */
+function billDocHwKey_(prefix, month) { return 'BILL_' + prefix + '_HW_' + String(month).replace('-', ''); }
+function billDocHwGet_(prefix, month) {
+  return Math.max(0, Math.floor(Number(PropertiesService.getScriptProperties().getProperty(billDocHwKey_(prefix, month))) || 0));
 }
-function billRcHwSet_(month, seq) {
-  if (seq > billRcHwGet_(month)) PropertiesService.getScriptProperties().setProperty(billRcHwKey_(month), String(seq));
+function billDocHwSet_(prefix, month, seq) {
+  if (seq > billDocHwGet_(prefix, month)) PropertiesService.getScriptProperties().setProperty(billDocHwKey_(prefix, month), String(seq));
 }
+function billRcHwKey_(month) { return billDocHwKey_('RC', month); }
+function billRcHwGet_(month) { return billDocHwGet_('RC', month); }
+function billRcHwSet_(month, seq) { billDocHwSet_('RC', month, seq); }
 
-/** เลขถัดไป = มากสุดของ (ทุกแถวของเดือนที่มี docNo รวมที่ยกเลิก, ค่าตั้ง bill_rc_horga_last ถ้าเป็นเดือนเดียวกัน, high-water) + 1 */
-function billRcNextNo_(month, rows) {
+/**
+ * เลขถัดไปของคำนำหน้า prefix (RC/RI/RD) = มากสุดของ (ทุกแถวของเดือนที่มี docNo รวมที่ยกเลิก,
+ * เลขที่นำเข้าจาก Horga คำนำหน้าเดียวกัน, ค่าตั้ง bill_<p>_horga_last ถ้าเป็นเดือนเดียวกัน, high-water) + 1
+ * rows = แถวของตารางที่ออกเลขนั้น (RC → BillPayments · RI/RD → MoveInReceipts) · ไม่ส่ง = อ่านเอง
+ */
+function billDocNextNo_(prefix, month, rows) {
   var max = 0;
-  (rows || readRows_(SHEETS.BILL_PAYMENTS)).forEach(function (r) {
-    var n = billRcSeqOf_(r.docNo, month);
+  (rows || readRows_(prefix === 'RC' ? SHEETS.BILL_PAYMENTS : SHEETS.MOVEIN_RECEIPTS)).forEach(function (r) {
+    var n = billDocSeqOf_(prefix, r.docNo, month);
     if (n !== null && n > max) max = n;
   });
-  var hMax = horgaMaxSeq_('receipts', month);   // เลข RC ที่นำเข้าจาก Horga (เฟส 1f)
+  var hMax = horgaMaxSeq_('receipts', month, prefix);   // เลขที่นำเข้าจาก Horga (เฟส 1f)
   if (hMax > max) max = hMax;
-  var seed = billRcSeqOf_(billBuildingValues_().bill_rc_horga_last, month);
+  var seed = billDocSeqOf_(prefix, billBuildingValues_()['bill_' + prefix.toLowerCase() + '_horga_last'], month);
   if (seed !== null && seed > max) max = seed;
-  var hw = billRcHwGet_(month);
+  var hw = billDocHwGet_(prefix, month);
   if (hw > max) max = hw;
-  if (max + 1 > BILL_RC_SEQ_MAX) throw new Error('เลขที่ใบเสร็จของเดือน ' + month + ' เต็มแล้ว (เกิน ' + BILL_RC_SEQ_MAX + ')');
+  if (max + 1 > BILL_RC_SEQ_MAX) throw new Error('เลขที่เอกสาร ' + prefix + ' ของเดือน ' + month + ' เต็มแล้ว (เกิน ' + BILL_RC_SEQ_MAX + ')');
   var p = month.split('-'), seq = String(max + 1);
   while (seq.length < 6) seq = '0' + seq;
-  return 'RC' + p[0] + p[1] + seq;
+  return prefix + p[0] + p[1] + seq;
+}
+
+/** เลขใบเสร็จ RC ถัดไป (ใช้ billDocNextNo_) */
+function billRcNextNo_(month, rows) { return billDocNextNo_('RC', month, rows); }
+
+/** ขยับระดับเลขสูงสุดหลังเขียนแถวสำเร็จ (ผู้เรียกส่ง { prefix, docNo, month }) · เลขอยู่ในแถวแล้ว จึงไม่ให้ความผิดพลาดตรงนี้ทำให้ล้ม */
+function billDocHwCommit_(prefix, done) {
+  try { billDocHwSet_(prefix, done.month, billDocSeqOf_(prefix, done.docNo, done.month)); } catch (e) { console.error('billDocHw commit -> ' + e); }
 }
 
 /* ------------------------------------------------------------------ */
@@ -305,9 +323,7 @@ function billPayConfirmObj_(row, payRows, invRows, nowIso, by, action) {
 }
 
 /** ขยับระดับเลขสูงสุดหลังเขียนแถวใบเสร็จสำเร็จ · เลขอยู่ในแถวแล้ว (billRcNextNo_ อ่านจากแถวด้วย) จึงไม่ให้ความผิดพลาดตรงนี้ทำให้รับเงินล้ม */
-function billRcHwCommit_(done) {
-  try { billRcHwSet_(done.month, billRcSeqOf_(done.docNo, done.month)); } catch (e) { console.error('billRcHw commit -> ' + e); }
-}
+function billRcHwCommit_(done) { billDocHwCommit_('RC', done); }
 
 /* ------------------------------------------------------------------ */
 /*  มุมมองที่ส่งให้หน้าเว็บ                                               */
@@ -553,7 +569,7 @@ function billPayOutstanding_(p) {
       overdue: invoices.some(function (i) { return i.daysOverdue > 0; })
     };
   });
-  return { today: today, rooms: rooms, financeDrift: billPayFinanceDriftCalc_(payRows, readRows_(SHEETS.FINANCE)).map(function (d) { return d.docNo; }) };
+  return { today: today, rooms: rooms, financeDrift: billPayFinanceDriftCalc_(payRows, readRows_(SHEETS.FINANCE), billMoveInRows_()).map(function (d) { return d.docNo; }) };
 }
 
 /* ------------------------------------------------------------------ */
@@ -612,7 +628,7 @@ function billPayMatch_(p) {
 function billPayFinanceGuard_(financeId) {
   if (!financeId || !onCloudflare_()) return;
   var hit = null;
-  readRows_(SHEETS.BILL_PAYMENTS).forEach(function (r) {
+  readRows_(SHEETS.BILL_PAYMENTS).concat(billMoveInRows_()).forEach(function (r) {
     if (r.status !== 'ยกเลิก' && String(r.financeId) === String(financeId) && r.docNo) hit = r;
   });
   if (hit) throw new Error('รายการนี้ผูกกับใบเสร็จ ' + hit.docNo + ' — ยกเลิกที่หน้าจ่ายบิล');
@@ -622,10 +638,17 @@ function billPayFinanceGuard_(financeId) {
  * ใบเสร็จที่ยืนยันแล้วแต่แถวรายรับ (Finance) หาย หรือยอด/วันที่ไม่ตรงกับใบเสร็จ — เกิดได้เมื่อ Apps Script รุ่นเก่าซิงก์การแก้/ลบแถวมาทับ
  * (ซิงก์ไม่ผ่าน billPayFinanceGuard_ จึงไม่ปฏิเสธ แต่เตือนให้ตรวจ) → [{ docNo, payDate, issue: 'missing'|'changed' }] · ฟังก์ชันบริสุทธิ์
  */
-function billPayFinanceDriftCalc_(payRows, finRows) {
+function billPayFinanceDriftCalc_(payRows, finRows, moveIns) {
   var fin = {}, out = [];
   finRows.forEach(function (f) { fin[String(f.id)] = f; });
-  payRows.forEach(function (r) {
+  // ใบแรกเข้า RI (เฟส 2c) ตรวจแบบเดียวกัน: ออกแล้ว + มีรหัสรายรับ · ยอดอยู่ที่ amountSatang
+  (moveIns || []).forEach(function (m) {            // RI ที่ออกแล้วแต่ไม่มีรหัสรายรับเลย = ผิดปกติ (ต่างจาก RC เก่าที่ไม่เคยมีรหัส) → เตือน ไม่ข้าม
+    if (m.kind === 'RI' && m.status === 'ออกแล้ว' && m.docNo && !m.financeId) out.push({ docNo: String(m.docNo), payDate: String(m.payDate).slice(0, 10), issue: 'missing' });
+  });
+  var all = payRows.concat((moveIns || []).filter(function (m) { return m.status === 'ออกแล้ว' && m.financeId; }).map(function (m) {
+    return { status: 'ยืนยันแล้ว', docNo: m.docNo, financeId: m.financeId, payDate: m.payDate, amount: m.amountSatang };
+  }));
+  all.forEach(function (r) {
     if (r.status !== 'ยืนยันแล้ว' || !r.docNo || !r.financeId) return;
     var f = fin[String(r.financeId)];
     if (!f) { out.push({ docNo: String(r.docNo), payDate: String(r.payDate).slice(0, 10), issue: 'missing' }); return; }
@@ -648,17 +671,23 @@ function billPayFinanceDriftText_(list) {
 function billPayFinanceLinks_() {
   var out = {};
   if (!onCloudflare_()) return out;
-  readRows_(SHEETS.BILL_PAYMENTS).forEach(function (r) { if (r.status !== 'ยกเลิก' && r.financeId && r.docNo) out[String(r.financeId)] = String(r.docNo); });
+  readRows_(SHEETS.BILL_PAYMENTS).concat(billMoveInRows_()).forEach(function (r) { if (r.status !== 'ยกเลิก' && r.financeId && r.docNo) out[String(r.financeId)] = String(r.docNo); });
   return out;
+}
+
+/** แถวใบแรกเข้า RI/RD (เฟส 2c) — ไม่ใช่ Cloudflare/ยังไม่มีตาราง = ว่าง */
+function billMoveInRows_() {
+  if (!onCloudflare_() || hostSheets_().indexOf(SHEETS.MOVEIN_RECEIPTS) < 0) return [];
+  return readRows_(SHEETS.MOVEIN_RECEIPTS);
 }
 
 /** เลข RC ที่ถูกอ้างในหมายเหตุรายรับ (Finance) แต่ไม่มีใบรับเงินเลขนั้นอยู่ — ใช้เตือนหลังกู้คืนข้อมูล */
 function billRestoreOrphanRcs_() {
   if (!onCloudflare_() || hostSheets_().indexOf(SHEETS.BILL_PAYMENTS) < 0) return [];
   var have = {}, out = [];
-  readRows_(SHEETS.BILL_PAYMENTS).forEach(function (r) { if (r.docNo) have[String(r.docNo)] = true; });
+  readRows_(SHEETS.BILL_PAYMENTS).concat(billMoveInRows_()).forEach(function (r) { if (r.docNo) have[String(r.docNo)] = true; });
   readRows_(SHEETS.FINANCE).forEach(function (f) {
-    var m = /^(RC\d{12})\b/.exec(String(f.note || ''));
+    var m = /^(R[CI]\d{12})\b/.exec(String(f.note || ''));
     if (m && !have[m[1]]) out.push(m[1]);
   });
   return out;

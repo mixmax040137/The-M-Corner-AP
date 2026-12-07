@@ -126,7 +126,13 @@ function rpUtilityHtml(d){
 
 function rpCashHtml(d){
   var wn = (d.warnings || []).map(function(w){ return '<div class="bs-note warn mb12" id="rpFinWarn">⚠️ ' + esc(w) + '</div>'; }).join('');
-  if (d.empty) return wn + '<div class="empty">ไม่มีรายการรับ-จ่ายในเดือนนี้<br><span class="fs12">บันทึกที่หน้ารายรับ-รายจ่าย หรือรับเงินที่หน้าจ่ายบิล</span></div>';
+  var dp = d.deposits, depHtml = '';
+  if (dp && dp.items && dp.items.length) {
+    depHtml = '<div class="card mt12" id="rpDeposits"><div class="card-b"><b>เงินประกันรับ (ไม่นับเป็นรายรับ)</b> <span class="muted fs12">— ข้อมูลประกอบ ไม่รวมในยอดรับ-จ่ายและคงเหลือด้านบน</span>' +
+      dp.items.map(function(x){ return '<div class="fs12">' + esc(rpDayLabel(x.date)) + ' · ' + esc(x.docNo) + ' · ห้อง ' + esc(x.room) + ' · ' + rpMoney(x.satang) + ' บาท</div>'; }).join('') +
+      '<div><b>รวม ' + rpMoney(dp.total) + ' บาท</b></div></div></div>';
+  }
+  if (d.empty) return wn + '<div class="empty">ไม่มีรายการรับ-จ่ายในเดือนนี้<br><span class="fs12">บันทึกที่หน้ารายรับ-รายจ่าย หรือรับเงินที่หน้าจ่ายบิล</span></div>' + depHtml;
   var head = '<th>วันที่</th><th>รายการ</th><th class="r">รับ</th><th class="r">จ่าย</th><th class="r">คงเหลือสะสม</th>';
   var rows = '';
   d.days.forEach(function(day){
@@ -135,7 +141,7 @@ function rpCashHtml(d){
     });
   });
   var foot = '<tr><td colspan="2"><b>รวมทั้งเดือน</b></td><td class="r"><b>' + rpMoney(d.totalIn) + '</b></td><td class="r"><b>' + rpMoney(d.totalOut) + '</b></td><td class="r"><b>' + rpMoney(d.balance) + '</b></td></tr>';
-  return wn + rpTable(head, rows, foot) + '<div class="fs12 muted mt8">' + esc(d.keepNote || '') + ' · เริ่มนับคงเหลือจาก 0 ทุกต้นเดือน</div>';
+  return wn + rpTable(head, rows, foot) + '<div class="fs12 muted mt8">' + esc(d.keepNote || '') + ' · เริ่มนับคงเหลือจาก 0 ทุกต้นเดือน</div>' + depHtml;
 }
 
 /* ---------------- แท็บ ภาษี ---------------- */
@@ -157,7 +163,12 @@ function rpTaxHtml(d){
   };
   var rows = d.months.map(function(m, i){ return '<tr>' + line(TH_MON[i], m, false) + '</tr>'; }).join('');
   var foot = '<tr>' + line('ครึ่งปี ม.ค.–มิ.ย. (ภ.ง.ด.94)', d.half, true) + '</tr><tr>' + line('ทั้งปี (ภ.ง.ด.90)', d.full, true) + '</tr>';
-  return vat + exNote + (d.warnings || []).map(function(w){ return '<div class="bs-note warn mb12">⚠️ ' + esc(w) + '</div>'; }).join('') +
+  var dr = d.depositReceived, depNote = '';
+  if (dr && dr.total) {
+    depNote = '<div class="card mb12" id="rpDepTax"><div class="card-b"><b>เงินประกันรับ (ไม่นับเป็นรายรับ)</b> <span class="muted fs12">— ใบรับเงินประกัน RD ที่ออกแล้ว ไม่นับในตารางรายได้และเกณฑ์ VAT · รวม ' + rpMoney(dr.total) + ' บาท</span>' +
+      dr.months.map(function(s, i){ return s ? '<div class="fs12">' + esc(TH_MON[i]) + ' ' + rpMoney(s) + ' บาท</div>' : ''; }).join('') + '</div></div>';
+  }
+  return vat + exNote + depNote + (d.warnings || []).map(function(w){ return '<div class="bs-note warn mb12">⚠️ ' + esc(w) + '</div>'; }).join('') +
     '<div class="bs-note mb12">นับตามวันที่รับเงิน (เกณฑ์เงินสด) · เงินที่จ่ายบางส่วนแบ่งตามสัดส่วนรายการในบิล · <b>' + esc(d.disclaimer || '') + '</b></div>' + rpTable(head, rows, foot) + (d.notes || []).map(function(n){ return '<div class="fs12 muted mt8">• ' + esc(n) + '</div>'; }).join('');
 }
 
@@ -190,6 +201,11 @@ function rpCsvRows(){
     out.push(['วันที่', 'รายการ', 'รับ', 'จ่าย', 'คงเหลือสะสม']);
     d.days.forEach(function(day){ day.items.forEach(function(it){ out.push([day.date, it.desc, rpBaht(it.inSatang), rpBaht(it.outSatang), rpBaht(it.balance)]); }); });
     out.push(['รวมทั้งเดือน', '', rpBaht(d.totalIn), rpBaht(d.totalOut), rpBaht(d.balance)]);
+    if (d.deposits && d.deposits.items.length) {
+      out.push(['เงินประกันรับ (ไม่นับเป็นรายรับ — ไม่รวมในยอดข้างบน)']);
+      d.deposits.items.forEach(function(x){ out.push([x.date, x.docNo + ' ห้อง ' + x.room, rpBaht(x.satang)]); });
+      out.push(['รวมเงินประกันรับ', '', rpBaht(d.deposits.total)]);
+    }
     out.push([d.keepNote || '']);
   } else {
     out.push(['เดือน'].concat(d.groups, ['รวมรับ', 'นับเข้าเกณฑ์ VAT']));
@@ -197,6 +213,7 @@ function rpCsvRows(){
     d.months.forEach(function(m, i){ out.push(row(TH_MON[i], m)); });
     out.push(row('ครึ่งปี ม.ค.–มิ.ย. (ภ.ง.ด.94)', d.half)); out.push(row('ทั้งปี (ภ.ง.ด.90)', d.full));
     if (d.horgaExcluded && d.horgaExcluded.total) out.push(['ไม่นับ (ตรวจกับนักบัญชี)'].concat(Object.keys(d.horgaExcluded.byPrefix).sort().map(function(k){ return k + ' ' + rpBaht(d.horgaExcluded.byPrefix[k]); })));
+    if (d.depositReceived && d.depositReceived.total) out.push(['เงินประกันรับ (ไม่นับเป็นรายรับ)'].concat(d.depositReceived.months.map(rpBaht), [rpBaht(d.depositReceived.total)]));
     out.push(['เกณฑ์ VAT (บาท)', rpBaht(d.vat.thresholdSatang), 'ยอดสะสมที่นับ', rpBaht(d.vat.counted)]);
     out.push([d.disclaimer || '']);
   }

@@ -8,7 +8,7 @@
 var APP = {
   NAME: 'The M Corner AP',
   SUBTITLE: 'ระบบบริหารหอพัก',
-  VERSION: '1.19.0',
+  VERSION: '1.20.0',
   TIMEZONE: 'Asia/Bangkok',
   CURRENCY: 'THB'
 };
@@ -64,14 +64,18 @@ var SHEETS = {
   HORGA_TENANTS: 'HorgaTenants',      // ผู้เช่า/สัญญา/เงินประกันจาก Horga (เฟส 1f · ข้อมูลส่วนบุคคล)
   TENANTS: 'Tenants',                 // ทะเบียนผู้เช่า (คน) (เฟส 2a · ข้อมูลส่วนบุคคล)
   TENANCIES: 'Tenancies',             // การเข้าพัก + ข้อมูลสัญญา (เฟส 2a)
-  CONTRACT_TEMPLATES: 'ContractTemplates' // แม่แบบสัญญาเช่า (เฟส 2b)
+  CONTRACT_TEMPLATES: 'ContractTemplates', // แม่แบบสัญญาเช่า (เฟส 2b)
+  MOVEIN_RECEIPTS: 'MoveInReceipts',  // ใบเสร็จแรกเข้า RI / ใบรับเงินประกัน RD (เฟส 2c)
+  ROOM_CONDITIONS: 'RoomConditions',  // บันทึกสภาพห้อง แนบท้ายสัญญา (เฟส 2c)
+  SIGN_LINKS: 'SignLinks',            // ลิงก์เซ็นสัญญาออนไลน์ (เฟส 2c ส่วน G) — เก็บเฉพาะค่าแฮชของกุญแจ
+  TENANT_DOCS: 'TenantDocs'           // รูปบัตรประชาชนผู้เช่า (เฟส 2c ส่วน F) — ผู้ดูแลเท่านั้น · ไม่ส่งลง Drive
 };
 
 /** ตารางที่อยู่บน Cloudflare อย่างเดียว — ห้ามซิงก์ ห้ามสร้างใน Google Sheet (ประกาศที่เดียว ใช้ทุกจุด) */
 var BILL_SHEETS = [
   SHEETS.BILL_ROOMS, SHEETS.BILL_SERVICES, SHEETS.BILL_ROOM_SERVICES,
   SHEETS.BILL_ACCOUNTS, SHEETS.BILL_UTILITIES, SHEETS.BILL_FILES, SHEETS.BILL_METERS, SHEETS.BILL_INVOICES, SHEETS.BILL_PAYMENTS,
-  SHEETS.HORGA_INVOICES, SHEETS.HORGA_RECEIPTS, SHEETS.HORGA_TENANTS, SHEETS.TENANTS, SHEETS.TENANCIES, SHEETS.CONTRACT_TEMPLATES
+  SHEETS.HORGA_INVOICES, SHEETS.HORGA_RECEIPTS, SHEETS.HORGA_TENANTS, SHEETS.TENANTS, SHEETS.TENANCIES, SHEETS.CONTRACT_TEMPLATES, SHEETS.MOVEIN_RECEIPTS, SHEETS.ROOM_CONDITIONS, SHEETS.SIGN_LINKS, SHEETS.TENANT_DOCS
 ];
 
 /** มิเตอร์ที่จด · ชนิดจุดอ่าน (ลำดับ = ลำดับจุดในเดือนเดียวกัน) */
@@ -82,6 +86,9 @@ var BILL_METER_TYPES = ['ตั้งต้น', 'ถอดมิเตอร์
 var BILL_INV_STATUSES = ['ร่าง', 'ออกแล้ว', 'ยกเลิก'];
 /** สถานะการรับเงิน (เฟส 1e) */
 var BILL_PAY_STATUSES = ['รอตรวจ', 'ยืนยันแล้ว', 'ปฏิเสธ', 'ยกเลิก'];
+/** ใบเสร็จแรกเข้า (เฟส 2c): ชนิด RI = ใบเสร็จแรกเข้า · RD = ใบรับเงินประกัน */
+var MOVEIN_KINDS = ['RI', 'RD'];
+var MOVEIN_STATUSES = ['รอชำระ', 'ออกแล้ว', 'ยกเลิก'];
 
 /**
  * โครงสร้างคอลัมน์ของแต่ละชีต
@@ -572,6 +579,77 @@ SCHEMA[SHEETS.TENANCIES] = [
   { key: 'contractHtmlAt', label: 'แก้ข้อความสัญญาเมื่อ',   type: 'text' },
   { key: 'contractHtmlBy', label: 'แก้ข้อความสัญญาโดย',    type: 'text' }
 ];
+SCHEMA[SHEETS.MOVEIN_RECEIPTS] = [
+  { key: 'id',            label: 'รหัส',                 type: 'text' },
+  { key: 'kind',          label: 'ชนิด (RI/RD)',          type: 'select', options: MOVEIN_KINDS },
+  { key: 'status',        label: 'สถานะ',                type: 'select', options: MOVEIN_STATUSES },
+  { key: 'docNo',         label: 'เลขที่เอกสาร',          type: 'text' },
+  { key: 'tenancyId',     label: 'รหัสการเข้าพัก',        type: 'text' },
+  { key: 'room',          label: 'ห้อง',                 type: 'text' },
+  { key: 'payer',         label: 'ผู้จ่าย (ตอนทำรายการ)',  type: 'text' },
+  { key: 'payDate',       label: 'วันที่รับเงิน',         type: 'text' },
+  { key: 'lines',         label: 'รายการ (JSON สตางค์)',  type: 'text' },
+  { key: 'amountSatang',  label: 'ยอดรวม (สตางค์)',       type: 'number' },
+  { key: 'forMonth',      label: 'เดือนค่าเช่า (RI)',      type: 'text' },
+  { key: 'channel',       label: 'ช่องทาง',               type: 'text' },
+  { key: 'accountId',     label: 'บัญชีที่รับ',            type: 'text' },
+  { key: 'slips',         label: 'รูปสลิป',               type: 'files' },
+  { key: 'financeId',     label: 'รหัสรายรับ',            type: 'text' },
+  { key: 'replacesDocNo', label: 'ออกแทนใบเลขที่',         type: 'text' },
+  { key: 'note',          label: 'หมายเหตุ',              type: 'multiline' },
+  { key: 'confirmedBy',   label: 'ยืนยันโดย',             type: 'text' },
+  { key: 'confirmedAt',   label: 'ยืนยันเมื่อ',            type: 'text' },
+  { key: 'cancelReason',  label: 'เหตุผลที่ยกเลิก',        type: 'text' },
+  { key: 'cancelledBy',   label: 'ยกเลิกโดย',             type: 'text' },
+  { key: 'cancelledAt',   label: 'ยกเลิกเมื่อ',            type: 'text' },
+  { key: 'history',       label: 'ประวัติ (JSON)',         type: 'text' },
+  { key: 'createdAt',     label: 'สร้างเมื่อ',             type: 'text' },
+  { key: 'createdBy',     label: 'สร้างโดย',              type: 'text' },
+  { key: 'updatedAt',     label: 'แก้ไขล่าสุด',            type: 'text' }
+];
+SCHEMA[SHEETS.ROOM_CONDITIONS] = [
+  { key: 'id',         label: 'รหัส',                type: 'text' },
+  { key: 'tenancyId',  label: 'รหัสการเข้าพัก',        type: 'text' },
+  { key: 'room',       label: 'ห้อง',                type: 'text' },
+  { key: 'phase',      label: 'ช่วง (in เข้า / out ออก)', type: 'text' },
+  { key: 'items',      label: 'รายการสภาพห้อง (JSON)',  type: 'multiline' },
+  { key: 'recordedAt', label: 'บันทึกเมื่อ',           type: 'text' },
+  { key: 'recordedBy', label: 'บันทึกโดย',            type: 'text' },
+  { key: 'history',    label: 'ประวัติ (JSON)',        type: 'multiline' },
+  { key: 'updatedAt',  label: 'แก้ไขล่าสุด',           type: 'text' }
+];
+SCHEMA[SHEETS.SIGN_LINKS] = [
+  { key: 'id',               label: 'รหัส',                    type: 'text' },
+  { key: 'tenancyId',        label: 'รหัสการเข้าพัก',           type: 'text' },
+  { key: 'tokenHash',        label: 'แฮชของกุญแจ (ไม่เก็บกุญแจจริง)', type: 'text' },
+  { key: 'createdAt',        label: 'สร้างเมื่อ',               type: 'text' },
+  { key: 'createdBy',        label: 'สร้างโดย',                type: 'text' },
+  { key: 'expiresAt',        label: 'หมดอายุ',                 type: 'text' },
+  { key: 'revokedAt',        label: 'ยกเลิกเมื่อ',              type: 'text' },
+  { key: 'revokedBy',        label: 'ยกเลิกโดย',               type: 'text' },
+  { key: 'usedAt',           label: 'เซ็นเมื่อ',                type: 'text' },
+  { key: 'signerName',       label: 'ชื่อที่พิมพ์ตอนเซ็น',       type: 'text' },
+  { key: 'signatureBlobRef', label: 'รหัสรูปลายเซ็น',           type: 'text' },
+  { key: 'contractHash',     label: 'แฮชสัญญาที่แสดง',          type: 'text' },
+  { key: 'conditionHash',    label: 'แฮชบันทึกสภาพห้องที่แสดง',  type: 'text' },
+  { key: 'userAgent',        label: 'เบราว์เซอร์',              type: 'text' },
+  { key: 'ipHash',           label: 'แฮชที่อยู่ IP',            type: 'text' },
+  { key: 'updatedAt',        label: 'แก้ไขล่าสุด',              type: 'text' }
+];
+SCHEMA[SHEETS.TENANT_DOCS] = [
+  { key: 'id',         label: 'รหัส',                  type: 'text' },
+  { key: 'tenantId',   label: 'รหัสผู้เช่า',            type: 'text' },
+  { key: 'kind',       label: 'ชนิด (idcard)',          type: 'text' },
+  { key: 'blobRef',    label: 'รหัสรูป (PID-…)',        type: 'text' },
+  { key: 'mime',       label: 'ชนิดไฟล์',              type: 'text' },
+  { key: 'size',       label: 'ขนาด (ไบต์)',            type: 'number' },
+  { key: 'uploadedAt', label: 'อัปโหลดเมื่อ',           type: 'text' },
+  { key: 'uploadedBy', label: 'อัปโหลดโดย',            type: 'text' },
+  { key: 'deletedAt',  label: 'ลบเมื่อ',                type: 'text' },
+  { key: 'deletedBy',  label: 'ลบโดย',                 type: 'text' },
+  { key: 'history',    label: 'ประวัติการเข้าถึง (JSON)', type: 'multiline' },
+  { key: 'updatedAt',  label: 'แก้ไขล่าสุด',           type: 'text' }
+];
 SCHEMA[SHEETS.CONTRACT_TEMPLATES] = [
   { key: 'id',        label: 'รหัส',            type: 'text' },
   { key: 'name',      label: 'ชื่อแม่แบบ',        type: 'text' },
@@ -652,6 +730,9 @@ var DEFAULT_SETTINGS = [
   { key: 'bill_meter_vacant_max', label: 'ห้องว่างใช้เกินกี่หน่วยจึงเตือน', value: '5', note: '' },
   { key: 'bill_inv_horga_last', label: 'เลขที่ใบแจ้งหนี้ล่าสุดจาก Horga', value: '', note: 'เช่น INV202612000005 · ใช้นับต่อจากเดือนนั้น ว่างได้' },
   { key: 'bill_rc_horga_last', label: 'เลขที่ใบเสร็จล่าสุดจาก Horga', value: '', note: 'เช่น RC202612000005 · ใช้นับต่อจากเดือนนั้น ว่างได้' },
+  { key: 'room_asset_items', label: 'รายการทรัพย์สินในห้อง (บันทึกสภาพห้อง)', value: JSON.stringify(['แอร์', 'เครื่องทำน้ำอุ่น', 'ซิงค์', 'เก้าอี้', 'โต๊ะ', 'ตู้เสื้อผ้า', 'ตู้เย็น 2 ประตู', 'ผ้าม่าน', 'ชั้นวางห้องน้ำ', 'คีย์การ์ดตึก', 'คีย์การ์ดเครื่องซักผ้า', 'กุญแจห้อง', 'รีโมทแอร์', 'เตียง 5 ฟุต', 'เตียง 3.5 ฟุต', 'พัดลมติดผนัง']), note: 'หนึ่งรายการต่อหนึ่งบรรทัดในหน้าตั้งค่า · ใช้ในบันทึกสภาพห้องแนบท้ายสัญญา' },
+  { key: 'bill_ri_horga_last', label: 'เลขที่ใบเสร็จแรกเข้า (RI) ล่าสุดจาก Horga', value: '', note: 'เช่น RI202612000005 · ใช้นับต่อจากเดือนนั้น ว่างได้' },
+  { key: 'bill_rd_horga_last', label: 'เลขที่ใบรับเงินประกัน (RD) ล่าสุดจาก Horga', value: '', note: 'เช่น RD202612000005 · ใช้นับต่อจากเดือนนั้น ว่างได้' },
   { key: 'bill_round_total',   label: 'การปัดเศษยอดบิล',          value: 'ปัดยอดรวมขึ้นเป็นบาทเต็ม', note: 'ปัดยอดรวมขึ้นเป็นบาทเต็ม · ไม่ปัด · ปัดทุกรายการขึ้น' },
   { key: 'bill_late_mode',     label: 'วิธีคิดค่าปรับชำระล่าช้า',    value: 'ดอกเบี้ยผิดนัด', note: 'ดอกเบี้ยผิดนัด · รายวัน · ขั้นบันได · ปิด' },
   { key: 'bill_late_interest', label: 'ดอกเบี้ยผิดนัด (% ต่อปี)',   value: '5', note: '' },

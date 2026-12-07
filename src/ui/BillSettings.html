@@ -281,7 +281,11 @@ function bsInfoGroups(d){
       { key:'bill_inv_horga_last', label:'เลขใบแจ้งหนี้ล่าสุดจาก Horga', full:true,
         hint:'กรอกเฉพาะตอนย้ายมาออกบิลกลางเดือน เพื่อให้เลขต่อจากที่ Horga ออกไปแล้ว เช่น INV202612000005 (ใช้กับเดือนนั้นเท่านั้น) · ถ้าเริ่มใช้ตั้งแต่ต้นเดือนหรือไม่เคยออกที่ Horga เว้นว่างไว้' },
       { key:'bill_rc_horga_last', label:'เลขใบเสร็จล่าสุดจาก Horga', full:true,
-        hint:'กรอกเฉพาะตอนย้ายมารับเงินกลางเดือน เพื่อให้เลขใบเสร็จต่อจากที่ Horga ออกไปแล้ว เช่น RC202612000005 (ใช้กับเดือนที่รับเงินเดือนนั้นเท่านั้น) · ถ้าเริ่มตั้งแต่ต้นเดือนหรือไม่เคยออกที่ Horga เว้นว่างไว้' }
+        hint:'กรอกเฉพาะตอนย้ายมารับเงินกลางเดือน เพื่อให้เลขใบเสร็จต่อจากที่ Horga ออกไปแล้ว เช่น RC202612000005 (ใช้กับเดือนที่รับเงินเดือนนั้นเท่านั้น) · ถ้าเริ่มตั้งแต่ต้นเดือนหรือไม่เคยออกที่ Horga เว้นว่างไว้' },
+      { key:'bill_ri_horga_last', label:'เลขใบเสร็จแรกเข้า (RI) ล่าสุดจาก Horga', full:true,
+        hint:'กรอกเฉพาะตอนย้ายมารับเงินแรกเข้ากลางเดือน เช่น RI202612000005 (ใช้กับเดือนที่รับเงินเดือนนั้นเท่านั้น) · ไม่เคยออกที่ Horga เว้นว่างไว้' },
+      { key:'bill_rd_horga_last', label:'เลขใบรับเงินประกัน (RD) ล่าสุดจาก Horga', full:true,
+        hint:'กรอกเฉพาะตอนย้ายมารับเงินประกันกลางเดือน เช่น RD202612000005 (ใช้กับเดือนที่รับเงินเดือนนั้นเท่านั้น) · ไม่เคยออกที่ Horga เว้นว่างไว้' }
     ] },
     { id:'text', title:'📝 ข้อความบนบิล', fields:[
       { key:'bill_copy_mode',      label:'รูปแบบต้นฉบับ/สำเนา', type:'select', options: (d && d.copyModes) || [], blank:false, full:true },
@@ -293,6 +297,11 @@ function bsInfoGroups(d){
       { key:'tenancy_expiry_warn_days', label:'จำนวนวันการแจ้งเตือนใกล้หมดสัญญา', type:'number', full:true,
         hint:'0–365 · ห้องที่สัญญาจะหมดภายในจำนวนวันนี้จะขึ้นป้าย "ใกล้หมดสัญญา" ในหน้าผู้เช่าและผังห้อง · ค่าเริ่ม 60',
         show: function(v){ return v + ' วัน'; } }
+    ] },
+    { id:'assets', title:'🛏️ รายการทรัพย์สินในห้อง', fields:[
+      { key:'room_asset_items', label:'รายการทรัพย์สิน (หนึ่งรายการต่อหนึ่งบรรทัด)', type:'textarea', full:true,
+        hint:'ใช้ในบันทึกสภาพห้องแนบท้ายสัญญา · เพิ่ม/ลบ/แก้ชื่อได้เอง · ใบที่บันทึกไปแล้วไม่เปลี่ยนตาม',
+        show: function(v){ return rmcItemsToLines(v).split('\n').filter(Boolean).length + ' รายการ: ' + rmcItemsToLines(v).split('\n').filter(Boolean).join(' · '); } }
     ] }
   ];
 }
@@ -308,7 +317,8 @@ BS_VIEWS.info = function(d){
     }).join('') + '</dl>',
     d.canEdit ? '<button type="button" class="btn sm" data-bs-edit="' + esc(g.id) + '" onclick="bsFormInfo(' + jsq(g.id) + ')">✏️ แก้ไข</button>' : '');
   };
-  return '<div class="grid g2 mb12">' + bsBillHeadPreview(b) + cardOf(groups[1]) + '</div>';
+  return '<div class="grid g2 mb12">' + bsBillHeadPreview(b) + cardOf(groups[1]) + '</div>' +
+         '<div class="grid g2 mb12">' + cardOf(groups[5]) + '</div>';
 };
 
 /** แท็บ "บิล": ผู้ออกบิล · ข้อความท้ายบิล · เลขล่าสุดจาก Horga · โลโก้/ลายเซ็น (การ์ดเดิม ย้ายมาจากแท็บข้อมูลหอ) */
@@ -358,7 +368,9 @@ function bsFormInfo(id){
     }
     return spec;
   });
-  openModal(g.title, fieldsHtml(specs, d.building || {}), bsFormFoot('บันทึก'));
+  var formVals = Object.assign({}, d.building || {});
+  if (formVals.room_asset_items != null) formVals.room_asset_items = rmcItemsToLines(formVals.room_asset_items);     // JSON → หนึ่งบรรทัดต่อรายการ (เซิร์ฟเวอร์รับได้ทั้งสองแบบ)
+  openModal(g.title, fieldsHtml(specs, formVals), bsFormFoot('บันทึก'));
   document.getElementById('bsSave').onclick = function(){
     var values = {}, bad = [];
     specs.forEach(function(f){

@@ -171,6 +171,12 @@ var TN_TENANT_KV = [['prefix', 'คำนำหน้า'], ['name', 'ชื่�
   ['address', 'ที่อยู่'], ['email', 'อีเมล'], ['facebook', 'Facebook'], ['lineId', 'LINE ID'], ['workplace', 'ที่ทำงาน/สถานศึกษา'], ['faculty', 'คณะ/แผนก'], ['department', 'ภาควิชา'], ['yearPosition', 'ชั้นปี/ตำแหน่ง'], ['studentId', 'รหัสนักศึกษา/พนักงาน'],
   ['emergencyName', 'ผู้ติดต่อฉุกเฉิน'], ['emergencyPhone', 'เบอร์ผู้ติดต่อฉุกเฉิน'], ['emergencyRelation', 'ความสัมพันธ์'], ['vehicles', 'ยานพาหนะ'], ['keycard', 'คีย์การ์ด'], ['note', 'หมายเหตุ']];
 
+/** เลขบัตรประชาชนแสดงแค่ 4 ตัวท้าย (เห็นเต็มเฉพาะในฟอร์มแก้ไขของผู้ดูแล) */
+function tnMaskId(v){
+  var d = String(v == null ? '' : v).replace(/\s|-/g, '');
+  if (!d) return '';
+  return d.length <= 4 ? d : new Array(d.length - 3).join('x') + 'x' + d.slice(-4);
+}
 function tnIsAdmin(){ return !!(S.boot && S.boot.isAdmin); }
 function tnVehText(v){
   if (!v) return '';
@@ -193,8 +199,9 @@ function tnRoomLoad(room){
   if (!(S.boot && S.boot.billSettings)) return Promise.resolve(null);
   return Promise.all([
     callApi('tenancy.listRoom', { room: room }),
-    callApi('billPay.list', { room: room }).then(function(r){ return r.payments || []; }).catch(function(){ return []; })
-  ]).then(function(r){ return { L: r[0], pays: r[1] }; }).catch(function(){ return null; });
+    callApi('billPay.list', { room: room }).then(function(r){ return r.payments || []; }).catch(function(){ return []; }),
+    callApi('movein.list', { room: room }).then(function(r){ return r.receipts || []; }).catch(function(){ return []; })
+  ]).then(function(r){ return { L: r[0], pays: r[1], mi: r[2] }; }).catch(function(){ return null; });
 }
 
 /** ครอบเนื้อหาห้องเดิมด้วยแท็บ — ใช้ใน openRoom */
@@ -237,10 +244,12 @@ function tnrTenantPane(L){
   var a = L.active, h = tnrMismatch(L);
   if (!a) {
     h += '<div class="empty">ห้องนี้ยังไม่มีผู้เข้าพักในทะเบียน</div>' +
-      (canEdit() ? '<div class="row mb12"><button type="button" class="btn pri" id="tnrNew" onclick="tnrFormNew()">บันทึกผู้เข้าพัก (ยังไม่ออกใบเสร็จ)</button></div>' : '');
+      (canEdit() ? '<div class="row mb12"><button type="button" class="btn pri" id="tnrMoveIn" onclick="miwOpen(' + jsq(TNR.room) + ')">🏠 เข้าพักรายเดือน</button>' +
+        '<button type="button" class="btn" id="tnrNew" onclick="tnrFormNew()">บันทึกผู้เข้าพัก (ยังไม่ออกใบเสร็จ)</button></div>' : '');
   } else {
     var t = a.tenant || {}, admin = tnIsAdmin();
-    var rows = TN_TENANT_KV.filter(function(k){ return admin || k[0] in t; }).map(function(k){ return [k[1], k[0] === 'vehicles' ? tnVehText(t[k[0]]) : t[k[0]]]; });
+    var rows = TN_TENANT_KV.filter(function(k){ return admin || k[0] in t; }).map(function(k){ return [k[1], k[0] === 'vehicles' ? tnVehText(t[k[0]]) : (k[0] === 'idCard' ? tnMaskId(t[k[0]]) : t[k[0]])]; });
+    if (canEdit()) h += '<div class="row mb12"><button type="button" class="btn" id="tnrMoveInResume" onclick="miwOpen(' + jsq(TNR.room) + ')">🏠 ขั้นตอนเข้าพัก (มิเตอร์ · สภาพห้อง · รับเงิน)</button></div>';
     h += '<div class="card mb12"><div class="card-h"><h3>👤 ผู้เช่า</h3>' + (admin ? '<button type="button" class="btn sm" id="tnrEditTenant" onclick="tnrFormTenant(' + jsq(t.id) + ')">✏️ แก้ไขข้อมูลผู้เช่า</button>' : '') + '</div><div class="card-b">' +
       tnKv(rows) + (admin ? '' : '<div class="hint">ข้อมูลส่วนบุคคลถูกปิดบัง — ดูเต็มได้เฉพาะผู้ดูแล</div>') + '</div></div>';
     h += '<div class="card mb12"><div class="card-h"><h3>👥 ผู้พักร่วม (' + (a.coTenants || []).length + ')</h3>' +
@@ -269,7 +278,8 @@ function tnrContractPane(L){
   var btns = '<div class="row mb12">' + (canEdit() ? '<button type="button" class="btn sm" id="tnrEditC" onclick="tnrFormContract()">✏️ แก้ไขข้อมูลสัญญา</button>' +
     '<button type="button" class="btn sm" id="tnrRenew" onclick="tnrFormRenew()">🔁 ต่อสัญญา</button>' : '') +
     (tnIsAdmin() ? '<button type="button" class="btn sm dgr" id="tnrEnd" onclick="tnrFormEnd()">🚪 บันทึกวันย้ายออก</button>' : '') + '</div>';
-  return btns + '<div class="card"><div class="card-b">' + kv + terms + '</div></div>' + (typeof ctRoomPane === 'function' ? ctRoomPane(a) : '');
+  if (tnIsAdmin()) setTimeout(function(){ sgnMount(document.getElementById('sgnHost'), a.id); }, 0);
+  return btns + '<div class="card"><div class="card-b">' + kv + terms + '</div></div>' + (tnIsAdmin() ? '<div class="card mb12"><div class="card-b" id="sgnHost"></div></div>' : '') + (typeof ctRoomPane === 'function' ? ctRoomPane(a) : '');
 }
 
 function tnrPayPane(T){
@@ -284,9 +294,22 @@ function tnrPayPane(T){
   });
   h += '<h4 class="tn-h">การรับเงินของผู้เช่าปัจจุบัน</h4>' + tnMigTable(['เลขที่ใบเสร็จ', 'วันที่รับ', 'ยอด', 'ช่องทาง', 'สถานะ'], mine.map(function(p){
     return [p.docNo || '–', p.payDate ? thDateShort(p.payDate) : '–', tnSat(p.amount), p.channel || '', p.status]; }));
+  h += tnrMoveInPay(T, a);
   if (typeof PAGES !== 'undefined' && PAGES.some(function(p){ return p.id === 'payments'; })) h += '<div class="mt12"><button type="button" class="btn sm" onclick="closeModal();go(\'payments\')">ไปหน้าจ่ายบิล →</button></div>';
   return h;
 }
+
+/** ใบเสร็จแรกเข้า (RI) / ใบรับเงินประกัน (RD) ของการเข้าพักปัจจุบัน — ร่างเปิดเป็นใบแจ้งยอด+QR · ออกแล้วเปิดเป็นใบเสร็จ */
+function tnrMoveInPay(T, a){
+  var list = (T.mi || []).filter(function(r){ return r.tenancyId === a.id && r.status !== 'ยกเลิก'; });
+  if (!list.length) return '<h4 class="tn-h">ใบเสร็จแรกเข้า / เงินประกัน</h4><div class="faint" id="tnrMiNone">ยังไม่มีใบ' + (canEdit() ? ' — เปิด "ขั้นตอนเข้าพัก" ที่แท็บผู้เช่า' : '') + '</div>';
+  return '<h4 class="tn-h">ใบเสร็จแรกเข้า / เงินประกัน</h4><div class="tw"><table class="t" id="tnrMiTable"><thead><tr><th>เลขที่</th><th>ชนิด</th><th>ยอด</th><th>วันที่รับ</th><th>สถานะ</th><th></th></tr></thead><tbody>' + list.map(function(r){
+    return '<tr><td data-l="เลขที่">' + esc(r.docNo || 'ยังไม่ออกเลข') + '</td><td data-l="ชนิด">' + (r.kind === 'RI' ? 'แรกเข้า (RI)' : 'เงินประกัน (RD)') + '</td><td data-l="ยอด">' + tnSat(r.amountSatang) + '</td>' +
+      '<td data-l="วันที่รับ">' + (r.payDate ? thDateShort(r.payDate) : '–') + '</td><td data-l="สถานะ">' + esc(r.status) + '</td>' +
+      '<td class="t-actions"><button type="button" class="btn sm" data-mi-open="' + esc(r.id) + '" onclick="tnrMiOpen(' + jsq(r.id) + ')">' + (r.status === 'ออกแล้ว' ? '🧾 ใบเสร็จ' : '📄 ใบแจ้งยอด') + '</button></td></tr>';
+  }).join('') + '</tbody></table></div>';
+}
+function tnrMiOpen(id){ idocOpenMoveIn([id]).catch(function(e){ toast(e.message || e, 'err'); }); }
 
 /* ---------------- ฟอร์ม ---------------- */
 
@@ -360,7 +383,100 @@ function tnrFormTenant(id){
     tnFixTenant(data); data.id = id;
     return callApi('tenant.save', { record: data });
   });
+  if (tnIsAdmin()) { var mb = document.querySelector('#modalRoot .modal-b'); if (mb) { var th = document.createElement('div'); th.className = 'mt12'; mb.appendChild(th); tdiMount(th, id); } }
 }
+
+
+/* ---------- ลิงก์เซ็นสัญญาออนไลน์ (เฟส 2c ส่วน G) — ผู้ดูแลเท่านั้น · เห็นกุญแจครั้งเดียวตอนสร้าง ---------- */
+var SGN = { host: null, tenancyId: '', url: '' };
+function sgnMount(host, tenancyId){
+  if (!host) return;
+  SGN.host = host; SGN.tenancyId = tenancyId; SGN.url = '';
+  sgnLoad();
+}
+function sgnStateText(l){
+  if (!l) return 'ยังไม่เคยสร้างลิงก์';
+  var m = { active: 'ลิงก์ใช้งานได้ · หมดอายุ ' + String(l.expiresAt || '').slice(0, 10), signed: 'เซ็นแล้ว ' + String(l.usedAt || '').slice(0, 10) + (l.signerName ? ' · ' + l.signerName : ''), revoked: 'ลิงก์ถูกยกเลิก', expired: 'ลิงก์หมดอายุ' };
+  return m[l.state] || l.state;
+}
+function sgnLoad(){
+  var host = SGN.host; if (!host || !document.body.contains(host)) return;
+  callApi('signLink.status', { tenancyId: SGN.tenancyId }).then(function(r){
+    var l = r.link, active = l && l.state === 'active';
+    var h = '<div class="sgn"><b>✍️ เซ็นสัญญาออนไลน์</b> <span class="faint">(ผู้เช่าเปิดลิงก์ในมือถือ อ่านสัญญา + สภาพห้อง แล้วเซ็น · ลิงก์ใช้ได้ครั้งเดียว อายุ 7 วัน)</span>' +
+      '<div class="mt8" id="sgnState">' + esc(sgnStateText(l)) + (r.signed && (!l || l.id !== r.signed.id) ? ' · เซ็นไว้ก่อนหน้า ' + esc(String(r.signed.usedAt || '').slice(0, 10)) : '') + '</div>';
+    if (SGN.url) h += '<div class="mt8"><input class="inp" id="sgnUrl" readonly value="' + esc(SGN.url) + '" aria-label="ลิงก์เซ็นสัญญา" onfocus="this.select()"><div class="row mt8">' +
+      '<button type="button" class="btn sm" id="sgnCopy" onclick="sgnCopy()">คัดลอกลิงก์</button><button type="button" class="btn sm" id="sgnShare" onclick="sgnShare()">ส่งทาง LINE</button></div>' +
+      '<div class="hint">ลิงก์นี้แสดงครั้งเดียว — ถ้าปิดหน้าไปแล้ว ให้สร้างลิงก์ใหม่ (อันเก่าจะถูกยกเลิก)</div></div>';
+    h += '<div class="row mt8"><button type="button" class="btn sm pri" id="sgnNew" onclick="sgnIssue()">' + (active || r.signed ? '🔁 สร้างลิงก์ใหม่' : '🔗 สร้างลิงก์เซ็นออนไลน์') + '</button>' +
+      (active ? '<button type="button" class="btn sm dgr" id="sgnRevoke" onclick="sgnRevoke()">ยกเลิกลิงก์</button>' : '') + '</div></div>';
+    host.innerHTML = h;
+  }).catch(function(e){ host.innerHTML = '<div class="faint">โหลดสถานะลิงก์เซ็นไม่ได้: ' + esc(e.message || e) + '</div>'; });
+}
+function sgnIssue(){
+  callApi('signLink.issue', { tenancyId: SGN.tenancyId }).then(function(r){ SGN.url = location.origin + '/sign/' + r.token; toast('สร้างลิงก์แล้ว', 'ok'); sgnLoad(); })
+    .catch(function(e){ toast(e.message || e, 'err'); });
+}
+function sgnRevoke(){
+  callApi('signLink.cancel', { tenancyId: SGN.tenancyId }).then(function(){ SGN.url = ''; toast('ยกเลิกลิงก์แล้ว', 'ok'); sgnLoad(); })
+    .catch(function(e){ toast(e.message || e, 'err'); });
+}
+function sgnCopy(){
+  var i = document.getElementById('sgnUrl'); if (!i) return;
+  i.select();
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(SGN.url).then(function(){ toast('คัดลอกแล้ว', 'ok'); }, function(){ try { document.execCommand('copy'); toast('คัดลอกแล้ว', 'ok'); } catch (e) {} });
+  else { try { document.execCommand('copy'); toast('คัดลอกแล้ว', 'ok'); } catch (e2) {} }
+}
+function sgnShare(){
+  var msg = 'เซ็นสัญญาเช่าออนไลน์ (ลิงก์ใช้ได้ครั้งเดียว อายุ 7 วัน): ' + SGN.url;
+  if (navigator.share) { navigator.share({ text: msg }).catch(function(){}); return; }
+  window.open('https://line.me/R/share?text=' + encodeURIComponent(msg), '_blank', 'noopener,noreferrer');
+}
+function miwSignMount(host, tenancyId){ sgnMount(host, tenancyId); }
+
+/* ---------- รูปบัตรประชาชน (เฟส 2c ส่วน F) — ผู้ดูแลเท่านั้น · ไม่แสดงอัตโนมัติ · เปิดดูทุกครั้งมีบันทึก ---------- */
+var TDI = { host: null, tenantId: '', shown: '', shownData: null, delArm: '' };
+function tdiMount(host, tenantId){
+  if (!host) return;
+  if (!tnIsAdmin()) { host.innerHTML = '<div class="faint">รูปบัตรประชาชน: ดู/แนบได้เฉพาะผู้ดูแล</div>'; return; }
+  TDI.host = host; TDI.tenantId = tenantId; TDI.shown = ''; TDI.shownData = null; TDI.delArm = '';
+  host.innerHTML = '<div class="faint">กำลังโหลดรูปบัตร…</div>';
+  tdiLoad();
+}
+function tdiLoad(){
+  var host = TDI.host; if (!host || !document.body.contains(host)) return;
+  callApi('tenantDoc.list', { tenantId: TDI.tenantId }).then(function(r){
+    var docs = r.docs || [];
+    var h = '<div class="tdi"><div><b>🪪 รูปบัตรประชาชน</b> <span class="faint">(เห็นเฉพาะผู้ดูแล · ไม่ส่งไปสำรองบน Drive · เปิดดูทุกครั้งมีบันทึก)</span></div>';
+    h += docs.length ? '<ul class="tn-list">' + docs.map(function(d, i){
+      return '<li>รูปที่ ' + (i + 1) + ' <span class="faint">· แนบ ' + esc(String(d.uploadedAt || '').slice(0, 10)) + ' · ' + Math.round((d.size || 0) / 1024) + ' KB</span> ' +
+        '<button type="button" class="btn sm tdi-view" onclick="tdiView(' + jsq(d.id) + ')">' + (TDI.shown === d.id ? 'ซ่อน' : 'เปิดดู') + '</button> ' +
+        '<button type="button" class="btn sm dgr tdi-del" onclick="tdiDelete(' + jsq(d.id) + ')">' + (TDI.delArm === d.id ? 'กดอีกครั้งเพื่อลบถาวร' : 'ลบ') + '</button>' +
+        (TDI.shown === d.id && TDI.shownData ? '<div class="tdi-img"><img alt="รูปบัตรประชาชน" style="max-width:100%" src="data:' + esc(TDI.shownData.mime) + ';base64,' + esc(TDI.shownData.data) + '"></div>' : '') + '</li>'; }).join('') + '</ul>' : '<div class="faint">ยังไม่มีรูป</div>';
+    if (docs.length < (r.max || 4)) h += '<div class="mt8"><label class="btn sm">+ แนบรูปบัตร<input type="file" accept="image/*" class="tdi-file" style="display:none" onchange="tdiPick(this)"></label></div>';
+    else h += '<div class="hint">แนบครบ ' + (r.max || 4) + ' รูปแล้ว — ลบรูปเก่าก่อนถึงแนบเพิ่มได้</div>';
+    host.innerHTML = h + '</div>';
+  }).catch(function(e){ host.innerHTML = '<div class="faint">โหลดรูปบัตรไม่ได้: ' + esc(e.message || e) + '</div>'; });
+}
+function tdiPick(inp){
+  var f = inp.files && inp.files[0]; if (!f) return;
+  inp.disabled = true;
+  bsShrinkImage(f, 380 * 1024, 1600).then(function(u){ return callApi('tenantDoc.save', { tenantId: TDI.tenantId, dataUrl: u }); })
+    .then(function(){ toast('แนบรูปบัตรแล้ว', 'ok'); tdiLoad(); })
+    .catch(function(e){ inp.disabled = false; toast(e.message || e, 'err'); });
+}
+function tdiView(id){
+  if (TDI.shown === id) { TDI.shown = ''; TDI.shownData = null; tdiLoad(); return; }
+  callApi('tenantDoc.openLogged', { id: id }).then(function(r){ TDI.shown = id; TDI.shownData = r; TDI.delArm = ''; tdiLoad(); })
+    .catch(function(e){ toast(e.message || e, 'err'); });
+}
+function tdiDelete(id){
+  if (TDI.delArm !== id) { TDI.delArm = id; tdiLoad(); return; }
+  TDI.delArm = ''; TDI.shown = ''; TDI.shownData = null;
+  callApi('tenantDoc.delete', { id: id }).then(function(){ toast('ลบรูปบัตรแล้ว', 'ok'); tdiLoad(); }).catch(function(e){ toast(e.message || e, 'err'); });
+}
+/** จุดต่อของหน้าต่างเข้าพักรายเดือน (MoveInWizard.html เรียกถ้ามี) */
+function miwIdPhotoMount(host, tenantId){ tdiMount(host, tenantId); }
 function tnrFormCo(tenancyId){
   var specs = tnTenantSpecs().filter(function(f){ return ['prefix', 'name', 'nickname', 'phone', 'idCard', 'note'].indexOf(f.key) >= 0; });
   tnForm('เพิ่มผู้พักร่วม ห้อง ' + TNR.room, specs, {}, function(data){
@@ -390,7 +506,15 @@ function tnrFormEnd(){
   var a = TNR.cache && TNR.cache.active; if (!a) return;
   var specs = [{ key: 'moveOutDate', label: 'วันที่ย้ายออก', type: 'date', required: true }, { key: 'reason', label: 'เหตุผล', full: true }];
   tnForm('บันทึกวันย้ายออก ห้อง ' + TNR.room, specs, {}, function(data){
-    return callApi('tenancy.end', { id: a.id, moveOutDate: data.moveOutDate, reason: data.reason || '' });
+    return callApi('tenancy.end', { id: a.id, moveOutDate: data.moveOutDate, reason: data.reason || '' }).then(function(r){
+      if (r && r.cancelledDrafts) toast('ยกเลิกร่างใบแรกเข้า/เงินประกัน ' + r.cancelledDrafts + ' ใบอัตโนมัติ', 'ok');
+      return r;
+    });
   }, 'บันทึกวันย้ายออก');
+  // ร่าง RI/RD ที่ยังไม่ออกเลข จะถูกยกเลิกอัตโนมัติเมื่อจบการเข้าพัก — เตือนก่อนกดบันทึก
+  callApi('movein.list', { tenancyId: a.id, status: 'รอชำระ' }).then(function(r){
+    var n = (r.receipts || []).length, mb = document.querySelector('#modalRoot .modal-b');
+    if (n && mb) { var w = document.createElement('div'); w.id = 'tnrEndDraftWarn'; w.className = 'bs-note warn mb12'; w.textContent = 'มีร่างใบแรกเข้า/เงินประกันที่ยังไม่ออกเลข ' + n + ' ใบ — จะถูกยกเลิกอัตโนมัติเมื่อบันทึกวันย้ายออก (ใบที่ออกเลขแล้วไม่แตะ)'; mb.insertBefore(w, mb.firstChild); }
+  }).catch(function(){});
 }
 </script>

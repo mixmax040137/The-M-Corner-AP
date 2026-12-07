@@ -70,7 +70,7 @@ global.fetch = async (url, init) => {
     if (net.gasDown) throw new TypeError('fetch failed');
     const req = JSON.parse(init.body);
     if (req.op === 'billBackup') {
-      (net.bbk = net.bbk || []).push({ kind: req.kind, n: (req.images || []).length, ids: (req.images || []).map(x => x.id), b64: (req.images || []).reduce((a, x) => a + x.data.length, 0), name: req.name });
+      (net.bbk = net.bbk || []).push({ kind: req.kind, n: (req.images || []).length, ids: (req.images || []).map(x => x.id), b64: (req.images || []).reduce((a, x) => a + x.data.length, 0), name: req.name, leak: /PID-/.test(init.body) });
       if (net.oldGas) return new Response(JSON.stringify({ ok: false, error: 'ไม่รู้จักคำสั่ง: billBackup' }), { status: 200 });   // Apps Script รุ่นเก่าตอบแบบนี้
     }
     if (net.exportFail && req.op === 'export') return new Response(JSON.stringify({ ok: false, error: 'หมดเวลา' }), { status: 200 });
@@ -674,7 +674,7 @@ function makeCtx(db) {
     check('ชื่อไฟล์เป็นเวลาไทยปัจจุบัน (ไม่เลื่อนเขตเวลาซ้ำ)', [stampOf(t0), stampOf(t1)].indexOf(jf[0].getName()) >= 0, true);
     const dumpTxt = Buffer.from(jf[0]._blob.b).toString('utf8');
     const dumped = JSON.parse(dumpTxt);
-    check('ไฟล์ข้อมูลมีครบทุกตาราง BILL_SHEETS และไม่มีตารางอื่น', Object.keys(dumped.sheets).sort(), cf.app.billSheets().slice().sort());
+    check('ไฟล์ข้อมูลมีครบทุกตาราง BILL_SHEETS และไม่มีตารางอื่น', Object.keys(dumped.sheets).sort(), cf.app.billSheets().filter(n => n !== 'TenantDocs').sort());   // TenantDocs (รูปบัตร) ไม่ไปกับไฟล์สำรอง
     check('ไฟล์ข้อมูลไม่มีแถวลับ (กุญแจกู้ระบบ/รหัสประตู/กุญแจแชร์)', [dumpTxt.indexOf(adminKey) < 0, dumped.billSettings.every(r => ['door_code', 'admin_code', 'admin_token', 'view_token'].indexOf(r.key) < 0), dumped.billSettings.length > 0], [true, true, true]);
     check('ไฟล์ข้อมูลมีตั้งค่าบิล (ที่อยู่ในชีต Settings)', dumped.billSettings.some(r => r.key === 'bill_name'), true);
     const imgs = filesIn('รูป');
@@ -686,7 +686,7 @@ function makeCtx(db) {
 
     // ไฟล์ข้อมูลนำกลับเข้าระบบด้วยปุ่มกู้คืนเดิมได้
     const imp = await capi('backup.import', { _session: owner, data: dumped, mode: 'merge' });
-    check('ไฟล์สำรองบิลกู้คืนผ่าน backup.import เดิมได้', [imp.ok, cf.app.billSheets().every(n => n in (imp.data || {}))], [true, true]);
+    check('ไฟล์สำรองบิลกู้คืนผ่าน backup.import เดิมได้', [imp.ok, cf.app.billSheets().filter(n => n !== 'TenantDocs').every(n => n in (imp.data || {}))], [true, true]);
 
     // ออกบิลพร้อมกันผ่าน Durable Object (คำสั่งเขียนทำทีละคำขอ) → เลขต่อเนื่อง ไม่ซ้ำ ไม่ขาด
     {
@@ -990,6 +990,43 @@ function makeCtx(db) {
       await capi('billBuilding.save', { _session: owner, values: { bill_logo: '', bill_signature: '' } });
       ['IMG-b4-hist', 'IMG-b4-util', 'IMG-b4-qr', 'IMG-b4-logo', 'IMG-b4-sig', 'IMG-b4-young'].forEach(id => cf.store.blobDelete(id));
     }
+
+    // ===== 2c-6 รูปบัตรประชาชน PID-: ไม่ออกไป Drive · ล้างกำพร้าแยกต่างหาก =====
+    {
+      const DAY = 86400000;
+      const has = id => !!cf.store.blobGet(id);
+      const mkP = (id, ageDays) => { cf.store.blobPut(id, 'image/png', b64(400), 1); cf.store.sql.exec('UPDATE blobs SET at = ? WHERE id = ?', Date.now() - ageDays * DAY, id); };
+      const addRow2 = (sheet, cells) => { const grid = cf.store.loadSheet(sheet); grid.push(cells); cf.store.touchSheet(sheet); cf.store.flush(); };
+      const drow = (id, ref, deletedAt) => [id, 'TN-x', 'idcard', ref, 'image/png', 1, '2026-12-01', 'test', deletedAt, deletedAt ? 'test' : '', '[]', '2026-12-01'];
+      cf.app.ensureAll();
+      mkP('PID-live', 5); mkP('PID-dead', 5); mkP('PID-gone', 5); mkP('PID-young', 0);
+      addRow2('TenantDocs', drow('TDC-live', 'PID-live', ''));
+      addRow2('TenantDocs', drow('TDC-gone', 'PID-gone', '2026-12-02'));   // ลบแล้วแต่รูปค้าง (ลบพลาด)
+
+      check('PID: ไม่อยู่ในรายการรูปรอส่ง Drive (blobPending)', cf.store.blobPending(500).some(x => /^PID-/.test(x.id)), false);
+      // ล้าง: ตรวจที่อ้างถึงไม่ได้ → ไม่ลบอะไร
+      const origT = cf.app.tenantDocRefsAmong;
+      cf.app.tenantDocRefsAmong = () => { throw new Error('ทดสอบ'); };
+      const e1 = cf.cleanupOrphanBlobs();
+      cf.app.tenantDocRefsAmong = () => null;
+      const e2 = cf.cleanupOrphanBlobs();
+      cf.app.tenantDocRefsAmong = origT;
+      check('PID: ตรวจที่อ้างถึงไม่ได้ (error/ค่าแปลก) → ไม่ลบรูปบัตรเลย', [e1, e2, has('PID-dead'), has('PID-gone')], [0, 0, true, true]);
+      cf.cleanupOrphanBlobs();
+      check('PID: ล้างกำพร้า → ลบรูปไม่มีแถว + รูปของแถวที่ลบแล้ว · เก็บรูปที่ใช้งานอยู่ + รูปอายุไม่ถึง 1 วัน', [has('PID-dead'), has('PID-gone'), has('PID-live'), has('PID-young')], [false, false, true, true]);
+      // สำรองลง Drive: ไม่มีรหัส/ข้อมูลรูปบัตรรั่วทั้งไฟล์ข้อมูลและชุดรูป
+      net.bbk = [];
+      const brp = await bkRun();
+      check('PID: สำรองลง Drive ไม่รั่ว (ไฟล์ข้อมูลและชุดรูป) · รูปบัตรไม่ถูกนับว่าสำรองแล้ว', [brp.ok, net.bbk.length > 0, net.bbk.some(x => x.leak), net.bbk.some(x => (x.ids || []).some(i => /^PID-/.test(i))), cf.store.blobBackedUp('PID-live'), has('PID-live'), has('PID-young')], [true, true, false, false, false, true, true]);
+      // รีวิว F ข้อ 2: alarm รายวันล้างรูปบัตรกำพร้าเอง ไม่ต้องรอสำรอง Drive สำเร็จ
+      mkP('PID-dead2', 5);
+      net.gasDown = true;
+      await cf.alarm(); await settle();
+      net.gasDown = false;
+      check('PID: alarm ล้างรูปบัตรกำพร้าเอง (แม้ Drive ล่ม) · รูปที่ใช้งานอยู่ยังอยู่', [has('PID-dead2'), has('PID-live')], [false, true]);
+      ['PID-live', 'PID-young'].forEach(id => cf.store.blobDelete(id));
+      cf.app.ensureAll();
+    }
   }
 
   /* ================================================================ */
@@ -1080,6 +1117,108 @@ function makeCtx(db) {
     // QR พร้อมเพย์สมมติ (เบอร์ 0800000099 ไม่ใช่เบอร์จริง) — ใส่ผ่านตัวอ่านจำลอง window.jsQR ในเบราว์เซอร์
     const tlv = (t, v) => t + String(v.length).padStart(2, '0') + v;
     const QR_PP = tlv('00', '01') + tlv('01', '11') + tlv('29', tlv('00', 'A000000677010111') + tlv('01', '0066800000099')) + tlv('58', 'TH') + '6304ABCD';
+
+    /* ===== 2c-7 เซ็นสัญญาออนไลน์: เส้นทางสาธารณะ /sign (ระบบหลัก + เว็บบิลค่าเช่า) + หน้าเซ็นบนมือถือ 360px ===== */
+    {
+      const SG_ROOM = (() => { const act = new Set(cf.app.readRows('Tenancies').filter(t => t.status === 'active').map(t => String(t.room))); const r = cf.app.readRows('Rooms').map(x => String(x.room)).filter(x => !act.has(x)); return r[r.length - 1]; })();
+      const sgT = (await capi('tenancy.save', { _session: ses2, record: { room: SG_ROOM, tenant: { name: 'ผู้เช่าเซ็นออนไลน์', phone: '0811110000' }, moveInDate: '2026-12-01', contractStart: '2026-12-01', contractMonths: 12 } })).data.tenancy;
+      const sgTok = (await capi('signLink.issue', { _session: ses2, tenancyId: sgT.id })).data.token;
+      const withIp = (ip, p, body) => cf.fetch(new Request(CF_ORIGIN + p, body === undefined ? { headers: { 'cf-connecting-ip': ip } } : { method: 'POST', headers: { 'Content-Type': 'application/json', 'cf-connecting-ip': ip }, body: JSON.stringify(body) }));
+      const rpost = (p, body, ip) => rget(p, { method: 'POST', headers: { 'Content-Type': 'application/json', 'cf-connecting-ip': ip || '203.0.113.20' }, body: JSON.stringify(body) });
+
+      const gp = await withIp('203.0.113.10', '/sign/' + sgTok);
+      const gt = await gp.text();
+      check('หน้า /sign/<กุญแจ>: 200 · no-referrer · noindex · no-store · CSP จำกัด', [gp.status, gp.headers.get('referrer-policy'), /noindex/.test(gp.headers.get('x-robots-tag') || ''), gp.headers.get('cache-control'), /default-src 'none'/.test(gp.headers.get('content-security-policy') || ''), /frame-ancestors 'none'/.test(gp.headers.get('content-security-policy') || '')], [200, 'no-referrer', true, 'no-store', true, true]);
+      check('หน้าเซ็นเป็นหน้าเปล่าคงที่: ไม่มีกุญแจ/ข้อมูลห้อง/โค้ดของแอปหลัก · มี meta noindex+no-referrer · เล็ก', [gt.indexOf(sgTok) < 0, gt.indexOf('ผู้เช่าเซ็นออนไลน์') < 0, /callApi|S\.boot|PAGES = \[|admin_token/.test(gt), /name="robots" content="noindex/.test(gt), /name="referrer" content="no-referrer"/.test(gt), gt.length < 20000], [true, true, false, true, true, true]);
+      check('/sign ที่ไม่มีกุญแจ/มีหลายส่วน → ไม่พบ', [(await withIp('203.0.113.10', '/sign')).status, (await withIp('203.0.113.10', '/sign/a/b')).status, (await withIp('203.0.113.10', '/sign/%3Cscript%3E')).status], [404, 404, 404]);
+      const vmain = await withIp('203.0.113.10', '/sign/api', { action: 'sign.view', token: sgTok });
+      const vj = await vmain.json();
+      check('POST /sign/api sign.view (ระบบหลัก): ได้สัญญาของห้องนี้ · ไม่มี no-store ผิด · noindex', [vmain.status, vj.ok, vj.data.room, vj.data.contractHtml.indexOf('ผู้เช่าเซ็นออนไลน์') >= 0, vmain.headers.get('cache-control'), /noindex/.test(vmain.headers.get('x-robots-tag') || '')], [200, true, SG_ROOM, true, 'no-store', true]);
+      const others = [];
+      for (const a of ['billFile.get', 'auth.me', 'auth.login', 'tenancy.list', 'signLink.issue', 'signLink.status', 'tenantDoc.list', 'app.bootstrap', 'sign.admin']) {
+        const r = await withIp('203.0.113.11', '/sign/api', { action: a, token: sgTok, payload: {}, id: 'x', tenancyId: sgT.id, _session: ses2, _key: adminKey });
+        others.push([r.status, (await r.json()).ok]);
+      }
+      check('ทาง /sign/api รับแค่ 2 คำสั่ง: อย่างอื่นทั้งหมดถูกปฏิเสธ (แม้ส่ง session เจ้าของมาด้วย)', others, others.map(() => [404, false]));
+      check('/api ปกติเรียก sign.view/sign.submit ไม่ได้ (ไม่อยู่ในระบบคำสั่งหลัก)', [(await capi('sign.view', { token: sgTok })).ok, (await capi('sign.submit', { token: sgTok })).ok], [false, false]);
+
+      // เว็บบิลค่าเช่า ต้องส่งต่อ /sign ด้วย (และเฉพาะรูปแบบที่ถูกต้อง)
+      const rp = await rget('/sign/' + sgTok, { headers: { 'cf-connecting-ip': '203.0.113.12' } });
+      check('เว็บบิลค่าเช่าส่งต่อ GET /sign/<กุญแจ> ได้ (หัวความปลอดภัยครบ)', [rp.status, rp.headers.get('referrer-policy'), /noindex/.test(rp.headers.get('x-robots-tag') || ''), (await rp.text()).indexOf('เซ็นสัญญาเช่า') > 0], [200, 'no-referrer', true, true]);
+      const rv = await (await rpost('/sign/api', { action: 'sign.view', token: sgTok })).json();
+      check('เว็บบิลค่าเช่าส่งต่อ POST /sign/api ได้', [rv.ok, rv.data.room], [true, SG_ROOM]);
+      check('เว็บบิลค่าเช่าไม่ส่งต่อเส้นทางอื่นใต้ /sign', [(await rget('/sign/' + sgTok + '/x')).status, (await rget('/sign/')).status, (await rpost('/sign/other', {})).status, (await rget('/sign/api/x')).status, (await rget('/sign/a%20b')).status], [404, 404, 404, 404, 404]);
+
+      // จำกัดความถี่ต่อ IP ผ่าน HTTP (IP เฉพาะของเทสต์นี้)
+      const RL = '198.51.100.200', wr = [];
+      for (let i = 0; i < 20; i++) wr.push((await withIp(RL, '/sign/api', { action: 'sign.view', token: 'Z'.repeat(32) })).status);
+      const blocked = await withIp(RL, '/sign/api', { action: 'sign.view', token: sgTok });
+      check('เดากุญแจผิดครบ 20 ครั้งจาก IP เดียว → 429 แม้กุญแจถูก (เก็บแค่แฮช IP) · IP อื่นใช้ได้', [wr.every(x => x === 404), blocked.status, (await blocked.json()).ok, (await withIp('198.51.100.201', '/sign/api', { action: 'sign.view', token: sgTok })).status, cf.app.readRows('SignLinks').every(r => !String(r.ipHash).includes(RL))], [true, 429, false, 200, true]);
+
+      // หน้าเซ็นบนมือถือ 360px (ผ่านเว็บบิลค่าเช่า)
+      const sctx = await browser.newContext(phone);
+      const sp = await sctx.newPage(), serrs = [], reqs = [];
+      sp.on('pageerror', e => serrs.push(String(e)));
+      sp.on('request', q => reqs.push(q.url()));
+      await routeTo(sctx, /^https:\/\/rent\.example\.workers\.dev\//, (pth, init) => rget(pth, Object.assign({}, init, { headers: Object.assign({}, init.headers, { 'cf-connecting-ip': '203.0.113.77' }) })));
+      await sp.goto(RENT + '/sign/' + sgTok);
+      await sp.waitForSelector('#cons', { timeout: 20000 }).catch(() => {});
+      check('360px: หน้าเซ็นแสดงสัญญา + บันทึกสภาพห้อง + ช่องเซ็น · ไม่ล้นด้านข้าง', [await noOverflow(sp), await sp.$$eval('.doc', e => e.length), /ผู้เช่าเซ็นออนไลน์/.test(await sp.innerText('.doc')), await sp.$$('#pad').then(a => a.length), new RegExp('ห้อง ' + SG_ROOM).test(await sp.innerText('#ttl'))], [0, 1, true, 1, true]);
+      check('360px: ไม่มีเมนู/ล็อกอินของแอปหลักในหน้าเซ็น · ไม่เรียก /api ปกติ', [await sp.$$eval('.nav-item, #authRoot, .brand', e => e.length), reqs.some(u => /\/api$/.test(u) && !/\/sign\/api$/.test(u))], [0, false]);
+      await sp.click('#go');
+      check('360px: กดเซ็นโดยไม่ติ๊กยอมรับ → ขึ้นข้อความเตือน', /ติ๊กยอมรับ/.test(await sp.innerText('#msg')), true);
+      await sp.check('#cons'); await sp.fill('#nm', 'ผู้เช่าเซ็นออนไลน์');
+      await sp.click('#go');
+      check('360px: ยังไม่วาดลายเซ็น → เตือน', /วาดลายเซ็น/.test(await sp.innerText('#msg')), true);
+      const bb = await sp.$eval('#pad', e => { const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; });
+      await sp.mouse.move(bb.x + 20, bb.y + 40); await sp.mouse.down(); await sp.mouse.move(bb.x + bb.w / 2, bb.y + bb.h - 30, { steps: 8 }); await sp.mouse.move(bb.x + bb.w - 20, bb.y + 30, { steps: 8 }); await sp.mouse.up();
+      await sp.click('#go');
+      await sp.waitForFunction(() => /เซ็นแล้ว/.test(document.getElementById('root').innerText), null, { timeout: 15000 }).catch(() => {});
+      await settle();
+      const doneRow = cf.app.readRows('SignLinks').filter(r => r.usedAt)[0];
+      check('360px: เซ็นสำเร็จ → ขึ้น "เซ็นแล้ว" · สัญญาหายจากหน้า · บันทึกลายเซ็น+ชื่อ+แฮช', [/เซ็นแล้ว/.test(await sp.innerText('#root')), await sp.$$('.doc').then(a => a.length), doneRow && doneRow.signerName, !!(doneRow && doneRow.signatureBlobRef && doneRow.contractHash && doneRow.conditionHash)], [true, 0, 'ผู้เช่าเซ็นออนไลน์', true]);
+      await sp.reload(); await sp.waitForFunction(() => /เซ็นแล้ว/.test(document.getElementById('root').innerText), null, { timeout: 15000 }).catch(() => {});
+      check('360px: เปิดลิงก์ที่ใช้แล้วอีกครั้ง → เห็นแค่ "เซ็นแล้ว" ไม่มีสัญญา', [await sp.$$('.doc').then(a => a.length), /เซ็นแล้ว/.test(await sp.innerText('#root')), await noOverflow(sp)], [0, true, 0]);
+      check('360px: หน้าเซ็นไม่มี JS error', serrs, []);
+      await sctx.close();
+      // ผู้ดูแลเห็นลายเซ็นในสัญญา
+      const rcd = await capi('contract.render', { _session: ses2, tenancyId: sgT.id });
+      check('หลังเซ็น: สัญญาฝั่งผู้ดูแลมีลายเซ็น + วันที่', [rcd.ok, /ct-sigimg" alt="ลายเซ็นผู้เช่า"/.test(rcd.data.html), rcd.data.html.indexOf('เซ็นออนไลน์เมื่อ') >= 0], [true, true, true]);
+      // เก็บกวาด
+      await capi('tenancy.end', { _session: ses2, id: sgT.id, moveOutDate: '2026-12-02' });
+      await capi('tenancy.remove', { _session: ses2, id: sgT.id, reason: 'เก็บกวาดเทสต์ 2c-7' });
+      { cf.store.touchSheet('Tenants'); const tg = cf.store.loadSheet('Tenants');
+        for (let i = tg.length - 1; i >= 1; i--) if (tg[i] && /ผู้เช่าเซ็นออนไลน์/.test(tg[i].join('|'))) tg.splice(i, 1);
+        cf.store.flush(); }
+
+      /* ---- 2c-8 รอบแก้สุดท้าย ข้อ 12: สัญญาถูกแก้ระหว่างที่ผู้เช่ากำลังอ่าน → 409 → หน้าโหลดฉบับล่าสุดให้เอง ---- */
+      {
+        const t2 = (await capi('tenancy.save', { _session: ses2, record: { room: SG_ROOM, tenant: { name: 'ผู้เช่าเซ็นรอบสอง', phone: '0811110001' }, moveInDate: '2026-12-02', contractStart: '2026-12-02', contractMonths: 12 } })).data.tenancy;
+        const tok2 = (await capi('signLink.issue', { _session: ses2, tenancyId: t2.id })).data.token;
+        const c2 = await browser.newContext(phone), p2 = await c2.newPage(), e2 = [];
+        p2.on('pageerror', e => e2.push(String(e)));
+        await routeTo(c2, /^https:\/\/rent\.example\.workers\.dev\//, (pth, init) => rget(pth, Object.assign({}, init, { headers: Object.assign({}, init.headers, { 'cf-connecting-ip': '203.0.113.78' }) })));
+        await p2.goto(RENT + '/sign/' + tok2);
+        await p2.waitForSelector('#cons', { timeout: 20000 }).catch(() => {});
+        check('360px: หน้าเซ็นเปิดครั้งแรกยังไม่มีข้อความแจ้งสัญญาเปลี่ยน', (await p2.$$('#notice')).length, 0);
+        await p2.check('#cons'); await p2.fill('#nm', 'ผู้เช่าเซ็นรอบสอง');
+        await p2.locator('#pad').scrollIntoViewIfNeeded();
+        const bb2 = await p2.$eval('#pad', e => { const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; });
+        await p2.mouse.move(bb2.x + 20, bb2.y + 40); await p2.mouse.down(); await p2.mouse.move(bb2.x + bb2.w / 2, bb2.y + bb2.h - 30, { steps: 8 }); await p2.mouse.move(bb2.x + bb2.w - 20, bb2.y + 30, { steps: 8 }); await p2.mouse.up();
+        await capi('contract.saveRoomText', { _session: ses2, tenancyId: t2.id, html: '<p>ข้อความใหม่หลังผู้เช่าเปิดอ่านแล้ว</p>' });
+        await p2.click('#go');
+        await p2.waitForSelector('#notice', { timeout: 15000 }).catch(() => {});
+        await settle();
+        check('360px: สัญญาถูกแก้ระหว่างอ่าน → กดเซ็นแล้วหน้าโหลดฉบับล่าสุดเอง + ข้อความแจ้งภาษาไทย · ไม่เซ็นให้', [/แก้ไขหลังจากที่คุณเปิดอ่าน/.test(await p2.innerText('#notice').catch(() => '')), /ข้อความใหม่หลังผู้เช่าเปิดอ่านแล้ว/.test(await p2.innerText('#root')), cf.app.readRows('SignLinks').filter(r => String(r.tenancyId) === t2.id && r.usedAt).length], [true, true, 0]);
+        check('360px: โหลดใหม่แล้วต้องติ๊กยอมรับ/วาดลายเซ็นใหม่ · ไม่ล้นจอ · ไม่มี JS error', [await p2.isChecked('#cons'), await noOverflow(p2), e2], [false, 0, []]);
+        await c2.close();
+        await capi('tenancy.end', { _session: ses2, id: t2.id, moveOutDate: '2026-12-02' });
+        await capi('tenancy.remove', { _session: ses2, id: t2.id, reason: 'เก็บกวาดเทสต์ 2c-8' });
+        { cf.store.touchSheet('Tenants'); const tg2 = cf.store.loadSheet('Tenants');
+          for (let i = tg2.length - 1; i >= 1; i--) if (tg2[i] && /ผู้เช่าเซ็นรอบสอง/.test(tg2[i].join('|'))) tg2.splice(i, 1);
+          cf.store.flush(); }
+      }
+    }
     for (const [name, opt] of [['คอม', { viewport: { width: 1366, height: 900 } }], ['มือถือ 360px', phone]]) {
       const isPhone = name !== 'คอม';
       const bctx = await browser.newContext(opt);
@@ -2409,7 +2548,52 @@ function makeCtx(db) {
           await mp.click('#idocModePng');
           await mp.waitForSelector('#idocPngImg', { timeout: 15000 }).catch(() => {});
           check(name + ': ใบเสร็จโหมดรูปมือถือ วาดเป็นรูปได้ · ปุ่มดาวน์โหลดใช้ได้ (ไม่มีป้ายส่งแล้ว/ส่งทีละห้อง)', [(await mp.$$('#idocPngImg')).length, await mp.evaluate(() => document.getElementById('idocDownload').disabled), (await mp.$$('#idocQueue, #idocMarkSent')).length], [1, false, 0]);
-          await mp.click('#idocClose');
+          /* ---- ใบเสร็จแรกเข้า RI/RD + ใบแจ้งยอดแรกเข้า (เฟส 2c ขั้น 4) — ข้อมูลจำลองรูปแบบเดียวกับ movein.doc ---- */
+          {
+            const mi = await mp.evaluate(async () => {
+              const hdr = IDOC.data.header, mat = []; for (let y = 0; y < 25; y++) { const r = []; for (let x = 0; x < 25; x++) r.push((x * 7 + y * 3 + x * y) % 3 === 0 ? 1 : 0); mat.push(r); }
+              const base = { payer: 'ผู้เช่าทดสอบ', tenant: 'ผู้เช่าทดสอบ', room: '111', payDate: '2026-12-01', lines: [{ key: 'deposit', label: 'เงินประกัน', satang: 300000 }, { key: 'booking_deduct', label: 'หักค่าจองห้องพัก', satang: -50000 }], amount: 250000, amountText: 'สองพันห้าร้อยบาทถ้วน', channel: 'เงินสด', note: '', receiver: 'ผู้รับ', replacesDocNo: '', cancelReason: '', remainingSatang: 250000, paidSatang: 0 };
+              const recs = [
+                Object.assign({}, base, { id: 'MI-A', kind: 'RD', docNo: 'RD202612000001', status: 'ออกแล้ว', cancelled: false, notice: false, title: 'ใบรับเงินประกัน', pay: null }),
+                Object.assign({}, base, { id: 'MI-B', kind: 'RI', docNo: 'RI202612000001', status: 'ยกเลิก', cancelled: true, notice: false, title: 'ใบเสร็จรับเงิน (แรกเข้า)', cancelReason: 'ทดสอบ', pay: null }),
+                Object.assign({}, base, { id: 'MI-C', kind: 'RI', docNo: '', status: 'รอชำระ', cancelled: false, notice: true, title: 'ใบแจ้งยอดแรกเข้า', payDate: '', channel: '', pay: { mode: 'promptpay', qr: { matrix: mat }, bank: 'ธนาคารทดสอบ', accountName: 'หอพัก', accountNo: '1234566789' } })
+              ];
+              const bills = idocMoveInBills(recs);
+              IDOC.kind = 'rcpt'; IDOC.data = { month: '', header: hdr, bills: bills, skipped: [], warnings: [] }; IDOC.mode = 'a4'; IDOC.pngs = {}; IDOC.queue = null; IDOC.blobs = {}; IDOC.blobReady = {};
+              const out = {};
+              ['MI-A', 'MI-B', 'MI-C'].forEach(k => { const b = idocBill(k); const d = document.createElement('div'); d.innerHTML = idocSheetHtml(b); out[k] = { txt: d.innerText || d.textContent, qr: d.querySelectorAll('svg.idoc-qr').length, wm: [].map.call(d.querySelectorAll('.idoc-wm'), x => x.textContent), sheets: d.querySelectorAll('.idoc-sheet').length, neg: d.querySelectorAll('td.neg').length, send: idocCanSend(b) }; });
+              const cv = await idocPng(idocBill('MI-C')), cv2 = await idocPng(idocBill('MI-A'));
+              out.png = [cv.width, cv.height > 800, cv2.width, cv2.height > 800];
+              return out;
+            });
+            check(name + ': 2c — ใบรับเงินประกัน RD: หัวเอกสาร · บรรทัดติดลบมีเครื่องหมาย − · ไม่มี QR · ต้นฉบับ+สำเนา · ส่งได้', [/ใบรับเงินประกัน/.test(mi['MI-A'].txt), /RD202612000001/.test(mi['MI-A'].txt), /−500\.00/.test(mi['MI-A'].txt), mi['MI-A'].neg >= 1, mi['MI-A'].qr, mi['MI-A'].wm, mi['MI-A'].sheets >= 1, mi['MI-A'].send], [true, true, true, true, 0, [], true, true]);
+            check(name + ': 2c — ใบที่ยกเลิก: ลายน้ำ "ยกเลิก" · ส่งไม่ได้', [mi['MI-B'].wm.length > 0 && mi['MI-B'].wm.every(x => x === 'ยกเลิก'), mi['MI-B'].send, /ถูกยกเลิกแล้ว/.test(mi['MI-B'].txt)], [true, false, true]);
+            check(name + ': 2c — ใบแจ้งยอดแรกเข้า (ร่าง): หัว · "ยังไม่ออกเลขที่" · มี QR · ไม่มีลายน้ำ · ส่งได้ · ไม่มี "รวมรับเงิน"', [/ใบแจ้งยอดแรกเข้า/.test(mi['MI-C'].txt), /ยังไม่ออกเลขที่/.test(mi['MI-C'].txt), mi['MI-C'].qr >= 1, mi['MI-C'].wm.length, mi['MI-C'].send, /รวมรับเงิน/.test(mi['MI-C'].txt)], [true, true, true, 0, true, false]);
+            check(name + ': 2c — รูปมือถือ (Canvas) กว้าง 1080px วาดได้ทั้งใบแจ้งยอดมี QR และใบ RD', mi.png, [1080, true, 1080, true]);
+            await mp.evaluate(() => idocClose());
+          }
+          /* ---- บันทึกสภาพห้อง (เฟส 2c ส่วน E) — ข้อมูลจำลองรูปแบบเดียวกับ roomCond.get ---- */
+          {
+            const rm = await mp.evaluate(() => {
+              const items = ['แอร์', 'ตู้เสื้อผ้า', 'เตียง 5 ฟุต'].map((l, i) => ({ label: l, present: i !== 2, ok: i === 0, note: i === 1 ? 'มีรอยขีด <b>x</b>' : '', photos: [] }));
+              const data = { tenancyId: 'TC-X', room: '111', phase: 'in', saved: false, record: null, items: items, tenant: 'ผู้เช่าทดสอบ', moveInDate: '2026-12-01', header: { name: 'หอพักทดสอบ', address: 'ที่อยู่', signer: 'ผู้ให้เช่า' } };
+              const h = document.createElement('div'); h.id = 'rmcTestHost'; document.getElementById('view').appendChild(h);
+              RMC.host = h; RMC.data = data; RMC.items = JSON.parse(JSON.stringify(items)); RMC.tenancyId = 'TC-X'; RMC.phase = 'in'; rmcRender();
+              const ed = { rows: h.querySelectorAll('.rmc-it').length, notes: h.querySelectorAll('.rmc-note').length, save: !!h.querySelector('#rmcSave'), print: !!h.querySelector('#rmcPrint'), addPhoto: h.querySelectorAll('.rmc-ph .btn').length };
+              rmcSet(0, 'present', false);
+              ed.afterOff = [h.querySelectorAll('.rmc-it.off').length, RMC.items[0].ok];
+              RMC.data = Object.assign({}, data, { header: null }); rmcRender();
+              ed.viewer = [h.querySelectorAll('input:not([disabled])').length, !!h.querySelector('#rmcSave'), h.querySelectorAll('.rmc-ph').length];
+              const d = document.createElement('div'); d.innerHTML = rmcA4Html(data, {});
+              const sheet = d.innerText;
+              h.parentNode.removeChild(h);
+              return { ed: ed, sheet: sheet, rows: d.querySelectorAll('tbody tr').length, xss: d.querySelectorAll('b').length, lines: rmcItemsToLines('["ก","ข"]') + '|' + rmcItemsToLines('ค\nง') };
+            });
+            check(name + ': 2c — ตัวแก้ไขสภาพห้อง: 3 รายการ · ช่องหมายเหตุ/ปุ่มบันทึก/พิมพ์/เพิ่มรูปครบ · เอา "มีในห้อง" ออก = ขึ้นสีจาง และสภาพดีถูกปิด', [rm.ed.rows, rm.ed.notes, rm.ed.save, rm.ed.print, rm.ed.addPhoto, rm.ed.afterOff], [3, 3, true, true, 3, [2, false]]);
+            check(name + ': 2c — ผู้ดูอย่างเดียว: ไม่มีช่องกรอก/ปุ่มบันทึก/ปุ่มรูป', rm.ed.viewer, [0, false, 0]);
+            check(name + ': 2c — A4 บันทึกสภาพห้อง: หัวเรื่อง · ห้อง/ผู้เช่า · 3 แถว · ✓ ✗ – · ข้อความหมายเหตุ escape (ไม่มีแท็ก b) · ช่องลงชื่อ', [/บันทึกสภาพห้อง \(แนบท้ายสัญญา\)/.test(rm.sheet), /ห้อง 111/.test(rm.sheet) && /ผู้เช่าทดสอบ/.test(rm.sheet), rm.rows, /✓/.test(rm.sheet) && /✗/.test(rm.sheet), /มีรอยขีด <b>x<\/b>/.test(rm.sheet), rm.xss, /ผู้ให้เช่า/.test(rm.sheet) && /ผู้เช่า/.test(rm.sheet)], [true, true, 3, true, true, 3, true]);
+            check(name + ': 2c — แปลงค่าตั้ง JSON → หนึ่งบรรทัดต่อรายการ', rm.lines, 'ก\nข|ค\nง');
+          }
           // แท็บ ใบเสร็จ: รายการ · เปิด · ยกเลิก (เหตุผล) · ออกใหม่แทน
           const rcRow = cf.app.readRows('BillPayments').filter(r => r.docNo === done)[0];
           await mp.evaluate(() => { PY.tab = 'rcpt'; PY.rcMonth = ''; return pyReload(); });
@@ -2696,7 +2880,23 @@ function makeCtx(db) {
         check(name + ': 2a — หน้าต่างห้อง: แท็บ ห้อง · ผู้เช่า · สัญญาเช่า · ชำระเงิน', await mp.$$eval('#tnrTabs .bs-tab', e => e.map(x => x.innerText.trim())), ['ห้อง', 'ผู้เช่า', 'สัญญาเช่า', 'ชำระเงิน']);
         await mp.click('#tnrTab-tenant');
         const tp = await mp.innerText('#tnrPane-tenant');
-        check(name + ': 2a — แท็บผู้เช่า: ผู้ดูแลเห็นข้อมูลเต็มตามป้าย Horga + ปุ่มแก้ไข/เพิ่มผู้พักร่วม', [tp.indexOf(FULL) >= 0, /เลขบัตรประชาชน/.test(tp), tp.indexOf('1111111111119') >= 0, /ที่อยู่/.test(tp), await mp.$$eval('#tnrEditTenant, #tnrAddCo', e => e.length)], [true, true, true, true, 2]);
+        check(name + ': 2a — แท็บผู้เช่า: ผู้ดูแลเห็นข้อมูลเต็มตามป้าย Horga + ปุ่มแก้ไข/เพิ่มผู้พักร่วม', [tp.indexOf(FULL) >= 0, /เลขบัตรประชาชน/.test(tp), tp.indexOf('1111111111119') < 0 && /1119/.test(tp), /ที่อยู่/.test(tp), await mp.$$eval('#tnrEditTenant, #tnrAddCo', e => e.length)], [true, true, true, true, 2]);
+        // 2c-6: ฟอร์มแก้ไขผู้เช่า (ผู้ดูแล) เห็นเลขเต็ม + ส่วนรูปบัตร แนบ/เปิดดู/ลบได้
+        await mp.click('#tnrEditTenant');
+        await mp.waitForSelector('.tdi-file', { state: 'attached', timeout: 10000 }).catch(() => {});
+        check(name + ': 2c-6 — ฟอร์มแก้ไขผู้เช่า: เลขบัตรเต็มอยู่ในช่องกรอก · มีส่วนรูปบัตร', [await mp.$eval('#f_idCard', e => e.value), await mp.$$eval('.tdi-file', e => e.length)], ['1111111111119', 1]);
+        await mp.setInputFiles('.tdi-file', { name: 'id.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64') });
+        await mp.waitForSelector('.tdi-view', { timeout: 15000 }).catch(() => {});
+        check(name + ': 2c-6 — แนบรูปบัตรแล้วขึ้นในรายการ (ยังไม่แสดงรูปเอง)', [await mp.$$eval('.tdi-view', e => e.length), await mp.$$eval('.tdi-img img', e => e.length)], [1, 0]);
+        await mp.click('.tdi-view');
+        await mp.waitForSelector('.tdi-img img', { timeout: 10000 }).catch(() => {});
+        check(name + ': 2c-6 — เปิดดูแล้วขึ้นรูป', await mp.$$eval('.tdi-img img', e => e.map(x => /^data:image\//.test(x.src))), [true]);
+        await mp.click('.tdi-del'); await mp.waitForFunction(() => /กดอีกครั้ง/.test((document.querySelector('.tdi-del') || {}).innerText || ''), null, { timeout: 5000 }).catch(() => {});
+        await mp.click('.tdi-del');
+        await mp.waitForFunction(() => !document.querySelector('.tdi-view'), null, { timeout: 10000 }).catch(() => {});
+        check(name + ': 2c-6 — ลบ (กด 2 ครั้ง) แล้วรายการว่าง', await mp.$$eval('.tdi-view', e => e.length), 0);
+        await mp.click('#tnfCancel');
+        await mp.waitForSelector('#tnrTabs', { timeout: 15000 }).catch(() => {});
         await mp.click('#tnrTab-contract');
         const cp = await mp.innerText('#tnrPane-contract');
         check(name + ': 2a — แท็บสัญญาเช่า: วันที่/ระยะ/สถานะ/เงินประกัน + ปุ่ม แก้ไขข้อมูลสัญญา · ต่อสัญญา · บันทึกวันย้ายออก', [/ใกล้หมดสัญญา/.test(cp), /3,000\.00/.test(cp), await mp.$$eval('#tnrEditC, #tnrRenew, #tnrEnd', e => e.map(x => x.innerText.replace(/\s+/g, ' ').trim()))],
@@ -2743,6 +2943,149 @@ function makeCtx(db) {
         await mp.waitForFunction(() => !document.getElementById('tnrEnd'), null, { timeout: 15000 }).catch(() => {});
         check(name + ': 2a — บันทึกวันย้ายออก (ผู้ดูแล): การเข้าพักจบ ห้อง 512 กลับเป็นว่าง', [cf.app.readRows('Tenancies').filter(r => r.room === '512')[0].status, cf.app.readRows('Rooms').filter(r => r.room === '512')[0].status], ['ended', 'ว่าง']);
         await mp.evaluate(() => closeModal());
+
+        /* ---- เข้าพักรายเดือน (เฟส 2c ขั้น D) — ห้อง 512 ว่างอยู่ · ทำครบทุกขั้นที่จอ 360px ---- */
+        {
+          const MR = '512', wvp = mp.viewportSize(), WZN = 'ผู้เช่าวิซาร์ด ' + name;
+          await capi('billRoom.save', { _session: ses2, rooms: [MR], patch: { rentRoom: 3200, rentFurniture: 300 } });
+          await mp.setViewportSize({ width: 360, height: 800 });
+          await mp.evaluate(r => openRoom(r, 'tenant'), MR); await mp.waitForSelector('#tnrMoveIn', { timeout: 15000 }).catch(() => {});
+          check(name + ' 360px: 2c-D — ห้องว่างมีปุ่ม "เข้าพักรายเดือน" คู่กับปุ่มบันทึกผู้เข้าพักเดิม · ไม่ล้นจอ', [(await mp.innerText('#tnrMoveIn').catch(() => '')).trim(), (await mp.$$('#tnrNew')).length, await noOverflow(mp)], ['🏠 เข้าพักรายเดือน', 1, 0]);
+          await mp.click('#tnrMoveIn'); await mp.waitForSelector('#miwStepper', { timeout: 15000 }).catch(() => {});
+          check(name + ' 360px: 2c-D — ขั้นตอน 5 ขั้น (ผู้เช่า · สัญญา · มิเตอร์แรกเข้า · สภาพห้อง · รับเงิน) · ขั้น 3-5 ปิดไว้จนกว่าจะมีการเข้าพัก · ไม่ล้นจอ',
+            [await mp.$$eval('#miwStepper .miw-st', e => e.map(x => x.innerText.replace(/\s+/g, ' ').trim())), await mp.$$eval('#miwStepper .miw-st', e => e.map(x => x.disabled)), await noOverflow(mp)],
+            [['1. ผู้เช่า', '2. สัญญา', '3. มิเตอร์แรกเข้า', '4. สภาพห้อง', '5. รับเงิน'], [false, false, true, true, true], 0]);
+          // ขั้น 1: ผู้เช่าใหม่
+          await mp.click('#miwNext'); await mp.waitForTimeout(200);
+          check(name + ' 360px: 2c-D — ไม่กรอกชื่อ → ไม่ไปต่อ (ยังอยู่ขั้น 1)', [await mp.evaluate(() => MIW.step), cf.app.readRows('Tenants').filter(r => r.name === WZN).length], [1, 0]);
+          await mp.fill('#f_name', WZN); await mp.fill('#f_phone', '0877770512');
+          check(name + ' 360px: 2c-D — ขั้น 1 ไม่ล้นจอ (ฟอร์มผู้เช่า)', await noOverflow(mp), 0);
+          await mp.click('#miwNext'); await mp.waitForSelector('#f_moveInDate', { timeout: 5000 }).catch(() => {});
+          check(name + ' 360px: 2c-D — ขั้น 1 ไม่บันทึกอะไร (ยังไม่มีผู้เช่า/การเข้าพัก) · ขึ้นขั้น 2', [cf.app.readRows('Tenants').filter(r => r.name === WZN).length, cf.app.readRows('Tenancies').filter(r => r.room === MR && r.status === 'active').length, await mp.evaluate(() => MIW.step)], [0, 0, 2]);
+          // ขั้น 2: สัญญา + เงินประกัน + หักค่าจอง
+          await mp.fill('#f_moveInDate', dIso(0)); await mp.fill('#f_contractStart', dIso(0)); await mp.fill('#f_contractMonths', '12');
+          await mp.fill('#miwDepL0', 'เงินประกัน'); await mp.fill('#miwDepA0', '3000');
+          await mp.click('#miwDepAdd'); await mp.fill('#miwDepL1', 'ค่าคีย์การ์ด'); await mp.fill('#miwDepA1', '200');
+          await mp.fill('#miwBkAmt', '500'); await mp.fill('#miwBkNote', 'จอง 1 ธ.ค.');
+          check(name + ' 360px: 2c-D — ขั้น 2: สรุปเงินประกันรวม 3,200 · หักค่าจอง 500 · ต้องรับจริง 2,700 · ไม่ล้นจอ', [await mp.innerText('#miwDepTot'), (await mp.$$('#miwTpl')).length, await noOverflow(mp)], ['รวมเงินประกัน 3,200.00 บาท · หักค่าจอง 500.00 · ต้องรับจริง 2,700.00 บาท', 1, 0]);
+          await mp.fill('#miwBkAmt', '9999'); await mp.click('#miwNext'); await mp.waitForTimeout(300);
+          check(name + ' 360px: 2c-D — หักค่าจองเกินเงินประกัน → ไม่บันทึก', [cf.app.readRows('Tenancies').filter(r => r.room === MR && r.status === 'active').length, await mp.evaluate(() => MIW.step)], [0, 2]);
+          await mp.fill('#miwBkAmt', '500'); await mp.click('#miwNext'); await mp.waitForSelector('#miwElec', { timeout: 15000 }).catch(() => {});
+          const ten = cf.app.readRows('Tenancies').filter(r => r.room === MR && r.status === 'active')[0] || {};
+          const rd0 = cf.app.readRows('MoveInReceipts').filter(r => r.tenancyId === ten.id && r.kind === 'RD')[0] || {};
+          check(name + ' 360px: 2c-D — บันทึกสัญญา: สร้างผู้เช่า+การเข้าพักพร้อมกัน · เงินประกัน 3,200 · ร่างใบ RD ยอด 2,700 (มีบรรทัดหักค่าจองติดลบ)', [cf.app.readRows('Tenants').filter(r => r.name === WZN).length, Number(ten.depositSatang), ten.moveInDate, rd0.status, Number(rd0.amountSatang), JSON.parse(rd0.lines || '[]').map(l => l.key + ':' + l.satang)], [1, 320000, dIso(0), 'รอชำระ', 270000, ['deposit:300000', 'deposit:20000', 'booking_deduct:-50000']]);
+          // ขั้น 3: มิเตอร์
+          check(name + ' 360px: 2c-D — ขั้น 3 มีช่องเลขไฟ/น้ำ + ปุ่มข้าม · ไม่ล้นจอ', [(await mp.$$('#miwElec, #miwWater, #miwSkip')).length, await noOverflow(mp)], [3, 0]);
+          await mp.fill('#miwElec', '1500'); await mp.fill('#miwWater', '30'); await mp.click('#miwNext');
+          await mp.waitForSelector('#miwCondHost .rmc-it', { timeout: 15000 }).catch(() => {});
+          const mrows = cf.app.readRows('BillMeters').filter(r => r.room === MR);
+          const ten2 = cf.app.readRows('Tenancies').filter(r => r.id === ten.id)[0];
+          check(name + ' 360px: 2c-D — มิเตอร์แรกเข้า: จุด "ตั้งต้น" ไฟ 1500/น้ำ 30 เดือนของวันเข้าพัก วันอ่าน = วันเข้าพัก · จดลงสัญญา', [mrows.map(r => [r.kind, r.type, Number(r.value), r.month, r.readAt].join('|')).sort(), ten2.meterElecIn, ten2.meterWaterIn], [['น้ำ|ตั้งต้น|30|' + dIso(0).slice(0, 7) + '|' + dIso(0), 'ไฟ|ตั้งต้น|1500|' + dIso(0).slice(0, 7) + '|' + dIso(0)], '1500', '30']);
+          // ขั้น 4: สภาพห้อง
+          check(name + ' 360px: 2c-D — ขั้น 4 แสดงรายการทรัพย์สิน 16 รายการ · ปุ่มบันทึก/พิมพ์ · ไม่ล้นจอ', [(await mp.$$('#miwCondHost .rmc-it')).length, (await mp.$$('#rmcSave, #miwCondPrint')).length, await noOverflow(mp)], [16, 2, 0]);
+          await mp.click('#rmcSave'); await mp.waitForFunction(() => RMC.data && RMC.data.saved, null, { timeout: 15000 }).catch(() => {});
+          check(name + ' 360px: 2c-D — บันทึกสภาพห้อง: เก็บ 16 รายการ ช่วง in', [cf.app.readRows('RoomConditions').filter(r => r.tenancyId === ten.id && r.phase === 'in').length, JSON.parse((cf.app.readRows('RoomConditions').filter(r => r.tenancyId === ten.id)[0] || { items: '[]' }).items).length], [1, 16]);
+          // ขั้น 5: รับเงิน
+          await mp.click('#miwNext'); await mp.waitForSelector('#miwCard_RI', { timeout: 15000 }).catch(() => {});
+          const ri0 = cf.app.readRows('MoveInReceipts').filter(r => r.tenancyId === ten.id && r.kind === 'RI')[0] || {};
+          check(name + ' 360px: 2c-D — ขั้น 5: สร้างร่าง RI ให้เอง (ค่าเช่า 3,200 + เฟอร์ฯ 300 = 3,500) · มีใบ RD ร่างจากขั้น 2 · ปุ่มยืนยัน/QR/บันทึกร่าง · ไม่ล้นจอ',
+            [ri0.status, Number(ri0.amountSatang), JSON.parse(ri0.lines || '[]').map(l => l.key), (await mp.$$('#miwCard_RI, #miwCard_RD')).length, (await mp.$$('#miwConfirm_RI, #miwConfirm_RD, #miwQr_RI, #miwSave_RD')).length, await noOverflow(mp)],
+            ['รอชำระ', 350000, ['rent', 'furniture'], 2, 4, 0]);
+          // แก้บรรทัด RI แล้วบันทึกร่าง
+          await mp.fill('#miwA_RI_0', '3100'); await mp.click('#miwSave_RI');
+          await mp.waitForFunction(id => { const r = MIW.rc.RI && MIW.rc.RI.rec; return r && r.amountSatang === 340000; }, null, { timeout: 15000 }).catch(() => {});
+          check(name + ' 360px: 2c-D — แก้ค่าเช่าเป็น 3,100 → บันทึกร่างได้ ยอด 3,400', Number(cf.app.readRows('MoveInReceipts').filter(r => r.id === ri0.id)[0].amountSatang), 340000);
+          await mp.fill('#miwA_RI_0', 'abc'); await mp.click('#miwSave_RI'); await mp.waitForTimeout(300);
+          check(name + ' 360px: 2c-D — จำนวนเงินผิดรูปแบบ → ไม่บันทึก ยอดเดิมคงอยู่', Number(cf.app.readRows('MoveInReceipts').filter(r => r.id === ri0.id)[0].amountSatang), 340000);
+          await mp.fill('#miwA_RI_0', '3200');
+          // ใบแจ้งยอด + QR (ร่าง)
+          await mp.click('#miwQr_RI'); await mp.waitForSelector('#idocRoot .idoc-sheet', { timeout: 20000 }).catch(() => {});
+          check(name + ' 360px: 2c-D — เปิดใบแจ้งยอดแรกเข้าจากวิซาร์ด (ร่างถูกบันทึกก่อน เป็น 3,500)', [await mp.evaluate(() => IDOC.data.bills[0].title), await mp.evaluate(() => IDOC.data.bills[0].amount), Number(cf.app.readRows('MoveInReceipts').filter(r => r.id === ri0.id)[0].amountSatang)], ['ใบแจ้งยอดแรกเข้า', 350000, 350000]);
+          await mp.click('#idocClose'); await mp.waitForSelector('#miwCard_RI', { timeout: 5000 }).catch(() => {});
+          // ยืนยันรับเงิน RI (เงินสด วันนี้)
+          await mp.fill('#miwDate_RI', dIso(0)); await mp.click('#miwConfirm_RI');
+          await mp.waitForSelector('#idocRoot .idoc-sheet', { timeout: 20000 }).catch(() => {});
+          const riDone = cf.app.readRows('MoveInReceipts').filter(r => r.id === ri0.id)[0];
+          check(name + ' 360px: 2c-D — ยืนยันรับเงิน RI: ออกเลข RI เปิดใบเสร็จทันที · รายรับค่าเช่าลง Finance', [riDone.status, /^RI\d{12}$/.test(riDone.docNo), await mp.evaluate(() => IDOC.data.bills[0].docNo) === riDone.docNo, cf.app.readRows('Finance').filter(f => String(f.note || '').indexOf(riDone.docNo) === 0).length], ['ออกแล้ว', true, true, 1]);
+          await mp.click('#idocClose'); await mp.waitForSelector('#miwCard_RI .b.ok', { timeout: 10000 }).catch(() => {});
+          check(name + ' 360px: 2c-D — หลังออก RI: การ์ดแสดงเลขที่ + ปุ่มเปิดใบเสร็จ · RD ยังเป็นร่าง · ไม่ล้นจอ', [/RI\d{12}/.test(await mp.innerText('#miwCard_RI')), (await mp.$$('#miwOpenDoc_RI')).length, (await mp.$$('#miwConfirm_RD')).length, await noOverflow(mp)], [true, 1, 1, 0]);
+          // RD โอน: ต้องเลือกบัญชี
+          await mp.selectOption('#miwChan_RD', 'โอน');
+          await mp.click('#miwConfirm_RD'); await mp.waitForTimeout(300);
+          check(name + ' 360px: 2c-D — รับ RD แบบโอนโดยไม่เลือกบัญชี → ไม่ออกเลข', cf.app.readRows('MoveInReceipts').filter(r => r.id === rd0.id)[0].status, 'รอชำระ');
+          await mp.selectOption('#miwChan_RD', 'เงินสด'); await mp.fill('#miwDate_RD', dIso(0)); await mp.click('#miwConfirm_RD');
+          await mp.waitForSelector('#idocRoot .idoc-sheet', { timeout: 20000 }).catch(() => {});
+          const rdDone = cf.app.readRows('MoveInReceipts').filter(r => r.id === rd0.id)[0];
+          check(name + ' 360px: 2c-D — ยืนยัน RD: เลข RD · ไม่ลง Finance · ใบมีบรรทัดหักค่าจองติดลบ', [rdDone.status, /^RD\d{12}$/.test(rdDone.docNo), cf.app.readRows('Finance').filter(f => String(f.note || '').indexOf(rdDone.docNo) >= 0).length, await mp.evaluate(() => IDOC.data.bills[0].lines.map(l => l.satang))], ['ออกแล้ว', true, 0, [300000, 20000, -50000]]);
+          await mp.click('#idocClose'); await mp.waitForTimeout(300);
+          check(name + ' 360px: 2c-D — ออกครบทั้งสองใบ: ขั้นตอนทั้ง 5 ติ๊กเสร็จ', await mp.$$eval('#miwStepper .miw-st.done', e => e.length), 5);
+          // เปิดห้องใหม่: ทำต่อได้ (ขั้นสุดท้าย) + แท็บชำระเงินแสดงใบ
+          await mp.click('#miwClose'); await mp.waitForSelector('#tnrTabs', { timeout: 15000 }).catch(() => {});
+          check(name + ' 360px: 2c-D — ปิดวิซาร์ดกลับหน้าต่างห้อง · แท็บผู้เช่ามีปุ่ม "ขั้นตอนเข้าพัก" แทนปุ่มเริ่ม', [(await mp.$$('#tnrMoveInResume')).length, (await mp.$$('#tnrMoveIn')).length], [1, 0]);
+          await mp.click('#tnrTab-pay');
+          check(name + ' 360px: 2c-D — แท็บชำระเงินแสดงใบ RI/RD ที่ออกแล้ว พร้อมปุ่มเปิดใบเสร็จ · ไม่ล้นจอ', [(await mp.$$('#tnrMiTable tbody tr')).length, (await mp.$$('#tnrMiTable [data-mi-open]')).length, /RI\d{12}/.test(await mp.innerText('#tnrMiTable')), await noOverflow(mp)], [2, 2, true, 0]);
+          await mp.click('#tnrMiTable [data-mi-open]'); await mp.waitForSelector('#idocRoot .idoc-sheet', { timeout: 20000 }).catch(() => {});
+          check(name + ' 360px: 2c-D — เปิดใบจากแท็บชำระเงิน', (await mp.$$('#idocRoot .idoc-sheet')).length > 0, true);
+          await mp.click('#idocClose');
+          await mp.click('#tnrTab-tenant'); await mp.click('#tnrMoveInResume'); await mp.waitForSelector('#miwStepper', { timeout: 15000 }).catch(() => {});
+          check(name + ' 360px: 2c-D — เปิดขั้นตอนเข้าพักซ้ำ: เริ่มที่ขั้นรับเงิน (ขั้นก่อนหน้าเสร็จหมดแล้ว) · ไม่ล้นจอ', [await mp.evaluate(() => MIW.step), await mp.$$eval('#miwStepper .miw-st.done', e => e.length), await noOverflow(mp)], [5, 5, 0]);
+          for (const w of [768, 1280, 1920]) {
+            await mp.setViewportSize({ width: w, height: 900 });
+            check(name + ' ' + w + 'px: 2c-D — วิซาร์ดขั้นรับเงินไม่ล้นจอ', await noOverflow(mp), 0);
+          }
+          await mp.evaluate(() => closeModal());
+          // เก็บกวาด: ยกเลิกใบ + จบการเข้าพัก (ห้อง 512 กลับเป็นว่าง)
+          await capi('movein.cancel', { _session: ses2, id: ri0.id, reason: 'ล้างข้อมูลทดสอบ' });
+          await capi('movein.cancel', { _session: ses2, id: rd0.id, reason: 'ล้างข้อมูลทดสอบ' });
+          await capi('tenancy.end', { _session: ses2, id: ten.id, moveOutDate: dIso(0), reason: 'ล้างข้อมูลทดสอบ' });
+
+          /* ---- 2c-8 รอบแก้สุดท้าย (หน้าจอ): ออกแทนอ้างเลขเดิม · ล้างบรรทัดเงินประกัน = ยกเลิกร่าง RD · ยอด 0 ถามก่อน · จบการเข้าพักเตือนร่าง ---- */
+          {
+            const rooms = () => cf.app.readRows('MoveInReceipts');
+            const E = (await capi('tenancy.save', { _session: ses2, record: { room: MR, tenant: { name: 'ผู้เช่ารอบแก้ ' + name, phone: '0866660512' }, moveInDate: dIso(0), contractStart: dIso(0), contractMonths: 12, depositSatang: 100000 } })).data.tenancy;
+            await capi('movein.draft.save', { _session: ses2, record: { tenancyId: E.id, kind: 'RD', lines: [{ key: 'deposit', label: 'เงินประกัน', satang: 100000 }] } });
+            await capi('movein.draft.save', { _session: ses2, record: { tenancyId: E.id, kind: 'RI', lines: [{ key: 'rent', label: 'ค่าเช่า', satang: 320000 }] } });
+            const riE = rooms().filter(r => r.tenancyId === E.id && r.kind === 'RI')[0];
+            await capi('movein.confirm', { _session: ses2, id: riE.id, payDate: dIso(0), channel: 'เงินสด', expectUpdatedAt: riE.updatedAt });
+            const riE2 = rooms().filter(r => r.id === riE.id)[0];
+            await capi('movein.cancel', { _session: ses2, id: riE.id, reason: 'ทดสอบออกแทน' });
+            // วิซาร์ด: ขั้น 5 สร้างร่าง RI ใหม่เอง ต้องอ้างเลขที่ยกเลิกล่าสุด
+            await mp.evaluate(r => openRoom(r, 'tenant'), MR); await mp.waitForSelector('#tnrMoveInResume', { timeout: 15000 }).catch(() => {});
+            await mp.click('#tnrMoveInResume'); await mp.waitForSelector('#miwStepper', { timeout: 15000 }).catch(() => {});
+            await mp.evaluate(() => miwGo(5)); await mp.waitForSelector('#miwCard_RI', { timeout: 15000 }).catch(() => {});
+            const riNew = rooms().filter(r => r.tenancyId === E.id && r.kind === 'RI' && r.status === 'รอชำระ')[0] || {};
+            check(name + ' 360px: 2c-8 — ออกแทนจากวิซาร์ด: ร่าง RI ใหม่อ้างเลขใบที่ยกเลิกล่าสุด', [riE2.status, riNew.replacesDocNo], ['ออกแล้ว', riE2.docNo]);
+            // ขั้น 2: ล้างบรรทัดเงินประกันทั้งหมด → ร่าง RD ถูกยกเลิก
+            await mp.evaluate(() => miwGo(2)); await mp.waitForSelector('#miwDepL0', { timeout: 15000 }).catch(() => {});
+            await mp.fill('#miwDepL0', ''); await mp.fill('#miwDepA0', '');
+            await mp.click('#miwNext'); await mp.waitForTimeout(800); await settle();
+            check(name + ' 360px: 2c-8 — ล้างบรรทัดเงินประกันทั้งหมดที่ขั้น 2: ร่าง RD ถูกยกเลิก · เงินประกันในการเข้าพักว่าง', [rooms().filter(r => r.tenancyId === E.id && r.kind === 'RD').map(r => r.status), String(cf.app.readRows('Tenancies').filter(r => r.id === E.id)[0].depositSatang || '')], [['ยกเลิก'], '']);
+            // RD ยอดรวม 0: ยืนยันต้องถามก่อน (ปฏิเสธ → ไม่ออกเลข · ตอบตกลง → ออกเลข)
+            await capi('movein.draft.save', { _session: ses2, record: { tenancyId: E.id, kind: 'RD', lines: [{ key: 'deposit', label: 'เงินประกัน', satang: 50000 }, { key: 'booking_deduct', label: 'หักค่าจองห้องพัก', satang: -50000 }] } });
+            await mp.evaluate(() => miwGo(5)); await mp.waitForSelector('#miwCard_RD', { timeout: 15000 }).catch(() => {});
+            let asked = [];
+            mp.once('dialog', async d => { asked.push(d.message()); await d.dismiss(); });
+            await mp.fill('#miwDate_RD', dIso(0)); await mp.click('#miwConfirm_RD'); await mp.waitForTimeout(500);
+            const rdZ1 = rooms().filter(r => r.tenancyId === E.id && r.kind === 'RD' && r.status === 'รอชำระ')[0];
+            check(name + ' 360px: 2c-8 — RD ยอด 0: ถาม "ใช้เลขใบเสร็จ 1 เลข" · กดยกเลิก → ไม่ออกเลข', [asked.length, /ยอด 0 บาท จะใช้เลขใบเสร็จ 1 เลข/.test(asked[0] || ''), !!rdZ1], [1, true, true]);
+            mp.once('dialog', async d => { asked.push(d.message()); await d.accept(); });
+            await mp.click('#miwConfirm_RD'); await mp.waitForSelector('#idocRoot .idoc-sheet', { timeout: 20000 }).catch(() => {}); await settle();
+            const rdZ2 = rooms().filter(r => r.id === (rdZ1 || {}).id)[0] || {};
+            check(name + ' 360px: 2c-8 — RD ยอด 0: กดตกลง → ออกเลข RD · ยอด 0 · เลขเงินประกันลงข้อมูลการเข้าพัก', [rdZ2.status, Number(rdZ2.amountSatang), cf.app.readRows('Tenancies').filter(r => r.id === E.id)[0].depositDocNo === rdZ2.docNo], ['ออกแล้ว', 0, true]);
+            await mp.click('#idocClose').catch(() => {}); await mp.evaluate(() => closeModal());
+            // จบการเข้าพัก: ร่างค้าง → หน้าต่างเตือน + ยกเลิกอัตโนมัติ
+            await capi('movein.draft.save', { _session: ses2, record: { tenancyId: E.id, kind: 'RI', lines: [{ key: 'rent', label: 'ค่าเช่า', satang: 100 }] } });
+            await mp.evaluate(r => openRoom(r, 'contract'), MR); await mp.waitForSelector('#tnrEnd', { timeout: 15000 }).catch(() => {});
+            await mp.click('#tnrEnd'); await mp.waitForSelector('#f_moveOutDate', { timeout: 5000 }).catch(() => {});
+            await mp.waitForSelector('#tnrEndDraftWarn', { timeout: 10000 }).catch(() => {});
+            check(name + ' 360px: 2c-8 — กรอกวันย้ายออก: มีข้อความเตือนว่ามีร่างใบที่จะถูกยกเลิก · ไม่ล้นจอ', [(await mp.$$('#tnrEndDraftWarn')).length, /ร่าง/.test(await mp.innerText('#tnrEndDraftWarn').catch(() => '')), await noOverflow(mp)], [1, true, 0]);
+            await mp.fill('#f_moveOutDate', dIso(0)); await mp.click('#tnfSave');
+            await mp.waitForFunction(() => !document.getElementById('f_moveOutDate'), null, { timeout: 15000 }).catch(() => {}); await settle();
+            check(name + ' 360px: 2c-8 — จบการเข้าพักแล้ว: ร่างค้างถูกยกเลิก · ใบ RD ที่ออกแล้วไม่ถูกแตะ', [rooms().filter(r => r.tenancyId === E.id && r.status === 'รอชำระ').length, rooms().filter(r => r.id === (rdZ1 || {}).id)[0].status], [0, 'ออกแล้ว']);
+            await mp.evaluate(() => closeModal());
+          }
+          await mp.setViewportSize(wvp || vp2);
+        }
 
         // ตั้งค่าหอพัก: จำนวนวันแจ้งเตือนใกล้หมดสัญญา
         await mp.evaluate(() => go('billSettings')); await mp.waitForFunction(() => S.page === 'billSettings' && typeof BS !== 'undefined' && BS.data && document.querySelector('#view .bs-tab[data-bs-tab="info"]'), null, { timeout: 45000 }).catch(() => {}); await mp.evaluate(() => bsTab('info'));
@@ -2923,6 +3266,7 @@ function makeCtx(db) {
           check(name + ': 2b — สั่งพิมพ์สัญญา: ใส่กฎ @page A4 แนวตั้ง ขอบ 2 ซม. ชั่วคราว (ไม่พึ่ง named page) · ลบออกหลังพิมพ์/ปิดหน้า', [/A4 portrait/.test(ps.seen || ''), /2cm/.test(ps.seen || ''), ps.during, ps.after, ps.closed], [true, true, 1, 0, 0]);
           await mp.click('#ctRoomPrint'); await mp.waitForSelector('#ctSheet', { timeout: 15000 }).catch(() => {});
           await mp.setViewportSize({ width: 360, height: 800 });
+          await mp.waitForTimeout(400);   // รอเลย์เอาต์หลังย่อจอ (กันผลแกว่ง)
           check(name + ' 360px: 2b — หน้าพิมพ์สัญญาไม่ล้นด้านข้าง', [await noOverflow(mp), await mp.$eval('#ctSheet', e => e.getBoundingClientRect().right <= innerWidth + 1)], [0, true]);
           await mp.setViewportSize(vp2);
           await mp.keyboard.press('Escape');

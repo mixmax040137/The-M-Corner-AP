@@ -11,7 +11,7 @@
  * และการล้างรายการหมดอายุตอนล็อกอินก็ลบแถวเหมือนกัน — ให้รอคิวกันทีละคน
  * (คำสั่งอ่านไม่ต้องรอ หน้าเว็บจึงไม่ช้าลง)
  */
-var WRITE_ACTIONS = /\.(save|delete|savePayment|deletePayment|reconcile|setStatus|bulkBook|toggle|import|backupNow|rotateToken|send|login|unlock|logout|setPin|forgetDevice|forgetAllDevices|changePassword|resetPin|signOutAll|saveDraft|issue|cancel|markSent|record|confirm|reject|edit|setLate|applyDocSeeds|applyRoom|renew|addCo|end|remove|migrateApply|syncRoom|setDefault|saveRoomText|resetRoomText|setTemplate)$/;
+var WRITE_ACTIONS = /\.(save|delete|savePayment|deletePayment|reconcile|setStatus|bulkBook|toggle|import|backupNow|rotateToken|send|login|unlock|logout|setPin|forgetDevice|forgetAllDevices|changePassword|resetPin|signOutAll|saveDraft|issue|cancel|markSent|record|confirm|reject|edit|setLate|applyDocSeeds|applyRoom|renew|addCo|end|remove|migrateApply|syncRoom|setDefault|saveRoomText|resetRoomText|setTemplate|openLogged)$/;
 
 function api(action, payload) {
   payload = payload || {};
@@ -284,6 +284,24 @@ var API_ROUTES = {
   'billPay.doc': function (p, role) { return billPayDoc_({ ids: p.ids, role: role }); },
   'billPay.list': function (p, role) { return billPayList_({ month: p.month, room: p.room, status: p.status, role: role }); },
   'billPay.outstanding': function (p, role) { return billPayOutstanding_({ role: role }); },
+
+  /* ---------- ใบเสร็จแรกเข้า RI / ใบรับเงินประกัน RD (เฟส 2c · Cloudflare อย่างเดียว) ---------- */
+  'movein.draft.save': function (p, role) { return moveInDraftSave_({ record: p.record, expectUpdatedAt: p.expectUpdatedAt, by: actorUsername_(p), role: role }); },
+  'movein.confirm': function (p, role) { return moveInConfirm_({ id: p.id, payDate: p.payDate, channel: p.channel, accountId: p.accountId, slips: p.slips, note: p.note, expectUpdatedAt: p.expectUpdatedAt, by: actorUsername_(p), role: role }); },
+  'movein.cancel': function (p, role) { return moveInCancel_({ id: p.id, reason: p.reason, by: actorUsername_(p), role: role }); },
+  'movein.doc': function (p, role) { return moveInDoc_({ ids: p.ids, role: role }); },
+  'roomCond.get': function (p, role) { return roomCondGet_({ tenancyId: p.tenancyId, phase: p.phase, role: role }); },
+  'roomCond.save': function (p, role) { return roomCondSave_({ tenancyId: p.tenancyId, phase: p.phase, items: p.items, expectUpdatedAt: p.expectUpdatedAt, by: actorUsername_(p), role: role }); },
+  'signLink.issue': function (p, role) { return signLinkIssue_({ tenancyId: p.tenancyId, by: actorUsername_(p), role: role }); },
+  'signLink.status': function (p, role) { return signLinkStatus_({ tenancyId: p.tenancyId, role: role }); },
+  'signLink.cancel': function (p, role) { return signLinkRevoke_({ tenancyId: p.tenancyId, by: actorUsername_(p), role: role }); },
+  'tenantDoc.list': function (p, role) { return tenantDocList_({ tenantId: p.tenantId, role: role }); },
+  'tenantDoc.save': function (p, role) { return tenantDocSave_({ tenantId: p.tenantId, kind: p.kind, dataUrl: p.dataUrl, by: actorUsername_(p), role: role }); },
+  'tenantDoc.openLogged': function (p, role) { return tenantDocOpen_({ id: p.id, by: actorUsername_(p), role: role }); },
+  'tenantDoc.delete': function (p, role) { return tenantDocDelete_({ id: p.id, by: actorUsername_(p), role: role }); },
+  'movein.prefill': function (p, role) { return moveInPrefill_({ room: p.room, tenancyId: p.tenancyId, role: role }); },
+  'movein.meter.save': function (p, role) { return moveInMeters_({ tenancyId: p.tenancyId, elec: p.elec, water: p.water, by: actorUsername_(p), role: role }); },
+  'movein.list': function (p, role) { return moveInList_({ tenancyId: p.tenancyId, room: p.room, kind: p.kind, status: p.status, role: role }); },
 
   /* ---------- ผู้เช่า/การเข้าพัก (เฟส 2a · Cloudflare อย่างเดียว) ---------- */
   'tenant.list': function (p, role) { return tenantList_({ scope: p.scope, q: p.q, contractStatus: p.contractStatus }, role); },

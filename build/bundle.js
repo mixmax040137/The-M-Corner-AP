@@ -13,7 +13,7 @@ const SRC = path.join(ROOT, 'src');
 const GS_ORDER = ['Config.gs','Util.gs','Setup.gs','Users.gs','Auth.gs','Settings.gs','Drive.gs','Ocr.gs',
                   'Seed.gs','Finance.gs','Migrate.gs',
                   'Backup.gs','Debt.gs','Purchase.gs','Maintenance.gs','Building.gs',
-                  'Dashboard.gs','BillCalc.gs','BillSettings.gs','BillMeterCalc.gs','BillMeters.gs','BillInvoices.gs','BillPayments.gs','BillReport.gs','BillPromptPay.gs','BillDoc.gs','HorgaImport.gs','Tenancy.gs','Contract.gs','Api.gs','Sync.gs','Notify.gs','Web.gs'];
+                  'Dashboard.gs','BillCalc.gs','BillSettings.gs','BillMeterCalc.gs','BillMeters.gs','BillInvoices.gs','BillPayments.gs','BillReport.gs','BillPromptPay.gs','BillDoc.gs','HorgaImport.gs','Tenancy.gs','Contract.gs','MoveIn.gs','MoveInWizard.gs','RoomCondition.gs','TenantDocs.gs','Sign.gs','Api.gs','Sync.gs','Notify.gs','Web.gs'];
 
 const read = p => fs.readFileSync(p, 'utf8');
 const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
@@ -39,7 +39,7 @@ GS_ORDER.forEach(f => {
 let html = read(path.join(SRC, 'ui', 'Index.html'));
 [['Style','ui/Style.html'], ['App','ui/App.html'], ['Auth','ui/Auth.html'],
  ['Views','ui/Views.html'], ['Settings','ui/Settings.html'], ['Forms','ui/Forms.html'],
- ['BillSettings','ui/BillSettings.html'], ['Meters','ui/Meters.html'], ['Invoices','ui/Invoices.html'], ['InvoiceDoc','ui/InvoiceDoc.html'], ['Payments','ui/Payments.html'], ['Reports','ui/Reports.html'], ['HorgaAccounts','ui/HorgaAccounts.html'], ['HorgaImport','ui/HorgaImport.html'], ['Tenants','ui/Tenants.html'], ['Contract','ui/Contract.html']]
+ ['BillSettings','ui/BillSettings.html'], ['Meters','ui/Meters.html'], ['Invoices','ui/Invoices.html'], ['InvoiceDoc','ui/InvoiceDoc.html'], ['Payments','ui/Payments.html'], ['Reports','ui/Reports.html'], ['HorgaAccounts','ui/HorgaAccounts.html'], ['HorgaImport','ui/HorgaImport.html'], ['Tenants','ui/Tenants.html'], ['Contract','ui/Contract.html'], ['RoomCondition','ui/RoomCondition.html'], ['MoveInWizard','ui/MoveInWizard.html']]
   .forEach(([name, rel]) => {
     const tag = new RegExp(`<\\?!=\\s*include\\('ui/${name}'\\);?\\s*\\?>`);
     if (!tag.test(html)) throw new Error('ไม่พบจุดแทรก ui/' + name + ' ใน Index.html');

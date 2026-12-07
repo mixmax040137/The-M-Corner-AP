@@ -54,29 +54,29 @@ function horgaParseDoc_(docNo) {
  * ลำดับสูงสุดของเดือนบิล month ในประวัติที่นำเข้า · 'invoices' = INV ทุกแถว · 'receipts' = เฉพาะ RC
  * (ใช้ใน billInvNextNo_/billRcNextNo_ ให้ระบบใหม่ไม่ออกเลขซ้ำกับ Horga) · ไม่มีข้อมูล = 0
  */
-function horgaMaxSeq_(kind, month) {
-  var map = horgaSeqMap_(kind);
+function horgaMaxSeq_(kind, month, prefix) {
+  var map = horgaSeqMap_(kind, prefix);
   return map[month] || 0;
 }
-
 /**
- * แผนที่ เดือน → ลำดับสูงสุด ของ kind ('invoices' = INV · 'receipts' = RC) — อ่านตารางครั้งเดียวแล้วจำไว้สั้น ๆ
- * (ออกบิลทั้งตึกเรียกทีละห้อง ไม่ให้อ่านทั้งตาราง Horga ซ้ำทุกห้อง) · หมดอายุใน 3 วินาที และล้างทิ้งทุกครั้งที่นำเข้า/กู้ข้อมูล/ตั้งเลข
+ * แผนที่ เดือน → ลำดับสูงสุด ของ kind ('invoices' = INV · 'receipts' = ใบเสร็จคำนำหน้า prefix (ไม่ส่ง = RC; เฟส 2c ใช้ RI/RD ด้วย))
+ * อ่านตารางครั้งเดียวแล้วจำไว้สั้น ๆ (ออกบิลทั้งตึกเรียกทีละห้อง ไม่ให้อ่านทั้งตาราง Horga ซ้ำทุกห้อง) · หมดอายุ/จำนวนแถวเปลี่ยน/นำเข้าใหม่ = อ่านใหม่
  */
-var HORGA_SEQ_CACHE_ = { invoices: null, receipts: null };
-function horgaSeqMap_(kind) {
-  var c = HORGA_SEQ_CACHE_[kind === 'receipts' ? 'receipts' : 'invoices'], now = Date.now();
-  var sheet = kind === 'receipts' ? SHEETS.HORGA_RECEIPTS : SHEETS.HORGA_INVOICES, n = ensureSheet_(sheet).getLastRow();
+var HORGA_SEQ_CACHE_ = {};
+function horgaSeqMap_(kind, prefix) {
+  var isRc = kind === 'receipts', want = isRc ? String(prefix || 'RC') : 'INV', key = isRc ? 'receipts:' + want : 'invoices';
+  var c = HORGA_SEQ_CACHE_[key], now = Date.now();
+  var sheet = isRc ? SHEETS.HORGA_RECEIPTS : SHEETS.HORGA_INVOICES, n = ensureSheet_(sheet).getLastRow();
   if (c && c.n === n && now - c.at < 3000) return c.map;
-  var want = kind === 'receipts' ? 'RC' : 'INV', map = {};
+  var map = {};
   readRows_(sheet).forEach(function (r) {
     var d = horgaParseDoc_(r.docNo);
     if (d && d.prefix === want && d.seq > (map[d.month] || 0)) map[d.month] = d.seq;
   });
-  HORGA_SEQ_CACHE_[kind === 'receipts' ? 'receipts' : 'invoices'] = { at: now, n: n, map: map };
+  HORGA_SEQ_CACHE_[key] = { at: now, n: n, map: map };
   return map;
 }
-function horgaSeqReset_() { HORGA_SEQ_CACHE_ = { invoices: null, receipts: null }; }
+function horgaSeqReset_() { HORGA_SEQ_CACHE_ = {}; }
 
 /**
  * ช่องข้อมูลส่วนบุคคลของ HorgaTenants — เจ้าของตัดสินใจให้อยู่บน Cloudflare เท่านั้น

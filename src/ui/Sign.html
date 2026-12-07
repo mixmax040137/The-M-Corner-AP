@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>เซ็นสัญญาเช่า</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;background:#f3f4f6;color:#1f2937;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;font-size:16px;line-height:1.5}
+.wrap{max-width:760px;margin:0 auto;padding:12px}
+h1{font-size:1.25rem;margin:8px 0 2px}
+h2{font-size:1.05rem;margin:0 0 8px}
+.sub{color:#6b7280;font-size:.9rem;margin-bottom:12px}
+.card{background:#fff;border:1px solid #e5e7eb;border-radius:10px;padding:12px;margin-bottom:12px;overflow-wrap:anywhere}
+.doc{max-height:60vh;overflow:auto;border:1px solid #e5e7eb;border-radius:8px;padding:10px;background:#fff;font-size:.95rem}
+.doc img{max-width:100%;height:auto}
+.doc table{max-width:100%;border-collapse:collapse}
+.doc td,.doc th{vertical-align:top;overflow-wrap:anywhere}
+.ct-sign{display:block;margin-top:8px}
+.ct-sigimg{max-height:70px;max-width:100%}
+.tbl{width:100%;border-collapse:collapse;font-size:.9rem}
+.tbl th,.tbl td{border-bottom:1px solid #e5e7eb;padding:6px 4px;text-align:left;vertical-align:top;overflow-wrap:anywhere}
+.btn{display:inline-block;border:1px solid #9ca3af;background:#fff;border-radius:8px;padding:10px 14px;font-size:1rem;cursor:pointer}
+.btn.pri{background:#0f5c52;border-color:#0f5c52;color:#fff;width:100%}
+.btn:disabled{opacity:.5}
+.btn.sm{padding:4px 8px;font-size:.85rem}
+input[type=text]{width:100%;padding:10px;border:1px solid #9ca3af;border-radius:8px;font-size:1rem}
+label.chk{display:flex;gap:10px;align-items:flex-start;margin:10px 0}
+label.chk input{width:22px;height:22px;flex:none;margin-top:2px}
+#pad{width:100%;height:180px;border:2px dashed #9ca3af;border-radius:8px;background:#fff;touch-action:none;display:block}
+.err{background:#fef2f2;border:1px solid #fecaca;color:#991b1b;border-radius:8px;padding:10px;margin:10px 0}
+.ok{text-align:center;padding:28px 12px}
+.ok b{display:block;font-size:1.6rem;color:#0f5c52;margin-bottom:6px}
+.ph img{max-width:100%;margin-top:6px;border-radius:6px}
+.faint{color:#6b7280;font-size:.85rem}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1 id="ttl">เซ็นสัญญาเช่า</h1>
+  <div class="sub" id="sub"></div>
+  <div id="root" class="card">กำลังโหลด…</div>
+</div>
+<script>
+'use strict';
+var TOKEN = (location.pathname.split('/')[2] || '').replace(/[^A-Za-z0-9]/g, '');
+var ST = { hash: '', chash: '', drawn: false };
+
+function el(tag, cls, text){ var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+function root(){ var r = document.getElementById('root'); r.textContent = ''; return r; }
+function post(body){
+  body.token = TOKEN;
+  return fetch('/sign/api', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), referrerPolicy: 'no-referrer', cache: 'no-store', credentials: 'omit' })
+    .then(function(r){ return r.json().catch(function(){ return { ok: false, error: 'ตอบกลับไม่ถูกต้อง' }; }); })
+    .catch(function(){ return { ok: false, error: 'เชื่อมต่อไม่ได้ — ตรวจอินเทอร์เน็ตแล้วลองใหม่' }; });
+}
+function showMsg(text){ var r = root(); r.appendChild(el('div', 'err', text)); }
+function showSigned(){
+  var r = root(); var d = el('div', 'ok'); d.appendChild(el('b', '', '✓ เซ็นแล้ว')); d.appendChild(el('div', 'faint', 'ลิงก์นี้ใช้งานครบแล้ว ขอบคุณค่ะ/ครับ')); r.appendChild(d);
+  document.getElementById('sub').textContent = '';
+}
+
+function load(notice){
+  ST.drawn = false;
+  post({ action: 'sign.view' }).then(function(r){
+    if (!r.ok) return showMsg(r.error || 'เปิดลิงก์นี้ไม่ได้');
+    if (r.data.state === 'signed') return showSigned();
+    render(r.data);
+    if (notice) { var n = el('div', 'err', notice); n.id = 'notice'; var rt = document.getElementById('root'); rt.insertBefore(n, rt.firstChild); window.scrollTo(0, 0); }
+  });
+}
+
+function render(d){
+  ST.hash = d.contractHash; ST.chash = d.conditionHash;
+  document.getElementById('ttl').textContent = 'สัญญาเช่า ห้อง ' + d.room;
+  document.getElementById('sub').textContent = (d.place ? d.place + ' · ' : '') + 'อ่านให้ครบก่อนเซ็น';
+  var r = root();
+  r.appendChild(el('h2', '', 'สัญญาเช่า'));
+  var doc = el('div', 'doc'); doc.innerHTML = d.contractHtml; r.appendChild(doc);   // เซิร์ฟเวอร์กรองแบบ whitelist แล้ว
+  r.appendChild(el('h2', '', 'บันทึกสภาพห้อง')).style.marginTop = '16px';
+  r.appendChild(condition(d.condition));
+  r.appendChild(el('h2', '', 'เซ็นชื่อ')).style.marginTop = '16px';
+  var lab = el('label', 'chk'); var cb = el('input'); cb.type = 'checkbox'; cb.id = 'cons'; lab.appendChild(cb);
+  lab.appendChild(el('span', '', 'ข้าพเจ้าได้อ่านและเข้าใจสัญญาเช่าและบันทึกสภาพห้องข้างต้นแล้ว และยอมรับให้ลายเซ็นนี้มีผลเสมือนเซ็นด้วยมือ')); r.appendChild(lab);
+  r.appendChild(el('div', 'faint', 'ชื่อ-นามสกุล'));
+  var nm = el('input'); nm.type = 'text'; nm.id = 'nm'; nm.maxLength = 100; nm.autocomplete = 'off'; r.appendChild(nm);
+  r.appendChild(el('div', 'faint', 'วาดลายเซ็นในกรอบ')).style.marginTop = '10px';
+  var cv = el('canvas'); cv.id = 'pad'; cv.width = 600; cv.height = 240; r.appendChild(cv);
+  var row = el('div'); row.style.margin = '8px 0';
+  var clr = el('button', 'btn sm', 'ล้างลายเซ็น'); clr.type = 'button'; row.appendChild(clr); r.appendChild(row);
+  var box = el('div'); box.id = 'msg'; r.appendChild(box);
+  var go = el('button', 'btn pri', 'ยืนยันและเซ็นสัญญา'); go.type = 'button'; go.id = 'go'; r.appendChild(go);
+  pad(cv, clr);
+  go.onclick = function(){ submit(cb, nm, cv, go); };
+}
+
+function condition(c){
+  var wrap = el('div');
+  if (!c || !c.items || !c.items.length) { wrap.appendChild(el('div', 'faint', 'ยังไม่มีบันทึกสภาพห้อง')); return wrap; }
+  var t = el('table', 'tbl'); var h = el('tr');
+  ['รายการ', 'มี', 'สภาพ', 'หมายเหตุ'].forEach(function(x){ h.appendChild(el('th', '', x)); }); t.appendChild(h);
+  c.items.forEach(function(x){
+    var tr = el('tr'); tr.appendChild(el('td', '', x.label)); tr.appendChild(el('td', '', x.present ? '✓' : '–')); tr.appendChild(el('td', '', x.present ? (x.ok ? 'ดี' : 'ไม่ดี') : '–'));
+    var n = el('td', '', x.note || ''); (x.photos || []).forEach(function(id, i){
+      var b = el('button', 'btn sm', 'ดูรูป ' + (i + 1)); b.type = 'button'; b.style.marginLeft = '4px';
+      var ph = el('div', 'ph'); b.onclick = function(){
+        if (ph.firstChild) { ph.textContent = ''; return; }
+        post({ action: 'sign.view', photo: id }).then(function(r){ if (!r.ok) return; var im = el('img'); im.alt = 'รูปสภาพห้อง'; im.src = 'data:' + r.data.mime + ';base64,' + r.data.data; ph.appendChild(im); });
+      };
+      n.appendChild(b); n.appendChild(ph);
+    });
+    tr.appendChild(n); t.appendChild(tr);
+  });
+  wrap.appendChild(t);
+  return wrap;
+}
+
+function pad(cv, clr){
+  var ctx = cv.getContext('2d'); ctx.lineWidth = 4; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#111827';
+  var down = false;
+  function pos(e){ var b = cv.getBoundingClientRect(); return { x: (e.clientX - b.left) * cv.width / b.width, y: (e.clientY - b.top) * cv.height / b.height }; }
+  cv.addEventListener('pointerdown', function(e){ e.preventDefault(); down = true; try { cv.setPointerCapture(e.pointerId); } catch (x) {} var p = pos(e); ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x + 0.1, p.y); ctx.stroke(); ST.drawn = true; });
+  cv.addEventListener('pointermove', function(e){ if (!down) return; e.preventDefault(); var p = pos(e); ctx.lineTo(p.x, p.y); ctx.stroke(); });
+  function up(){ down = false; }
+  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+  clr.onclick = function(){ ctx.clearRect(0, 0, cv.width, cv.height); ST.drawn = false; };
+}
+
+function submit(cb, nm, cv, go){
+  var box = document.getElementById('msg'); box.textContent = '';
+  function bad(t){ box.appendChild(el('div', 'err', t)); }
+  if (!cb.checked) return bad('กรุณาติ๊กยอมรับก่อนเซ็น');
+  if (nm.value.trim().length < 2) return bad('กรุณาพิมพ์ชื่อ-นามสกุล');
+  if (!ST.drawn) return bad('กรุณาวาดลายเซ็นในกรอบ');
+  var sig = cv.toDataURL('image/png');
+  if (sig.length > 270000) return bad('ลายเซ็นใหญ่เกินไป — กดล้างแล้วเซ็นให้เรียบง่ายขึ้น');
+  go.disabled = true;
+  post({ action: 'sign.submit', consent: true, name: nm.value.trim(), signature: sig, contractHash: ST.hash, conditionHash: ST.chash }).then(function(r){
+    if (r.ok) return showSigned();
+    if (r.changed) {            // สัญญา/สภาพห้องถูกแก้หลังเปิดอ่าน → โหลดฉบับล่าสุดให้เลย แล้วแจ้งให้อ่านและเซ็นใหม่
+      load('สัญญาหรือบันทึกสภาพห้องมีการแก้ไขหลังจากที่คุณเปิดอ่าน — ระบบโหลดฉบับล่าสุดให้แล้ว กรุณาอ่านอีกครั้งก่อนเซ็น');
+      return;
+    }
+    go.disabled = false; bad(r.error || 'ส่งไม่สำเร็จ');
+  });
+}
+load();
+</script>
+</body>
+</html>

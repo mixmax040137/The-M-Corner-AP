@@ -30,7 +30,7 @@ ${indent(body)}
 
 /* ---------- หน้าเว็บหลัก: รวม src/ui แบบเดียวกับ build/bundle.js ---------- */
 let html = read(path.join(SRC, 'ui', 'Index.html'));
-['Style', 'App', 'Auth', 'Views', 'Settings', 'Forms', 'BillSettings', 'Meters', 'Invoices', 'InvoiceDoc', 'Payments', 'Reports', 'HorgaAccounts', 'HorgaImport', 'Tenants', 'Contract'].forEach(name => {
+['Style', 'App', 'Auth', 'Views', 'Settings', 'Forms', 'BillSettings', 'Meters', 'Invoices', 'InvoiceDoc', 'Payments', 'Reports', 'HorgaAccounts', 'HorgaImport', 'Tenants', 'Contract', 'RoomCondition', 'MoveInWizard'].forEach(name => {
   const tag = new RegExp(`<\\?!=\\s*include\\('ui/${name}'\\);?\\s*\\?>`);
   if (!tag.test(html)) throw new Error('ไม่พบจุดแทรก ui/' + name);
   html = html.replace(tag, () => read(path.join(SRC, 'ui', name + '.html')).trimEnd());
@@ -87,6 +87,7 @@ assets += 'const b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));\n';
 assets += 'export const ASSETS = {\n';
 assets += '  index: ' + JSON.stringify(html) + ',\n';
 assets += '  rentIndex: ' + JSON.stringify(rentHtml) + ',\n';
+assets += '  signHtml: ' + JSON.stringify(read(path.join(SRC, 'ui', 'Sign.html'))) + ',\n';
 assets += '  setup: ' + JSON.stringify(read(path.join(WEB, 'setup.html'))) + ',\n';
 assets += '  files: {\n';
 Object.keys(files).forEach(p => {

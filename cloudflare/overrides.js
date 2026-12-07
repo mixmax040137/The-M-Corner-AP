@@ -17,8 +17,8 @@ function syncStatus_() { return HOST.syncStatus(); }
 
 /* ---------- รูปบิล/มิเตอร์: ตาราง blobs เปิดทีละรูปด้วยรหัส (ไม่โหลดทุกรูปเข้าหน่วยความจำ) ----------
    รูปรุ่น 1a ที่ยังอยู่ในชีต BillFiles เปิดได้เหมือนเดิม */
-function billBlobPut_(mime, b64, size) {
-  var id = uid_('IMG');
+function billBlobPut_(mime, b64, size, idPrefix) {
+  var id = uid_(idPrefix || 'IMG');
   HOST.blobPut(id, mime, b64, size);
   return id;
 }
@@ -77,6 +77,10 @@ var CF_EXPORTS = {
   billBackupDump: function () { return billBackupDump_(); },
   /** รหัสรูป (ในรายการ) ที่ยังมีที่อ้างถึง — ใช้ตอนล้างรูปกำพร้า (ถ้าอ่านไม่ได้จะ throw) */
   billImageRefsAmong: function (ids) { return billImageRefsAmong_(ids); },
+  /** รหัสรูปบัตร (PID-…) ที่ยังมีแถวใช้งานอยู่ — ใช้ตอนล้างรูปบัตรกำพร้า (ถ้าอ่านไม่ได้จะ throw) */
+  /** ทางสาธารณะเดียวของหน้าเซ็นสัญญา (sign.view / sign.submit) — ไม่ผ่านระบบสิทธิ์ ใช้เฉพาะจาก /sign/api */
+  signPublic: function (body, ctx) { return signPublic_(body, ctx); },
+  tenantDocRefsAmong: function (ids) { return tenantDocLiveRefs_(ids); },
   /** ตั้งเวลาสำรอง: ชั่วโมง (เวลาไทย) ตามค่าตั้ง backup_hour — ว่าง/ผิดรูป = ตี 2 */
   billBackupConfig: function () {
     var raw = String(getSetting_('backup_hour', '2')).trim();

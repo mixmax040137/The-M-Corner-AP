@@ -93,7 +93,11 @@ function billTaxIdValid_(id) {
   return (11 - (sum % 11)) % 10 === Number(s.charAt(12));
 }
 
+/** รูปส่วนตัว (บัตรประชาชน) รหัสขึ้นต้น PID- — เปิดได้เฉพาะ tenantDoc.* ของผู้ดูแล · ไม่ส่งลง Drive · ใช้เป็นรูปอื่นของบิลไม่ได้ */
+function billBlobIsPrivate_(id) { return /^PID-/.test(String(id === null || id === undefined ? '' : id)); }
+
 function billFileExists_(id) {
+  if (billBlobIsPrivate_(id)) return false;
   return !!billBlobGet_(id);
 }
 
@@ -204,7 +208,7 @@ function billSettingMap_() {
 /** ค่าตั้งระดับหอพักที่แก้ในหน้าตั้งค่าหอพัก: ขึ้นต้น bill_ + ค่าเตือนสัญญาใกล้หมด (เฟส 2a) */
 function billBuildingKey_(key) {
   key = String(key);
-  return key.indexOf('bill_') === 0 || key === 'tenancy_expiry_warn_days';
+  return key.indexOf('bill_') === 0 || key === 'tenancy_expiry_warn_days' || key === 'room_asset_items';
 }
 
 /** ค่าทั้งตึก: ค่าในตารางตั้งค่าถ้ามี ไม่งั้นค่าเริ่มต้นจาก DEFAULT_SETTINGS */
@@ -335,6 +339,16 @@ function billCleanBuildingValue_(key, raw) {
       return v;
     case 'bill_rc_horga_last':
       if (v && !BILL_RC_NO_RE.test(v)) throw new Error(label + ': ต้องเป็นรูปแบบ RC + ปี 4 หลัก + เดือน 01–12 + ลำดับ 6 หลัก เช่น RC202612000005');
+      return v;
+    case 'room_asset_items':
+      var assets = roomCondCleanLabels_(v);
+      if (!assets.length) throw new Error(label + ': ต้องมีอย่างน้อย 1 รายการ');
+      return JSON.stringify(assets);
+    case 'bill_ri_horga_last':
+      if (v && !/^RI\d{4}(0[1-9]|1[0-2])\d{6}$/.test(v)) throw new Error(label + ': ต้องเป็นรูปแบบ RI + ปี 4 หลัก + เดือน 01–12 + ลำดับ 6 หลัก เช่น RI202612000005');
+      return v;
+    case 'bill_rd_horga_last':
+      if (v && !/^RD\d{4}(0[1-9]|1[0-2])\d{6}$/.test(v)) throw new Error(label + ': ต้องเป็นรูปแบบ RD + ปี 4 หลัก + เดือน 01–12 + ลำดับ 6 หลัก เช่น RD202612000005');
       return v;
     case 'bill_round_total':
       return billCleanOption_(v, BILL_ROUND_MODES, label, false);
@@ -718,8 +732,8 @@ function saveBillFile_(p) {
 }
 
 /* ที่เก็บรูป: ตัวเริ่มต้นใช้ชีต BillFiles · Cloudflare ทับให้เก็บเป็นตาราง blobs เปิดทีละรูป (overrides.js) */
-function billBlobPut_(mime, b64, size) {
-  return insertRow_(SHEETS.BILL_FILES, { id: uid_('IMG'), mime: mime, data: b64, size: size, updatedAt: new Date() }).id;
+function billBlobPut_(mime, b64, size, idPrefix) {
+  return insertRow_(SHEETS.BILL_FILES, { id: uid_(idPrefix || 'IMG'), mime: mime, data: b64, size: size, updatedAt: new Date() }).id;
 }
 
 function billBlobGet_(id) {
@@ -736,6 +750,7 @@ function billBlobDelete_(id) {
 
 function billFile_(id, role) {
   requireBillHost_();
+  if (billBlobIsPrivate_(id)) throw new Error('รูปนี้เปิดได้เฉพาะผู้ดูแลผ่านหน้าผู้เช่า');   // ทางเปิดรูปด้วยรหัสทั่วไปห้ามให้รูปบัตรผ่านเด็ดขาด (ทุกบทบาท)
   var f = billBlobGet_(id);
   if (!f) throw new Error('ไม่พบรูปภาพ: ' + id);
   if (roleRank_(role) < roleRank_(ROLE.EDITOR)) {

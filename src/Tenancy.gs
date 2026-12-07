@@ -460,11 +460,13 @@ function tenancySave_(p, role, by) {
       if (!findRow_(SHEETS.TENANTS, rec.tenantId)) throw new Error('ไม่พบผู้เช่าที่เลือก');
       patch.tenantId = String(rec.tenantId);
     }
+    var datePlan = patch.moveInDate !== undefined ? moveInDatePlan_(row, patch.moveInDate) : null;   // ตรวจใบ RI/มิเตอร์ตั้งต้นก่อนเขียน (เปลี่ยนเดือนของวันที่เข้าพัก)
     var merged = Object.assign({}, row, patch);
     if (tenancyOverlaps_(row.room, tenancyRange_(merged).start, tenancyRange_(merged).end, row.id).length) warnings.push('ช่วงวันที่ซ้อนกับการเข้าพักอื่นของห้อง ' + row.room + ' — ตรวจวันที่เข้าพัก/ย้ายออก');
     merged.updatedAt = nowIso; merged.updatedBy = by;
     merged.history = tenPush_(row, { at: nowIso, by: by, action: 'แก้ข้อมูลสัญญา', fields: Object.keys(patch).join(',') });
     saved = updateRow_(SHEETS.TENANCIES, row._row, merged);
+    if (datePlan) warnings = warnings.concat(moveInDateApply_(datePlan, saved, by));
     if (saved.status === TENANCY_ACTIVE) tenancySyncRoomRow_(saved.room);
     logActivity_('แก้ข้อมูลสัญญาเช่า', saved.room, saved.id);
   }
@@ -535,8 +537,9 @@ function tenancyEnd_(p, role, by) {
     history: tenPush_(row, { at: nowIso, by: by, action: 'จบการเข้าพัก', moveOutDate: moveOut, reason: reason })
   }));
   tenancySyncRoomRow_(saved.room);
+  var cancelledDrafts = moveInCancelDrafts_(saved.id, by);
   logActivity_('บันทึกวันย้ายออก', saved.room, saved.id + ' · ' + moveOut);
-  return { tenancy: tenancyView_(saved, tenantMap_(), role, todayIso_(), tenancyWarnDays_()) };
+  return { tenancy: tenancyView_(saved, tenantMap_(), role, todayIso_(), tenancyWarnDays_()), cancelledDrafts: cancelledDrafts };
 }
 
 /** ลบการเข้าพักที่ไม่มีบิล/ใบเสร็จผูกอยู่ (ผู้ดูแล ต้องใส่เหตุผล) — ที่มีบิลผูกแล้วต้องใช้ tenancy.end */
@@ -952,6 +955,7 @@ function tenancyMigrateApply_(p, role, by) {
   }
   plan.merges.forEach(function (m) {
     var tr = findRow_(SHEETS.TENANCIES, m.tenancyId), tn = findRow_(SHEETS.TENANTS, m.tenantId);
+    if (tr && m.patch && m.patch.moveInDate !== undefined) moveInDatePlan_(tr, m.patch.moveInDate);   // เติมวันเข้าพักเปลี่ยนเดือนไม่ได้ถ้ามีใบ RI ที่ออกแล้ว
     if (tr) updateRow_(SHEETS.TENANCIES, tr._row, Object.assign({}, tr, m.patch, { updatedAt: new Date().toISOString(), updatedBy: by }));
     if (tn) updateRow_(SHEETS.TENANTS, tn._row, Object.assign({}, tn, m.tenantPatch, { updatedAt: new Date().toISOString(), updatedBy: by }));
   });

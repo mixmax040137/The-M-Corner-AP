@@ -33,6 +33,7 @@ const BACKUP_BUDGET_MS = 45000;                // เวลาส่งรูป
 const BACKUP_RETRY_MS = 3600000;               // ล้มเหลว → ลองใหม่ทุก 1 ชั่วโมง
 const BACKUP_OLD_GAS_RETRY_MS = 6 * 3600000;   // Apps Script ยังเป็นรุ่นเก่า → เช็กซ้ำทุก 6 ชั่วโมง (ไม่ใช่ความผิดพลาด)
 const ORPHAN_MIN_AGE_MS = 30 * 86400000;       // ล้างรูปกำพร้า: ต้องเก่ากว่า 30 วัน (คิวจดมิเตอร์ออฟไลน์อาจถือรหัสรูปไว้นาน ก่อนบันทึกแถว)
+const PRIVATE_ORPHAN_MIN_AGE_MS = 86400000;         // ล้างรูปบัตรประชาชนกำพร้า: ต้องเก่ากว่า 1 วัน (แถว TenantDocs เขียนในคำขอเดียวกับรูป)
 const BACKUP_JSON_REFRESH_MS = 20 * 3600000;   // ไฟล์ข้อมูลที่ส่งไปแล้วเก่ากว่านี้ ส่งใหม่ แม้รูปบางรูปยังค้าง (รูปเสียรูปเดียวห้ามขวางไฟล์ข้อมูลรายวัน)
 const BACKUP_IMG_MAX_FAILS = 5;                // รูปเดียวส่งไม่สำเร็จครบกี่ครั้งแล้วข้าม (ไม่นับว่าสำรองแล้ว — งานล้างรูปกำพร้าจึงไม่ลบ)
 const BACKUP_CONTINUE_MS = 120000;             // ส่งรูปยังไม่หมดในรอบเดียว → ทำต่อใน 2 นาที
@@ -141,12 +142,17 @@ export class Store {
   blobBackedUp(id) { return this.rows('SELECT 1 FROM blobsent WHERE id = ?', String(id)).length > 0; }
   /** รูปที่ยังไม่เคยส่ง (เก่าสุดก่อน) พร้อมขนาดข้อความ base64 — ยังไม่โหลดตัวรูป */
   blobPending(limit) {
-    return this.rows('SELECT id, mime, LENGTH(data) AS n FROM blobs WHERE id NOT IN (SELECT id FROM blobsent) ORDER BY at, id LIMIT ?', limit);
+    // รูปส่วนตัว (บัตรประชาชน รหัส PID-…) ไม่เคยถูกเลือกส่งลง Drive
+    return this.rows("SELECT id, mime, LENGTH(data) AS n FROM blobs WHERE id NOT LIKE 'PID-%' AND id NOT IN (SELECT id FROM blobsent) ORDER BY at, id LIMIT ?", limit);
   }
-  blobPendingCount() { return (this.rows('SELECT COUNT(*) AS n FROM blobs WHERE id NOT IN (SELECT id FROM blobsent)')[0] || { n: 0 }).n; }
+  blobPendingCount() { return (this.rows("SELECT COUNT(*) AS n FROM blobs WHERE id NOT LIKE 'PID-%' AND id NOT IN (SELECT id FROM blobsent)")[0] || { n: 0 }).n; }
+  /** รูปบัตรประชาชน (PID-…) ที่เก่ากว่าเวลาที่กำหนด — ผู้สมัครล้างรูปบัตรกำพร้า (ไม่เกี่ยวกับการสำรอง เพราะไม่เคยถูกสำรอง) */
+  blobPrivateIds(before) {
+    return this.rows("SELECT id FROM blobs WHERE id LIKE 'PID-%' AND at < ? ORDER BY at, id", Number(before)).map(r => r.id);
+  }
   /** รูปที่ส่งลง Drive สำเร็จแล้ว และเก่ากว่าเวลาที่กำหนด — ผู้สมัครล้างรูปกำพร้า (ยังไม่ตรวจว่ามีที่อ้างถึงไหม) */
   blobOrphanCandidates(before) {
-    return this.rows('SELECT id FROM blobs WHERE at < ? AND id IN (SELECT id FROM blobsent) ORDER BY at, id', Number(before)).map(r => r.id);
+    return this.rows("SELECT id FROM blobs WHERE id NOT LIKE 'PID-%' AND at < ? AND id IN (SELECT id FROM blobsent) ORDER BY at, id", Number(before)).map(r => r.id);
   }
   blobCount() { return (this.rows('SELECT COUNT(*) AS n FROM blobs')[0] || { n: 0 }).n; }
 
@@ -359,6 +365,7 @@ export class MCornerAP {
         if (next && Date.now() >= next) await this.billBackupRun({});
       }
     } catch (e) { console.error('billBackup:', e && e.stack || e); }
+    try { if (this.paired()) this.cleanupPrivateBlobs(); } catch (e) { console.error('cleanupPrivateBlobs:', e && e.stack || e); }   // รูปบัตรกำพร้า: ล้างทุกรอบ alarm ไม่ต้องรอสำรอง Drive สำเร็จ
     try { await this.armBackup(true); } catch (e) { /* ตอนทดสอบไม่มี alarm */ }
   }
 
@@ -501,6 +508,8 @@ export class MCornerAP {
    */
   cleanupOrphanBlobs() {
     const s = this.store;
+    let nPriv = 0;
+    try { nPriv = this.cleanupPrivateBlobs(); } catch (e) { console.error('cleanupPrivateBlobs:', e && e.stack || e); }
     try {
       const cands = s.blobOrphanCandidates(Date.now() - ORPHAN_MIN_AGE_MS);
       if (!cands.length) return 0;
@@ -520,6 +529,22 @@ export class MCornerAP {
       console.error('cleanupOrphanBlobs:', e && e.stack || e);
       return 0;
     }
+  }
+
+  /**
+   * ล้างรูปบัตรประชาชน (PID-…) ที่ไม่มีแถว TenantDocs ใช้งานอยู่ (ลบแล้ว/แถวหาย) และเก่ากว่า 1 วัน — ไม่ขึ้นกับการสำรอง (รูปเหล่านี้ไม่เคยถูกสำรอง)
+   * ตรวจที่อ้างถึงไม่ได้ (error/ค่าแปลก) = ไม่ลบอะไรเลย · รูปที่ยังมีแถวใช้งานอยู่ไม่ถูกแตะเด็ดขาด
+   */
+  cleanupPrivateBlobs() {
+    const s = this.store;
+    const ids = s.blobPrivateIds(Date.now() - PRIVATE_ORPHAN_MIN_AGE_MS);
+    if (!ids.length) return 0;
+    const refs = this.app.tenantDocRefsAmong(ids);
+    if (!refs || typeof refs !== 'object') return 0;
+    let n = 0;
+    for (const id of ids) { if (refs[id] === true) continue; if (s.blobDelete(id)) n++; }
+    if (n) { try { this.app.log('ล้างรูปบัตรประชาชนที่ไม่ได้ใช้บนตัวหลัก', 'รูปบัตร', 'ลบ ' + n + ' รูป'); this.commit(); } catch (e) { console.error('privOrphanLog:', e && e.message || e); } }
+    return n;
   }
 
   /** รูปที่เคยส่งไม่สำเร็จ { รหัส: จำนวนครั้ง } — ตัดรหัสที่ไม่มีรูปแล้วหรือส่งสำเร็จแล้วทิ้ง */
@@ -718,6 +743,7 @@ export class MCornerAP {
           }
           return this.page(url, 'rent');
         }
+        if (/^\/sign\/[A-Za-z0-9]{1,64}$/.test(path)) return html(ASSETS.signHtml, SIGN_PAGE_HEADERS);   // หน้าเซ็นสัญญา: หน้าเปล่าคงที่ ข้อมูลมาทาง POST /sign/api ด้วยกุญแจเท่านั้น
         if (path === '/setup') return html(ASSETS.setup, { 'Cache-Control': 'no-store' });
         if (path === '/healthz') return json({ ok: true, version: this.app.version, paired: this.paired() });
         const asset = ASSETS.files[path];
@@ -732,6 +758,7 @@ export class MCornerAP {
         // (Apps Script จะเก็บเข้าคิวแล้วส่งใหม่เอง หน้าเว็บขึ้นข้อความให้รอแล้วกดใหม่)
         return json({ ok: false, error: 'ระบบกำลังย้ายข้อมูลจาก Apps Script — รอสักครู่แล้วลองอีกครั้ง' });
       }
+      if (path === '/sign/api') return this.handleSign(request, body);
       if (path === '/api') return json(await this.handleApi(body));
       if (path === '/sync/apply') return json(this.handleSyncApply(body));
       if (path === '/setup/status') return json(await this.setupStatus(body));
@@ -769,6 +796,20 @@ export class MCornerAP {
       .replace(/<\?=\s*(\w+)\s*\?>/g, (m, k) => escapeHtml(vars[k]))
       .replace('</head>', inject + '</head>');
     return html(out, { 'Cache-Control': 'no-store' });
+  }
+
+  /** ทางสาธารณะของหน้าเซ็นสัญญา — รับได้แค่ sign.view / sign.submit (signPublic_ ปฏิเสธอย่างอื่น) ไม่มี session ไม่เข้า api() */
+  handleSign(request, body) {
+    if (!this.paired()) return json({ ok: false, error: 'ระบบยังไม่พร้อม' }, 503);
+    const ip = request.headers.get('cf-connecting-ip') || String(request.headers.get('x-forwarded-for') || '').split(',')[0].trim();
+    const ua = String(request.headers.get('user-agent') || '').slice(0, 200);
+    const clean = { action: body.action, token: body.token, photo: body.photo, name: body.name, consent: body.consent, signature: body.signature, contractHash: body.contractHash, conditionHash: body.conditionHash };
+    const res = this.app.signPublic(clean, { ip, ua });
+    this.commit();
+    const out = res.ok ? { ok: true, data: res.data } : { ok: false, error: res.error, changed: res.changed === true };
+    const r = json(out, res.ok ? 200 : (res.status || 400));
+    r.headers.set('X-Robots-Tag', 'noindex, nofollow');
+    return r;
   }
 
   async handleApi(body) {
@@ -1017,6 +1058,13 @@ const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
   'Referrer-Policy': 'no-referrer'   // ลิงก์มีกุญแจอยู่ใน ?key= — ห้ามติดไปกับลิงก์ที่กดออกไปเว็บอื่น
+};
+
+const SIGN_PAGE_HEADERS = {
+  'Cache-Control': 'no-store',
+  'Referrer-Policy': 'no-referrer',
+  'X-Robots-Tag': 'noindex, nofollow',
+  'Content-Security-Policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 };
 
 function html(body, extra) {

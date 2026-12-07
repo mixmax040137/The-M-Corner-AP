@@ -243,7 +243,7 @@ export class Store {
       del('sheets', 'name');
       del('rowmeta', 'sheet');
       this.sql.exec('DELETE FROM outbox');
-      this.sql.exec("DELETE FROM props WHERE k NOT IN ('SYNC_SECRET','GAS_URL','GAS_SHEET_URL','__data_version') AND k NOT LIKE '__setup%' AND k NOT LIKE '\\_\\_bbk%' ESCAPE '\\' AND k NOT LIKE 'BILL\\_INV\\_HW\\_%' ESCAPE '\\' AND k NOT LIKE 'BILL\\_RC\\_HW\\_%' ESCAPE '\\'");
+      this.sql.exec("DELETE FROM props WHERE k NOT IN ('SYNC_SECRET','GAS_URL','GAS_SHEET_URL','__data_version') AND k NOT LIKE '__setup%' AND k NOT LIKE '\\_\\_bbk%' ESCAPE '\\' AND k NOT LIKE 'BILL\\_%\\_HW\\_%' ESCAPE '\\'");
     });
     this.reset();
   }

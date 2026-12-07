@@ -347,6 +347,18 @@ function billCleanBuildingValue_(key, raw) {
     case 'bill_ri_horga_last':
       if (v && !/^RI\d{4}(0[1-9]|1[0-2])\d{6}$/.test(v)) throw new Error(label + ': ต้องเป็นรูปแบบ RI + ปี 4 หลัก + เดือน 01–12 + ลำดับ 6 หลัก เช่น RI202612000005');
       return v;
+    case 'bill_rb_horga_last':
+      if (v && !/^RB\d{4}(0[1-9]|1[0-2])\d{6}$/.test(v)) throw new Error(label + ': ต้องเป็นรูปแบบ RB + ปี 4 หลัก + เดือน 01–12 + ลำดับ 6 หลัก เช่น RB202612000005');
+      return v;
+    case 'bill_booking_fee_default':
+      if (v === '') return '';
+      n = billFiniteNum_(v);
+      if (n === null || n < 0) throw new Error(label + ': ต้องเป็นตัวเลขตั้งแต่ 0 ขึ้นไป (หรือเว้นว่าง)');
+      if (billOverTwoDec_(n)) throw new Error(label + ': ใส่ทศนิยมได้ไม่เกิน 2 ตำแหน่ง');
+      if (n > BILL_INV_EXTRA_MAX_BAHT) throw new Error(label + ': สูงเกินไป (ไม่เกิน ' + BILL_INV_EXTRA_MAX_BAHT + ' บาท)');
+      return n === 0 ? '' : String(n);
+    case 'bill_booking_channels':
+      return JSON.stringify(bookingCleanChannels_(v));
     case 'bill_rd_horga_last':
       if (v && !/^RD\d{4}(0[1-9]|1[0-2])\d{6}$/.test(v)) throw new Error(label + ': ต้องเป็นรูปแบบ RD + ปี 4 หลัก + เดือน 01–12 + ลำดับ 6 หลัก เช่น RD202612000005');
       return v;

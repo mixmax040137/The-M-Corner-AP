@@ -1463,6 +1463,31 @@ button.sync-pill:active{transform:translateY(1px)}
 .tn-tools .sel{flex:0 1 220px;min-width:0}
 .tn-room{background:none;border:0;padding:0;color:var(--brand);font:inherit;font-weight:600;cursor:pointer;text-decoration:underline}
 .tn-row{cursor:pointer}
+/* จองห้อง (เฟส 2d) */
+.bk-wrap{max-width:1320px;margin:0 auto}
+.bk-sums{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin:0 0 12px}
+.bk-sum{border:1px solid var(--line);border-radius:var(--r-sm);padding:8px 12px;background:var(--surface)}
+.bk-sum.info{border-left:4px solid var(--info)}.bk-sum.ok{border-left:4px solid var(--ok)}.bk-sum.warn{border-left:4px solid var(--warn)}
+.bk-sum-h{font-size:13px;margin-bottom:4px}.bk-sum ul{list-style:none;margin:0;padding:0}
+.bk-sum-i{background:none;border:0;padding:3px 0;text-align:left;color:var(--ink);cursor:pointer;font:inherit;max-width:100%;overflow-wrap:anywhere}
+.bk-tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin:0 0 8px}
+.bk-nav{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 8px}
+.bk-mon{min-width:120px;text-align:center}
+.bk-legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;margin:0 0 8px}
+.bk-k{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:4px;vertical-align:-1px;border:1px solid var(--line)}
+.bk-scroll{max-width:100%;overflow-x:auto}
+.bk-t{border-collapse:separate;border-spacing:0;font-size:11px}
+.bk-t th,.bk-t td{border-right:1px solid var(--line-2);border-bottom:1px solid var(--line-2);padding:0;text-align:center}
+.bk-t .bk-room{position:sticky;left:0;z-index:2;background:var(--surface);min-width:52px;padding:4px 6px;font-weight:600}
+.bk-t .bk-d{min-width:24px;padding:3px 0;font-weight:500;color:var(--muted)}
+.bk-t .bk-c{min-width:24px;height:24px;cursor:pointer}
+.bk-v{background:var(--ok-soft)}.bk-b{background:#f4d35e}.bk-o{background:var(--info-soft);box-shadow:inset 0 0 0 99px rgba(11,111,164,.28)}.bk-e{background:var(--warn-2)}
+.bk-t .bk-today{outline:2px solid var(--brand);outline-offset:-2px}
+.bk-f{display:flex;flex-direction:column;gap:4px;font-size:13px}.bk-f.full{grid-column:1/-1}
+.bk-form .inp,.bk-form .sel,.bk-form .ta{width:100%;max-width:100%;box-sizing:border-box}
+.bk-kv{display:grid;grid-template-columns:max-content 1fr;gap:4px 12px;margin:8px 0}.bk-kv dt{color:var(--muted)}.bk-kv dd{margin:0;overflow-wrap:anywhere}
+.bk-rb{margin:8px 0}.bk-row{cursor:pointer}
+@media (max-width:767px){.bk-sums{grid-template-columns:1fr}}
 .tn-banner{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;margin:0 0 12px;padding:10px 14px;border:1px solid #f0c36d;background:#fff6e0;color:#7a4b00;border-radius:10px}
 .tn-banner-t{font-weight:700}
 .tn-banner-s{font-size:12px}
@@ -1570,6 +1595,7 @@ var PAGES = [
   { id:'payments', ic:'💰', label:'จ่ายบิล', sub:'รับเงิน ตรวจสลิป ออกใบเสร็จ ดูบิลค้างชำระ', cfOnly:true },
   { id:'billReports', ic:'📑', label:'รายงานสรุป', sub:'บิลค่าเช่า ค่าน้ำ-ไฟเทียบบิลจริง เงินสดรายวัน ภาษี (เฉพาะผู้ดูแล)', cfOnly:true, adminOnly:true },
   { id:'tenants', ic:'👥', label:'ผู้เช่า', sub:'ทะเบียนผู้เช่า สัญญาเช่า และวันหมดสัญญา', cfOnly:true },
+  { id:'booking', ic:'📅', label:'จองห้อง', sub:'ปฏิทินห้องว่าง/จอง รับค่าจอง ใบ RB และเข้าพักจากการจอง', cfOnly:true, editorOnly:true },
   { id:'horgaAccounts', ic:'🗂️', label:'บัญชี (Horga)', sub:'ประวัติใบแจ้งหนี้และใบเสร็จที่นำเข้าจาก Horga (ดูอย่างเดียว)', cfOnly:true },
   { id:'horgaImport', ic:'📥', label:'นำเข้าจาก Horga', sub:'นำเข้าไฟล์ Excel จาก Horga · เลขเอกสารต่อจาก Horga · เทียบผู้เช่ากับผังห้อง (เฉพาะผู้ดูแล)', cfOnly:true, adminOnly:true },
   { id:'reports',   ic:'📈', label:'รายงาน & สำรองข้อมูล', sub:'ค่าใช้จ่ายรายห้อง · ปฏิทินงาน · ส่งออกข้อมูล' },
@@ -1580,7 +1606,7 @@ var PAGES = [
 
 /** หน้านี้เปิดได้ในระบบที่กำลังรันอยู่ไหม (หน้า cfOnly ต้องรันบน Cloudflare — เซิร์ฟเวอร์บอกผ่าน billSettings) */
 function pageShown(p){
-  return !!p && (!p.cfOnly || !!(S.boot && S.boot.billSettings)) && (!p.adminOnly || !!(S.boot && S.boot.isAdmin));
+  return !!p && (!p.cfOnly || !!(S.boot && S.boot.billSettings)) && (!p.adminOnly || !!(S.boot && S.boot.isAdmin)) && (!p.editorOnly || !!(S.boot && S.boot.canEdit));
 }
 function navPages(){ return PAGES.filter(pageShown); }
 
@@ -6648,7 +6674,9 @@ function bsInfoGroups(d){
       { key:'bill_ri_horga_last', label:'เลขใบเสร็จแรกเข้า (RI) ล่าสุดจาก Horga', full:true,
         hint:'กรอกเฉพาะตอนย้ายมารับเงินแรกเข้ากลางเดือน เช่น RI202612000005 (ใช้กับเดือนที่รับเงินเดือนนั้นเท่านั้น) · ไม่เคยออกที่ Horga เว้นว่างไว้' },
       { key:'bill_rd_horga_last', label:'เลขใบรับเงินประกัน (RD) ล่าสุดจาก Horga', full:true,
-        hint:'กรอกเฉพาะตอนย้ายมารับเงินประกันกลางเดือน เช่น RD202612000005 (ใช้กับเดือนที่รับเงินเดือนนั้นเท่านั้น) · ไม่เคยออกที่ Horga เว้นว่างไว้' }
+        hint:'กรอกเฉพาะตอนย้ายมารับเงินประกันกลางเดือน เช่น RD202612000005 (ใช้กับเดือนที่รับเงินเดือนนั้นเท่านั้น) · ไม่เคยออกที่ Horga เว้นว่างไว้' },
+      { key:'bill_rb_horga_last', label:'เลขใบเสร็จค่าจองห้อง (RB) ล่าสุดจาก Horga', full:true,
+        hint:'กรอกเฉพาะตอนย้ายมารับค่าจองกลางเดือน เช่น RB202612000005 (ใช้กับเดือนที่รับเงินเดือนนั้นเท่านั้น) · ไม่เคยออกที่ Horga เว้นว่างไว้' }
     ] },
     { id:'text', title:'📝 ข้อความบนบิล', fields:[
       { key:'bill_copy_mode',      label:'รูปแบบต้นฉบับ/สำเนา', type:'select', options: (d && d.copyModes) || [], blank:false, full:true },
@@ -6665,6 +6693,14 @@ function bsInfoGroups(d){
       { key:'room_asset_items', label:'รายการทรัพย์สิน (หนึ่งรายการต่อหนึ่งบรรทัด)', type:'textarea', full:true,
         hint:'ใช้ในบันทึกสภาพห้องแนบท้ายสัญญา · เพิ่ม/ลบ/แก้ชื่อได้เอง · ใบที่บันทึกไปแล้วไม่เปลี่ยนตาม',
         show: function(v){ return rmcItemsToLines(v).split('\n').filter(Boolean).length + ' รายการ: ' + rmcItemsToLines(v).split('\n').filter(Boolean).join(' · '); } }
+    ] },
+    { id:'booking', title:'📅 การจองห้อง', fields:[
+      { key:'bill_booking_fee_default', label:'ค่าจองห้องเริ่มต้น (บาท)', type:'number', full:true,
+        hint:'ว่าง = ไม่เก็บค่าจอง · ใส่ตัวเลขนี้ไว้ล่วงหน้าตอนกดจองห้อง (แก้เป็นรายห้องได้) · ไม่นับเป็นรายรับจนกว่าจะยึด',
+        show: function(v){ return v ? v + ' บาท' : 'ไม่เก็บ'; } },
+      { key:'bill_booking_channels', label:'ช่องทางการจอง (หนึ่งช่องทางต่อหนึ่งบรรทัด)', type:'textarea', full:true,
+        hint:'ใช้เป็นตัวเลือกในฟอร์มจองห้อง · เพิ่ม/ลบ/แก้ชื่อได้เอง · การจองที่บันทึกไปแล้วไม่เปลี่ยนตาม',
+        show: function(v){ return rmcItemsToLines(v).split('\n').filter(Boolean).join(' · '); } }
     ] }
   ];
 }
@@ -6732,6 +6768,7 @@ function bsFormInfo(id){
     return spec;
   });
   var formVals = Object.assign({}, d.building || {});
+  if (formVals.bill_booking_channels != null) formVals.bill_booking_channels = rmcItemsToLines(formVals.bill_booking_channels);
   if (formVals.room_asset_items != null) formVals.room_asset_items = rmcItemsToLines(formVals.room_asset_items);     // JSON → หนึ่งบรรทัดต่อรายการ (เซิร์ฟเวอร์รับได้ทั้งสองแบบ)
   openModal(g.title, fieldsHtml(specs, formVals), bsFormFoot('บันทึก'));
   document.getElementById('bsSave').onclick = function(){
@@ -11610,9 +11647,17 @@ function rpCashHtml(d){
   var dp = d.deposits, depHtml = '';
   if (dp && dp.items && dp.items.length) {
     depHtml = '<div class="card mt12" id="rpDeposits"><div class="card-b"><b>เงินประกันรับ (ไม่นับเป็นรายรับ)</b> <span class="muted fs12">— ข้อมูลประกอบ ไม่รวมในยอดรับ-จ่ายและคงเหลือด้านบน</span>' +
-      dp.items.map(function(x){ return '<div class="fs12">' + esc(rpDayLabel(x.date)) + ' · ' + esc(x.docNo) + ' · ห้อง ' + esc(x.room) + ' · ' + rpMoney(x.satang) + ' บาท</div>'; }).join('') +
+      dp.items.map(function(x){ return '<div class="fs12">' + esc(rpDayLabel(x.date)) + ' · ' + esc(x.docNo) + ' · ห้อง ' + esc(x.room) + ' · ' + rpMoney(x.satang) + ' บาท' + (x.deductSatang ? ' (รวมค่าจองที่หัก ฿' + rpMoney(x.deductSatang) + ')' : '') + '</div>'; }).join('') +
       '<div><b>รวม ' + rpMoney(dp.total) + ' บาท</b></div></div></div>';
   }
+  var bf = d.bookingFees, br = d.bookingRefunds, bkHtml = '';
+  if ((bf && bf.items && bf.items.length) || (br && br.items && br.items.length)) {
+    bkHtml = '<div class="card mt12" id="rpBookingFees"><div class="card-b"><b>ค่าจองห้อง (ไม่นับเป็นรายรับ/รายจ่าย)</b> <span class="muted fs12">— ข้อมูลประกอบ ไม่รวมในยอดรับ-จ่ายและคงเหลือด้านบน · ค่าจองที่ยึดนับเป็นรายรับอื่น ๆ อยู่ในตารางแล้ว</span>' +
+      ((bf && bf.items) || []).map(function(x){ return '<div class="fs12">' + esc(rpDayLabel(x.date)) + ' · รับค่าจอง ' + esc(x.docNo) + ' · ห้อง ' + esc(x.room) + ' · ' + rpMoney(x.satang) + ' บาท</div>'; }).join('') +
+      ((br && br.items) || []).map(function(x){ return '<div class="fs12">' + esc(rpDayLabel(x.date)) + ' · คืนค่าจอง ห้อง ' + esc(x.room) + (x.channel ? ' (' + esc(x.channel) + ')' : '') + ' · ' + rpMoney(x.satang) + ' บาท</div>'; }).join('') +
+      '<div><b>รับ ' + rpMoney(bf ? bf.total : 0) + ' · คืน ' + rpMoney(br ? br.total : 0) + ' บาท</b></div></div></div>';
+  }
+  depHtml += bkHtml;
   if (d.empty) return wn + '<div class="empty">ไม่มีรายการรับ-จ่ายในเดือนนี้<br><span class="fs12">บันทึกที่หน้ารายรับ-รายจ่าย หรือรับเงินที่หน้าจ่ายบิล</span></div>' + depHtml;
   var head = '<th>วันที่</th><th>รายการ</th><th class="r">รับ</th><th class="r">จ่าย</th><th class="r">คงเหลือสะสม</th>';
   var rows = '';
@@ -11649,7 +11694,11 @@ function rpTaxHtml(d){
     depNote = '<div class="card mb12" id="rpDepTax"><div class="card-b"><b>เงินประกันรับ (ไม่นับเป็นรายรับ)</b> <span class="muted fs12">— ใบรับเงินประกัน RD ที่ออกแล้ว ไม่นับในตารางรายได้และเกณฑ์ VAT · รวม ' + rpMoney(dr.total) + ' บาท</span>' +
       dr.months.map(function(s, i){ return s ? '<div class="fs12">' + esc(TH_MON[i]) + ' ' + rpMoney(s) + ' บาท</div>' : ''; }).join('') + '</div></div>';
   }
-  return vat + exNote + depNote + (d.warnings || []).map(function(w){ return '<div class="bs-note warn mb12">⚠️ ' + esc(w) + '</div>'; }).join('') +
+  var bkx = '', bq = d.bookingReceived, bfo = d.bookingForfeit;
+  if ((bq && bq.total) || (bfo && bfo.total)) {
+    bkx = '<div class="bs-note warn mb12" id="rpBookingTax"><b>ไม่นับ (ตรวจกับนักบัญชี)</b> ค่าจองห้อง: ค่าจองรับ (RB) ' + rpMoney(bq ? bq.total : 0) + ' บาท · ค่าจองที่ยึดตอนยกเลิกการจอง ' + rpMoney(bfo ? bfo.total : 0) + ' บาท (ไม่นับในตารางรายได้และเกณฑ์ VAT)</div>';
+  }
+  return vat + exNote + bkx + depNote + (d.warnings || []).map(function(w){ return '<div class="bs-note warn mb12">⚠️ ' + esc(w) + '</div>'; }).join('') +
     '<div class="bs-note mb12">นับตามวันที่รับเงิน (เกณฑ์เงินสด) · เงินที่จ่ายบางส่วนแบ่งตามสัดส่วนรายการในบิล · <b>' + esc(d.disclaimer || '') + '</b></div>' + rpTable(head, rows, foot) + (d.notes || []).map(function(n){ return '<div class="fs12 muted mt8">• ' + esc(n) + '</div>'; }).join('');
 }
 
@@ -11684,8 +11733,16 @@ function rpCsvRows(){
     out.push(['รวมทั้งเดือน', '', rpBaht(d.totalIn), rpBaht(d.totalOut), rpBaht(d.balance)]);
     if (d.deposits && d.deposits.items.length) {
       out.push(['เงินประกันรับ (ไม่นับเป็นรายรับ — ไม่รวมในยอดข้างบน)']);
-      d.deposits.items.forEach(function(x){ out.push([x.date, x.docNo + ' ห้อง ' + x.room, rpBaht(x.satang)]); });
+      d.deposits.items.forEach(function(x){ out.push([x.date, x.docNo + ' ห้อง ' + x.room + (x.deductSatang ? ' (รวมค่าจองที่หัก ฿' + rpMoney(x.deductSatang) + ')' : ''), rpBaht(x.satang)]); });
       out.push(['รวมเงินประกันรับ', '', rpBaht(d.deposits.total)]);
+    }
+    if (d.bookingFees && d.bookingFees.items.length) {
+      out.push(['ค่าจองรับ (ไม่นับเป็นรายรับ — ไม่รวมในยอดข้างบน)']);
+      d.bookingFees.items.forEach(function(x){ out.push([x.date, x.docNo + ' ห้อง ' + x.room, rpBaht(x.satang)]); });
+    }
+    if (d.bookingRefunds && d.bookingRefunds.items.length) {
+      out.push(['คืนค่าจอง (ไม่นับเป็นรายจ่าย — ไม่รวมในยอดข้างบน)']);
+      d.bookingRefunds.items.forEach(function(x){ out.push([x.date, 'ห้อง ' + x.room, rpBaht(x.satang)]); });
     }
     out.push([d.keepNote || '']);
   } else {
@@ -11695,6 +11752,8 @@ function rpCsvRows(){
     out.push(row('ครึ่งปี ม.ค.–มิ.ย. (ภ.ง.ด.94)', d.half)); out.push(row('ทั้งปี (ภ.ง.ด.90)', d.full));
     if (d.horgaExcluded && d.horgaExcluded.total) out.push(['ไม่นับ (ตรวจกับนักบัญชี)'].concat(Object.keys(d.horgaExcluded.byPrefix).sort().map(function(k){ return k + ' ' + rpBaht(d.horgaExcluded.byPrefix[k]); })));
     if (d.depositReceived && d.depositReceived.total) out.push(['เงินประกันรับ (ไม่นับเป็นรายรับ)'].concat(d.depositReceived.months.map(rpBaht), [rpBaht(d.depositReceived.total)]));
+    if (d.bookingReceived && d.bookingReceived.total) out.push(['ค่าจองรับ (ไม่นับเป็นรายรับ)'].concat(d.bookingReceived.months.map(rpBaht), [rpBaht(d.bookingReceived.total)]));
+    if (d.bookingForfeit && d.bookingForfeit.total) out.push(['ค่าจองที่ยึด (ไม่นับเข้าเกณฑ์ VAT — ตรวจกับนักบัญชี)'].concat(d.bookingForfeit.months.map(rpBaht), [rpBaht(d.bookingForfeit.total)]));
     out.push(['เกณฑ์ VAT (บาท)', rpBaht(d.vat.thresholdSatang), 'ยอดสะสมที่นับ', rpBaht(d.vat.counted)]);
     out.push([d.disclaimer || '']);
   }
@@ -12012,25 +12071,27 @@ function tnRoomLoad(room){
   return Promise.all([
     callApi('tenancy.listRoom', { room: room }),
     callApi('billPay.list', { room: room }).then(function(r){ return r.payments || []; }).catch(function(){ return []; }),
-    callApi('movein.list', { room: room }).then(function(r){ return r.receipts || []; }).catch(function(){ return []; })
-  ]).then(function(r){ return { L: r[0], pays: r[1], mi: r[2] }; }).catch(function(){ return null; });
+    callApi('movein.list', { room: room }).then(function(r){ return r.receipts || []; }).catch(function(){ return []; }),
+    callApi('booking.list', { room: room }).then(function(r){ BK.canEdit = r.canEdit; return r; }).catch(function(){ return null; })
+  ]).then(function(r){ return { L: r[0], pays: r[1], mi: r[2], bk: r[3] }; }).catch(function(){ return null; });
 }
 
 /** ครอบเนื้อหาห้องเดิมด้วยแท็บ — ใช้ใน openRoom */
 function tnRoomWrap(room, T, roomHtml, tab){
-  TNR.room = room; TNR.cache = T.L; TNR.tab =['room', 'tenant', 'contract', 'pay'].indexOf(tab) >= 0 ? tab : 'room';
+  TNR.room = room; TNR.cache = T.L; TNR.tab =['room', 'tenant', 'contract', 'pay', 'book'].indexOf(tab) >= 0 && (tab !== 'book' || T.bk) ? tab : 'room';
   var tabs = [['room', 'ห้อง'], ['tenant', 'ผู้เช่า'], ['contract', 'สัญญาเช่า'], ['pay', 'ชำระเงิน']];
+  if (T.bk) tabs.push(['book', 'จองห้อง']);
   var bar = '<div class="bs-tabs" id="tnrTabs" role="tablist" aria-label="หน้าต่างห้อง">' + tabs.map(function(t){
     var on = TNR.tab === t[0];
     return '<button type="button" class="bs-tab' + (on ? ' on' : '') + '" role="tab" aria-selected="' + on + '" id="tnrTab-' + t[0] + '" onclick="tnrTab(' + jsq(t[0]) + ')">' + esc(t[1]) + '</button>';
   }).join('') + '</div>';
   var pane = function(id, html){ return '<div class="tnr-pane" id="tnrPane-' + id + '" role="tabpanel"' + (TNR.tab === id ? '' : ' hidden') + '>' + html + '</div>'; };
   if (TNR.tab === 'contract' && typeof ctRoomInit === 'function') setTimeout(ctRoomInit, 0);
-  return bar + pane('room', roomHtml) + pane('tenant', tnrTenantPane(T.L)) + pane('contract', tnrContractPane(T.L)) + pane('pay', tnrPayPane(T));
+  return bar + pane('room', roomHtml) + pane('tenant', tnrTenantPane(T.L)) + pane('contract', tnrContractPane(T.L)) + pane('pay', tnrPayPane(T)) + (T.bk ? pane('book', bkRoomPane(T.bk, room)) : '');
 }
 function tnrTab(t){
   TNR.tab = t;
-  ['room', 'tenant', 'contract', 'pay'].forEach(function(id){
+  ['room', 'tenant', 'contract', 'pay', 'book'].forEach(function(id){
     var b = document.getElementById('tnrTab-' + id), p = document.getElementById('tnrPane-' + id), on = id === t;
     if (b) { b.classList.toggle('on', on); b.setAttribute('aria-selected', on ? 'true' : 'false'); }
     if (p) p.hidden = !on;
@@ -13114,7 +13175,7 @@ function rmcDoPrint(){
    เปิด: miwOpen(room) · ทุกข้อความจากข้อมูลผ่าน esc()
    ========================================================= */
 
-var MIW = { room: '', step: 1, pre: null, mode: 'new', tenantDraft: null, pick: null, found: [], depLines: null, bk: { baht: '', note: '' }, accounts: null, tpls: null, rc: { RI: null, RD: null }, busy: false, q: '' };
+var MIW = { bookingId: '', booking: null, bkAuto: false, room: '', step: 1, pre: null, mode: 'new', tenantDraft: null, pick: null, found: [], depLines: null, bk: { baht: '', note: '' }, accounts: null, tpls: null, rc: { RI: null, RD: null }, busy: false, q: '' };
 var MIW_STEPS = [['tenant', 'ผู้เช่า'], ['contract', 'สัญญา'], ['meter', 'มิเตอร์แรกเข้า'], ['cond', 'สภาพห้อง'], ['pay', 'รับเงิน']];
 var MIW_KIND = { RI: 'ใบเสร็จแรกเข้า (RI)', RD: 'ใบรับเงินประกัน (RD)' };
 
@@ -13165,20 +13226,24 @@ function miwLive(kind){ return ((MIW.pre && MIW.pre.receipts) || []).filter(func
 
 /* ---------------- เปิด / ปิด ---------------- */
 
-function miwOpen(room){
+function miwOpen(room, opts){
   miwStyleOnce();
+  MIW.bookingId = opts && opts.bookingId ? String(opts.bookingId) : ''; MIW.booking = null; MIW.bkAuto = false;     // เข้าพักจากการจอง (เฟส 2d)
   MIW.room = String(room); MIW.pre = null; MIW.tpls = null;   // ล้างข้อมูลของห้องก่อนหน้า ไม่งั้น miwReload อ่านการเข้าพักห้องเก่า
   MIW.tenantDraft = null; MIW.pick = null; MIW.found = []; MIW.mode = 'new'; MIW.depLines = null; MIW.bk = { baht: '', note: '' }; MIW.rc = { RI: null, RD: null }; MIW.q = '';
   openModal('🏠 เข้าพักรายเดือน · ห้อง ' + room, '<div class="empty"><span class="spin"></span> กำลังโหลด…</div>', '<button type="button" class="btn" id="miwClose" onclick="miwClose()">ปิด</button>', true);
   return miwReload().then(function(){
     var s = MIW.pre.steps;
-    MIW.step = !miwTn() ? 1 : (!s.meter ? 3 : (!s.condition ? 4 : 5));
+    if (!miwTn() && MIW.pre.booking) {      // ผู้เช่า = ผู้จอง · เริ่มที่ขั้นสัญญา
+      MIW.booking = MIW.pre.booking; MIW.mode = 'old'; MIW.pick = { tenantId: MIW.booking.tenantId, name: MIW.booking.tenantName, room: MIW.room };
+    }
+    MIW.step = !miwTn() ? (MIW.booking ? 2 : 1) : (!s.meter ? 3 : (!s.condition ? 4 : 5));
     miwRender();
   }).catch(function(e){ miwErr(e); closeModal(); });
 }
 function miwReload(){
   var tn = miwTn();
-  return callApi('movein.prefill', tn ? { tenancyId: tn.id } : { room: MIW.room }).then(function(d){ MIW.pre = d; return d; });
+  return callApi('movein.prefill', tn ? { tenancyId: tn.id } : (MIW.bookingId ? { room: MIW.room, bookingId: MIW.bookingId } : { room: MIW.room })).then(function(d){ MIW.pre = d; if (d.booking) MIW.booking = d.booking; return d; });
 }
 function miwClose(){
   var room = MIW.room;
@@ -13229,6 +13294,12 @@ function miwStep1(host){
       '<div id="miwIdSlot" class="faint"></div>' + miwNav(0, 'ถัดไป ›');
     miwEl('miwNext').onclick = function(){ miwGo(2); };
     miwIdSlot(t.id);
+    return;
+  }
+  if (MIW.booking) {
+    host.innerHTML = '<div class="bs-note mb12" id="miwBookingNote">เข้าพักจากการจอง: ผู้เช่า = ผู้จอง <b>' + esc(MIW.booking.tenantName || '–') + '</b> (เปลี่ยนไม่ได้)</div><div id="miwIdSlot" class="faint"></div>' + miwNav(0, 'ถัดไป ›');
+    miwEl('miwNext').onclick = function(){ miwGo(2); };
+    miwIdSlot(MIW.booking.tenantId);
     return;
   }
   var isNew = MIW.mode === 'new';
@@ -13295,24 +13366,39 @@ function miwInitDep(){
   var rd = miwLive('RD');
   if (rd) {
     var dep = [], bk = null;
-    (rd.lines || []).forEach(function(l){ if (l.key === 'booking_deduct') bk = l; else dep.push({ label: l.label, baht: miwBaht(l.satang) }); });
+    (rd.lines || []).forEach(function(l){ if (l.key === 'booking_deduct' || (l.key === 'other' && /^หักค่าจองห้องพัก/.test(l.label || ''))) bk = l; else dep.push({ label: l.label, baht: miwBaht(l.satang) }); });
     MIW.depLines = dep.length ? dep : [{ label: 'เงินประกัน', baht: '' }];
     if (bk) { var m = /^หักค่าจองห้องพัก(?: \((.*)\))?$/.exec(bk.label || ''); MIW.bk = { baht: miwBaht(-bk.satang), note: m && m[1] ? m[1] : '' }; }
-  } else if (!MIW.depLines) MIW.depLines = [{ label: 'เงินประกัน', baht: '' }];
+  } else if (!MIW.depLines) {
+    MIW.depLines = [{ label: 'เงินประกัน', baht: '' }];
+    if (MIW.booking && MIW.booking.rb) {      // เข้าพักจากการจองที่รับค่าจองแล้ว: หักเต็มค่าจองหรือเท่าเงินประกัน แล้วแต่อย่างไหนน้อยกว่า (แก้ได้)
+      var lm = /^หักค่าจองห้องพัก(?: \((.*)\))?$/.exec(MIW.booking.rb.label || '');
+      MIW.bkAuto = true; MIW.bk = { baht: '', note: lm && lm[1] ? lm[1] : '' };
+    }
+  }
+}
+function miwBkRemainder(){      // ส่วนของค่าจองที่หักจากเงินประกันไม่หมด → ไปหักในใบ RI
+  var b = MIW.booking;
+  return b && b.rb ? Math.max(0, b.rb.amountSatang - Number(b.deductedSatang || 0)) : 0;
+}
+function miwRiBase(){
+  var lines = (MIW.pre.cfg.lines || []).slice(), rem = miwBkRemainder();
+  if (rem > 0) lines.push({ key: 'booking_deduct', label: MIW.booking.rb.label, satang: -rem });
+  return lines;
 }
 function miwStep2(host){
   var tn = miwTn(), rd = miwLive('RD'), locked = !!(rd && rd.status === 'ออกแล้ว');
   miwInitDep();
   var rec = tn ? { moveInDate: tn.moveInDate, contractStart: tn.contractStart, contractMonths: tn.contractMonths, contractEnd: tn.contractEnd }
-    : { moveInDate: miwToday(), contractStart: miwToday(), contractMonths: 12 };
+    : (MIW.booking && MIW.booking.expectedMoveIn ? { moveInDate: MIW.booking.expectedMoveIn, contractStart: MIW.booking.expectedMoveIn, contractMonths: 12 } : { moveInDate: miwToday(), contractStart: miwToday(), contractMonths: 12 });
   var who = tn ? (tn.tenant && tn.tenant.name) : (MIW.pick ? MIW.pick.name : (MIW.tenantDraft && MIW.tenantDraft.name));
   host.innerHTML = '<div class="bs-note mb12">ผู้เช่า: <b>' + esc(who || '–') + '</b> · ห้อง ' + esc(MIW.room) + (tn ? '' : ' — กด "บันทึกและต่อไป" แล้วระบบจะบันทึกผู้เช่าและการเข้าพักพร้อมกัน') + '</div>' +
-    fieldsHtml(miwContractSpecs(), rec) +
+    fieldsHtml(miwContractSpecs(), rec) + (MIW.booking ? '<div class="bs-note mt8" id="miwBkInfo">การจองนี้' + (MIW.booking.rb ? ' รับค่าจองแล้ว ' + miwMoney(MIW.booking.rb.amountSatang) + ' บาท (' + esc(MIW.booking.rb.docNo) + ') — ระบบหักให้ในช่องด้านล่าง ส่วนที่เกินเงินประกันไปหักในใบแรกเข้า (RI)' : ' ยังไม่มีใบเสร็จค่าจองที่ออกแล้ว — ไม่มีรายการหักค่าจอง') + '</div>' : '') +
     '<div class="f mt8"><label for="miwTpl">แม่แบบสัญญา</label><select class="sel" id="miwTpl" aria-label="แม่แบบสัญญา"><option value="">ใช้ค่าเริ่มต้น</option></select><div class="hint" id="miwTplHint"></div></div>' +
     '<h4 class="tn-h">เงินประกัน</h4>' + (locked ? '<div class="bs-note warn mb8" id="miwDepLocked">ออกใบรับเงินประกัน ' + esc(rd.docNo || '') + ' แล้ว — แก้ที่ขั้นรับเงิน (ยกเลิกใบแล้วออกใหม่)</div>' : '') +
     '<div id="miwDep">' + miwDepHtml(locked) + '</div>' +
     '<h4 class="tn-h">หักค่าจองห้องพัก (ถ้ามี)</h4>' +
-    '<div class="miw-ln"><input class="inp a" id="miwBkAmt" inputmode="decimal" placeholder="จำนวนเงิน (บาท)" value="' + esc(MIW.bk.baht) + '"' + (locked ? ' disabled' : '') + ' oninput="MIW.bk.baht=this.value;miwDepTot()" aria-label="หักค่าจองห้องพัก (บาท)">' +
+    '<div class="miw-ln"><input class="inp a" id="miwBkAmt" inputmode="decimal" placeholder="จำนวนเงิน (บาท)" value="' + esc(MIW.bk.baht) + '"' + (locked ? ' disabled' : '') + ' oninput="MIW.bkAuto=false;MIW.bk.baht=this.value;miwDepTot()" aria-label="หักค่าจองห้องพัก (บาท)">' +
     '<input class="inp l" id="miwBkNote" maxlength="40" placeholder="วันที่/เลขอ้างอิงการจอง (ไม่บังคับ)" value="' + esc(MIW.bk.note) + '"' + (locked ? ' disabled' : '') + ' oninput="MIW.bk.note=this.value" aria-label="อ้างอิงการจอง"></div>' +
     '<div id="miwSignSlot" class="mt12"></div>' + miwNav(1, 'บันทึกและต่อไป ›');
   miwEl('miwNext').onclick = miwStep2Save;
@@ -13336,7 +13422,13 @@ function miwDepSum(){
 }
 function miwDepTot(){
   var h = miwEl('miwDepTot'); if (!h) return;
-  var bk = miwSat(MIW.bk.baht) || 0, dep = miwDepSum();
+  var dep = miwDepSum();
+  if (MIW.bkAuto && MIW.booking && MIW.booking.rb) {
+    var auto = Math.min(MIW.booking.rb.amountSatang, dep);
+    MIW.bk.baht = auto > 0 ? miwBaht(auto) : '';
+    var bi = miwEl('miwBkAmt'); if (bi && bi.value !== MIW.bk.baht) bi.value = MIW.bk.baht;
+  }
+  var bk = miwSat(MIW.bk.baht) || 0;
   h.textContent = 'รวมเงินประกัน ' + miwMoney(dep) + ' บาท' + (bk > 0 ? ' · หักค่าจอง ' + miwMoney(bk) + ' · ต้องรับจริง ' + miwMoney(dep - bk) + ' บาท' : '');
 }
 function miwTplFill(){
@@ -13371,7 +13463,7 @@ function miwStep2Save(){
         if (bk === null || bk <= 0) throw new Error('หักค่าจองห้องพัก: ใส่จำนวนเงินเป็นบาท มากกว่า 0');
         if (bk > depSat) throw new Error('หักค่าจองห้องพัก: มากกว่าเงินประกันรวม');
         var note = String(MIW.bk.note || '').trim();
-        lines.push({ key: 'booking_deduct', label: 'หักค่าจองห้องพัก' + (note ? ' (' + note + ')' : ''), satang: -bk });
+        lines.push({ key: MIW.bookingId ? 'booking_deduct' : 'other', label: 'หักค่าจองห้องพัก' + (note ? ' (' + note + ')' : ''), satang: -bk });
       }
     } else depSat = tn ? Number(tn.depositSatang || 0) : 0;
     var rec = { room: MIW.room, moveInDate: data.moveInDate, contractStart: data.contractStart || data.moveInDate, contractMonths: data.contractMonths == null ? '' : data.contractMonths };
@@ -13383,6 +13475,7 @@ function miwStep2Save(){
       if (changed && String(data.contractEnd || '') === String(tn.contractEnd || '')) delete rec.contractEnd;
     } else if (MIW.pick) rec.tenantId = MIW.pick.tenantId;
     else { var t = {}; tnTenantSpecs().forEach(function(f){ if (MIW.tenantDraft && f.key in MIW.tenantDraft) t[f.key] = MIW.tenantDraft[f.key]; }); rec.tenant = tnFixTenant(t); }
+    if (MIW.bookingId) rec.bookingId = MIW.bookingId;      // เข้าพักจากการจอง: เซิร์ฟเวอร์ผูกการจอง/ใบ RB ให้ (ทำซ้ำได้)
     miwBusy(true);
     return callApi('tenancy.save', { record: rec });
   }).then(function(r){
@@ -13439,7 +13532,7 @@ function miwStep4(host){
 /* ---------------- ขั้น 5 รับเงิน ---------------- */
 
 function miwLinesOf(rec, kind){
-  var src = rec ? rec.lines : (kind === 'RI' ? MIW.pre.cfg.lines : []);
+  var src = rec ? rec.lines : (kind === 'RI' ? miwRiBase() : []);
   return (src || []).map(function(l){ return { key: l.key || 'other', label: l.label, baht: miwBaht(l.satang) }; });
 }
 function miwStep5(host){
@@ -13449,7 +13542,7 @@ function miwStep5(host){
     // ร่าง RI สร้างให้เองครั้งแรกจากค่าห้อง/ค่าบริการ (ถ้ามีรายการ) · ใบที่มีอยู่ใช้ต่อ
     var ri = miwLive('RI');
     if (!ri && MIW.pre.cfg.lines.length) {
-      return callApi('movein.draft.save', { record: { tenancyId: miwTn().id, kind: 'RI', lines: MIW.pre.cfg.lines, replacesDocNo: miwLastCancelled('RI') } }).then(function(){ return miwReload(); }).catch(function(e){ miwErr(e); });
+      return callApi('movein.draft.save', { record: { tenancyId: miwTn().id, kind: 'RI', lines: miwRiBase(), replacesDocNo: miwLastCancelled('RI') } }).then(function(){ return miwReload(); }).catch(function(e){ miwErr(e); });
     }
   }).then(function(){
     ['RI', 'RD'].forEach(function(k){
@@ -13486,11 +13579,31 @@ function miwRcHtml(kind){
       '<div class="row mt8"><button type="button" class="btn pri" id="miwConfirm_' + kind + '" onclick="miwConfirmRc(' + jsq(kind) + ')">✅ ยืนยันรับเงิน</button></div>'
     : '<div class="bs-note mt8">ผู้ดูแลเป็นผู้ยืนยันรับเงินและออกเลขที่ใบเสร็จ — บันทึกร่างไว้ให้ได้</div>';
   return '<div class="miw-card" id="miwCard_' + kind + '">' + head + (rec ? '' : '<div class="hint mb8">' + (kind === 'RD' ? 'ยังไม่มีเงินประกัน — เพิ่มบรรทัดด้านล่างได้ หรือกลับไปใส่ที่ขั้นสัญญา' : 'ยังไม่ได้ตั้งค่าเช่าห้อง — เพิ่มบรรทัดเอง') + '</div>') +
-    '<div id="miwLines_' + kind + '">' + rows + '</div>' +
+    (kind === 'RI' ? miwBkUnusedHtml() : '') + '<div id="miwLines_' + kind + '">' + rows + '</div>' +
     '<button type="button" class="btn sm" id="miwAdd_' + kind + '" onclick="miwLineAdd(' + jsq(kind) + ')">+ เพิ่มบรรทัด</button>' +
     '<div class="miw-tot" id="miwTot_' + kind + '">' + miwRcTotText(kind) + '</div>' +
     '<div class="row"><button type="button" class="btn" id="miwSave_' + kind + '" onclick="miwSaveClick(' + jsq(kind) + ')">💾 บันทึกร่าง</button>' +
     '<button type="button" class="btn" id="miwQr_' + kind + '" onclick="miwOpenDoc(' + jsq(kind) + ')">📄 ใบแจ้งยอด/QR</button></div>' + pay + '</div>';
+}
+/** ค่าจองที่ยังไม่ได้หัก = ค่าจองที่รับไว้ − บรรทัดหักค่าจองรวมในใบ RI/RD (ออกแล้ว + ร่างที่กรอกอยู่) */
+function miwBkUnused(){
+  var b = MIW.booking; if (!b || !b.rb) return 0;
+  var ded = 0;
+  ['RI', 'RD'].forEach(function(k){
+    var rc = MIW.rc && MIW.rc[k]; if (!rc) return;
+    if (rc.rec && rc.rec.status === 'ออกแล้ว') (rc.rec.lines || []).forEach(function(l){ if (l.key === 'booking_deduct' && l.satang < 0) ded += -l.satang; });
+    else (rc.lines || []).forEach(function(l){ if (l.key === 'booking_deduct') { var x = miwSat(l.baht); if (x && x < 0) ded += -x; } });
+  });
+  return Math.max(0, b.rb.amountSatang - ded);
+}
+function miwBkUnusedHtml(){
+  var u = miwBkUnused();
+  return u > 0 ? '<div class="bs-note warn mb8" id="miwBkUnused">ค่าจองที่ยังไม่ได้หัก ฿' + miwMoney(u) + ' (' + esc(MIW.booking.rb.docNo) + ') <button type="button" class="btn sm" id="miwBkAddRem" onclick="miwBkAddRem()">เพิ่มบรรทัดหักค่าจองในใบนี้</button></div>' : '';
+}
+function miwBkAddRem(){
+  var u = miwBkUnused(); if (!(u > 0) || !MIW.rc.RI) return;
+  MIW.rc.RI.lines.push({ key: 'booking_deduct', label: MIW.booking.rb.label, baht: '-' + miwBaht(u) });
+  miwStep5Paint();
 }
 function miwRcTotText(kind){
   var sum = 0, bad = false;
@@ -13564,6 +13677,371 @@ function miwConfirmRc(kind){
     miwBusy(false); miwRender();
     return idocOpenMoveIn([receipt.id]);
   }).catch(function(e){ miwBusy(false); miwErr(e); });
+}
+</script>
+<script>
+/* =========================================================
+   Booking.html — หน้า "จองห้อง" + แท็บ "จองห้อง" ในหน้าต่างห้อง (เฟส 2d · เฉพาะ Cloudflare)
+
+   ปฏิทินห้องว่าง/จอง (booking.calendar) · รายการจอง (booking.list) · ฟอร์มจอง/ยกเลิก · ใบ RB (ค่าจองห้อง)
+   หน้านี้ไม่ตัดสินใจเรื่องเงิน/สิทธิ์เอง — เซิร์ฟเวอร์ตรวจและปิดบังชื่อให้ (ผู้ที่ไม่ใช่ผู้ดูแลเห็นชื่อย่อ)
+   ข้อความจากข้อมูลผ่าน esc() ทุกจุด · ปฏิทินเลื่อนในกรอบของมันเอง ไม่ให้หน้าล้นข้าง
+
+     BK = { month:'YYYY-MM', view:'cal'|'list', status, cal, list, tenants, draft }
+   ========================================================= */
+
+var BK = { month: '', view: 'cal', status: '', cal: null, list: null, tenants: null, draft: null, accounts: null, room: '' };
+var BK_STATUS = ['จอง', 'เข้าพักแล้ว', 'ยกเลิก'];
+
+function bkPad(n){ return (n < 10 ? '0' : '') + n; }
+function bkMonthRange(m){
+  var y = Number(m.slice(0, 4)), mo = Number(m.slice(5, 7));
+  var last = new Date(Date.UTC(y, mo, 0)).getUTCDate();
+  return { from: m + '-01', to: m + '-' + bkPad(last), days: last };
+}
+function bkMonthShift(m, d){
+  var y = Number(m.slice(0, 4)), mo = Number(m.slice(5, 7)) - 1 + d;
+  var dt = new Date(Date.UTC(y, mo, 1));
+  return dt.getUTCFullYear() + '-' + bkPad(dt.getUTCMonth() + 1);
+}
+function bkMonthLabel(m){ return TH_MON[Number(m.slice(5, 7)) - 1] + ' ' + displayYear(Number(m.slice(0, 4))); }
+function bkThai(iso){ var t = Date.parse(iso); return isNaN(t) ? '' : new Date(t + 7 * 3600000).toISOString().slice(0, 10); }
+function bkD(iso){ return iso ? thDateShort(iso) : '–'; }
+function bkSat(s){ return money((Number(s) || 0) / 100, 2); }
+function bkCanEdit(){ return BK.canEdit !== false; }
+function bkIsAdmin(){ return !!(S.boot && S.boot.isAdmin); }
+function bkBadge(st){
+  var cls = st === 'จอง' ? 'warn' : st === 'เข้าพักแล้ว' ? 'ok' : 'mute';
+  return '<span class="b ' + cls + '">' + esc(st) + '</span>';
+}
+
+ROUTES.booking = {
+  load: function(){
+    if (!BK.month) BK.month = String((BK.cal && BK.cal.today) || '').slice(0, 7);
+    var go1 = function(){
+      var r = bkMonthRange(BK.month);
+      return Promise.all([
+        callApi('booking.calendar', { from: r.from, to: r.to }),
+        callApi('booking.list', { status: BK.status }).then(function(l){ BK.canEdit = l.canEdit; return l; })
+      ]);
+    };
+    var first = BK.month ? Promise.resolve() : callApi('booking.calendar', { from: '2000-01-01', to: '2000-01-02' }).then(function(c){ BK.month = String(c.today).slice(0, 7); });
+    return first.then(go1).then(function(res){ BK.cal = res[0]; BK.list = res[1]; return { cal: res[0], list: res[1] }; });
+  },
+  render: function(d){ return bkPage(d); },
+  after: function(){ }
+};
+
+function bkView(v){ BK.view = v; bkRepaint(); }
+function bkMonth(d){ BK.month = bkMonthShift(BK.month, d); load(); }
+function bkToday(){ BK.month = String(BK.cal.today).slice(0, 7); load(); }
+function bkStatus(v){ BK.status = v; load(); }
+function bkRepaint(){ var h = document.getElementById('bkMain'); if (h) h.innerHTML = bkMainHtml(); }
+
+function bkPage(d){
+  var c = d.cal;
+  return '<div class="rp-wrap bk-wrap">' + bkSummaryHtml(c.summary) +
+    '<div class="bk-tools"><div class="bs-tabs" role="tablist" aria-label="มุมมองจองห้อง">' +
+      [['cal', 'ปฏิทิน'], ['list', 'รายการจอง']].map(function(t){
+        var on = BK.view === t[0];
+        return '<button type="button" class="bs-tab' + (on ? ' on' : '') + '" role="tab" aria-selected="' + on + '" id="bkTab-' + t[0] + '" onclick="bkView(' + jsq(t[0]) + ')">' + esc(t[1]) + '</button>';
+      }).join('') + '</div>' +
+      '<button type="button" class="btn pri" id="bkAdd" onclick="bkForm({})">➕ เพิ่มการจอง</button></div>' +
+    '<div id="bkMain">' + bkMainHtml() + '</div></div>';
+}
+function bkMainHtml(){ return BK.view === 'list' ? bkListHtml() : bkCalHtml(); }
+
+/* ---------------- สรุปวันนี้ ---------------- */
+function bkSumList(title, items, cls, kind){
+  var rows = items.length ? items.map(function(x){
+    var diff = kind === 'upcoming' ? ' · อีก ' + bkDaysFrom(x.expectedMoveIn) + ' วัน' : kind === 'overdue' ? ' · เลยมา ' + (-bkDaysFrom(x.expectedMoveIn)) + ' วัน' : '';
+    return '<li><button type="button" class="bk-sum-i" onclick="bkOpen(' + jsq(x.id) + ')">ห้อง ' + esc(x.room) + (x.name ? ' · ' + esc(x.name) : '') + '<span class="faint fs12"> ' + esc(bkD(x.expectedMoveIn) + diff) + '</span></button></li>';
+  }).join('') : '<li class="faint fs12">ไม่มี</li>';
+  return '<div class="bk-sum ' + cls + '"><div class="bk-sum-h">' + esc(title) + ' <b>' + items.length + '</b></div><ul>' + rows + '</ul></div>';
+}
+function bkDaysFrom(iso){
+  var a = Date.UTC(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)) - 1, Number(iso.slice(8, 10)));
+  var t = String(BK.cal.today);
+  var b = Date.UTC(Number(t.slice(0, 4)), Number(t.slice(5, 7)) - 1, Number(t.slice(8, 10)));
+  return Math.round((a - b) / 86400000);
+}
+function bkSummaryHtml(s){
+  return '<div class="bk-sums" id="bkSummary">' + bkSumList('เข้าพักวันนี้', s.today, 'info', 'today') + bkSumList('เข้าพักภายใน 7 วัน', s.upcoming, 'ok', 'upcoming') + bkSumList('เลยวันเข้าพัก', s.overdue, 'warn', 'overdue') + '</div>';
+}
+
+/* ---------------- ปฏิทิน ---------------- */
+function bkSegAt(segs, iso){
+  var hit = null, rank = { ending: 3, occupied: 2, booked: 1 };
+  segs.forEach(function(s){
+    if (s.from <= iso && (!s.to || s.to >= iso) && (!hit || rank[s.type] > rank[hit.type])) hit = s;
+  });
+  return hit;
+}
+function bkCalHtml(){
+  var c = BK.cal, r = bkMonthRange(BK.month), today = c.today;
+  var nav = '<div class="bk-nav"><button type="button" class="btn sm" id="bkPrev" onclick="bkMonth(-1)" aria-label="เดือนก่อน">◀</button>' +
+    '<b class="bk-mon" id="bkMonLabel">' + esc(bkMonthLabel(BK.month)) + '</b>' +
+    '<button type="button" class="btn sm" id="bkNext" onclick="bkMonth(1)" aria-label="เดือนถัดไป">▶</button>' +
+    '<button type="button" class="btn sm" id="bkNow" onclick="bkToday()">วันนี้</button></div>';
+  var legend = '<div class="bk-legend"><span><i class="bk-k bk-v"></i>ว่าง</span><span><i class="bk-k bk-b"></i>จอง</span><span><i class="bk-k bk-o"></i>มีผู้เช่า</span><span><i class="bk-k bk-e"></i>ใกล้หมดสัญญา</span></div>';
+  var head = '<th class="bk-room">ห้อง</th>', i;
+  for (i = 1; i <= r.days; i++) {
+    var iso = BK.month + '-' + bkPad(i);
+    head += '<th class="bk-d' + (iso === today ? ' bk-today' : '') + '">' + i + '</th>';
+  }
+  var body = c.rooms.map(function(rm){
+    var tds = '';
+    for (var d = 1; d <= r.days; d++) {
+      var day = BK.month + '-' + bkPad(d), seg = bkSegAt(rm.segments, day);
+      var cls = !seg ? 'bk-v' : seg.type === 'booked' ? 'bk-b' : seg.type === 'ending' ? 'bk-e' : 'bk-o';
+      var tip = (seg ? (seg.type === 'booked' ? 'จอง' : seg.type === 'ending' ? 'ใกล้หมดสัญญา' : 'มีผู้เช่า') + (seg.label ? ' · ' + seg.label : '') : 'ว่าง') + ' · ห้อง ' + rm.room + ' · ' + bkD(day);
+      tds += '<td class="bk-c ' + cls + (day === today ? ' bk-today' : '') + '" title="' + esc(tip) + '" onclick="bkCell(' + jsq(rm.room) + ',' + jsq(day) + ',' + jsq(seg ? seg.type : '') + ',' + jsq(seg ? seg.refId : '') + ')"></td>';
+    }
+    return '<tr><th class="bk-room" scope="row">' + esc(rm.room) + '</th>' + tds + '</tr>';
+  }).join('');
+  return nav + legend + '<div class="rp-scroll bk-scroll"><table class="bk-t" id="bkCal" aria-label="ปฏิทินห้องว่าง/จอง"><thead><tr>' + head + '</tr></thead><tbody>' + body + '</tbody></table></div>' +
+    '<div class="muted fs12 mt8">คลิกช่องสีเหลือง = ดูการจอง · ช่องสีฟ้า/ส้ม = เปิดห้อง · ช่องสีเขียว = เพิ่มการจองของวันนั้น</div>';
+}
+function bkCell(room, day, type, refId){
+  if (type === 'booked') return bkOpen(refId);
+  if (type) return openRoom(room, 'tenant');
+  if (bkCanEdit()) bkForm({ room: room, expectedMoveIn: day });
+}
+
+/* ---------------- รายการจอง ---------------- */
+function bkListHtml(){
+  var L = BK.list, rows = L.bookings || [];
+  var sel = '<select class="sel" id="bkStatus" aria-label="สถานะการจอง" onchange="bkStatus(this.value)"><option value="">สถานะ: ทั้งหมด</option>' +
+    BK_STATUS.map(function(s){ return '<option value="' + esc(s) + '"' + (BK.status === s ? ' selected' : '') + '>' + esc(s) + '</option>'; }).join('') + '</select>';
+  return '<div class="bk-nav">' + sel + '</div>' + bkTable(rows);
+}
+function bkTable(rows){
+  var head = '<th>วันที่จอง</th><th>ห้อง</th><th>ผู้จอง</th><th>เบอร์โทร</th><th>ช่องทางการจอง</th><th>วันที่เข้าพัก</th><th class="r">ค่าจอง</th><th>ใบ RB</th><th>สถานะ</th>';
+  var body = rows.length ? rows.map(function(b){
+    var rb = b.rb ? (b.rb.docNo || 'ร่าง') + (b.rb.status === 'ออกแล้ว' ? '' : ' (' + b.rb.status + ')') : '–';
+    return '<tr class="bk-row" onclick="bkOpen(' + jsq(b.id) + ')"><td class="nowrap">' + esc(bkD(b.bookedAt)) + '</td><td>' + esc(b.room) + '</td><td>' + esc(b.tenantName || '–') + '</td><td class="nowrap">' + esc(b.tenantPhone || '–') + '</td>' +
+      '<td>' + esc(b.channel || '–') + '</td><td class="nowrap">' + esc(bkD(b.expectedMoveIn)) + '</td><td class="r nowrap">' + esc(bkSat(b.feeSatang)) + '</td><td class="nowrap">' + esc(rb) + '</td><td>' + bkBadge(b.status) + '</td></tr>';
+  }).join('') : '<tr><td colspan="9"><div class="empty">ยังไม่มีการจอง</div></td></tr>';
+  return '<div class="rp-scroll"><table class="rp-t" id="bkTable"><thead><tr>' + head + '</tr></thead><tbody>' + body + '</tbody></table></div>';
+}
+
+/* ---------------- ฟอร์มจอง ---------------- */
+function bkTenantList(){
+  if (BK.tenants) return Promise.resolve(BK.tenants);
+  return callApi('tenant.list', { scope: 'all' }).then(function(d){
+    var seen = {}, out = [];
+    (d.rows || []).forEach(function(r){ if (r.tenantId && !seen[r.tenantId]) { seen[r.tenantId] = 1; out.push({ id: r.tenantId, name: r.name || '', phone: r.phone || '' }); } });
+    BK.tenants = out; return out;
+  }).catch(function(){ BK.tenants = []; return []; });
+}
+function bkForm(rec){
+  rec = rec || {};
+  BK.draft = Object.assign({}, rec);
+  Promise.all([bkTenantList(), BK.list ? Promise.resolve(BK.list) : callApi('booking.list', {}).then(function(l){ BK.list = l; return l; }), BK.cal ? Promise.resolve(BK.cal) : callApi('booking.calendar', { from: BK.month + '-01', to: BK.month + '-02' }).then(function(c){ BK.cal = c; return c; })]).then(function(){ bkFormPaint(); }).catch(function(e){ toast(e.message || e, 'err'); });
+}
+function bkFormPaint(){
+  var b = BK.draft, cfg = (BK.list && BK.list.config) || { channels: [], feeDefaultSatang: 0 }, edit = !!b.id;
+  var today = BK.cal ? BK.cal.today : '';
+  var locked = edit && b.rb && b.rb.status === 'ออกแล้ว';
+  var rooms = (BK.cal ? BK.cal.rooms : []).map(function(r){
+    var occ = r.segments.some(function(s){ return (s.type === 'occupied') && (!s.to || s.to >= today) && s.from <= today; });
+    return '<option value="' + esc(r.room) + '"' + (String(b.room) === String(r.room) ? ' selected' : '') + '>ห้อง ' + esc(r.room) + (occ ? ' (มีผู้เช่าอยู่)' : '') + '</option>';
+  }).join('');
+  var tenants = (BK.tenants || []).slice();
+  if (b.tenantId && !tenants.some(function(t){ return t.id === b.tenantId; })) tenants.unshift({ id: b.tenantId, name: b.tenantName || b.tenantId, phone: b.tenantPhone || '' });
+  var chans = (cfg.channels || []).slice();
+  if (b.channel && chans.indexOf(b.channel) < 0) chans.unshift(b.channel);
+  var fee = b.feeSatang != null ? b.feeSatang : (edit ? 0 : cfg.feeDefaultSatang || 0);
+  var lab = function(t, inner){ return '<label class="bk-f"><span>' + t + '</span>' + inner + '</label>'; };
+  var body = '<div class="bk-form fgrid">' +
+    lab('ผู้จอง *', '<input type="search" class="inp" id="bkfQ" placeholder="ค้นหาชื่อ/เบอร์" oninput="bkTnFilter()"' + (locked ? ' disabled' : '') + '><select class="sel" id="bkfTn" size="1"' + (locked ? ' disabled' : '') + '>' + bkTnOptions(tenants, b.tenantId, '') + '</select>' +
+      (locked ? '' : '<button type="button" class="btn sm" id="bkfNewTn" onclick="bkNewTenant()">➕ เพิ่มผู้จองใหม่</button>')) +
+    lab('วันที่จอง', '<input type="date" class="inp" id="bkfBooked" value="' + esc(b.bookedAt || today) + '">') +
+    lab('ช่องทางการจอง *', '<select class="sel" id="bkfChan"><option value="">— เลือก —</option>' + chans.map(function(c){ return '<option value="' + esc(c) + '"' + (b.channel === c ? ' selected' : '') + '>' + esc(c) + '</option>'; }).join('') + '</select>') +
+    lab('วันที่เข้าพัก *', '<input type="date" class="inp" id="bkfMoveIn" value="' + esc(b.expectedMoveIn || '') + '">') +
+    lab('ห้อง *', '<select class="sel" id="bkfRoom"' + (locked ? ' disabled' : '') + '><option value="">— เลือกห้อง —</option>' + rooms + '</select>') +
+    lab('ค่าจอง (บาท)', '<input type="text" inputmode="decimal" class="inp" id="bkfFee" value="' + esc(fee ? String(fee / 100) : '') + '" placeholder="0"' + (locked ? ' disabled' : '') + '>') +
+    '<label class="bk-f full"><span>หมายเหตุ</span><textarea class="ta" id="bkfNote">' + esc(b.note || '') + '</textarea></label></div>' +
+    (locked ? '<div class="bs-note warn mt8">ออกใบ RB แล้ว — เปลี่ยนผู้จอง/ห้อง/ค่าจองไม่ได้ (ยกเลิกใบ RB ก่อนถ้าต้องการแก้)</div>' : '') +
+    '<div class="muted fs12 mt8">ค่าจองมากกว่า 0 = ระบบสร้างร่างใบ RB ให้ · ค่าจองไม่นับเป็นรายรับ</div>';
+  openModal(edit ? 'แก้ไขการจอง' : 'เพิ่มการจอง', body, '<button class="btn" onclick="closeModal()">ยกเลิก</button><button class="btn pri" id="bkfSave" onclick="bkSave()">บันทึก</button>', true);
+}
+function bkTnOptions(list, sel, q){
+  q = String(q || '').trim().toLowerCase();
+  var shown = list.filter(function(t){ return t.id === sel || !q || (t.name + ' ' + t.phone).toLowerCase().indexOf(q) >= 0; }).slice(0, 80);
+  return '<option value="">— เลือกผู้จอง —</option>' + shown.map(function(t){ return '<option value="' + esc(t.id) + '"' + (t.id === sel ? ' selected' : '') + '>' + esc(t.name + (t.phone ? ' · ' + t.phone : '')) + '</option>'; }).join('');
+}
+function bkTnFilter(){
+  var sel = document.getElementById('bkfTn'), q = document.getElementById('bkfQ');
+  if (!sel || !q) return;
+  var cur = sel.value, list = (BK.tenants || []).slice();
+  if (BK.draft && BK.draft.tenantId && !list.some(function(t){ return t.id === BK.draft.tenantId; })) list.unshift({ id: BK.draft.tenantId, name: BK.draft.tenantName || BK.draft.tenantId, phone: BK.draft.tenantPhone || '' });
+  sel.innerHTML = bkTnOptions(list, cur, q.value);
+}
+function bkFormRead(){
+  var v = function(id){ var e = document.getElementById(id); return e ? e.value : ''; };
+  var feeTxt = String(v('bkfFee')).trim().replace(/,/g, ''), fee = 0;
+  if (feeTxt) { var n = Number(feeTxt); if (!isFinite(n) || n < 0) throw new Error('ค่าจอง: ใส่จำนวนเงินเป็นบาท'); fee = Math.round(n * 100); }
+  return { tenantId: v('bkfTn'), bookedAt: v('bkfBooked'), channel: v('bkfChan'), expectedMoveIn: v('bkfMoveIn'), room: v('bkfRoom'), feeSatang: fee, note: v('bkfNote') };
+}
+function bkSave(){
+  var btn = document.getElementById('bkfSave'), rec;
+  try { rec = bkFormRead(); } catch (e) { return toast(e.message, 'err'); }
+  var miss = [];
+  if (!rec.tenantId) miss.push('ผู้จอง'); if (!rec.channel) miss.push('ช่องทางการจอง'); if (!rec.expectedMoveIn) miss.push('วันที่เข้าพัก'); if (!rec.room) miss.push('ห้อง');
+  if (miss.length) return toast('กรุณากรอก: ' + miss.join(', '), 'err');
+  var edit = BK.draft && BK.draft.id, p = { record: rec };
+  if (edit) { rec.id = BK.draft.id; p.expectUpdatedAt = BK.draft.updatedAt; }
+  if (btn) btn.disabled = true;
+  callApi('booking.save', p).then(function(r){
+    closeModal(); toast('บันทึกการจองแล้ว', 'ok');
+    var w = (r && r.warnings) || []; if (w.length) toast(w.join(' · '), 'warn', 6000);
+    bkRefreshAll();
+  }).catch(function(e){ if (btn) btn.disabled = false; toast(e.message || e, 'err'); });
+}
+function bkRefreshAll(){
+  if (document.getElementById('bkMain')) load({ quiet: true });
+  else if (typeof TNR !== 'undefined' && TNR.room && document.getElementById('tnrPane-book')) openRoom(TNR.room, 'book');
+}
+function bkNewTenant(){
+  try { var r = bkFormRead(); Object.keys(r).forEach(function(k){ if (k !== 'tenantId') BK.draft[k] = r[k]; }); } catch (e) { }
+  var specs = tnTenantSpecs();
+  openModal('เพิ่มผู้จองใหม่', fieldsHtml(specs, {}), '<button class="btn" id="bkntCancel" onclick="bkFormPaint()">ยกเลิก</button><button class="btn pri" id="bkntSave">บันทึกผู้จอง</button>', true);
+  document.getElementById('bkntSave').onclick = function(){
+    var btn = this; btn.disabled = true;
+    readForm(specs, 'misc').then(function(data){
+      if (!String(data.name || '').trim()) throw new Error('กรุณากรอก: ชื่อ-นามสกุล');
+      tnFixTenant(data);
+      return callApi('tenant.save', { record: data });
+    }).then(function(r){
+      var t = r.tenant; BK.tenants = null; BK.draft.tenantId = t.id; BK.draft.tenantName = t.name; BK.draft.tenantPhone = t.phone || '';
+      return bkTenantList();
+    }).then(function(){ bkFormPaint(); toast('เพิ่มผู้จองแล้ว (เพิ่มรูปบัตรได้ที่หน้าผู้เช่า)', 'ok'); }).catch(function(e){ btn.disabled = false; toast(e.message || e, 'err'); });
+  };
+}
+
+/* ---------------- รายละเอียดการจอง ---------------- */
+function bkOpen(id){
+  callApi('booking.get', { id: id }).then(function(r){ BK.cur = r; bkDetailPaint(); }).catch(function(e){ toast(e.message || e, 'err'); });
+}
+function bkActiveRb(r){ return (r.receipts || []).filter(function(x){ return x.status !== 'ยกเลิก'; })[0] || null; }
+function bkKv(rows){
+  return '<dl class="kv bk-kv">' + rows.filter(function(x){ return x[1] !== '' && x[1] != null; }).map(function(x){ return '<dt>' + esc(x[0]) + '</dt><dd>' + esc(x[1]) + '</dd>'; }).join('') + '</dl>';
+}
+function bkDetailPaint(){
+  var r = BK.cur, b = r.booking, rb = bkActiveRb(r), edit = bkCanEdit(), open = b.status === 'จอง';
+  var info = bkKv([['ผู้จอง', b.tenantName], ['เบอร์โทร', b.tenantPhone], ['ห้อง', b.room], ['วันที่จอง', bkD(b.bookedAt)], ['ช่องทางการจอง', b.channel], ['วันที่เข้าพัก', bkD(b.expectedMoveIn)],
+    ['ค่าจอง (บาท)', bkSat(b.feeSatang)], ['หมายเหตุ', b.note]]);
+  var rbHtml = '<div class="bk-rb" id="bkRb"><b>ใบ RB (ค่าจองห้อง)</b> ' + (rb ? esc((rb.docNo || 'ร่าง') + ' · ' + rb.status) : '<span class="faint">ไม่มี</span>') + '</div>';
+  var cancelInfo = b.status === 'ยกเลิก' ? bkKv([['ยกเลิกเมื่อ', bkD(String(b.cancelledDate || '').slice(0, 10))], ['เหตุผล', b.cancelReason], ['คืนค่าจอง (บาท)', b.refundSatang ? bkSat(b.refundSatang) : ''], ['ยึดค่าจอง (บาท)', b.forfeitSatang ? bkSat(b.forfeitSatang) : '']]) : '';
+  var left = b.status === 'เข้าพักแล้ว' ? Number(b.leftoverSatang || 0) : 0;
+  var leftHtml = left > 0 ? '<div class="bs-note warn mt8" id="bkLeftover">ค่าจองคงเหลือ ฿' + esc(bkSat(left)) + ' — หักในใบแรกเข้า/ใบเงินประกันไม่ได้หมด (ยอดใบติดลบไม่ได้) · ตัดคืนหรือยึดได้ที่ปุ่มด้านล่าง</div>' : '';
+  var settledHtml = b.settledAt ? bkKv([['ตัดค่าจองคงเหลือเมื่อ', bkD(String(b.settledDate || ''))], ['ค่าจองคงเหลือที่ตัด (บาท)', bkSat(b.settleSatang)], ['คืนค่าจอง (บาท)', b.refundSatang ? bkSat(b.refundSatang) : ''], ['ยึดค่าจอง (บาท)', b.forfeitSatang ? bkSat(b.forfeitSatang) : '']]) : '';
+  var warn = (r.warnings || []).map(function(w){ return '<div class="bs-note warn mt8">' + esc(w) + '</div>'; }).join('');
+  var btns = [];
+  if (rb) btns.push('<button type="button" class="btn" id="bkRbDoc" onclick="bkRbDoc()">📄 เปิดใบ RB</button>');
+  if (edit && open && rb && rb.status === 'รอชำระ') btns.push('<button type="button" class="btn pri" id="bkRbConfirm" onclick="bkRbConfirm()">รับค่าจอง/ออกใบ RB</button>');
+  if (edit && open && rb && rb.status === 'ออกแล้ว') btns.push('<button type="button" class="btn" id="bkRbCancel" onclick="bkRbCancel()">ยกเลิกใบ RB</button>');
+  if (edit && open) btns.push('<button type="button" class="btn" id="bkEdit" onclick="bkEdit()">✏️ แก้ไข</button>');
+  if (edit && open) btns.push('<button type="button" class="btn pri" id="bkMoveIn" onclick="bkMoveIn()">🏠 เข้าพักรายเดือน</button>');
+  if (bkIsAdmin() && left > 0) btns.push('<button type="button" class="btn pri" id="bkSettle" onclick="bkSettleForm()">ตัดค่าจองคงเหลือ</button>');
+  if (bkIsAdmin() && open) btns.push('<button type="button" class="btn dgr" id="bkCancel" onclick="bkCancelForm()">ยกเลิกการจอง</button>');
+  var hist = (b.history || []).length ? '<details class="mt12"><summary class="fs12 muted">ประวัติ (' + b.history.length + ')</summary><ul class="fs12">' + b.history.map(function(h){ return '<li>' + esc(bkD(bkThai(h.at)) + ' · ' + (h.action || '') + (h.reason ? ' — ' + h.reason : '')) + '</li>'; }).join('') + '</ul></details>' : '';
+  openModal('การจอง ห้อง ' + b.room + ' ' + '', '<div>' + bkBadge(b.status) + '</div>' + info + rbHtml + cancelInfo + leftHtml + settledHtml + warn + hist,
+    '<button class="btn" onclick="closeModal()">ปิด</button>' + btns.join(''), true);
+}
+function bkEdit(){ bkForm(Object.assign({}, BK.cur.booking, { rb: bkActiveRb(BK.cur) })); }
+function bkRbDoc(){ var rb = bkActiveRb(BK.cur); if (rb) idocOpenMoveIn([rb.id]).catch(function(e){ toast(e.message || e, 'err'); }); }
+function bkMoveIn(){
+  var b = BK.cur.booking;
+  if ((BK.cur.warnings || []).length) return toast('ห้อง ' + b.room + ' ยังมีผู้เช่าอยู่ — ทำเข้าพักไม่ได้จนกว่าจะย้ายผู้เช่าเดิมออก', 'err');
+  closeModal();
+  miwOpen(b.room, { bookingId: b.id });
+}
+function bkRbCancel(){
+  var rb = bkActiveRb(BK.cur); if (!rb) return;
+  var reason = window.prompt('เหตุผลที่ยกเลิกใบ RB ' + (rb.docNo || '') + ' (อย่างน้อย 3 ตัวอักษร)');
+  if (reason == null) return;
+  callApi('movein.cancel', { id: rb.id, reason: String(reason).trim(), expectUpdatedAt: rb.updatedAt }).then(function(){ toast('ยกเลิกใบ RB แล้ว', 'ok'); bkOpen(BK.cur.booking.id); bkRefreshAll(); }).catch(function(e){ toast(e.message || e, 'err'); });
+}
+function bkRbConfirm(){
+  var r = BK.cur, rb = bkActiveRb(r); if (!rb) return;
+  (BK.accounts ? Promise.resolve(BK.accounts) : callApi('billset.get').then(function(s){ BK.accounts = s.accounts || []; return BK.accounts; }).catch(function(){ BK.accounts = []; return []; })).then(function(accs){
+    var today = BK.cal ? BK.cal.today : '';
+    var opts = accs.map(function(a){ return '<option value="' + esc(a.id) + '">' + esc(a.bank + ' · ' + a.accountName) + '</option>'; }).join('');
+    var body = '<div class="bk-form fgrid"><label class="bk-f"><span>วันที่รับเงิน</span><input type="date" class="inp" id="bkcDate" value="' + esc(rb.payDate || today) + '"></label>' +
+      '<label class="bk-f"><span>ช่องทาง</span><select class="sel" id="bkcChan" onchange="document.getElementById(\'bkcAcc\').disabled=this.value!==\'โอน\'"><option>เงินสด</option><option>โอน</option></select></label>' +
+      '<label class="bk-f"><span>บัญชีที่รับเงินโอน</span><select class="sel" id="bkcAcc" disabled><option value="">— เลือกบัญชี —</option>' + opts + '</select></label>' +
+      '<label class="bk-f"><span>แนบสลิป (ถ้ามี)</span><input type="file" id="bkcSlip" accept="image/*,application/pdf"></label></div>' +
+      '<div class="muted fs12 mt8">ยอด ' + esc(bkSat(rb.amountSatang)) + ' บาท · ออกเลขที่ใบ RB เมื่อกดยืนยัน</div>';
+    openModal('รับค่าจอง', body, '<button class="btn" onclick="bkOpen(' + jsq(r.booking.id) + ')">ย้อนกลับ</button><button class="btn pri" id="bkcGo" onclick="bkRbConfirmGo()">ยืนยันรับเงิน/ออกใบ RB</button>', true);
+  });
+}
+function bkRbConfirmGo(){
+  var rb = bkActiveRb(BK.cur), date = document.getElementById('bkcDate').value, chan = document.getElementById('bkcChan').value, acc = document.getElementById('bkcAcc').value, fileEl = document.getElementById('bkcSlip');
+  if (!date) return toast('เลือกวันที่รับเงินก่อน', 'err');
+  if (chan === 'โอน' && !acc) return toast('เลือกบัญชีที่รับเงินโอนก่อน', 'err');
+  var btn = document.getElementById('bkcGo'); btn.disabled = true;
+  (fileEl.files && fileEl.files.length ? uploadFiles(fileEl, 'misc') : Promise.resolve([])).then(function(refs){
+    return callApi('movein.confirm', { id: rb.id, payDate: date, channel: chan, accountId: chan === 'โอน' ? acc : '', slips: refs.map(function(x){ return x.url; }), expectUpdatedAt: rb.updatedAt });
+  }).then(function(r){
+    toast('ออกใบ ' + r.receipt.docNo + ' แล้ว', 'ok'); bkOpen(BK.cur.booking.id); bkRefreshAll();
+    return idocOpenMoveIn([r.receipt.id]);
+  }).catch(function(e){ btn.disabled = false; toast(e.message || e, 'err'); });
+}
+
+/* ---------------- ยกเลิกการจอง (ผู้ดูแล) ---------------- */
+function bkCancelForm(){
+  var r = BK.cur, b = r.booking, rb = bkActiveRb(r), issued = rb && rb.status === 'ออกแล้ว', today = BK.cal ? BK.cal.today : '';
+  var body = '<div class="bk-form fgrid"><label class="bk-f full"><span>เหตุผลที่ยกเลิก *</span><textarea class="ta" id="bkxReason" placeholder="อย่างน้อย 3 ตัวอักษร"></textarea></label>' +
+    (issued ? '<label class="bk-f"><span>คืนค่าจอง (บาท)</span><input type="text" inputmode="decimal" class="inp" id="bkxRefund" value="' + esc(String((rb.amountSatang || 0) / 100)) + '"></label>' +
+      '<label class="bk-f"><span>วันที่คืนเงิน</span><input type="date" class="inp" id="bkxDate" value="' + esc(today) + '"></label>' +
+      '<label class="bk-f"><span>ช่องทางคืนเงิน</span><select class="sel" id="bkxChan"><option>เงินสด</option><option>โอน</option></select></label>' : '') + '</div>' +
+    (issued ? '<div class="muted fs12 mt8">ค่าจองที่รับไว้ ' + esc(bkSat(rb.amountSatang)) + ' บาท — ส่วนที่ไม่คืนจะถูกบันทึกเป็นรายรับอื่น ๆ (ยึดค่าจอง) · ใส่ 0 ถ้าไม่คืน</div>' : '<div class="muted fs12 mt8">ยังไม่มีใบ RB ที่ออกแล้ว — ร่างใบ RB (ถ้ามี) จะถูกยกเลิกให้</div>') +
+    '<div class="bs-note warn mt8">ยกเลิกแล้วเปิดการจองเดิมกลับมาไม่ได้</div>';
+  openModal('ยกเลิกการจอง ห้อง ' + b.room, body, '<button class="btn" onclick="bkOpen(' + jsq(b.id) + ')">ย้อนกลับ</button><button class="btn dgr" id="bkxGo" onclick="bkCancelGo()">ยืนยันยกเลิกการจอง</button>', true);
+}
+function bkCancelGo(){
+  var r = BK.cur, b = r.booking, rb = bkActiveRb(r), issued = rb && rb.status === 'ออกแล้ว';
+  var reason = document.getElementById('bkxReason').value.trim();
+  if (reason.length < 3) return toast('เหตุผลที่ยกเลิก: ต้องยาวอย่างน้อย 3 ตัวอักษร', 'err');
+  var p = { id: b.id, reason: reason, expectUpdatedAt: b.updatedAt };
+  if (issued) {
+    var t = String(document.getElementById('bkxRefund').value).trim().replace(/,/g, ''), n = Number(t === '' ? NaN : t);
+    if (!isFinite(n) || n < 0) return toast('คืนค่าจอง: ใส่จำนวนเงินเป็นบาท (ใส่ 0 ถ้าไม่คืน)', 'err');
+    p.refundSatang = Math.round(n * 100); p.refundDate = document.getElementById('bkxDate').value; p.refundChannel = document.getElementById('bkxChan').value;
+  }
+  var btn = document.getElementById('bkxGo'); btn.disabled = true;
+  callApi('booking.cancel', p).then(function(){ closeModal(); toast('ยกเลิกการจองแล้ว', 'ok'); bkRefreshAll(); }).catch(function(e){ btn.disabled = false; toast(e.message || e, 'err'); });
+}
+
+/* ---------------- ตัดค่าจองคงเหลือหลังเข้าพัก (ผู้ดูแล · ครั้งเดียว) ---------------- */
+function bkSettleForm(){
+  var r = BK.cur, b = r.booking, left = Number(b.leftoverSatang || 0), today = BK.cal ? BK.cal.today : '';
+  var body = '<div class="bk-form fgrid"><label class="bk-f"><span>คืนค่าจอง (บาท)</span><input type="text" inputmode="decimal" class="inp" id="bksRefund" value="' + esc(String(left / 100)) + '"></label>' +
+    '<label class="bk-f"><span>วันที่คืนเงิน</span><input type="date" class="inp" id="bksDate" value="' + esc(today) + '"></label>' +
+    '<label class="bk-f"><span>ช่องทางคืนเงิน</span><select class="sel" id="bksChan"><option>เงินสด</option><option>โอน</option></select></label></div>' +
+    '<div class="muted fs12 mt8">ค่าจองคงเหลือ ' + esc(bkSat(left)) + ' บาท — ส่วนที่ไม่คืนจะบันทึกเป็นรายรับอื่น ๆ (ยึดค่าจอง) · ใส่ 0 ถ้าไม่คืน · ทำได้ครั้งเดียว</div>';
+  openModal('ตัดค่าจองคงเหลือ ห้อง ' + b.room, body, '<button class="btn" onclick="bkOpen(' + jsq(b.id) + ')">ย้อนกลับ</button><button class="btn pri" id="bksGo" onclick="bkSettleGo()">ยืนยันตัดค่าจองคงเหลือ</button>', true);
+}
+function bkSettleGo(){
+  var b = BK.cur.booking, t = String(document.getElementById('bksRefund').value).trim().replace(/,/g, ''), n = Number(t === '' ? NaN : t);
+  if (!isFinite(n) || n < 0) return toast('คืนค่าจอง: ใส่จำนวนเงินเป็นบาท (ใส่ 0 ถ้าไม่คืน)', 'err');
+  var btn = document.getElementById('bksGo'); btn.disabled = true;
+  callApi('booking.settle', { id: b.id, refundSatang: Math.round(n * 100), refundDate: document.getElementById('bksDate').value, refundChannel: document.getElementById('bksChan').value, expectUpdatedAt: b.updatedAt })
+    .then(function(){ toast('ตัดค่าจองคงเหลือแล้ว', 'ok'); bkOpen(b.id); bkRefreshAll(); }).catch(function(e){ btn.disabled = false; toast(e.message || e, 'err'); });
+}
+
+/* ---------------- แท็บ "จองห้อง" ในหน้าต่างห้อง (เรียกจาก Tenants.html) ---------------- */
+function bkRoomPane(list, room){
+  var rows = (list && list.bookings) || [];
+  var openB = rows.filter(function(b){ return b.status === 'จอง'; })[0];
+  var add = bkCanEdit() ? '<button type="button" class="btn pri sm" id="bkRoomAdd" onclick="bkForm({room:' + jsq(room) + '})">➕ เพิ่มการจอง</button>' : '';
+  var go = openB && bkCanEdit() ? ' <button type="button" class="btn sm" id="bkRoomMoveIn" onclick="bkRoomMoveIn(' + jsq(openB.id) + ',' + jsq(room) + ')">🏠 เข้าพักรายเดือน</button>' : '';
+  return '<div class="bk-roompane"><div class="bk-nav">' + add + go + '</div>' + bkTable(rows) + '</div>';
+}
+function bkRoomMoveIn(id, room){
+  callApi('booking.get', { id: id }).then(function(r){ BK.cur = r; bkMoveIn(); }).catch(function(e){ toast(e.message || e, 'err'); });
 }
 </script>
 <script>

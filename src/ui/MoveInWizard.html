@@ -9,7 +9,7 @@
    เปิด: miwOpen(room) · ทุกข้อความจากข้อมูลผ่าน esc()
    ========================================================= */
 
-var MIW = { room: '', step: 1, pre: null, mode: 'new', tenantDraft: null, pick: null, found: [], depLines: null, bk: { baht: '', note: '' }, accounts: null, tpls: null, rc: { RI: null, RD: null }, busy: false, q: '' };
+var MIW = { bookingId: '', booking: null, bkAuto: false, room: '', step: 1, pre: null, mode: 'new', tenantDraft: null, pick: null, found: [], depLines: null, bk: { baht: '', note: '' }, accounts: null, tpls: null, rc: { RI: null, RD: null }, busy: false, q: '' };
 var MIW_STEPS = [['tenant', 'ผู้เช่า'], ['contract', 'สัญญา'], ['meter', 'มิเตอร์แรกเข้า'], ['cond', 'สภาพห้อง'], ['pay', 'รับเงิน']];
 var MIW_KIND = { RI: 'ใบเสร็จแรกเข้า (RI)', RD: 'ใบรับเงินประกัน (RD)' };
 
@@ -60,20 +60,24 @@ function miwLive(kind){ return ((MIW.pre && MIW.pre.receipts) || []).filter(func
 
 /* ---------------- เปิด / ปิด ---------------- */
 
-function miwOpen(room){
+function miwOpen(room, opts){
   miwStyleOnce();
+  MIW.bookingId = opts && opts.bookingId ? String(opts.bookingId) : ''; MIW.booking = null; MIW.bkAuto = false;     // เข้าพักจากการจอง (เฟส 2d)
   MIW.room = String(room); MIW.pre = null; MIW.tpls = null;   // ล้างข้อมูลของห้องก่อนหน้า ไม่งั้น miwReload อ่านการเข้าพักห้องเก่า
   MIW.tenantDraft = null; MIW.pick = null; MIW.found = []; MIW.mode = 'new'; MIW.depLines = null; MIW.bk = { baht: '', note: '' }; MIW.rc = { RI: null, RD: null }; MIW.q = '';
   openModal('🏠 เข้าพักรายเดือน · ห้อง ' + room, '<div class="empty"><span class="spin"></span> กำลังโหลด…</div>', '<button type="button" class="btn" id="miwClose" onclick="miwClose()">ปิด</button>', true);
   return miwReload().then(function(){
     var s = MIW.pre.steps;
-    MIW.step = !miwTn() ? 1 : (!s.meter ? 3 : (!s.condition ? 4 : 5));
+    if (!miwTn() && MIW.pre.booking) {      // ผู้เช่า = ผู้จอง · เริ่มที่ขั้นสัญญา
+      MIW.booking = MIW.pre.booking; MIW.mode = 'old'; MIW.pick = { tenantId: MIW.booking.tenantId, name: MIW.booking.tenantName, room: MIW.room };
+    }
+    MIW.step = !miwTn() ? (MIW.booking ? 2 : 1) : (!s.meter ? 3 : (!s.condition ? 4 : 5));
     miwRender();
   }).catch(function(e){ miwErr(e); closeModal(); });
 }
 function miwReload(){
   var tn = miwTn();
-  return callApi('movein.prefill', tn ? { tenancyId: tn.id } : { room: MIW.room }).then(function(d){ MIW.pre = d; return d; });
+  return callApi('movein.prefill', tn ? { tenancyId: tn.id } : (MIW.bookingId ? { room: MIW.room, bookingId: MIW.bookingId } : { room: MIW.room })).then(function(d){ MIW.pre = d; if (d.booking) MIW.booking = d.booking; return d; });
 }
 function miwClose(){
   var room = MIW.room;
@@ -124,6 +128,12 @@ function miwStep1(host){
       '<div id="miwIdSlot" class="faint"></div>' + miwNav(0, 'ถัดไป ›');
     miwEl('miwNext').onclick = function(){ miwGo(2); };
     miwIdSlot(t.id);
+    return;
+  }
+  if (MIW.booking) {
+    host.innerHTML = '<div class="bs-note mb12" id="miwBookingNote">เข้าพักจากการจอง: ผู้เช่า = ผู้จอง <b>' + esc(MIW.booking.tenantName || '–') + '</b> (เปลี่ยนไม่ได้)</div><div id="miwIdSlot" class="faint"></div>' + miwNav(0, 'ถัดไป ›');
+    miwEl('miwNext').onclick = function(){ miwGo(2); };
+    miwIdSlot(MIW.booking.tenantId);
     return;
   }
   var isNew = MIW.mode === 'new';
@@ -190,24 +200,39 @@ function miwInitDep(){
   var rd = miwLive('RD');
   if (rd) {
     var dep = [], bk = null;
-    (rd.lines || []).forEach(function(l){ if (l.key === 'booking_deduct') bk = l; else dep.push({ label: l.label, baht: miwBaht(l.satang) }); });
+    (rd.lines || []).forEach(function(l){ if (l.key === 'booking_deduct' || (l.key === 'other' && /^หักค่าจองห้องพัก/.test(l.label || ''))) bk = l; else dep.push({ label: l.label, baht: miwBaht(l.satang) }); });
     MIW.depLines = dep.length ? dep : [{ label: 'เงินประกัน', baht: '' }];
     if (bk) { var m = /^หักค่าจองห้องพัก(?: \((.*)\))?$/.exec(bk.label || ''); MIW.bk = { baht: miwBaht(-bk.satang), note: m && m[1] ? m[1] : '' }; }
-  } else if (!MIW.depLines) MIW.depLines = [{ label: 'เงินประกัน', baht: '' }];
+  } else if (!MIW.depLines) {
+    MIW.depLines = [{ label: 'เงินประกัน', baht: '' }];
+    if (MIW.booking && MIW.booking.rb) {      // เข้าพักจากการจองที่รับค่าจองแล้ว: หักเต็มค่าจองหรือเท่าเงินประกัน แล้วแต่อย่างไหนน้อยกว่า (แก้ได้)
+      var lm = /^หักค่าจองห้องพัก(?: \((.*)\))?$/.exec(MIW.booking.rb.label || '');
+      MIW.bkAuto = true; MIW.bk = { baht: '', note: lm && lm[1] ? lm[1] : '' };
+    }
+  }
+}
+function miwBkRemainder(){      // ส่วนของค่าจองที่หักจากเงินประกันไม่หมด → ไปหักในใบ RI
+  var b = MIW.booking;
+  return b && b.rb ? Math.max(0, b.rb.amountSatang - Number(b.deductedSatang || 0)) : 0;
+}
+function miwRiBase(){
+  var lines = (MIW.pre.cfg.lines || []).slice(), rem = miwBkRemainder();
+  if (rem > 0) lines.push({ key: 'booking_deduct', label: MIW.booking.rb.label, satang: -rem });
+  return lines;
 }
 function miwStep2(host){
   var tn = miwTn(), rd = miwLive('RD'), locked = !!(rd && rd.status === 'ออกแล้ว');
   miwInitDep();
   var rec = tn ? { moveInDate: tn.moveInDate, contractStart: tn.contractStart, contractMonths: tn.contractMonths, contractEnd: tn.contractEnd }
-    : { moveInDate: miwToday(), contractStart: miwToday(), contractMonths: 12 };
+    : (MIW.booking && MIW.booking.expectedMoveIn ? { moveInDate: MIW.booking.expectedMoveIn, contractStart: MIW.booking.expectedMoveIn, contractMonths: 12 } : { moveInDate: miwToday(), contractStart: miwToday(), contractMonths: 12 });
   var who = tn ? (tn.tenant && tn.tenant.name) : (MIW.pick ? MIW.pick.name : (MIW.tenantDraft && MIW.tenantDraft.name));
   host.innerHTML = '<div class="bs-note mb12">ผู้เช่า: <b>' + esc(who || '–') + '</b> · ห้อง ' + esc(MIW.room) + (tn ? '' : ' — กด "บันทึกและต่อไป" แล้วระบบจะบันทึกผู้เช่าและการเข้าพักพร้อมกัน') + '</div>' +
-    fieldsHtml(miwContractSpecs(), rec) +
+    fieldsHtml(miwContractSpecs(), rec) + (MIW.booking ? '<div class="bs-note mt8" id="miwBkInfo">การจองนี้' + (MIW.booking.rb ? ' รับค่าจองแล้ว ' + miwMoney(MIW.booking.rb.amountSatang) + ' บาท (' + esc(MIW.booking.rb.docNo) + ') — ระบบหักให้ในช่องด้านล่าง ส่วนที่เกินเงินประกันไปหักในใบแรกเข้า (RI)' : ' ยังไม่มีใบเสร็จค่าจองที่ออกแล้ว — ไม่มีรายการหักค่าจอง') + '</div>' : '') +
     '<div class="f mt8"><label for="miwTpl">แม่แบบสัญญา</label><select class="sel" id="miwTpl" aria-label="แม่แบบสัญญา"><option value="">ใช้ค่าเริ่มต้น</option></select><div class="hint" id="miwTplHint"></div></div>' +
     '<h4 class="tn-h">เงินประกัน</h4>' + (locked ? '<div class="bs-note warn mb8" id="miwDepLocked">ออกใบรับเงินประกัน ' + esc(rd.docNo || '') + ' แล้ว — แก้ที่ขั้นรับเงิน (ยกเลิกใบแล้วออกใหม่)</div>' : '') +
     '<div id="miwDep">' + miwDepHtml(locked) + '</div>' +
     '<h4 class="tn-h">หักค่าจองห้องพัก (ถ้ามี)</h4>' +
-    '<div class="miw-ln"><input class="inp a" id="miwBkAmt" inputmode="decimal" placeholder="จำนวนเงิน (บาท)" value="' + esc(MIW.bk.baht) + '"' + (locked ? ' disabled' : '') + ' oninput="MIW.bk.baht=this.value;miwDepTot()" aria-label="หักค่าจองห้องพัก (บาท)">' +
+    '<div class="miw-ln"><input class="inp a" id="miwBkAmt" inputmode="decimal" placeholder="จำนวนเงิน (บาท)" value="' + esc(MIW.bk.baht) + '"' + (locked ? ' disabled' : '') + ' oninput="MIW.bkAuto=false;MIW.bk.baht=this.value;miwDepTot()" aria-label="หักค่าจองห้องพัก (บาท)">' +
     '<input class="inp l" id="miwBkNote" maxlength="40" placeholder="วันที่/เลขอ้างอิงการจอง (ไม่บังคับ)" value="' + esc(MIW.bk.note) + '"' + (locked ? ' disabled' : '') + ' oninput="MIW.bk.note=this.value" aria-label="อ้างอิงการจอง"></div>' +
     '<div id="miwSignSlot" class="mt12"></div>' + miwNav(1, 'บันทึกและต่อไป ›');
   miwEl('miwNext').onclick = miwStep2Save;
@@ -231,7 +256,13 @@ function miwDepSum(){
 }
 function miwDepTot(){
   var h = miwEl('miwDepTot'); if (!h) return;
-  var bk = miwSat(MIW.bk.baht) || 0, dep = miwDepSum();
+  var dep = miwDepSum();
+  if (MIW.bkAuto && MIW.booking && MIW.booking.rb) {
+    var auto = Math.min(MIW.booking.rb.amountSatang, dep);
+    MIW.bk.baht = auto > 0 ? miwBaht(auto) : '';
+    var bi = miwEl('miwBkAmt'); if (bi && bi.value !== MIW.bk.baht) bi.value = MIW.bk.baht;
+  }
+  var bk = miwSat(MIW.bk.baht) || 0;
   h.textContent = 'รวมเงินประกัน ' + miwMoney(dep) + ' บาท' + (bk > 0 ? ' · หักค่าจอง ' + miwMoney(bk) + ' · ต้องรับจริง ' + miwMoney(dep - bk) + ' บาท' : '');
 }
 function miwTplFill(){
@@ -266,7 +297,7 @@ function miwStep2Save(){
         if (bk === null || bk <= 0) throw new Error('หักค่าจองห้องพัก: ใส่จำนวนเงินเป็นบาท มากกว่า 0');
         if (bk > depSat) throw new Error('หักค่าจองห้องพัก: มากกว่าเงินประกันรวม');
         var note = String(MIW.bk.note || '').trim();
-        lines.push({ key: 'booking_deduct', label: 'หักค่าจองห้องพัก' + (note ? ' (' + note + ')' : ''), satang: -bk });
+        lines.push({ key: MIW.bookingId ? 'booking_deduct' : 'other', label: 'หักค่าจองห้องพัก' + (note ? ' (' + note + ')' : ''), satang: -bk });
       }
     } else depSat = tn ? Number(tn.depositSatang || 0) : 0;
     var rec = { room: MIW.room, moveInDate: data.moveInDate, contractStart: data.contractStart || data.moveInDate, contractMonths: data.contractMonths == null ? '' : data.contractMonths };
@@ -278,6 +309,7 @@ function miwStep2Save(){
       if (changed && String(data.contractEnd || '') === String(tn.contractEnd || '')) delete rec.contractEnd;
     } else if (MIW.pick) rec.tenantId = MIW.pick.tenantId;
     else { var t = {}; tnTenantSpecs().forEach(function(f){ if (MIW.tenantDraft && f.key in MIW.tenantDraft) t[f.key] = MIW.tenantDraft[f.key]; }); rec.tenant = tnFixTenant(t); }
+    if (MIW.bookingId) rec.bookingId = MIW.bookingId;      // เข้าพักจากการจอง: เซิร์ฟเวอร์ผูกการจอง/ใบ RB ให้ (ทำซ้ำได้)
     miwBusy(true);
     return callApi('tenancy.save', { record: rec });
   }).then(function(r){
@@ -334,7 +366,7 @@ function miwStep4(host){
 /* ---------------- ขั้น 5 รับเงิน ---------------- */
 
 function miwLinesOf(rec, kind){
-  var src = rec ? rec.lines : (kind === 'RI' ? MIW.pre.cfg.lines : []);
+  var src = rec ? rec.lines : (kind === 'RI' ? miwRiBase() : []);
   return (src || []).map(function(l){ return { key: l.key || 'other', label: l.label, baht: miwBaht(l.satang) }; });
 }
 function miwStep5(host){
@@ -344,7 +376,7 @@ function miwStep5(host){
     // ร่าง RI สร้างให้เองครั้งแรกจากค่าห้อง/ค่าบริการ (ถ้ามีรายการ) · ใบที่มีอยู่ใช้ต่อ
     var ri = miwLive('RI');
     if (!ri && MIW.pre.cfg.lines.length) {
-      return callApi('movein.draft.save', { record: { tenancyId: miwTn().id, kind: 'RI', lines: MIW.pre.cfg.lines, replacesDocNo: miwLastCancelled('RI') } }).then(function(){ return miwReload(); }).catch(function(e){ miwErr(e); });
+      return callApi('movein.draft.save', { record: { tenancyId: miwTn().id, kind: 'RI', lines: miwRiBase(), replacesDocNo: miwLastCancelled('RI') } }).then(function(){ return miwReload(); }).catch(function(e){ miwErr(e); });
     }
   }).then(function(){
     ['RI', 'RD'].forEach(function(k){
@@ -381,11 +413,31 @@ function miwRcHtml(kind){
       '<div class="row mt8"><button type="button" class="btn pri" id="miwConfirm_' + kind + '" onclick="miwConfirmRc(' + jsq(kind) + ')">✅ ยืนยันรับเงิน</button></div>'
     : '<div class="bs-note mt8">ผู้ดูแลเป็นผู้ยืนยันรับเงินและออกเลขที่ใบเสร็จ — บันทึกร่างไว้ให้ได้</div>';
   return '<div class="miw-card" id="miwCard_' + kind + '">' + head + (rec ? '' : '<div class="hint mb8">' + (kind === 'RD' ? 'ยังไม่มีเงินประกัน — เพิ่มบรรทัดด้านล่างได้ หรือกลับไปใส่ที่ขั้นสัญญา' : 'ยังไม่ได้ตั้งค่าเช่าห้อง — เพิ่มบรรทัดเอง') + '</div>') +
-    '<div id="miwLines_' + kind + '">' + rows + '</div>' +
+    (kind === 'RI' ? miwBkUnusedHtml() : '') + '<div id="miwLines_' + kind + '">' + rows + '</div>' +
     '<button type="button" class="btn sm" id="miwAdd_' + kind + '" onclick="miwLineAdd(' + jsq(kind) + ')">+ เพิ่มบรรทัด</button>' +
     '<div class="miw-tot" id="miwTot_' + kind + '">' + miwRcTotText(kind) + '</div>' +
     '<div class="row"><button type="button" class="btn" id="miwSave_' + kind + '" onclick="miwSaveClick(' + jsq(kind) + ')">💾 บันทึกร่าง</button>' +
     '<button type="button" class="btn" id="miwQr_' + kind + '" onclick="miwOpenDoc(' + jsq(kind) + ')">📄 ใบแจ้งยอด/QR</button></div>' + pay + '</div>';
+}
+/** ค่าจองที่ยังไม่ได้หัก = ค่าจองที่รับไว้ − บรรทัดหักค่าจองรวมในใบ RI/RD (ออกแล้ว + ร่างที่กรอกอยู่) */
+function miwBkUnused(){
+  var b = MIW.booking; if (!b || !b.rb) return 0;
+  var ded = 0;
+  ['RI', 'RD'].forEach(function(k){
+    var rc = MIW.rc && MIW.rc[k]; if (!rc) return;
+    if (rc.rec && rc.rec.status === 'ออกแล้ว') (rc.rec.lines || []).forEach(function(l){ if (l.key === 'booking_deduct' && l.satang < 0) ded += -l.satang; });
+    else (rc.lines || []).forEach(function(l){ if (l.key === 'booking_deduct') { var x = miwSat(l.baht); if (x && x < 0) ded += -x; } });
+  });
+  return Math.max(0, b.rb.amountSatang - ded);
+}
+function miwBkUnusedHtml(){
+  var u = miwBkUnused();
+  return u > 0 ? '<div class="bs-note warn mb8" id="miwBkUnused">ค่าจองที่ยังไม่ได้หัก ฿' + miwMoney(u) + ' (' + esc(MIW.booking.rb.docNo) + ') <button type="button" class="btn sm" id="miwBkAddRem" onclick="miwBkAddRem()">เพิ่มบรรทัดหักค่าจองในใบนี้</button></div>' : '';
+}
+function miwBkAddRem(){
+  var u = miwBkUnused(); if (!(u > 0) || !MIW.rc.RI) return;
+  MIW.rc.RI.lines.push({ key: 'booking_deduct', label: MIW.booking.rb.label, baht: '-' + miwBaht(u) });
+  miwStep5Paint();
 }
 function miwRcTotText(kind){
   var sum = 0, bad = false;

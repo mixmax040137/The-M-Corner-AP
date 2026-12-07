@@ -29,6 +29,7 @@ function billReportSources_() {
     finance: readRows_(SHEETS.FINANCE),
     horgaReceipts: readRows_(SHEETS.HORGA_RECEIPTS),
     moveIns: readRows_(SHEETS.MOVEIN_RECEIPTS),
+    bookings: readRows_(SHEETS.BOOKINGS),
     rooms: readRows_(SHEETS.ROOMS),
     building: billBuildingValues_()
   };
@@ -223,7 +224,7 @@ function billReportUtility_(p) {
  * ยกเลิกใบเสร็จ = ลบแถว Finance (billPayCancel_) · กันตกค้างอีกชั้น: ข้ามแถวที่รหัสตรงกับ financeId ของใบที่ยกเลิก
  * (ใบที่ไม่มี financeId ใช้เลข RC ต้นหมายเหตุ + ต้องเป็นรายรับค่าเช่า) · รายรับที่พิมพ์เองและหมายเหตุขึ้นต้นเลข RC ไม่ถูกข้าม
  */
-function billReportCashCalc_(month, finRows, payRows, moveIns) {
+function billReportCashCalc_(month, finRows, payRows, moveIns, bookings) {
   var cancelledFin = {}, cancelledNoFin = {};
   // RI (เฟส 2c) ลงชีต Finance เหมือน RC → ใช้กฎเดียวกัน (ใบ RI ที่ยกเลิก = ข้ามแถวรายรับของมัน) · ไม่อ่าน MoveInReceipts มานับเป็นรายรับซ้ำ
   payRows.concat((moveIns || []).filter(function (m) { return m.kind === 'RI'; })).forEach(function (r) {
@@ -252,19 +253,37 @@ function billReportCashCalc_(month, finRows, payRows, moveIns) {
   var dep = [], depTotal = 0;
   (moveIns || []).forEach(function (r) {
     if (r.kind !== 'RD' || r.status !== 'ออกแล้ว' || String(r.payDate || '').slice(0, 7) !== month) return;
-    var a = Math.round(billNum_(r.amountSatang));
-    dep.push({ date: String(r.payDate).slice(0, 10), docNo: String(r.docNo), room: String(r.room), satang: a });
+    var a = moveInRowDeposit_(r);
+    dep.push({ date: String(r.payDate).slice(0, 10), docNo: String(r.docNo), room: String(r.room), satang: a, deductSatang: moveInBookingDeductSatang_(r.lines) });      // แสดงยอดรวม (ก่อนหักค่าจอง) + ส่วนที่หักค่าจองไว้
     depTotal += a;
   });
   dep.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : (a.docNo < b.docNo ? -1 : 1); });
-  return { month: month, days: days, totalIn: tin, totalOut: tout, balance: bal, skippedCancelled: skipped, empty: items.length === 0, deposits: { items: dep, total: depTotal, note: 'เงินประกันรับ (ไม่นับเป็นรายรับ — ไม่รวมในยอดข้างบน)' } };
+  // ค่าจองห้อง (เฟส 2d) — ข้อมูลประกอบเท่านั้น ไม่ลง Finance ไม่นับในยอดรวม: ใบ RB ที่ออกแล้ว + ค่าจองที่คืน (ส่วนที่ยึดลง Finance แล้ว นับอยู่ในยอดข้างบน)
+  var bkf = [], bkfTotal = 0, bkr = [], bkrTotal = 0;
+  (moveIns || []).forEach(function (r) {
+    if (r.kind !== 'RB' || r.status !== 'ออกแล้ว' || String(r.payDate || '').slice(0, 7) !== month) return;
+    var a = Math.round(billNum_(r.amountSatang));
+    bkf.push({ date: String(r.payDate).slice(0, 10), docNo: String(r.docNo), room: String(r.room), satang: a });
+    bkfTotal += a;
+  });
+  bkf.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : (a.docNo < b.docNo ? -1 : 1); });
+  (bookings || []).forEach(function (b) {
+    var a = Math.round(billNum_(b.refundSatang));
+    if ((b.status !== 'ยกเลิก' && !b.settledAt) || a <= 0 || String(b.refundDate || '').slice(0, 7) !== month) return;
+    bkr.push({ date: String(b.refundDate).slice(0, 10), room: String(b.room), satang: a, channel: String(b.refundChannel || '') });
+    bkrTotal += a;
+  });
+  bkr.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
+  return { month: month, days: days, totalIn: tin, totalOut: tout, balance: bal, skippedCancelled: skipped, empty: items.length === 0, deposits: { items: dep, total: depTotal, note: 'เงินประกันรับ (ไม่นับเป็นรายรับ — ไม่รวมในยอดข้างบน)' },
+    bookingFees: { items: bkf, total: bkfTotal, note: 'ค่าจองรับ (ไม่นับเป็นรายรับ — ไม่รวมในยอดข้างบน)' },
+    bookingRefunds: { items: bkr, total: bkrTotal, note: 'คืนค่าจอง (ไม่นับเป็นรายจ่าย — ไม่รวมในยอดข้างบน) · ค่าจองที่ยึดลงรายรับอื่น ๆ แล้ว นับอยู่ในยอดข้างบน' } };
 }
 
 function billReportCash_(p) {
   var month = billReportMonth_(p && p.month), s = billReportSources_();
-  var out = billReportCashCalc_(month, s.finance, s.payments, s.moveIns);
+  var out = billReportCashCalc_(month, s.finance, s.payments, s.moveIns, s.bookings);
   // ใบเสร็จของเดือนนี้ที่แถวรายรับถูกแก้/ลบนอกระบบ (ซิงก์จาก Apps Script รุ่นเก่า) → เตือน ไม่ปฏิเสธ
-  var drift = billPayFinanceDriftCalc_(s.payments, s.finance, s.moveIns).filter(function (d) { return d.payDate.slice(0, 7) === month; });
+  var drift = billPayFinanceDriftCalc_(s.payments, s.finance, s.moveIns, billBookingRows_()).filter(function (d) { return d.payDate.slice(0, 7) === month; });
   out.financeDrift = drift;
   out.warnings = drift.length ? [billPayFinanceDriftText_(drift)] : [];
   out.head = billReportHead_(s.building);
@@ -309,7 +328,7 @@ function billReportTagOf_(line, svcMap, tagOpts) {
 }
 
 /** แบ่งเงินที่รับ (ใบเสร็จที่ยืนยันแล้ว ตามวันที่รับเงิน) เข้ากลุ่มป้ายภาษี · ฟังก์ชันบริสุทธิ์ */
-function billReportTaxCalc_(year, invRows, payRows, services, threshold, horgaReceipts, moveIns) {
+function billReportTaxCalc_(year, invRows, payRows, services, threshold, horgaReceipts, moveIns, bookings) {
   var tagOpts = fieldOptions_(SHEETS.BILL_SERVICES, 'taxTag'), exempt = tagOpts[tagOpts.length - 1];
   var svcMap = billReportServiceMap_(services), invById = {}, groups = [], months = [], mi;
   billReportIssued_(invRows).forEach(function (r) { invById[r.id] = r; });
@@ -343,26 +362,34 @@ function billReportTaxCalc_(year, invRows, payRows, services, threshold, horgaRe
   });
   // ใบแรกเข้า (เฟส 2c): RI ที่ออกแล้ว = รายได้ตามวันที่รับเงิน แบ่งตามบรรทัด (ค่าเช่า=ยกเว้น · เฟอร์ฯ · ค่าบริการตามป้าย · บรรทัดอื่น/ติดลบ = ไม่ระบุป้าย)
   // RD = เงินประกัน ไม่นับเป็นรายรับ → รวมเป็นยอดรายเดือนแยกให้ตรวจ (ใบที่ยกเลิกไม่นับ)
-  var dep = { total: 0, months: [] };
-  for (mi = 0; mi < 12; mi++) dep.months.push(0);
+  var dep = { total: 0, months: [] }, bkr = { total: 0, months: [] }, bkf = { total: 0, months: [] };      // bkr = ค่าจองรับ (RB) · bkf = ค่าจองที่ยึด (ยกเลิกการจอง) — ไม่นับเข้ายอดรายได้/เกณฑ์ VAT รอนักบัญชีตัดสิน
+  for (mi = 0; mi < 12; mi++) { dep.months.push(0); bkr.months.push(0); bkf.months.push(0); }
   (moveIns || []).forEach(function (mv) {
     if (mv.status !== 'ออกแล้ว') return;
     var pd = String(mv.payDate || '');
     if (pd.slice(0, 4) !== year) return;
     var m = Number(pd.slice(5, 7)) - 1;
     if (!(m >= 0 && m < 12)) return;
-    if (mv.kind === 'RD') { var da = Math.round(billNum_(mv.amountSatang)); dep.total += da; dep.months[m] += da; return; }
+    if (mv.kind === 'RD') { var da = moveInRowDeposit_(mv); dep.total += da; dep.months[m] += da; return; }
+    if (mv.kind === 'RB') { var ba = Math.round(billNum_(mv.amountSatang)); bkr.total += ba; bkr.months[m] += ba; return; }
     if (mv.kind !== 'RI') return;
     var mlines = billInvParse_(mv.lines, []);
     if (!Array.isArray(mlines)) mlines = [];
     mlines.forEach(function (l) {
       if (!l) return;
       var sat = Math.round(billNum_(l.satang));
-      if (!sat) return;
+      if (!sat || l.key === 'booking_deduct') return;      // ค่าเช่าที่หักจากค่าจองนับเต็ม (รายรับตอนออก RI) — ไม่เอาบรรทัดหักมาลบ
       var key = String(l.key || '').replace(/^svc:/, 'svc-');
       var t = l.taxTag && tagOpts.indexOf(l.taxTag) >= 0 ? l.taxTag : billReportTagOf_({ key: key }, svcMap, tagOpts);
       put(m, t, sat);
     });
+  });
+  (bookings || []).forEach(function (b) {
+    var fa = Math.round(billNum_(b.forfeitSatang));
+    var ca = String(b.status === 'ยกเลิก' ? (b.cancelledDate || (b.cancelledAt ? toIsoDate_(new Date(b.cancelledAt)) : '')) : b.settledDate || '').slice(0, 10);      // วันที่ไทย (เท่ากับวันที่แถวรายรับยึดค่าจอง)
+    if ((b.status !== 'ยกเลิก' && !b.settledAt) || fa <= 0 || ca.slice(0, 4) !== year) return;
+    var fm = Number(ca.slice(5, 7)) - 1;
+    if (fm >= 0 && fm < 12) { bkf.total += fa; bkf.months[fm] += fa; }
   });
   // ใบเสร็จ Horga ตามวันที่ในใบ: RC ที่ไม่ยกเลิก = รายได้ (กลุ่มแยก นับเข้าเกณฑ์) · RD ไม่นับ · RI/RO/RB ไม่นับ แต่แสดงยอดแยกให้ตรวจ
   var exc = { total: 0, byPrefix: {}, months: [] };
@@ -407,15 +434,15 @@ function billReportTaxCalc_(year, invRows, payRows, services, threshold, horgaRe
     year: year, groups: groups, months: months, half: half, full: full, countedGroups: groups.filter(counted),
     vat: { counted: full.vat, thresholdSatang: thrSatang, pct: pct, level: thrSatang > 0 && pct >= 1 ? 'over' : thrSatang > 0 && pct >= 0.8 ? 'warn' : 'ok',
       message: thrSatang > 0 && pct >= 1 ? 'ยอดนับเข้าเกณฑ์เกินแล้ว — ต้องจด VAT ภายใน 30 วันนับจากวันที่เกิน' : '' },
-    horgaExcluded: exc, depositReceived: dep, warnings: warnings, empty: full.total === 0 && exc.total === 0 && dep.total === 0
+    horgaExcluded: exc, depositReceived: dep, bookingReceived: bkr, bookingForfeit: bkf, warnings: warnings, empty: full.total === 0 && exc.total === 0 && dep.total === 0 && bkr.total === 0 && bkf.total === 0
   };
 }
 
 function billReportTax_(p) {
   var year = billReportYear_(p && p.year), s = billReportSources_();
-  var out = billReportTaxCalc_(year, s.invoices, s.payments, s.services, s.building.bill_vat_threshold, s.horgaReceipts, s.moveIns);
+  var out = billReportTaxCalc_(year, s.invoices, s.payments, s.services, s.building.bill_vat_threshold, s.horgaReceipts, s.moveIns, s.bookings);
   out.head = billReportHead_(s.building);
   out.disclaimer = 'ตัวเลขเพื่อเตรียมให้นักบัญชี ไม่ใช่คำแนะนำภาษี';
-  out.notes = ['ใบเสร็จ RC จากประวัติ Horga นับเป็นรายได้ตามวันที่ในใบ (ใบที่ยกเลิกไม่นับ) แบ่งตามรายการในใบ — ค่าเช่าห้อง (ยกเว้น VAT) แสดงแยกและไม่นับเข้าเกณฑ์ VAT · รายการอื่นนับ · RD (เงินประกัน) ไม่นับ · RI/RO/RB ไม่นับ แสดงยอดแยกไว้ให้ตรวจกับนักบัญชี','เงินรับล่วงหน้า (เครดิต) นับเข้าเกณฑ์ VAT ไว้ก่อนเพื่อความปลอดภัย', 'ค่าปรับชำระล่าช้าไม่นับเข้าเกณฑ์ VAT — ให้นักบัญชียืนยัน', 'ใบเสร็จแรกเข้า (RI) นับเป็นรายได้ตามวันที่รับเงิน แบ่งตามรายการในใบ · เงินประกัน (RD) ไม่นับเป็นรายรับ แสดงยอดแยกไว้ในหัวข้อ "เงินประกันรับ" (ยึด/หักตอนย้ายออกจึงนับเป็นรายได้ — เฟส 2e)'];
+  out.notes = ['ใบเสร็จ RC จากประวัติ Horga นับเป็นรายได้ตามวันที่ในใบ (ใบที่ยกเลิกไม่นับ) แบ่งตามรายการในใบ — ค่าเช่าห้อง (ยกเว้น VAT) แสดงแยกและไม่นับเข้าเกณฑ์ VAT · รายการอื่นนับ · RD (เงินประกัน) ไม่นับ · RI/RO/RB ไม่นับ แสดงยอดแยกไว้ให้ตรวจกับนักบัญชี','เงินรับล่วงหน้า (เครดิต) นับเข้าเกณฑ์ VAT ไว้ก่อนเพื่อความปลอดภัย', 'ค่าปรับชำระล่าช้าไม่นับเข้าเกณฑ์ VAT — ให้นักบัญชียืนยัน', 'ใบเสร็จแรกเข้า (RI) นับเป็นรายได้ตามวันที่รับเงิน แบ่งตามรายการในใบ · เงินประกัน (RD) ไม่นับเป็นรายรับ แสดงยอดแยกไว้ในหัวข้อ "เงินประกันรับ" (ยึด/หักตอนย้ายออกจึงนับเป็นรายได้ — เฟส 2e)', 'ค่าจองห้อง (RB) ไม่นับเป็นรายรับ แสดงยอดแยกไว้ · ค่าจองที่ยึดตอนยกเลิกการจองเป็นรายรับอื่น ๆ (อยู่ในรายงานเงินสด) แต่ไม่นับเข้าเกณฑ์ VAT ในหน้านี้ — แสดงยอดแยกให้ตรวจกับนักบัญชี'];
   return out;
 }

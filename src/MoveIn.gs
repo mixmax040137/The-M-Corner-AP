@@ -55,11 +55,45 @@ function moveInCleanLines_(v) {
   return { lines: out, amount: sum };
 }
 
-function moveInView_(r, canEdit) {
+/** ยอดรวมของใบก่อนหักค่าจอง (สตางค์) = ผลรวมบรรทัดที่ไม่ใช่ booking_deduct · RD: ยอดเงินประกันรับจริง · RI: ยอดค่าเช่าที่เป็นรายรับ */
+function moveInGrossSatang_(lines) {
+  var s = 0;
+  (Array.isArray(lines) ? lines : billInvParse_(lines, [])).forEach(function (l) { if (l && l.key !== 'booking_deduct') s += Math.round(billNum_(l.satang)); });
+  return s;
+}
+
+/** ยอดเงินประกันของใบ RD = ผลรวมบรรทัดที่ key = deposit เท่านั้น (บรรทัดอื่นเช่นส่วนลดไม่ลดเงินประกันตามสัญญา) */
+function moveInDepositSatang_(lines) {
+  var s = 0;
+  (Array.isArray(lines) ? lines : billInvParse_(lines, [])).forEach(function (l) { if (l && l.key === 'deposit') s += Math.round(billNum_(l.satang)); });
+  return s;
+}
+
+/** เงินประกันของแถว RD (ใช้ในรายงาน) · ไม่มีบรรทัดรายการ = ใช้ยอดรวมเดิม */
+function moveInRowDeposit_(r) {
+  var lines = billInvParse_(r.lines, []);
+  return Array.isArray(lines) && lines.length ? moveInDepositSatang_(lines) : Math.round(billNum_(r.amountSatang));
+}
+
+/** ยอดที่หักเป็นค่าจองในใบ (สตางค์ เป็นบวก) */
+function moveInBookingDeductSatang_(lines) {
+  var s = 0;
+  (Array.isArray(lines) ? lines : billInvParse_(lines, [])).forEach(function (l) { if (l && l.key === 'booking_deduct' && l.satang < 0) s += -Math.round(billNum_(l.satang)); });
+  return s;
+}
+
+/** ยอดก่อนหักค่าจองของแถวใบ · ไม่มีบรรทัดรายการ (ข้อมูลเก่า/ตัวอย่าง) = ใช้ยอดรวมเดิม */
+function moveInRowGross_(r) {
+  var lines = billInvParse_(r.lines, []);
+  return Array.isArray(lines) && lines.length ? moveInGrossSatang_(lines) : Math.round(billNum_(r.amountSatang));
+}
+
+function moveInView_(r, canEdit, admin) {
   var out = {};
   Object.keys(r).forEach(function (k) { if (k !== '_row') out[k] = r[k]; });
   out.lines = billInvParse_(r.lines, []);
   out.history = billInvParse_(r.history, []);
+  if (r.kind === 'RB' && canEdit && admin === false) out.payer = horgaMaskName_(r.payer);     // ชื่อผู้จองในใบ RB: ผู้แก้ไขเห็นชื่อย่อ เหมือนในหน้าจอง
   out.slips = canEdit ? (Array.isArray(r.slips) ? r.slips : splitList_(r.slips)) : [];
   if (!canEdit) {
     out.payer = ''; out.note = ''; out.financeId = '';
@@ -110,9 +144,11 @@ function moveInDraftSave_(p) {
   var by = String(p.by || ''), nowIso = new Date().toISOString();
   var rows = readRows_(SHEETS.MOVEIN_RECEIPTS);
   var row = null;
+  if (String(rec.kind || '') === 'RB') throw new Error('ใบ RB (ค่าจองห้อง) สร้างและแก้จากหน้าจองห้องเท่านั้น');
   if (rec.id) {
     row = findRow_(SHEETS.MOVEIN_RECEIPTS, rec.id);
     if (!row) throw new Error('ไม่พบใบนี้');
+    if (row.kind === 'RB') throw new Error('ใบ RB (ค่าจองห้อง) แก้จากหน้าจองห้องเท่านั้น');
     if (row.status !== 'รอชำระ') throw new Error('แก้ได้เฉพาะร่าง "รอชำระ" — ใบที่ออกแล้วให้ยกเลิกแล้วออกใหม่');
     moveInCheckFresh_(row, p.expectUpdatedAt);
     if (rec.kind && String(rec.kind) !== row.kind) throw new Error('เปลี่ยนชนิดใบไม่ได้ (สร้างใบใหม่แทน)');
@@ -142,6 +178,7 @@ function moveInDraftSave_(p) {
   }
   var calc = moveInCleanLines_(rec.lines);
   if (kind === 'RI') moveInCheckInvOverlap_(tn, forMonth, calc.lines);
+  bookingCheckDeductCap_(tn, calc.lines, row ? row.id : '');
   var payDate = cleanDate_(rec.payDate, 'วันที่รับเงิน', false);
   var channel = String(rec.channel === undefined || rec.channel === null ? '' : rec.channel).trim();
   if (channel && BILL_PAY_CHANNELS.indexOf(channel) < 0) throw new Error('ช่องทางรับเงิน: ต้องเป็น เงินสด หรือ โอน');
@@ -183,9 +220,16 @@ function moveInConfirm_(p) {
   if (!row) throw new Error('ไม่พบใบนี้');
   if (row.status !== 'รอชำระ') throw new Error('ยืนยันได้เฉพาะร่าง "รอชำระ" (ใบนี้' + row.status + 'แล้ว)');
   moveInCheckFresh_(row, p.expectUpdatedAt);
-  var tnC = findRow_(SHEETS.TENANCIES, row.tenancyId);
-  if (!tnC) throw new Error('ไม่พบการเข้าพักของใบนี้');
-  if (tnC.status !== TENANCY_ACTIVE) throw new Error('การเข้าพักนี้จบไปแล้ว — ยืนยันรับเงินไม่ได้ (ใบร่างถูกยกเลิกอัตโนมัติเมื่อจบการเข้าพัก)');
+  var isRb = row.kind === 'RB';                  // RB = ค่าจองห้อง: ผูกกับการจอง ไม่ต้องมีการเข้าพัก · ไม่ลง Finance
+  var tnC = null;
+  if (isRb) {
+    var bkC = bookingCheckRb_(row, 'confirm');
+    if (Math.round(billNum_(bkC.feeSatang)) !== Math.round(billNum_(row.amountSatang))) throw new Error('ยอดในใบ RB ไม่ตรงกับค่าจองของการจอง — บันทึกการจองอีกครั้งเพื่อปรับร่าง');
+  } else {
+    tnC = findRow_(SHEETS.TENANCIES, row.tenancyId);
+    if (!tnC) throw new Error('ไม่พบการเข้าพักของใบนี้');
+    if (tnC.status !== TENANCY_ACTIVE) throw new Error('การเข้าพักนี้จบไปแล้ว — ยืนยันรับเงินไม่ได้ (ใบร่างถูกยกเลิกอัตโนมัติเมื่อจบการเข้าพัก)');
+  }
   var forMonthC = row.kind === 'RI' ? String(tnC.moveInDate || '').slice(0, 7) : '';       // เดือนของ RI คิดใหม่จากวันที่เข้าพักปัจจุบันเสมอ (ไม่เชื่อค่าที่เก็บในร่าง)
   if (row.kind === 'RI' && !BILL_MONTH_RE.test(forMonthC)) throw new Error('ใบเสร็จแรกเข้า: การเข้าพักนี้ยังไม่มีวันที่เข้าพัก — กรอกวันที่เข้าพักก่อน');
   var payDate = cleanDate_(p.payDate !== undefined && p.payDate !== null && p.payDate !== '' ? p.payDate : row.payDate, 'วันที่รับเงิน', true);
@@ -197,15 +241,25 @@ function moveInConfirm_(p) {
   var note = (p.note !== undefined && p.note !== null) ? billCleanText_(p.note, 'หมายเหตุ', BILL_INV_NOTE_MAX, false) : String(row.note || '');
   var calc = moveInCleanLines_(row.lines);
   if (row.kind === 'RI' && calc.amount <= 0) throw new Error('ใบเสร็จแรกเข้า: ยอดรวมต้องมากกว่า 0');
+  if (isRb && calc.amount <= 0) throw new Error('ใบเสร็จค่าจองห้อง: ยอดรวมต้องมากกว่า 0');
   if (row.kind === 'RI') moveInCheckInvOverlap_(tnC, forMonthC, calc.lines);
+  if (!isRb) bookingCheckDeductCap_(tnC, calc.lines, row.id);
+  if (!isRb) bookingCheckUnused_(tnC.id, row.id, calc.amount);
   var nowIso = new Date().toISOString(), by = String(p.by || '');
   var month = payDate.slice(0, 7);
   var docNo = billDocNextNo_(row.kind, month, readRows_(SHEETS.MOVEIN_RECEIPTS));   // ยังไม่ขยับ high-water — ขยับหลังเขียนแถวสำเร็จ (พลาดแล้วเลขไม่ขาด)
   var fin = null;
   if (row.kind === 'RI') {                       // เฉพาะ RI ลงรายรับ · RD ไม่ลง Finance (เงินประกัน ไม่ใช่รายรับ)
+    // ค่าเช่าที่หักจากค่าจอง (booking_deduct) เป็นรายรับ ณ วันที่ออก RI → รายรับ = ยอดรวมก่อนหักค่าจอง (ยอดสุทธิที่รับจริง + ส่วนที่หักจากค่าจอง)
+    var bkRb = '', gross = moveInGrossSatang_(calc.lines);
+    if (gross !== calc.amount && hostSheets_().indexOf(SHEETS.BOOKINGS) >= 0) {
+      var bkOf = readRows_(SHEETS.BOOKINGS).filter(function (x) { return String(x.tenancyId) === String(tnC.id); })[0];
+      var rbOf = bkOf ? bookingIssuedRb_(bkOf.id) : null;
+      bkRb = rbOf ? String(rbOf.docNo) : '';
+    }
     fin = saveFinance_({
-      date: payDate, flow: 'รายรับ', kind: 'รายรับค่าเช่า', amount: calc.amount / 100, billMonth: forMonthC,
-      channel: channel === 'เงินสด' ? 'เงินสด' : 'โอน QR', slips: slips, note: docNo + ' ห้อง ' + row.room
+      date: payDate, flow: 'รายรับ', kind: 'รายรับค่าเช่า', amount: gross / 100, billMonth: forMonthC,
+      channel: channel === 'เงินสด' ? 'เงินสด' : 'โอน QR', slips: slips, note: docNo + ' ห้อง ' + row.room + (gross !== calc.amount ? ' (รวมหักค่าจอง' + (bkRb ? ' ' + bkRb : '') + ')' : '')
     });
   }
   var saved;
@@ -222,7 +276,7 @@ function moveInConfirm_(p) {
   }
   billDocHwCommit_(row.kind, { docNo: docNo, month: month });
   if (row.kind === 'RD') {                      // เลขที่ใบรับเงินประกัน + ยอดเงินประกันไปอยู่ที่สัญญา (หน้าสัญญา/แม่แบบสัญญาใช้ค่านี้)
-    try { tenancySave_({ record: { id: tnC.id, depositDocNo: docNo, depositSatang: calc.amount } }, ROLE.ADMIN, by); }
+    try { tenancySave_({ record: { id: tnC.id, depositDocNo: docNo, depositSatang: moveInDepositSatang_(calc.lines) } }, ROLE.ADMIN, by); }
     catch (e) { console.error('moveIn deposit sync -> ' + e); }
   }
   try { logActivity_('ยืนยันใบ ' + row.kind, row.room, docNo + ' · ' + calc.amount); } catch (e) { console.error('moveIn log -> ' + e); }
@@ -239,6 +293,8 @@ function moveInCancel_(p) {
   var reason = billCleanText_(p.reason, 'เหตุผลที่ยกเลิก', 200, true);
   if (reason.length < 3) throw new Error('เหตุผลที่ยกเลิก: ต้องยาวอย่างน้อย 3 ตัวอักษร');
   if (row.status === 'ยกเลิก') throw new Error('ใบนี้ยกเลิกไปแล้ว');
+  if (row.kind === 'RB' && !p.fromBooking) bookingCheckRb_(row, 'cancel');   // ใบ RB ยกเลิกได้เฉพาะตอนการจองยังเป็น "จอง" (ยกเลิกการจองทั้งใบใช้ทางของมันเอง)
+  if ((row.kind === 'RI' || row.kind === 'RD') && moveInBookingDeductSatang_(row.lines) > 0 && bookingSettledForTenancy_(row.tenancyId)) throw new Error('ตัดค่าจองคงเหลือแล้ว — ยกเลิกใบที่หักค่าจองไม่ได้');
   var nowIso = new Date().toISOString(), by = String(p.by || '');
   var finRow = row.financeId ? findRow_(SHEETS.FINANCE, row.financeId) : null;
   if (finRow) deleteFinance_(row.financeId);          // ลบรายรับก่อน — พลาดตรงนี้ = ไม่แตะใบ (error ถึงผู้เรียก)
@@ -266,19 +322,19 @@ function moveInCancel_(p) {
   return { receipt: moveInView_(saved, true) };
 }
 
-/** p = { tenancyId?, room?, kind?, status?, role } */
+/** p = { tenancyId?, bookingId?, room?, kind?, status?, role } */
 function moveInList_(p) {
   requireBillHost_();
   p = p || {};
   var canEdit = roleRank_(p.role) >= roleRank_(ROLE.EDITOR);
-  var tid = String(p.tenancyId || '').trim(), room = String(p.room || '').trim(), kind = String(p.kind || '').trim(), status = String(p.status || '').trim();
+  var tid = String(p.tenancyId || '').trim(), bid = String(p.bookingId || '').trim(), room = String(p.room || '').trim(), kind = String(p.kind || '').trim(), status = String(p.status || '').trim();
   if (kind && MOVEIN_KINDS.indexOf(kind) < 0) throw new Error('ชนิดใบ: ไม่ถูกต้อง');
   if (status && MOVEIN_STATUSES.indexOf(status) < 0) throw new Error('สถานะ: ไม่ถูกต้อง');
   var rows = readRows_(SHEETS.MOVEIN_RECEIPTS).filter(function (r) {
-    return (!tid || String(r.tenancyId) === tid) && (!room || String(r.room) === room) && (!kind || r.kind === kind) && (!status || r.status === status);
+    return (!tid || String(r.tenancyId) === tid) && (!bid || String(r.bookingId) === bid) && (!room || String(r.room) === room) && (!kind || r.kind === kind) && (!status || r.status === status);
   });
   rows.sort(function (a, b) { return String(b.updatedAt).localeCompare(String(a.updatedAt)); });
-  return { receipts: rows.map(function (r) { return moveInView_(r, canEdit); }) };
+  return { receipts: rows.map(function (r) { return moveInView_(r, canEdit, p.role === ROLE.ADMIN); }) };
 }
 
 /* ---------------- วันที่เข้าพักเปลี่ยนเดือน / จบการเข้าพัก (ตรวจรอบสุดท้าย เฟส 2c) ---------------- */

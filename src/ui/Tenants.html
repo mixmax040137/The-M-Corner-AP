@@ -200,25 +200,27 @@ function tnRoomLoad(room){
   return Promise.all([
     callApi('tenancy.listRoom', { room: room }),
     callApi('billPay.list', { room: room }).then(function(r){ return r.payments || []; }).catch(function(){ return []; }),
-    callApi('movein.list', { room: room }).then(function(r){ return r.receipts || []; }).catch(function(){ return []; })
-  ]).then(function(r){ return { L: r[0], pays: r[1], mi: r[2] }; }).catch(function(){ return null; });
+    callApi('movein.list', { room: room }).then(function(r){ return r.receipts || []; }).catch(function(){ return []; }),
+    callApi('booking.list', { room: room }).then(function(r){ BK.canEdit = r.canEdit; return r; }).catch(function(){ return null; })
+  ]).then(function(r){ return { L: r[0], pays: r[1], mi: r[2], bk: r[3] }; }).catch(function(){ return null; });
 }
 
 /** ครอบเนื้อหาห้องเดิมด้วยแท็บ — ใช้ใน openRoom */
 function tnRoomWrap(room, T, roomHtml, tab){
-  TNR.room = room; TNR.cache = T.L; TNR.tab =['room', 'tenant', 'contract', 'pay'].indexOf(tab) >= 0 ? tab : 'room';
+  TNR.room = room; TNR.cache = T.L; TNR.tab =['room', 'tenant', 'contract', 'pay', 'book'].indexOf(tab) >= 0 && (tab !== 'book' || T.bk) ? tab : 'room';
   var tabs = [['room', 'ห้อง'], ['tenant', 'ผู้เช่า'], ['contract', 'สัญญาเช่า'], ['pay', 'ชำระเงิน']];
+  if (T.bk) tabs.push(['book', 'จองห้อง']);
   var bar = '<div class="bs-tabs" id="tnrTabs" role="tablist" aria-label="หน้าต่างห้อง">' + tabs.map(function(t){
     var on = TNR.tab === t[0];
     return '<button type="button" class="bs-tab' + (on ? ' on' : '') + '" role="tab" aria-selected="' + on + '" id="tnrTab-' + t[0] + '" onclick="tnrTab(' + jsq(t[0]) + ')">' + esc(t[1]) + '</button>';
   }).join('') + '</div>';
   var pane = function(id, html){ return '<div class="tnr-pane" id="tnrPane-' + id + '" role="tabpanel"' + (TNR.tab === id ? '' : ' hidden') + '>' + html + '</div>'; };
   if (TNR.tab === 'contract' && typeof ctRoomInit === 'function') setTimeout(ctRoomInit, 0);
-  return bar + pane('room', roomHtml) + pane('tenant', tnrTenantPane(T.L)) + pane('contract', tnrContractPane(T.L)) + pane('pay', tnrPayPane(T));
+  return bar + pane('room', roomHtml) + pane('tenant', tnrTenantPane(T.L)) + pane('contract', tnrContractPane(T.L)) + pane('pay', tnrPayPane(T)) + (T.bk ? pane('book', bkRoomPane(T.bk, room)) : '');
 }
 function tnrTab(t){
   TNR.tab = t;
-  ['room', 'tenant', 'contract', 'pay'].forEach(function(id){
+  ['room', 'tenant', 'contract', 'pay', 'book'].forEach(function(id){
     var b = document.getElementById('tnrTab-' + id), p = document.getElementById('tnrPane-' + id), on = id === t;
     if (b) { b.classList.toggle('on', on); b.setAttribute('aria-selected', on ? 'true' : 'false'); }
     if (p) p.hidden = !on;

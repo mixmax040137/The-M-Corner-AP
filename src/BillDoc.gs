@@ -229,8 +229,8 @@ function moveInDoc_(p) {
     var room = findRow_(SHEETS.ROOMS, String(r.room), 'room');
     receipts.push({
       id: r.id, kind: r.kind, docNo: String(r.docNo || ''), status: r.status, cancelled: r.status === 'ยกเลิก', notice: notice,
-      title: notice ? 'ใบแจ้งยอดแรกเข้า' : (r.kind === 'RD' ? 'ใบรับเงินประกัน' : 'ใบเสร็จรับเงิน (แรกเข้า)'),
-      room: String(r.room), tenant: room ? String(room.tenant || room.name || '') : '', payer: String(r.payer || ''),
+      title: r.kind === 'RB' ? (notice ? 'ใบแจ้งยอดค่าจอง' : 'ใบเสร็จรับเงิน (ค่าจองห้อง)') : (notice ? 'ใบแจ้งยอดแรกเข้า' : (r.kind === 'RD' ? 'ใบรับเงินประกัน' : 'ใบเสร็จรับเงิน (แรกเข้า)')),
+      room: String(r.room), tenant: r.kind === 'RB' ? (p.role === ROLE.ADMIN ? String(r.payer || '') : horgaMaskName_(r.payer)) : (room ? String(room.tenant || room.name || '') : ''), bookingId: String(r.bookingId || ''), payer: r.kind === 'RB' && p.role !== ROLE.ADMIN ? horgaMaskName_(r.payer) : String(r.payer || ''),
       payDate: String(r.payDate || ''), forMonth: String(r.forMonth || ''), lines: lines, amount: amount, amountText: billBahtText_(amount),
       remainingSatang: amount, paidSatang: 0, pay: pay,
       channel: String(r.channel || ''), accountName: acc ? String(acc.accountName || '') : '', bank: acc ? String(acc.bank || '') : '',

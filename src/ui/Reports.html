@@ -129,9 +129,17 @@ function rpCashHtml(d){
   var dp = d.deposits, depHtml = '';
   if (dp && dp.items && dp.items.length) {
     depHtml = '<div class="card mt12" id="rpDeposits"><div class="card-b"><b>เงินประกันรับ (ไม่นับเป็นรายรับ)</b> <span class="muted fs12">— ข้อมูลประกอบ ไม่รวมในยอดรับ-จ่ายและคงเหลือด้านบน</span>' +
-      dp.items.map(function(x){ return '<div class="fs12">' + esc(rpDayLabel(x.date)) + ' · ' + esc(x.docNo) + ' · ห้อง ' + esc(x.room) + ' · ' + rpMoney(x.satang) + ' บาท</div>'; }).join('') +
+      dp.items.map(function(x){ return '<div class="fs12">' + esc(rpDayLabel(x.date)) + ' · ' + esc(x.docNo) + ' · ห้อง ' + esc(x.room) + ' · ' + rpMoney(x.satang) + ' บาท' + (x.deductSatang ? ' (รวมค่าจองที่หัก ฿' + rpMoney(x.deductSatang) + ')' : '') + '</div>'; }).join('') +
       '<div><b>รวม ' + rpMoney(dp.total) + ' บาท</b></div></div></div>';
   }
+  var bf = d.bookingFees, br = d.bookingRefunds, bkHtml = '';
+  if ((bf && bf.items && bf.items.length) || (br && br.items && br.items.length)) {
+    bkHtml = '<div class="card mt12" id="rpBookingFees"><div class="card-b"><b>ค่าจองห้อง (ไม่นับเป็นรายรับ/รายจ่าย)</b> <span class="muted fs12">— ข้อมูลประกอบ ไม่รวมในยอดรับ-จ่ายและคงเหลือด้านบน · ค่าจองที่ยึดนับเป็นรายรับอื่น ๆ อยู่ในตารางแล้ว</span>' +
+      ((bf && bf.items) || []).map(function(x){ return '<div class="fs12">' + esc(rpDayLabel(x.date)) + ' · รับค่าจอง ' + esc(x.docNo) + ' · ห้อง ' + esc(x.room) + ' · ' + rpMoney(x.satang) + ' บาท</div>'; }).join('') +
+      ((br && br.items) || []).map(function(x){ return '<div class="fs12">' + esc(rpDayLabel(x.date)) + ' · คืนค่าจอง ห้อง ' + esc(x.room) + (x.channel ? ' (' + esc(x.channel) + ')' : '') + ' · ' + rpMoney(x.satang) + ' บาท</div>'; }).join('') +
+      '<div><b>รับ ' + rpMoney(bf ? bf.total : 0) + ' · คืน ' + rpMoney(br ? br.total : 0) + ' บาท</b></div></div></div>';
+  }
+  depHtml += bkHtml;
   if (d.empty) return wn + '<div class="empty">ไม่มีรายการรับ-จ่ายในเดือนนี้<br><span class="fs12">บันทึกที่หน้ารายรับ-รายจ่าย หรือรับเงินที่หน้าจ่ายบิล</span></div>' + depHtml;
   var head = '<th>วันที่</th><th>รายการ</th><th class="r">รับ</th><th class="r">จ่าย</th><th class="r">คงเหลือสะสม</th>';
   var rows = '';
@@ -168,7 +176,11 @@ function rpTaxHtml(d){
     depNote = '<div class="card mb12" id="rpDepTax"><div class="card-b"><b>เงินประกันรับ (ไม่นับเป็นรายรับ)</b> <span class="muted fs12">— ใบรับเงินประกัน RD ที่ออกแล้ว ไม่นับในตารางรายได้และเกณฑ์ VAT · รวม ' + rpMoney(dr.total) + ' บาท</span>' +
       dr.months.map(function(s, i){ return s ? '<div class="fs12">' + esc(TH_MON[i]) + ' ' + rpMoney(s) + ' บาท</div>' : ''; }).join('') + '</div></div>';
   }
-  return vat + exNote + depNote + (d.warnings || []).map(function(w){ return '<div class="bs-note warn mb12">⚠️ ' + esc(w) + '</div>'; }).join('') +
+  var bkx = '', bq = d.bookingReceived, bfo = d.bookingForfeit;
+  if ((bq && bq.total) || (bfo && bfo.total)) {
+    bkx = '<div class="bs-note warn mb12" id="rpBookingTax"><b>ไม่นับ (ตรวจกับนักบัญชี)</b> ค่าจองห้อง: ค่าจองรับ (RB) ' + rpMoney(bq ? bq.total : 0) + ' บาท · ค่าจองที่ยึดตอนยกเลิกการจอง ' + rpMoney(bfo ? bfo.total : 0) + ' บาท (ไม่นับในตารางรายได้และเกณฑ์ VAT)</div>';
+  }
+  return vat + exNote + bkx + depNote + (d.warnings || []).map(function(w){ return '<div class="bs-note warn mb12">⚠️ ' + esc(w) + '</div>'; }).join('') +
     '<div class="bs-note mb12">นับตามวันที่รับเงิน (เกณฑ์เงินสด) · เงินที่จ่ายบางส่วนแบ่งตามสัดส่วนรายการในบิล · <b>' + esc(d.disclaimer || '') + '</b></div>' + rpTable(head, rows, foot) + (d.notes || []).map(function(n){ return '<div class="fs12 muted mt8">• ' + esc(n) + '</div>'; }).join('');
 }
 
@@ -203,8 +215,16 @@ function rpCsvRows(){
     out.push(['รวมทั้งเดือน', '', rpBaht(d.totalIn), rpBaht(d.totalOut), rpBaht(d.balance)]);
     if (d.deposits && d.deposits.items.length) {
       out.push(['เงินประกันรับ (ไม่นับเป็นรายรับ — ไม่รวมในยอดข้างบน)']);
-      d.deposits.items.forEach(function(x){ out.push([x.date, x.docNo + ' ห้อง ' + x.room, rpBaht(x.satang)]); });
+      d.deposits.items.forEach(function(x){ out.push([x.date, x.docNo + ' ห้อง ' + x.room + (x.deductSatang ? ' (รวมค่าจองที่หัก ฿' + rpMoney(x.deductSatang) + ')' : ''), rpBaht(x.satang)]); });
       out.push(['รวมเงินประกันรับ', '', rpBaht(d.deposits.total)]);
+    }
+    if (d.bookingFees && d.bookingFees.items.length) {
+      out.push(['ค่าจองรับ (ไม่นับเป็นรายรับ — ไม่รวมในยอดข้างบน)']);
+      d.bookingFees.items.forEach(function(x){ out.push([x.date, x.docNo + ' ห้อง ' + x.room, rpBaht(x.satang)]); });
+    }
+    if (d.bookingRefunds && d.bookingRefunds.items.length) {
+      out.push(['คืนค่าจอง (ไม่นับเป็นรายจ่าย — ไม่รวมในยอดข้างบน)']);
+      d.bookingRefunds.items.forEach(function(x){ out.push([x.date, 'ห้อง ' + x.room, rpBaht(x.satang)]); });
     }
     out.push([d.keepNote || '']);
   } else {
@@ -214,6 +234,8 @@ function rpCsvRows(){
     out.push(row('ครึ่งปี ม.ค.–มิ.ย. (ภ.ง.ด.94)', d.half)); out.push(row('ทั้งปี (ภ.ง.ด.90)', d.full));
     if (d.horgaExcluded && d.horgaExcluded.total) out.push(['ไม่นับ (ตรวจกับนักบัญชี)'].concat(Object.keys(d.horgaExcluded.byPrefix).sort().map(function(k){ return k + ' ' + rpBaht(d.horgaExcluded.byPrefix[k]); })));
     if (d.depositReceived && d.depositReceived.total) out.push(['เงินประกันรับ (ไม่นับเป็นรายรับ)'].concat(d.depositReceived.months.map(rpBaht), [rpBaht(d.depositReceived.total)]));
+    if (d.bookingReceived && d.bookingReceived.total) out.push(['ค่าจองรับ (ไม่นับเป็นรายรับ)'].concat(d.bookingReceived.months.map(rpBaht), [rpBaht(d.bookingReceived.total)]));
+    if (d.bookingForfeit && d.bookingForfeit.total) out.push(['ค่าจองที่ยึด (ไม่นับเข้าเกณฑ์ VAT — ตรวจกับนักบัญชี)'].concat(d.bookingForfeit.months.map(rpBaht), [rpBaht(d.bookingForfeit.total)]));
     out.push(['เกณฑ์ VAT (บาท)', rpBaht(d.vat.thresholdSatang), 'ยอดสะสมที่นับ', rpBaht(d.vat.counted)]);
     out.push([d.disclaimer || '']);
   }

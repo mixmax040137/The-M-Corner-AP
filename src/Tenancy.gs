@@ -434,6 +434,12 @@ function tenancySave_(p, role, by) {
     var room = cleanRoom_(rec.room, true);
     if (ROOMS.indexOf(room) < 0 && !findRow_(SHEETS.ROOMS, room, 'room')) throw new Error('ห้อง ' + room + ': ไม่พบห้องนี้ในทะเบียนห้อง');
     if (tenancyActive_(room)) throw new Error('ห้อง ' + room + ' มีผู้เข้าพักอยู่แล้ว — จบการเข้าพักเดิมก่อนจึงจะบันทึกผู้เข้าพักใหม่ได้');
+    var fromBooking = null;                     // เข้าพักจากการจอง (เฟส 2d): ผู้เช่า = ผู้จอง · ห้องตรงกับการจอง · การจองต้องยังเป็น "จอง"
+    if (rec.bookingId) {
+      if (rec.tenant) throw new Error('เข้าพักจากการจอง: ผู้เช่าต้องเป็นผู้จอง');
+      fromBooking = bookingCheckConvert_(String(rec.bookingId), room, rec.tenantId ? String(rec.tenantId) : '');
+      rec = Object.assign({}, rec, { tenantId: fromBooking.tenantId });
+    }
     var contract = tenancyBuildContract_(rec, {});
     var tenantId = String(rec.tenantId || '').trim();
     if (tenantId) { if (!findRow_(SHEETS.TENANTS, tenantId)) throw new Error('ไม่พบผู้เช่าที่เลือก'); }
@@ -451,10 +457,22 @@ function tenancySave_(p, role, by) {
     saved = insertRow_(SHEETS.TENANCIES, obj);
     tenancySyncRoomRow_(room);
     logActivity_('บันทึกผู้เข้าพัก', room, saved.id);
+    if (fromBooking) {
+      try { bookingLinkTenancy_(fromBooking.id, saved.id, by); }
+      catch (eLink) { console.error('booking link -> ' + eLink); warnings.push('บันทึกการเข้าพักแล้ว แต่ผูกกับการจองไม่สำเร็จ (' + eLink.message + ') — กดบันทึกขั้นสัญญาอีกครั้งเพื่อผูกใหม่'); }
+    }
   } else {
     row = findRow_(SHEETS.TENANCIES, rec.id);
     if (!row) throw new Error('ไม่พบการเข้าพักนี้');
     var patch = tenancyBuildContract_(rec, row);
+    var healBooking = null;                     // ลองผูกการจองซ้ำ (ทำซ้ำได้) — ใช้เมื่อสร้างการเข้าพักสำเร็จแต่ผูกการจองไม่สำเร็จในรอบแรก
+    if (rec.bookingId) {
+      var hb = findRow_(SHEETS.BOOKINGS, String(rec.bookingId));
+      if (!hb) throw new Error('ไม่พบการจองนี้');
+      if (String(hb.room) !== String(row.room) || String(hb.tenantId) !== String(row.tenantId)) throw new Error('การจองนี้ไม่ตรงกับห้อง/ผู้เช่าของการเข้าพัก');
+      if (!(hb.status === 'เข้าพักแล้ว' && String(hb.tenancyId) === String(row.id)) && hb.status !== 'จอง') throw new Error('การจองนี้' + hb.status + 'แล้ว — ผูกกับการเข้าพักไม่ได้');
+      healBooking = hb;
+    }
     if (rec.tenantId !== undefined && String(rec.tenantId) !== String(row.tenantId)) {
       if (role !== ROLE.ADMIN) throw new Error('เฉพาะผู้ดูแลเท่านั้นที่เปลี่ยนผู้เช่าหลักของการเข้าพักได้');
       if (!findRow_(SHEETS.TENANTS, rec.tenantId)) throw new Error('ไม่พบผู้เช่าที่เลือก');
@@ -469,6 +487,7 @@ function tenancySave_(p, role, by) {
     if (datePlan) warnings = warnings.concat(moveInDateApply_(datePlan, saved, by));
     if (saved.status === TENANCY_ACTIVE) tenancySyncRoomRow_(saved.room);
     logActivity_('แก้ข้อมูลสัญญาเช่า', saved.room, saved.id);
+    if (healBooking) bookingLinkTenancy_(healBooking.id, saved.id, by);
   }
   return { tenancy: tenancyView_(saved, tenantMap_(), role, todayIso_(), tenancyWarnDays_()), warnings: warnings };
 }

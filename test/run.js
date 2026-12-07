@@ -6,7 +6,7 @@ const SRC = path.join(__dirname, '..', 'src');
 const order = ['Config.gs','Util.gs','Setup.gs','Users.gs','Auth.gs','Settings.gs','Drive.gs','Ocr.gs',
                'Seed.gs','Finance.gs','Backup.gs','Migrate.gs',
                'Debt.gs','Purchase.gs','Maintenance.gs','Building.gs','Dashboard.gs',
-               'BillCalc.gs','BillSettings.gs','BillMeterCalc.gs','BillMeters.gs','BillInvoices.gs','BillPayments.gs','BillReport.gs','BillPromptPay.gs','BillDoc.gs','HorgaImport.gs','Tenancy.gs','Contract.gs','MoveIn.gs','MoveInWizard.gs','RoomCondition.gs','TenantDocs.gs','Sign.gs','Api.gs','Sync.gs','Web.gs','Notify.gs'];
+               'BillCalc.gs','BillSettings.gs','BillMeterCalc.gs','BillMeters.gs','BillInvoices.gs','BillPayments.gs','BillReport.gs','BillPromptPay.gs','BillDoc.gs','HorgaImport.gs','Tenancy.gs','Contract.gs','Booking.gs','BookingCalendar.gs','MoveIn.gs','MoveInWizard.gs','RoomCondition.gs','TenantDocs.gs','Sign.gs','Api.gs','Sync.gs','Web.gs','Notify.gs'];
 order.forEach(f => vm.runInThisContext(fs.readFileSync(path.join(SRC, f), 'utf8'), { filename: f }));
 
 let pass = 0, fail = 0;
@@ -40,7 +40,7 @@ check('ทะเบียนห้อง 24 แถว', readRows_(SHEETS.ROOMS).
 check('setupSystem ซ้ำไม่สร้างห้องเกิน', (setupSystem(), readRows_(SHEETS.ROOMS).length), 24);
 
 console.log('\n── 2b. ตาราง Bill เก็บบน Cloudflare อย่างเดียว ──');
-check('BILL_SHEETS มี 19 ตาราง', BILL_SHEETS.length, 19);
+check('BILL_SHEETS มี 20 ตาราง', BILL_SHEETS.length, 20);
 check('ตาราง Bill ไม่ซิงก์', BILL_SHEETS.every(n => !syncable_(n)), true);
 check('Apps Script ไม่สร้างตาราง Bill', BILL_SHEETS.some(n => !!SpreadsheetApp.getActiveSpreadsheet().getSheetByName(n)), false);
 check('ส่งออกให้อีกฝั่งไม่มีตาราง Bill', BILL_SHEETS.some(n => n in syncExport_().sheets), false);
@@ -458,7 +458,7 @@ check('api bootstrap สำเร็จ', boot.ok, true);
 check('bootstrap ส่ง 24 ห้อง', boot.data.rooms.length, 24);
 check('bootstrap ส่งตัวเลือกหมวดหมู่', boot.data.schema.purchaseCategories.length > 5, true);
 check('api คำสั่งผิดคืน error', api('ไม่มีจริง').ok, false);
-check("api ทุก route เรียกได้", Object.keys(API_ROUTES).length, 166);
+check("api ทุก route เรียกได้", Object.keys(API_ROUTES).length, 172);
 
 console.log('\n── 10. รายรับ-รายจ่ายรายเดือน ──');
 check('นำเข้า 32 รายการ', readRows_(SHEETS.FINANCE).length, 32);
@@ -5002,7 +5002,7 @@ onCloudflare_ = () => true;
     [bad([]).ok, bad([L(10.5)]).ok, bad([L(0)]).ok, bad([L('abc')]).ok, bad([L(100), L(-200, 'หัก')]).ok, bad([{ satang: 100 }]).ok, bad(Array.from({ length: 31 }, () => L(1))).ok, bad([L(1)], 'TC-none').ok, bad([L(1)], T['112'], 'RC').ok],
     [false, false, false, false, false, false, false, false, false]);
   check('จำนวนสตางค์เข้มงวด: เลขเต็ม/สตริงเลขเต็มผ่าน · 1e3, 0x10, อาเรย์, วัตถุ, boolean, ว่าง, ช่องว่างกลาง, ทศนิยม, +5 → ปฏิเสธ', [['100', ' -100 ', 100, -7].map(v => moveInCleanSatang_(v, 'x')), ['1e3', '0x10', [5], { a: 1 }, true, '', '1 0', '1.5', '--5', '+5', 1e3 + 0.5, NaN].map(v => { try { moveInCleanSatang_(v, 'x'); return true; } catch (e) { return false; } })], [[100, -100, 100, -7], Array(12).fill(false)]);
-  check('บรรทัดติดลบได้เมื่อผลรวม ≥ 0 (หักค่าจอง) · ยอดรวมเป็น 0 ได้ที่ร่าง RD', [(r => [r.ok, r.ok && r.data.receipt.amountSatang])(draft(T['112'], 'RD', [L(300000, 'เงินประกัน', 'deposit'), L(-300000, 'หักค่าจองห้องพัก', 'booking_deduct')])), rows().length], [[true, 0], 3]);
+  check('บรรทัดติดลบได้เมื่อผลรวม ≥ 0 (หักค่าจอง) · ยอดรวมเป็น 0 ได้ที่ร่าง RD', [(r => [r.ok, r.ok && r.data.receipt.amountSatang])(draft(T['112'], 'RD', [L(300000, 'เงินประกัน', 'deposit'), L(-300000, 'หักค่าจองห้องพัก', 'other')])), rows().length], [[true, 0], 3]);
   check('ไม่มีวันที่เข้าพัก → ร่าง RI ไม่ได้', (() => { const t = findRow_(SHEETS.TENANCIES, T['113']); updateRow_(SHEETS.TENANCIES, t._row, Object.assign({}, t, { moveInDate: '' })); const r = draft(T['113'], 'RI', [L(1000)]); updateRow_(SHEETS.TENANCIES, findRow_(SHEETS.TENANCIES, T['113'])._row, Object.assign({}, findRow_(SHEETS.TENANCIES, T['113']), { moveInDate: '2025-03-01' })); return [r.ok, /วันที่เข้าพัก/.test(r.error || '')]; })(), [false, true]);
 
   // ---- สิทธิ์ ----
@@ -5132,7 +5132,7 @@ onCloudflare_ = () => true;
   const svcs = readRows_(SHEETS.BILL_SERVICES), mv = rows();
   const tx = billReportTaxCalc_('2025', [], [], svcs, 0, [], mv);
   check('ภาษี: RI ที่ออกแล้ว นับเป็นรายได้ (ค่าเช่า = ยกเว้น VAT) ตามเดือนที่รับเงิน · RI ที่ยกเลิกไม่นับ', [tx.months[5].groups[exempt], tx.months[5].total, tx.months[5].vat, tx.months[2].total, tx.full.total], [300000, 300000, 0, 0, 300000]);
-  check('ภาษี: RD ไม่นับเป็นรายรับ — แสดงเป็นเงินประกันรับรายเดือน (ออกแล้ว ไม่ยกเลิก)', [tx.depositReceived.total, tx.depositReceived.months[2], tx.depositReceived.months[3], tx.depositReceived.months[5]], [550000, 350000, 200000, 0]);
+  check('ภาษี: RD ไม่นับเป็นรายรับ — แสดงเป็นเงินประกันรับรายเดือน (ออกแล้ว ไม่ยกเลิก)', [tx.depositReceived.total, tx.depositReceived.months[2], tx.depositReceived.months[3], tx.depositReceived.months[5]], [850000, 650000, 200000, 0]);
   const tx2 = billReportTaxCalc_('2025', [], [], svcs, 0, [], [{ kind: 'RI', status: 'ออกแล้ว', payDate: '2025-08-01', lines: JSON.stringify([{ key: 'rent', satang: 300000 }, { key: 'furniture', satang: 50000 }, { key: 'other', satang: 10000 }, { key: 'extra', satang: -2000, taxTag: tagOpts[1] }]) },
     { kind: 'RD', status: 'ออกแล้ว', payDate: '2025-08-02', amountSatang: 100 }, { kind: 'RD', status: 'ยกเลิก', payDate: '2025-08-02', amountSatang: 999 }]);
   check('ภาษี: แบ่งตามบรรทัดของ RI — ค่าเช่า=ยกเว้น · เฟอร์ฯ=ป้ายเฟอร์ฯ · taxTag ของบรรทัดใช้ได้ · บรรทัดอื่น=ไม่ระบุป้าย + เตือน · RD ยกเลิกไม่นับ', [tx2.months[7].groups[exempt], tx2.months[7].groups[tagOpts[0]], tx2.months[7].groups[tagOpts[1]], tx2.months[7].groups[BILL_RPT_UNTAGGED], tx2.months[7].total, tx2.warnings.length > 0, tx2.depositReceived.total], [300000, 50000, -2000, 10000, 358000, true, 100]);
@@ -5142,7 +5142,7 @@ onCloudflare_ = () => true;
   const cx1 = billReportCashCalc_('2025-03', [{ id: 'F9', date: '2025-03-10', flow: 'รายรับ', kind: 'รายรับค่าเช่า', amount: 100, note: 'RI202503000099 ห้อง 1' }, { id: 'F8', date: '2025-03-10', flow: 'รายรับ', kind: 'รายรับค่าเช่า', amount: 50, note: 'RI202503000098 ห้อง 2' }], [], [{ kind: 'RI', status: 'ยกเลิก', docNo: 'RI202503000099', financeId: '' }, { kind: 'RI', status: 'ยกเลิก', docNo: 'RI202503000098', financeId: 'F8' }]);
   check('เงินสด: แถวรายรับของ RI ที่ยกเลิกถูกข้าม (ทั้งแบบมี financeId และอ้างเลขในหมายเหตุ) เหมือน RC', [cx1.skippedCancelled, cx1.totalIn, cx1.empty], [2, 0, true]);
   const rt = as('billReport.tax', { year: '2025' }), rc = as('billReport.cash', { month: '2025-04' });
-  check('API รายงานส่งหัวข้อเงินประกันรับ (ภาษี/เงินสด)', [rt.ok && rt.data.depositReceived.total, rc.ok && rc.data.deposits.total], [550000, 200000]);
+  check('API รายงานส่งหัวข้อเงินประกันรับ (ภาษี/เงินสด)', [rt.ok && rt.data.depositReceived.total, rc.ok && rc.data.deposits.total], [850000, 200000]);
   check('เตือนรายรับของ RI ถูกแก้/ลบนอกระบบ (drift) ตรวจเหมือน RC', billPayFinanceDriftCalc_([], [], [{ status: 'ออกแล้ว', docNo: 'RI202503000050', financeId: 'FX', payDate: '2025-03-10', amountSatang: 100 }]).map(d => d.issue), ['missing']);
 
   // ---- เอกสาร movein.doc (2c ขั้น 4) ----
@@ -5297,7 +5297,7 @@ onCloudflare_ = () => true;
   // ---- สภาพห้อง + ใบ RI/RD → สถานะขั้นตอน ----
   as('roomCond.save', { tenancyId: tn, items: [{ label: 'แอร์', present: true, ok: true }] });
   const d1 = as('movein.draft.save', { record: { tenancyId: tn, kind: 'RI', lines: p1.data.cfg.lines } });
-  const d2 = as('movein.draft.save', { record: { tenancyId: tn, kind: 'RD', lines: [{ key: 'deposit', label: 'เงินประกัน', satang: 300000 }, { key: 'booking_deduct', label: 'หักค่าจองห้องพัก', satang: -50000 }] } });
+  const d2 = as('movein.draft.save', { record: { tenancyId: tn, kind: 'RD', lines: [{ key: 'deposit', label: 'เงินประกัน', satang: 300000 }, { key: 'other', label: 'หักค่าจองห้องพัก', satang: -50000 }] } });
   const p2 = as('movein.prefill', { tenancyId: tn });
   check('หลังมีสภาพห้อง + ร่าง RI/RD: สถานะขั้นถูกต้อง · ใบในรายการ 2 ใบ', [p2.data.steps.condition, p2.data.steps.riDraft, p2.data.steps.rdDraft, p2.data.steps.riIssued, p2.data.receipts.length, p2.data.receipts.find(r => r.kind === 'RD').amountSatang], [true, true, true, false, 2, 250000]);
   const cf = as('movein.confirm', { id: d1.data.receipt.id, payDate: '2026-12-03', channel: 'เงินสด', expectUpdatedAt: d1.data.receipt.updatedAt });
@@ -5643,6 +5643,604 @@ onCloudflare_ = () => true;
   [SHEETS.MOVEIN_RECEIPTS, SHEETS.TENANCIES, SHEETS.TENANTS, SHEETS.BILL_METERS, SHEETS.SIGN_LINKS, SHEETS.ROOM_CONDITIONS, SHEETS.BILL_INVOICES, SHEETS.FINANCE].forEach(clearSheet_);
   PropertiesService.getScriptProperties().deleteProperty('TENANCY_MIGRATED_AT');
 }
+console.log('\n── 2d-1. จองห้อง: ค่าตั้ง · ตาราง Bookings · booking.save/list/get · หนึ่งห้องจองได้หนึ่งรายการ ──');
+onCloudflare_ = () => true;
+{
+  const as = (action, p) => api(action, Object.assign({ _key: adminKey }, p || {}));
+  const login = u => api('auth.login', { username: u, password: 'TestPass#2026' }).data.session;
+  const edS = login('invedit'), vwS = login('rptview');
+  const ed = (action, p) => api(action, Object.assign({ _session: edS }, p || {}));
+  const vw = (action, p) => api(action, Object.assign({ _session: vwS }, p || {}));
+  [SHEETS.BOOKINGS, SHEETS.MOVEIN_RECEIPTS, SHEETS.TENANCIES, SHEETS.TENANTS, SHEETS.HORGA_RECEIPTS].forEach(clearSheet_);
+  const props = PropertiesService.getScriptProperties();
+  ['202504', '202505', '202506'].forEach(m => ['RB', 'RI', 'RD'].forEach(pf => props.deleteProperty('BILL_' + pf + '_HW_' + m)));
+  ['bill_rb_horga_last', 'bill_booking_fee_default', 'bill_booking_channels', 'bill_ri_horga_last', 'bill_rd_horga_last', 'bill_rc_horga_last'].forEach(k => setSetting_(k, ''));
+  horgaSeqReset_();
+
+  // ---- ตาราง/เส้นทาง/สิทธิ์ ----
+  check('Bookings อยู่ใน BILL_SHEETS · ไม่ซิงก์ · มีช่องครบตามสเปก · MoveInReceipts มี bookingId · MOVEIN_KINDS มี RB',
+    [BILL_SHEETS.indexOf('Bookings') >= 0, syncable_('Bookings'),
+      ['id', 'room', 'tenantId', 'bookedAt', 'channel', 'expectedMoveIn', 'feeSatang', 'note', 'status', 'rbId', 'tenancyId', 'cancelledAt', 'cancelledBy', 'cancelReason', 'refundSatang', 'refundDate', 'refundChannel', 'forfeitSatang', 'forfeitFinanceId', 'history', 'updatedAt'].every(k => SCHEMA.Bookings.some(c => c.key === k)),
+      SCHEMA.MoveInReceipts.some(c => c.key === 'bookingId'), MOVEIN_KINDS.indexOf('RB') >= 0],
+    [true, false, true, true, true]);
+  const acts = ['booking.list', 'booking.get', 'booking.save'];
+  check('booking.cancel มีเส้นทาง · ADMIN เท่านั้น · เป็นคำสั่งเขียน', [typeof API_ROUTES['booking.cancel'], ed('booking.cancel', { id: 'x', reason: 'abc' }).ok, WRITE_ACTIONS.test('booking.cancel') && MUTATING_ACTIONS.test('booking.cancel')], ['function', false, true]);
+  check('คำสั่ง booking มีเส้นทาง · save = WRITE+MUTATING · list/get ไม่ใช่ · booking.cancel = ADMIN_ONLY',
+    [acts.filter(a => typeof API_ROUTES[a] !== 'function').length, acts.map(a => WRITE_ACTIONS.test(a) && MUTATING_ACTIONS.test(a)), ADMIN_ONLY_ACTIONS.test('booking.cancel'), ADMIN_ONLY_ACTIONS.test('booking.save')],
+    [0, [false, false, true], true, false]);
+  check('ใช้ไม่ได้นอก Cloudflare', (() => { onCloudflare_ = _cfHost; const r = [as('booking.list').ok, as('booking.save', { record: {} }).ok]; onCloudflare_ = () => true; return r; })(), [false, false]);
+
+  // ---- ค่าตั้ง ----
+  const sv = (k, v) => as('billBuilding.save', { values: { [k]: v } });
+  check('ค่าตั้ง bill_rb_horga_last: รูปแบบผิดถูกปฏิเสธ · ถูกรับ · ว่างรับได้',
+    [sv('bill_rb_horga_last', 'RI202504000007').ok, sv('bill_rb_horga_last', 'RB20250400007').ok, sv('bill_rb_horga_last', 'RB202513000001').ok, sv('bill_rb_horga_last', 'RB202504000003').ok, sv('bill_rb_horga_last', '').ok],
+    [false, false, false, true, true]);
+  check('ค่าตั้ง bill_booking_fee_default: ติดลบ/ตัวอักษร/ทศนิยม 3 ตำแหน่ง/สูงเกิน ปฏิเสธ · 500 และ 0 และว่างรับได้ (0 = ว่าง)',
+    [sv('bill_booking_fee_default', '-1').ok, sv('bill_booking_fee_default', 'abc').ok, sv('bill_booking_fee_default', '1.234').ok, sv('bill_booking_fee_default', '99999999').ok,
+      sv('bill_booking_fee_default', '500').ok, billBuildingValues_().bill_booking_fee_default, sv('bill_booking_fee_default', '0').ok, billBuildingValues_().bill_booking_fee_default, sv('bill_booking_fee_default', '').ok],
+    [false, false, false, false, true, '500', true, '', true]);
+  check('ค่าตั้ง bill_booking_channels: ค่าเริ่มต้นมี 1 ช่องทาง · ว่าง/เกินยาวปฏิเสธ · หนึ่งบรรทัดต่อหนึ่งช่องทาง → เก็บเป็น JSON ไม่ซ้ำ · bookingChannels_ ตามนั้น',
+    [bookingChannels_(), sv('bill_booking_channels', '').ok, sv('bill_booking_channels', 'x'.repeat(61)).ok, sv('bill_booking_channels', 'Facebook\n  LINE OA \nFacebook\n\nโทรศัพท์').ok, billBuildingValues_().bill_booking_channels, bookingChannels_()],
+    [['จองโดยตรงกับที่พัก'], false, false, true, JSON.stringify(['Facebook', 'LINE OA', 'โทรศัพท์']), ['Facebook', 'LINE OA', 'โทรศัพท์']]);
+  sv('bill_booking_channels', JSON.stringify(['จองโดยตรงกับที่พัก', 'Facebook']));
+  check('ค่าตั้งการจองอ่านผ่านหน้าตั้งค่า (billBuilding ใน bill.settings)', ['bill_rb_horga_last', 'bill_booking_fee_default', 'bill_booking_channels'].every(k => k in billBuildingValues_()), true);
+
+  // ---- ตัวช่วย ----
+  const mkT = (name, phone) => as('tenant.save', { record: { name: name, phone: phone || '0812345678' } }).data.tenant.id;
+  const tA = mkT('ผู้จองเอ ทดสอบ', '0811112222'), tB = mkT('ผู้จองบี ทดสอบ', '0822223333'), tC = mkT('ผู้จองซี ทดสอบ', '0833334444');
+  const base = { tenantId: tA, bookedAt: '2025-04-01', channel: 'Facebook', expectedMoveIn: '2025-05-01', feeSatang: 0 };
+  const bk = (room, extra) => as('booking.save', { record: Object.assign({}, base, { room: room }, extra || {}) });
+  const rowOf = id => findRow_(SHEETS.BOOKINGS, id);
+  const setSt = (id, st, extra) => { const r = rowOf(id); updateRow_(SHEETS.BOOKINGS, r._row, Object.assign({}, r, { status: st }, extra || {})); };
+
+  // ---- สร้าง ----
+  const b1 = bk('211', { note: 'โทรนัดอีกครั้ง' });
+  check('จองห้อง 211: สถานะจอง · เก็บเป็นสตางค์ · ไม่มีใบ RB เมื่อค่าจอง 0 · ไม่มีคำเตือน',
+    [b1.ok, b1.data.booking.status, b1.data.booking.room, b1.data.booking.feeSatang, b1.data.booking.rbId, b1.data.booking.rb, b1.data.warnings, b1.data.booking.tenantName, b1.data.booking.expectedMoveIn],
+    [true, 'จอง', '211', 0, '', null, [], 'ผู้จองเอ ทดสอบ', '2025-05-01']);
+  const b1id = b1.data.booking.id;
+  setSetting_('bill_booking_fee_default', '300');
+  const bDef = bk('212', { feeSatang: undefined });
+  check('ไม่ส่งค่าจอง = ใช้ค่าจองเริ่มต้นจากตั้งค่า (300 บาท = 30000 สตางค์) · ส่ง 0 = ไม่เก็บ',
+    [bDef.ok, bDef.data.booking.feeSatang, (r => r.ok ? r.data.booking.feeSatang : r.error)(bk('311', { feeSatang: 0, tenantId: tB }))], [true, 30000, 0]);
+  setSetting_('bill_booking_fee_default', '');
+  const bad = extra => bk('411', extra);
+  check('ตรวจข้อมูล: ห้อง/ผู้จอง/วันที่/ช่องทาง/ค่าจองผิด → ปฏิเสธ',
+    [bk('999').ok, bad({ tenantId: 'TN-none' }).ok, bad({ tenantId: '' }).ok, bad({ expectedMoveIn: '' }).ok, bad({ expectedMoveIn: '2025-02-30' }).ok, bad({ bookedAt: 'วันนี้' }).ok, bad({ channel: '' }).ok, bad({ channel: 'ย'.repeat(61) }).ok,
+      bad({ feeSatang: -1 }).ok, bad({ feeSatang: 10.5 }).ok, bad({ feeSatang: '1e3' }).ok, bad({ feeSatang: 'abc' }).ok, bad({ feeSatang: 1e12 }).ok, bad({ note: 'ก'.repeat(501) }).ok, bk('').ok],
+    Array(15).fill(false));
+  check('ตรวจไม่ผ่านแล้วไม่มีแถวค้าง: มีแค่ 3 การจอง (211, 212, 213)', readRows_(SHEETS.BOOKINGS).length, 3);
+
+  // ---- หนึ่งห้องหนึ่งการจอง ----
+  const dup = bk('211', { tenantId: tB });
+  check('ห้องเดียวกันมีการจอง "จอง" อยู่แล้ว → ปฏิเสธ (ข้อความบอกวิธีแก้) · ตารางไม่เพิ่ม', [dup.ok, /มีการจองที่ยังไม่เข้าพัก/.test(dup.error || ''), readRows_(SHEETS.BOOKINGS).length], [false, true, 3]);
+  const b1e = as('booking.save', { record: { id: b1id, room: '211', tenantId: tA, expectedMoveIn: '2025-05-05', channel: 'Facebook', note: 'แก้วัน' }, expectUpdatedAt: b1.data.booking.updatedAt });
+  check('แก้การจองของตัวเอง (ห้องเดิม) ได้ ไม่ชนตัวเอง · ประวัติ 2 รายการ · รหัสเดิม', [b1e.ok, b1e.data.booking.id, b1e.data.booking.expectedMoveIn, b1e.data.booking.history.length, b1e.data.booking.bookedAt, b1e.data.booking.createdAt === b1.data.booking.createdAt], [true, b1id, '2025-05-05', 2, '2025-04-01', true]);
+  const stale = as('booking.save', { record: { id: b1id, room: '211', tenantId: tA, expectedMoveIn: '2025-05-06', channel: 'Facebook' }, expectUpdatedAt: '1999-01-01T00:00:00.000Z' });
+  const noExp = as('booking.save', { record: { id: b1id, room: '211', tenantId: tA, expectedMoveIn: '2025-05-06', channel: 'Facebook' } });
+  check('แก้โดยย้ายไปห้องที่มีการจองอยู่ (212) → ปฏิเสธ · updatedAt เก่า → ปฏิเสธ · ไม่ส่ง expectUpdatedAt → ปฏิเสธ · ข้อมูลไม่เปลี่ยน',
+    [as('booking.save', { record: { id: b1id, room: '212', tenantId: tA, expectedMoveIn: '2025-05-05', channel: 'Facebook' }, expectUpdatedAt: rowOf(b1id).updatedAt }).ok, stale.ok, /แก้ไขไปแล้ว/.test(stale.error || ''), noExp.ok, /expectUpdatedAt/.test(noExp.error || ''), rowOf(b1id).room, rowOf(b1id).expectedMoveIn],
+    [false, false, true, false, true, '211', '2025-05-05']);
+  // ยกเลิก/เข้าพักแล้ว → ห้องจองใหม่ได้
+  setSt(b1id, 'ยกเลิก');
+  const again = bk('211', { tenantId: tB });
+  check('หลังการจองเดิมยกเลิก → จองห้องเดิมใหม่ได้ · หลังเข้าพักแล้วก็ได้', [again.ok, (() => { setSt(again.data.booking.id, 'เข้าพักแล้ว'); return bk('211', { tenantId: tC }).ok; })()], [true, true]);
+  const lockedEdit = as('booking.save', { record: { id: b1id, room: '211', tenantId: tA, expectedMoveIn: '2025-05-05', channel: 'Facebook' }, expectUpdatedAt: rowOf(b1id).updatedAt });
+  check('การจองที่ยกเลิก/เข้าพักแล้วแก้ไม่ได้', [lockedEdit.ok, /แก้ได้เฉพาะการจองสถานะ/.test(lockedEdit.error || ''), as('booking.save', { record: { id: again.data.booking.id, room: '211', tenantId: tA, expectedMoveIn: '2025-06-01', channel: 'Facebook' }, expectUpdatedAt: rowOf(again.data.booking.id).updatedAt }).ok], [false, true, false]);
+  [SHEETS.BOOKINGS].forEach(clearSheet_);
+  const b1n = bk('211'), b2n = bk('212', { tenantId: tB, expectedMoveIn: '2025-06-10' }), b3n = bk('311', { tenantId: tC, expectedMoveIn: '2025-04-20' });
+
+  // ---- ห้องมีผู้เช่า → เตือน ไม่ห้าม ----
+  as('tenancy.save', { record: { room: '411', tenant: { name: 'ผู้เช่าเดิมห้อง 411', phone: '0899999999' }, moveInDate: '2025-03-01', contractStart: '2025-03-01', contractMonths: 12 } });
+  const occ = bk('411', { tenantId: tB });
+  check('จองห้องที่มีผู้เช่าอยู่ = บันทึกได้ + คำเตือน (ไม่ห้าม) · ดึงใหม่ก็เตือน', [occ.ok, occ.data.warnings.length, /ห้อง 411 ยังมีผู้เช่า/.test(occ.data.warnings[0] || ''), bookingGet_({ id: occ.data.booking.id, role: ROLE.ADMIN }).warnings.length], [true, 1, true, 1]);
+  setSt(occ.data.booking.id, 'ยกเลิก');
+
+  // ---- list / get / กรอง ----
+  const ls = as('booking.list');
+  check('booking.list: ครบ 4 แถว เรียงตามวันเข้าพัก · มีค่าตั้งให้ฟอร์ม (ช่องทาง/ค่าจองเริ่มต้น) · canEdit',
+    [ls.ok, ls.data.bookings.length, ls.data.bookings.map(b => b.room), ls.data.config.channels, ls.data.config.feeDefaultSatang, ls.data.canEdit], [true, 4, ['311', '211', '411', '212'], ['จองโดยตรงกับที่พัก', 'Facebook'], 0, true]);
+  check('กรองตามห้อง/สถานะ/ช่วงเดือนเข้าพัก', [as('booking.list', { room: '211' }).data.bookings.length, as('booking.list', { status: 'ยกเลิก' }).data.bookings.length, as('booking.list', { status: 'จอง' }).data.bookings.length,
+    as('booking.list', { from: '2025-06', to: '2025-06' }).data.bookings.map(b => b.room), as('booking.list', { to: '2025-04' }).data.bookings.map(b => b.room), as('booking.list', { status: 'เข้าพัก' }).ok, as('booking.list', { from: '2025/05' }).ok],
+    [1, 1, 3, ['212'], ['311'], false, false]);
+  const g1 = as('booking.get', { id: b1n.data.booking.id });
+  check('booking.get: คืนการจอง + ใบ RB (ว่าง) · ไม่พบ → error', [g1.ok, g1.data.booking.room, g1.data.receipts.length, as('booking.get', { id: 'BK-none' }).ok], [true, '211', 0, false]);
+
+  // ---- ปิดบังข้อมูลตามบทบาท ----
+  const eg = ed('booking.list'), vg = vw('booking.list'), ag = as('booking.list');
+  const bOf = r => r.data.bookings.filter(b => b.room === '211')[0];
+  check('ผู้ดูแลเห็นชื่อ/เบอร์เต็ม · ผู้แก้ไขและผู้ดูเห็นชื่อย่อ เบอร์ 4 ตัวท้าย · ผู้ดูไม่เห็นหมายเหตุ/ผู้สร้าง',
+    [bOf(ag).tenantName, bOf(ag).tenantPhone, bOf(eg).tenantName === bOf(ag).tenantName, /1111|2222/.test(bOf(eg).tenantPhone) && bOf(eg).tenantPhone !== bOf(ag).tenantPhone, bOf(eg).tenantPhone.slice(-4), bOf(vg).tenantName === bOf(ag).tenantName, bOf(vg).note, bOf(eg).createdBy, bOf(vg).canEdit, vg.data.canEdit],
+    ['ผู้จองเอ ทดสอบ', '0811112222', false, true, '2222', false, '', '', undefined, false]);
+  check('ผู้ดูแลเห็นประวัติ/ผู้สร้างเต็ม · ผู้ดูไม่เห็นประวัติ', [bOf(ag).history.length > 0, bOf(vg).history.length], [true, 0]);
+  check('สิทธิ์: ผู้แก้ไขจองได้ · ผู้ดูอย่างเดียวจอง/แก้ไม่ได้', [ed('booking.save', { record: Object.assign({}, base, { room: '215' }) }).ok, vw('booking.save', { record: Object.assign({}, base, { room: '216' }) }).ok, readRows_(SHEETS.BOOKINGS).filter(b => b.room === '216').length], [true, false, 0]);
+  const eget = ed('booking.get', { id: b1n.data.booking.id });
+  check('booking.get ผู้แก้ไข: ชื่อย่อ · ผู้ดูไม่ได้ใบ RB', [eget.data.booking.tenantName !== 'ผู้จองเอ ทดสอบ', vw('booking.get', { id: b1n.data.booking.id }).data.receipts.length], [true, 0]);
+
+  // ============================================================
+  console.log('\n── 2d-2. ใบเสร็จค่าจอง RB: ร่างตามการจอง · ยืนยัน/ออกเลข · ยกเลิก · เอกสาร ──');
+  [SHEETS.BOOKINGS, SHEETS.MOVEIN_RECEIPTS, SHEETS.FINANCE].forEach(clearSheet_);
+  horgaSeqReset_();
+  ['RB', 'RI', 'RD'].forEach(pf => ['202504', '202505', '202506'].forEach(m => props.deleteProperty('BILL_' + pf + '_HW_' + m)));
+  const rbs = () => readRows_(SHEETS.MOVEIN_RECEIPTS).filter(r => r.kind === 'RB');
+  const fresh = id => { const r = findRow_(SHEETS.MOVEIN_RECEIPTS, id); return r ? r.updatedAt : undefined; };
+  const conf = (id, extra) => as('movein.confirm', Object.assign({ id: id, payDate: '2025-04-10', channel: 'เงินสด', expectUpdatedAt: fresh(id) }, extra || {}));
+  const bfresh = id => rowOf(id).updatedAt;
+  const edit = (id, extra) => as('booking.save', { record: Object.assign({ id: id }, extra), expectUpdatedAt: bfresh(id) });
+
+  const r1 = bk('211', { feeSatang: 100000 });
+  const bid1 = r1.data.booking.id;
+  const rb1 = rbs()[0];
+  check('จองพร้อมค่าจอง 1,000 บาท → สร้างร่างใบ RB อัตโนมัติ: ชนิด RB · รอชำระ · ไม่มีเลข · ไม่มีการเข้าพัก · bookingId · ยอด · บรรทัด booking · ผู้จ่าย = ผู้จอง',
+    [rbs().length, rb1.kind, rb1.status, rb1.docNo, rb1.tenancyId, rb1.bookingId === bid1, rb1.amountSatang, JSON.parse(rb1.lines), rb1.payer, rb1.room, rb1.forMonth, rowOf(bid1).rbId === rb1.id, r1.data.booking.rb.status],
+    [1, 'RB', 'รอชำระ', '', '', true, 100000, [{ key: 'booking', label: 'ค่าจองห้องพัก', satang: 100000 }], 'ผู้จองเอ ทดสอบ', '211', '', true, 'รอชำระ']);
+  check('ร่าง RB ไม่ออกเลข ไม่ขยับ high-water · ไม่ลง Finance', [billDocNextNo_('RB', '2025-04'), props.getProperty('BILL_RB_HW_202504'), readRows_(SHEETS.FINANCE).length], ['RB202504000001', null, 0]);
+  const rl = as('movein.list', { bookingId: bid1 });
+  check('movein.list กรองด้วย bookingId · kind=RB กรองได้', [rl.data.receipts.length, as('movein.list', { kind: 'RB' }).data.receipts.length, as('movein.list', { bookingId: 'BK-none' }).data.receipts.length], [1, 1, 0]);
+  const rbEdit = as('movein.draft.save', { record: { id: rb1.id, lines: [{ key: 'booking', label: 'x', satang: 5 }] }, expectUpdatedAt: fresh(rb1.id) });
+  const rbNew = as('movein.draft.save', { record: { kind: 'RB', tenancyId: 'TC-x', lines: [{ key: 'booking', label: 'x', satang: 5 }] } });
+  check('สร้าง/แก้ใบ RB ผ่าน movein.draft.save ไม่ได้ (ต้องผ่านหน้าจอง)', [rbEdit.ok, /จองห้อง/.test(rbEdit.error || ''), rbNew.ok, rbs()[0].amountSatang], [false, true, false, 100000]);
+
+  const e2 = edit(bid1, { room: '211', tenantId: tA, expectedMoveIn: '2025-05-01', channel: 'Facebook', feeSatang: 150000, rbLabel: 'มัดจำจองห้อง' });
+  check('แก้ค่าจองขณะร่าง → ร่างเดิมแก้ยอด/ชื่อรายการตาม (ไม่สร้างใบใหม่)', [e2.ok, rbs().length, rbs()[0].id === rb1.id, rbs()[0].amountSatang, JSON.parse(rbs()[0].lines)[0].label, JSON.parse(rbs()[0].lines)[0].satang], [true, 1, true, 150000, 'มัดจำจองห้อง', 150000]);
+  const e3 = edit(bid1, { room: '211', tenantId: tB, expectedMoveIn: '2025-05-01', channel: 'Facebook', feeSatang: 150000 });
+  check('เปลี่ยนผู้จองขณะร่าง → ผู้จ่ายในร่างเปลี่ยนตาม · รักษาชื่อรายการเดิม', [e3.ok, rbs()[0].payer, JSON.parse(rbs()[0].lines)[0].label], [true, 'ผู้จองบี ทดสอบ', 'มัดจำจองห้อง']);
+  const e4 = edit(bid1, { room: '211', tenantId: tA, expectedMoveIn: '2025-05-01', channel: 'Facebook', feeSatang: 0 });
+  check('ค่าจองเป็น 0 → ร่าง RB ถูกยกเลิก (ไม่มีเลข) · ไม่มีใบใช้งานเหลือ', [e4.ok, rbs().length, rbs()[0].status, rbs()[0].docNo, rbs()[0].cancelReason !== ''], [true, 1, 'ยกเลิก', '', true]);
+  const e5 = edit(bid1, { room: '211', tenantId: tA, expectedMoveIn: '2025-05-01', channel: 'Facebook', feeSatang: 80000 });
+  const live = () => rbs().filter(r => r.status !== 'ยกเลิก');
+  check('ตั้งค่าจองกลับเป็น > 0 → สร้างร่างใหม่ (ร่างเก่าที่ยกเลิกคงอยู่) · rbId ชี้ใบใหม่', [e5.ok, rbs().length, live().length, live()[0].amountSatang, rowOf(bid1).rbId === live()[0].id, live()[0].id !== rb1.id], [true, 2, 1, 80000, true, true]);
+  const rb2 = live()[0];
+  const bz = bk('212', { tenantId: tB });
+  check('จองด้วยค่าจอง 0 → ไม่มีใบ RB', [bz.ok, rbs().filter(r => r.bookingId === bz.data.booking.id).length], [true, 0]);
+  const upd0 = edit(bz.data.booking.id, { room: '212', tenantId: tB, expectedMoveIn: '2025-05-01', channel: 'Facebook', feeSatang: 20000 });
+  check('แก้การจองที่ไม่มี RB ให้มีค่าจอง → สร้างร่างใหม่ ผูกถูกการจอง', [upd0.ok, rbs().filter(r => r.bookingId === bz.data.booking.id && r.status === 'รอชำระ').length], [true, 1]);
+  const rbz = rbs().filter(r => r.bookingId === bz.data.booking.id)[0];
+
+  // ---- ยืนยัน ----
+  const e1c = ed('movein.confirm', { id: rb2.id, payDate: '2025-04-10', channel: 'เงินสด', expectUpdatedAt: fresh(rb2.id) });
+  const bc1 = conf(rb2.id, { channel: 'หุ้น' }), bc2 = conf(rb2.id, { payDate: '2999-01-01' }), bc3 = conf(rb2.id, { channel: 'โอน' }), bc4 = as('movein.confirm', { id: rb2.id, payDate: '2025-04-10', channel: 'เงินสด' });
+  check('ยืนยัน RB ไม่สำเร็จ: ผู้แก้ไข/ช่องทางผิด/วันอนาคต/โอนไม่มีบัญชี/ไม่ส่ง expectUpdatedAt → ไม่ออกเลข · ร่างยังอยู่',
+    [e1c.ok, bc1.ok, bc2.ok, bc3.ok, bc4.ok, findRow_(SHEETS.MOVEIN_RECEIPTS, rb2.id).status, findRow_(SHEETS.MOVEIN_RECEIPTS, rb2.id).docNo, props.getProperty('BILL_RB_HW_202504')], [false, false, false, false, false, 'รอชำระ', '', null]);
+  const c1 = conf(rb2.id);
+  check('ยืนยัน RB: เลข RB + 202504 + 000001 · ออกแล้ว · ไม่ต้องมีการเข้าพัก · ไม่ลง Finance (financeId ว่าง · Finance ว่าง) · high-water ขยับ · RC/RI/RD ถัดไปไม่เปลี่ยน',
+    [c1.ok, c1.data.receipt.docNo, c1.data.receipt.status, c1.data.receipt.financeId, readRows_(SHEETS.FINANCE).length, props.getProperty('BILL_RB_HW_202504'), billDocNextNo_('RB', '2025-04'), billDocNextNo_('RI', '2025-04'), billDocNextNo_('RD', '2025-04'), billRcNextNo_('2025-04')],
+    [true, 'RB202504000001', 'ออกแล้ว', '', 0, '1', 'RB202504000002', 'RI202504000001', 'RD202504000001', 'RC202504000001']);
+  check('ใบ RB ที่ออกแล้วไม่ถูกนับเป็น "ผูกกับรายรับ" (finance.delete/แก้ไม่เกี่ยว) และไม่เข้าตรวจรายรับหาย', [billPayFinanceDriftCalc_([], readRows_(SHEETS.FINANCE), readRows_(SHEETS.MOVEIN_RECEIPTS)).length, Object.keys(billPayFinanceLinks_()).length], [0, 0]);
+  const c1again = conf(rb2.id);
+  check('ยืนยันซ้ำไม่ได้', [c1again.ok, /ยืนยันได้เฉพาะร่าง/.test(c1again.error || '')], [false, true]);
+
+  // ---- ล็อกหลังออกใบ ----
+  const lk1 = edit(bid1, { room: '211', tenantId: tA, expectedMoveIn: '2025-05-01', channel: 'Facebook', feeSatang: 90000 });
+  const lk2 = edit(bid1, { room: '212', tenantId: tA, expectedMoveIn: '2025-05-01', channel: 'Facebook', feeSatang: 80000 });
+  const lk3 = edit(bid1, { room: '211', tenantId: tB, expectedMoveIn: '2025-05-01', channel: 'Facebook', feeSatang: 80000 });
+  const lk0 = edit(bid1, { room: '211', tenantId: tA, expectedMoveIn: '2025-05-20', channel: 'LINE OA', feeSatang: 80000, note: 'ย้ายวัน' });
+  check('ออก RB แล้ว: เปลี่ยนค่าจอง/ห้อง/ผู้จองไม่ได้ · เปลี่ยนวันเข้าพัก/ช่องทาง/หมายเหตุได้ · ค่าจองเท่าเดิมไม่สร้างใบใหม่',
+    [lk1.ok, /ยกเลิกใบ RB ก่อน/.test(lk1.error || ''), lk2.ok, lk3.ok, lk0.ok, lk0.data.booking.expectedMoveIn, rbs().filter(r => r.bookingId === bid1 && r.status !== 'ยกเลิก').length, rowOf(bid1).feeSatang],
+    [false, true, false, false, true, '2025-05-20', 1, 80000]);
+
+  // ---- เลขเอกสารต่อเนื่อง ----
+  const bn = bk('311', { tenantId: tC, feeSatang: 50000 });
+  const rbn = rbs().filter(r => r.bookingId === bn.data.booking.id)[0];
+  const cn = conf(rbn.id);
+  check('ใบที่สองของเดือนเดียวกัน = 000002 · เดือนอื่น (รับเงิน 2025-05) เริ่ม 000001', [cn.data.receipt.docNo, (() => { const r = conf(rbz.id, { payDate: '2025-05-02' }); return r.data.receipt.docNo; })()], ['RB202504000002', 'RB202505000001']);
+  setSetting_('bill_rb_horga_last', 'RB202504000007');
+  insertRow_(SHEETS.HORGA_RECEIPTS, { id: 'HR-RB1', docNo: 'RB202506000012' });
+  horgaSeqReset_();
+  check('เลขต่อจาก bill_rb_horga_last (เดือนเดียวกัน) และเลข RB ที่นำเข้าจาก Horga · เดือนอื่นไม่โดน · high-water ไม่ลด',
+    [billDocNextNo_('RB', '2025-04'), billDocNextNo_('RB', '2025-06'), billDocNextNo_('RB', '2025-05'), props.getProperty('BILL_RB_HW_202504')], ['RB202504000008', 'RB202506000013', 'RB202505000002', '2']);
+  setSetting_('bill_rb_horga_last', '');
+  const bm = bk('215', { tenantId: tA, feeSatang: 10000 });
+  const rbm = rbs().filter(r => r.bookingId === bm.data.booking.id)[0];
+  const cm = conf(rbm.id, { payDate: '2025-06-03' });
+  check('ยืนยัน RB เดือน 2025-06 ต่อจาก RB ที่นำเข้าจาก Horga (000012) = 000013 · high-water ขยับ', [cm.data.receipt.docNo, props.getProperty('BILL_RB_HW_202506')], ['RB202506000013', '13']);
+
+  // ---- ยกเลิกใบ RB ----
+  const cx0 = as('movein.cancel', { id: rb2.id, reason: 'ก' }), cxEd = ed('movein.cancel', { id: rb2.id, reason: 'ทดสอบสิทธิ์ผู้แก้ไข' });
+  const cx = as('movein.cancel', { id: rb2.id, reason: 'พิมพ์ยอดผิด ออกใหม่' });
+  check('ยกเลิกใบ RB (การจองยังเป็น จอง): ต้องมีเหตุผล · ADMIN เท่านั้น · เลขคงอยู่ · ไม่มีแถว Finance ให้ลบ · high-water ไม่ลด · เลขไม่ถูกใช้ซ้ำ',
+    [cx0.ok, cxEd.ok, cx.ok, cx.data.receipt.status, cx.data.receipt.docNo, readRows_(SHEETS.FINANCE).length, props.getProperty('BILL_RB_HW_202504'), billDocNextNo_('RB', '2025-04')], [false, false, true, 'ยกเลิก', 'RB202504000001', 0, '2', 'RB202504000003']);
+  const re = edit(bid1, { room: '211', tenantId: tA, expectedMoveIn: '2025-05-20', channel: 'LINE OA', feeSatang: 80000 });
+  const rbNewer = rbs().filter(r => r.bookingId === bid1 && r.status === 'รอชำระ')[0];
+  check('หลังยกเลิกใบที่ออกแล้ว บันทึกการจองอีกครั้ง → ร่างใหม่ออกแทน (replacesDocNo = เลขใบที่ยกเลิก) · ไม่ใช้เลขเดิม', [re.ok, !!rbNewer, rbNewer && rbNewer.replacesDocNo, rbNewer && rbNewer.docNo, rowOf(bid1).rbId === (rbNewer && rbNewer.id)], [true, true, 'RB202504000001', '', true]);
+  const c9 = conf(rbNewer.id, { payDate: '2025-04-20' });
+  check('ใบที่ออกแทนได้เลขถัดไป (ไม่ใช่เลขที่ยกเลิก)', c9.data.receipt.docNo, 'RB202504000003');
+
+  // ---- การจองไม่ใช่ "จอง" แล้ว ----
+  const bq = bk('216', { tenantId: tB, feeSatang: 20000 });
+  const rbq = rbs().filter(r => r.bookingId === bq.data.booking.id)[0];
+  const cq = conf(rbq.id, { payDate: '2025-04-05' });
+  setSt(bq.data.booking.id, 'เข้าพักแล้ว', { tenancyId: 'TC-fake' });
+  const cqx = as('movein.cancel', { id: rbq.id, reason: 'ลองยกเลิกหลังเข้าพัก' });
+  check('ยกเลิกใบ RB หลังเข้าพักแล้ว → ปฏิเสธ (ข้อความอธิบาย) · ใบยังออกแล้ว', [cq.ok, cqx.ok, /เข้าพักแล้ว/.test(cqx.error || ''), findRow_(SHEETS.MOVEIN_RECEIPTS, rbq.id).status], [true, false, true, 'ออกแล้ว']);
+  const bp = bk('314', { tenantId: tC, feeSatang: 20000 });
+  const rbp = rbs().filter(r => r.bookingId === bp.data.booking.id)[0];
+  setSt(bp.data.booking.id, 'ยกเลิก');
+  const cpx = conf(rbp.id), cpc = as('movein.cancel', { id: rbp.id, reason: 'ลองยกเลิกหลังการจองถูกยกเลิก' });
+  check('การจองยกเลิกแล้ว → ยืนยันใบ RB ไม่ได้ แต่ยกเลิกร่างค้างได้ (เก็บกวาด) · ใบไม่มีการจอง (ผิดปกติ) ยืนยันไม่ได้', [cpx.ok, cpc.ok, findRow_(SHEETS.MOVEIN_RECEIPTS, rbp.id).status,
+    (() => { const x = insertRow_(SHEETS.MOVEIN_RECEIPTS, { id: 'MI-orphan', updatedAt: 't1', kind: 'RB', bookingId: 'BK-none', status: 'รอชำระ', docNo: '', lines: JSON.stringify([{ key: 'booking', label: 'x', satang: 100 }]), amountSatang: 100, room: '314' }); return conf(x.id).ok; })()],
+    [false, true, 'ยกเลิก', false]);
+
+  // ---- เอกสาร (moveInDoc_) ----
+  const bdoc = bk('412', { tenantId: tA, feeSatang: 12000 }), rbd = rbs().filter(r => r.bookingId === bdoc.data.booking.id)[0];
+  const dDraft = as('movein.doc', { ids: [rbd.id, rbz.id] });
+  const dIssued = as('movein.doc', { ids: [rb2.id, c9.data.receipt.id] });
+  const dr = dDraft.data.receipts.filter(x => x.id === rbd.id)[0] || {};
+  const di = dIssued.data.receipts.filter(x => x.id === c9.data.receipt.id)[0] || {};
+  const dc = dIssued.data.receipts.filter(x => x.id === rb2.id)[0] || {};
+  check('เอกสาร RB: ร่าง = "ใบแจ้งยอดค่าจอง" ไม่มีเลข + QR ตามยอด · ออกแล้ว = "ใบเสร็จรับเงิน (ค่าจองห้อง)" มีเลข · ยกเลิกแล้วมีเลขคงอยู่ + ป้ายยกเลิก · ชื่อลูกค้า = ผู้จอง · บรรทัดค่าจอง',
+    [dr.title, dr.notice, dr.docNo, di.title, di.docNo, di.notice, di.tenant, di.lines.map(l => l.key + ':' + l.satang), di.amount, dc.title, dc.cancelled, dc.docNo, dr.kind, di.bookingId === c9.data.receipt.bookingId],
+    ['ใบแจ้งยอดค่าจอง', true, '', 'ใบเสร็จรับเงิน (ค่าจองห้อง)', 'RB202504000003', false, 'ผู้จองเอ ทดสอบ', ['booking:80000'], 80000, 'ใบเสร็จรับเงิน (ค่าจองห้อง)', true, 'RB202504000001', 'RB', true]);
+
+  // ============================================================
+  console.log('\n── 2d-3. ยกเลิกการจอง: คืน/ยึดค่าจอง · รายรับยึดค่าจอง · rollback · ป้องกันแถว Finance ──');
+  [SHEETS.BOOKINGS, SHEETS.MOVEIN_RECEIPTS, SHEETS.FINANCE].forEach(clearSheet_);
+  ['RB'].forEach(pf => ['202504'].forEach(m => props.deleteProperty('BILL_' + pf + '_HW_' + m)));
+  const cancel = (id, extra) => as('booking.cancel', Object.assign({ id: id, reason: 'ผู้จองยกเลิกเอง', expectUpdatedAt: rowOf(id) && rowOf(id).updatedAt }, extra || {}));
+  const mkIssued = (room, tid, fee) => { const b = bk(room, { tenantId: tid, feeSatang: fee }); const rb = rbs().filter(r => r.bookingId === b.data.booking.id)[0]; conf(rb.id); return { id: b.data.booking.id, rb: rb.id }; };
+
+  // ไม่มีใบ RB (ค่าจอง 0): ยกเลิกได้ ไม่มี Finance
+  const z = bk('211', { feeSatang: 0 });
+  check('ยกเลิกการจอง: ผู้ดูแลเท่านั้น · ต้องมีเหตุผล ≥ 3 ตัว · ต้องส่ง expectUpdatedAt · ข้อมูลไม่เปลี่ยนเมื่อพลาด',
+    [ed('booking.cancel', { id: z.data.booking.id, reason: 'ทดสอบสิทธิ์', expectUpdatedAt: z.data.booking.updatedAt }).ok, cancel(z.data.booking.id, { reason: 'ก' }).ok, as('booking.cancel', { id: z.data.booking.id, reason: 'ไม่ส่งเวลา' }).ok,
+      cancel(z.data.booking.id, { expectUpdatedAt: '1999-01-01' }).ok, as('booking.cancel', { id: 'BK-none', reason: 'ไม่พบ' }).ok, rowOf(z.data.booking.id).status], [false, false, false, false, false, 'จอง']);
+  const zc = cancel(z.data.booking.id);
+  check('ยกเลิกการจองที่ไม่มี RB: สถานะยกเลิก · เหตุผล/ผู้ยกเลิก/เวลา · คืน/ยึด = 0 · ไม่มี Finance · ยกเลิกซ้ำ/แก้/เปิดใหม่ไม่ได้',
+    [zc.ok, zc.data.booking.status, zc.data.booking.cancelReason, !!zc.data.booking.cancelledAt, zc.data.booking.refundSatang, zc.data.booking.forfeitSatang, zc.data.booking.forfeitFinanceId, readRows_(SHEETS.FINANCE).length,
+      cancel(z.data.booking.id).ok, edit(z.data.booking.id, { room: '211', tenantId: tA, expectedMoveIn: '2025-05-01', channel: 'Facebook' }).ok],
+    [true, 'ยกเลิก', 'ผู้จองยกเลิกเอง', true, 0, 0, '', 0, false, false]);
+  const zr = as('booking.cancel', { id: bk('211', { feeSatang: 0 }).data.booking.id, reason: 'ลองคืนเงิน', refundSatang: 5000, refundDate: '2025-04-10', refundChannel: 'เงินสด', expectUpdatedAt: readRows_(SHEETS.BOOKINGS).filter(b => b.status === 'จอง')[0].updatedAt });
+  check('ไม่มีใบ RB ที่ออกแล้ว → ขอคืนเงินไม่ได้', [zr.ok, /ไม่มีค่าจองให้คืน|ไม่มีใบเสร็จ/.test(zr.error || '')], [false, true]);
+  readRows_(SHEETS.BOOKINGS).filter(b => b.status === 'จอง').forEach(b => setSt(b.id, 'ยกเลิก'));
+
+  // ร่าง RB (ยังไม่ออกเลข) → ถูกยกเลิกตาม
+  const dr0 = bk('212', { tenantId: tB, feeSatang: 40000 });
+  const drRb = rbs().filter(r => r.bookingId === dr0.data.booking.id)[0];
+  const drc = cancel(dr0.data.booking.id);
+  check('ยกเลิกการจองที่ RB ยังเป็นร่าง → ร่างถูกยกเลิก (ไม่มีเลข) · ไม่มี Finance · คืน/ยึด 0', [drc.ok, findRow_(SHEETS.MOVEIN_RECEIPTS, drRb.id).status, findRow_(SHEETS.MOVEIN_RECEIPTS, drRb.id).docNo, readRows_(SHEETS.FINANCE).length, drc.data.booking.forfeitSatang], [true, 'ยกเลิก', '', 0, 0]);
+
+  // ยึดทั้งหมด
+  const f1 = mkIssued('212', tB, 100000);
+  const f1doc = findRow_(SHEETS.MOVEIN_RECEIPTS, f1.rb).docNo;
+  check('ออก RB แล้ว ไม่ส่งจำนวนคืน → ปฏิเสธ · คืนเกินยอด/ติดลบ/ทศนิยม → ปฏิเสธ · คืน > 0 ต้องมีวันที่+ช่องทางที่ถูก · วันอนาคตไม่ได้',
+    [cancel(f1.id).ok, cancel(f1.id, { refundSatang: 100001, refundDate: '2025-04-11', refundChannel: 'เงินสด' }).ok, cancel(f1.id, { refundSatang: -1 }).ok, cancel(f1.id, { refundSatang: 10.5 }).ok,
+      cancel(f1.id, { refundSatang: 1000 }).ok, cancel(f1.id, { refundSatang: 1000, refundDate: '2025-04-11', refundChannel: 'หุ้น' }).ok, cancel(f1.id, { refundSatang: 1000, refundDate: '2999-01-01', refundChannel: 'เงินสด' }).ok,
+      rowOf(f1.id).status, readRows_(SHEETS.FINANCE).length], [false, false, false, false, false, false, false, 'จอง', 0]);
+  const f1c = cancel(f1.id, { refundSatang: 0 });
+  const ff = findRow_(SHEETS.FINANCE, f1c.data.booking.forfeitFinanceId);
+  check('ยึดทั้งหมด (คืน 0): รายรับอื่น ๆ = ค่าจองเต็ม (บาท) · วันที่ = วันนี้ · หมายเหตุ "ยึดค่าจอง RB… ห้อง N" · ใบ RB ยังออกแล้ว เลขคงอยู่',
+    [f1c.ok, f1c.data.booking.forfeitSatang, f1c.data.booking.refundSatang, !!ff, ff && ff.kind, ff && ff.flow, ff && Number(ff.amount), ff && ff.date, ff && ff.note, findRow_(SHEETS.MOVEIN_RECEIPTS, f1.rb).status, readRows_(SHEETS.FINANCE).length],
+    [true, 100000, 0, true, 'รายรับอื่น ๆ', 'รายรับ', 1000, todayIso_(), 'ยึดค่าจอง ' + f1doc + ' ห้อง 212', 'ออกแล้ว', 1]);
+
+  // คืนบางส่วน
+  const f2 = mkIssued('311', tC, 100000);
+  const f2c = cancel(f2.id, { refundSatang: 60000, refundDate: '2025-04-12', refundChannel: 'โอน' });
+  const ff2 = findRow_(SHEETS.FINANCE, f2c.data.booking.forfeitFinanceId);
+  check('คืนบางส่วน 600 จาก 1,000: ยึด 400 บาทลง Finance · คืนบันทึกที่การจองเท่านั้น (วันที่/ช่องทาง) · Finance มี 2 แถวรวม', [f2c.ok, f2c.data.booking.refundSatang, f2c.data.booking.forfeitSatang, ff2 && Number(ff2.amount), f2c.data.booking.refundDate, f2c.data.booking.refundChannel, readRows_(SHEETS.FINANCE).length], [true, 60000, 40000, 400, '2025-04-12', 'โอน', 2]);
+
+  // คืนเต็ม
+  const f3 = mkIssued('314', tA, 50000), nFin = readRows_(SHEETS.FINANCE).length;
+  const f3c = cancel(f3.id, { refundSatang: 50000, refundDate: '2025-04-12', refundChannel: 'เงินสด' });
+  check('คืนเต็มจำนวน: ไม่มีแถว Finance · forfeit 0 · forfeitFinanceId ว่าง · ใบ RB ยังออกแล้ว', [f3c.ok, f3c.data.booking.forfeitSatang, f3c.data.booking.forfeitFinanceId, readRows_(SHEETS.FINANCE).length === nFin, findRow_(SHEETS.MOVEIN_RECEIPTS, f3.rb).status], [true, 0, '', true, 'ออกแล้ว']);
+
+  // rollback
+  const f4 = mkIssued('411', tB, 70000), nFin4 = readRows_(SHEETS.FINANCE).length;
+  const origUp = updateRow_;
+  updateRow_ = function (sh) { if (sh === SHEETS.BOOKINGS) throw new Error('boom'); return origUp.apply(this, arguments); };
+  let f4c; try { f4c = cancel(f4.id, { refundSatang: 0 }); } finally { updateRow_ = origUp; }
+  check('เขียนการจองไม่สำเร็จ → ลบแถว Finance ที่เพิ่งลง · การจองยังเป็น จอง · ไม่มีรายรับค้าง · ใบ RB ไม่ถูกแตะ',
+    [f4c.ok, readRows_(SHEETS.FINANCE).length === nFin4, rowOf(f4.id).status, rowOf(f4.id).forfeitFinanceId || '', findRow_(SHEETS.MOVEIN_RECEIPTS, f4.rb).status], [false, true, 'จอง', '', 'ออกแล้ว']);
+  const f4ok = cancel(f4.id, { refundSatang: 20000, refundDate: '2025-04-12', refundChannel: 'เงินสด' });
+  check('ลองใหม่หลังพลาด สำเร็จ: ยึด 500 บาท', [f4ok.ok, Number(findRow_(SHEETS.FINANCE, f4ok.data.booking.forfeitFinanceId).amount)], [true, 500]);
+
+  // แถว Finance ที่ยึดค่าจองถูกป้องกัน
+  const finId = f1c.data.booking.forfeitFinanceId;
+  const gd = as('finance.delete', { id: finId }), gs = as('finance.save', { record: Object.assign({}, findRow_(SHEETS.FINANCE, finId), { amount: 1 }) });
+  check('แถวรายรับยึดค่าจอง: ลบ/แก้จากหน้ารายรับ-รายจ่ายไม่ได้ · แสดงป้ายผูกกับการจอง', [gd.ok, /ค่าจองที่ยึด/.test(gd.error || ''), gs.ok, !!findRow_(SHEETS.FINANCE, finId), Number(findRow_(SHEETS.FINANCE, finId).amount), billPayFinanceLinks_()[finId]], [false, true, false, true, 1000, 'ยึดค่าจอง']);
+  check('ไม่มีความผิดปกติเมื่อรายรับตรง', billPayFinanceDriftCalc_([], readRows_(SHEETS.FINANCE), readRows_(SHEETS.MOVEIN_RECEIPTS), readRows_(SHEETS.BOOKINGS)).length, 0);
+  // ลบ/แก้ผ่านซิงก์ (ข้ามตัวป้องกัน) → drift
+  const finRow = findRow_(SHEETS.FINANCE, finId);
+  updateRow_(SHEETS.FINANCE, finRow._row, Object.assign({}, finRow, { amount: 5 }));
+  const dChanged = billPayFinanceDriftCalc_([], readRows_(SHEETS.FINANCE), readRows_(SHEETS.MOVEIN_RECEIPTS), readRows_(SHEETS.BOOKINGS));
+  updateRow_(SHEETS.FINANCE, findRow_(SHEETS.FINANCE, finId)._row, Object.assign({}, findRow_(SHEETS.FINANCE, finId), { amount: 1000 }));
+  const dMissing = billPayFinanceDriftCalc_([], readRows_(SHEETS.FINANCE).filter(f => f.id !== finId), readRows_(SHEETS.MOVEIN_RECEIPTS), readRows_(SHEETS.BOOKINGS));
+  check('ยอดรายรับยึดค่าจองถูกแก้/หายนอกระบบ → เตือน drift (อ้างเลข RB)', [dChanged.map(d => d.issue + ':' + d.docNo), dMissing.map(d => d.issue + ':' + d.docNo)], [['changed:' + f1doc], ['missing:' + f1doc]]);
+  check('ยกเลิกใบ RB ของการจองที่ยกเลิกแล้วผ่านทางทั่วไปไม่ได้ · ยกเลิกการจองแล้วเปิดใหม่ไม่ได้ · ห้องจองใหม่ได้',
+    [as('movein.cancel', { id: f1.rb, reason: 'ลองยกเลิกใบหลังยกเลิกจอง' }).ok, edit(f1.id, { room: '212', tenantId: tB, expectedMoveIn: '2025-05-01', channel: 'Facebook' }).ok, bk('212', { feeSatang: 0 }).ok], [false, false, true]);
+
+  // ---- แก้รอบตรวจขั้น 3: ร่าง RB ยกเลิกก่อนเขียนการจอง · วันที่เดียว ----
+  const g1b = bk('412', { tenantId: tC, feeSatang: 25000 });
+  const g1rb = rbs().filter(r => r.bookingId === g1b.data.booking.id)[0];
+  const origG = updateRow_;
+  updateRow_ = function (sh) { if (sh === SHEETS.BOOKINGS) throw new Error('boom'); return origG.apply(this, arguments); };
+  let g1c; try { g1c = cancel(g1b.data.booking.id); } finally { updateRow_ = origG; }
+  check('ยกเลิกการจอง (RB ร่าง) แล้วเขียนการจองพลาด → ร่าง RB กลับเป็นรอชำระเหมือนเดิม · การจองยัง จอง', [g1c.ok, findRow_(SHEETS.MOVEIN_RECEIPTS, g1rb.id).status, findRow_(SHEETS.MOVEIN_RECEIPTS, g1rb.id).cancelReason || '', rowOf(g1b.data.booking.id).status], [false, 'รอชำระ', '', 'จอง']);
+  const g1ok = cancel(g1b.data.booking.id);
+  check('ลองใหม่ สำเร็จ: ร่างถูกยกเลิก · การจองยกเลิก', [g1ok.ok, findRow_(SHEETS.MOVEIN_RECEIPTS, g1rb.id).status, rowOf(g1b.data.booking.id).status], [true, 'ยกเลิก', 'ยกเลิก']);
+  // ร่างค้างของการจองที่ยกเลิกแล้ว (สร้างด้วยมือ) → movein.cancel เก็บกวาดได้ · ใบที่ออกแล้วยังยกเลิกผ่านทางนี้ไม่ได้
+  const g2b = bk('412', { tenantId: tC, feeSatang: 25000 });
+  const g2rb = rbs().filter(r => r.bookingId === g2b.data.booking.id)[0];
+  setSt(g2b.data.booking.id, 'ยกเลิก');
+  const g2c = as('movein.cancel', { id: g2rb.id, reason: 'เก็บกวาดร่างค้าง' });
+  check('ร่าง RB ค้างของการจองที่ยกเลิกแล้ว → movein.cancel ยกเลิกได้', [g2c.ok, findRow_(SHEETS.MOVEIN_RECEIPTS, g2rb.id).status], [true, 'ยกเลิก']);
+  check('วันที่ยึดค่าจอง (Finance) = วันของเวลายกเลิกการจอง (แหล่งเดียวกัน)', [findRow_(SHEETS.FINANCE, f1c.data.booking.forfeitFinanceId).date === toIsoDate_(new Date(f1c.data.booking.cancelledAt))], [true]);
+
+  // ============================================================
+  console.log('\n── 2d-4. เข้าพักจากการจอง: ผูกการจอง/ใบ RB · หักค่าจอง RD/RI · ปิดบังชื่อในใบ RB · ซ่อม RB ตอนบันทึกพลาด ──');
+  [SHEETS.BOOKINGS, SHEETS.MOVEIN_RECEIPTS, SHEETS.FINANCE, SHEETS.TENANCIES].forEach(clearSheet_);
+  ['RB', 'RI', 'RD'].forEach(pf => ['202504', '202505'].forEach(m => props.deleteProperty('BILL_' + pf + '_HW_' + m)));
+  const mkIss = (room, tid, fee, payDate) => { const b = bk(room, { tenantId: tid, feeSatang: fee, expectedMoveIn: '2025-05-01' }); const rb = rbs().filter(r => r.bookingId === b.data.booking.id)[0]; conf(rb.id, { payDate: payDate || '2025-04-20' }); return { id: b.data.booking.id, rb: rb.id }; };
+  const conv = (room, bid, extra) => as('tenancy.save', { record: Object.assign({ room: room, bookingId: bid, moveInDate: '2025-05-01', contractStart: '2025-05-01', contractMonths: 12 }, extra || {}) });
+
+  // ---- prefill ----
+  const k1 = mkIss('211', tA, 100000);
+  const pf1 = as('movein.prefill', { room: '211', bookingId: k1.id });
+  const rbDoc = findRow_(SHEETS.MOVEIN_RECEIPTS, k1.rb).docNo;
+  check('movein.prefill ด้วย bookingId: คืนข้อมูลการจอง (ผู้จอง/วันเข้าพัก/ค่าจอง) + ใบ RB ที่ออกแล้ว + ชื่อบรรทัดหักค่าจอง "หักค่าจองห้องพัก (RB… ลงวันที่ d/m/ปี พ.ศ.)" · ยังไม่มีการเข้าพัก',
+    [pf1.ok, pf1.data.tenancy, pf1.data.booking && pf1.data.booking.tenantId === tA, pf1.data.booking.expectedMoveIn, pf1.data.booking.feeSatang, pf1.data.booking.rb.docNo === rbDoc, pf1.data.booking.rb.label, pf1.data.booking.deductedSatang],
+    [true, null, true, '2025-05-01', 100000, true, 'หักค่าจองห้องพัก (' + rbDoc + ' ลงวันที่ 20/4/2568)', 0]);
+  check('prefill ผิดเงื่อนไข: ห้องไม่ตรงกับการจอง · การจองไม่พบ · ห้องมีผู้เช่าอยู่ → error', [as('movein.prefill', { room: '212', bookingId: k1.id }).ok, as('movein.prefill', { room: '211', bookingId: 'BK-none' }).ok,
+    (() => { as('tenancy.save', { record: { room: '212', tenant: { name: 'ผู้เช่าเดิม 212', phone: '0877777777' }, moveInDate: '2025-03-01', contractStart: '2025-03-01', contractMonths: 12 } }); const o = bk('212', { tenantId: tB }); const r = as('movein.prefill', { room: '212', bookingId: o.data.booking.id }); setSt(o.data.booking.id, 'ยกเลิก'); return [r.ok, /ยังมีผู้เช่าอยู่/.test(r.error || '')]; })()], [false, false, [false, true]]);
+  const nTen0 = readRows_(SHEETS.TENANCIES).length;
+
+  // ---- สร้างการเข้าพักจากการจอง ----
+  const cBadRoom = conv('212', k1.id), cBadTen = conv('211', k1.id, { tenantId: tB }), cNewT = conv('211', k1.id, { tenant: { name: 'คนอื่น' } }), cNone = conv('211', 'BK-none');
+  check('เข้าพักจากการจอง: ห้องไม่ตรง / ผู้เช่าไม่ใช่ผู้จอง / ผู้เช่าใหม่ / การจองไม่พบ → ปฏิเสธ · ไม่สร้างการเข้าพัก · การจองยัง จอง',
+    [cBadRoom.ok, cBadTen.ok, cNewT.ok, cNone.ok, readRows_(SHEETS.TENANCIES).length === nTen0, rowOf(k1.id).status], [false, false, false, false, true, 'จอง']);
+  const c1v = conv('211', k1.id);
+  const ten1 = c1v.data.tenancy.id;
+  check('เข้าพักจากการจอง: ผู้เช่า = ผู้จองอัตโนมัติ · การจอง → เข้าพักแล้ว + tenancyId · ใบ RB ได้ tenancyId (ยังออกแล้ว เลขเดิม) · ไม่มีคำเตือนผูกไม่สำเร็จ',
+    [c1v.ok, c1v.data.tenancy.tenantId === tA, rowOf(k1.id).status, rowOf(k1.id).tenancyId === ten1, findRow_(SHEETS.MOVEIN_RECEIPTS, k1.rb).tenancyId === ten1, findRow_(SHEETS.MOVEIN_RECEIPTS, k1.rb).status, findRow_(SHEETS.MOVEIN_RECEIPTS, k1.rb).docNo === rbDoc, (c1v.data.warnings || []).filter(w => /ผูกกับการจอง/.test(w)).length],
+    [true, true, 'เข้าพักแล้ว', true, true, 'ออกแล้ว', true, 0]);
+  check('เข้าพักซ้ำจากการจองเดิม → ปฏิเสธ (การจองเข้าพักแล้ว · ห้องมีผู้เช่า)', [conv('211', k1.id).ok, readRows_(SHEETS.TENANCIES).filter(t => t.room === '211').length], [false, 1]);
+  const upd1 = as('tenancy.save', { record: { id: ten1, bookingId: k1.id, note: 'ซ้ำ' } });
+  check('ส่ง bookingId ตอนแก้การเข้าพักที่ผูกแล้ว → ทำซ้ำได้ ไม่เปลี่ยนอะไร (resumable)', [upd1.ok, rowOf(k1.id).tenancyId === ten1, rowOf(k1.id).status, readRows_(SHEETS.BOOKINGS).filter(b => b.tenancyId === ten1).length], [true, true, 'เข้าพักแล้ว', 1]);
+  check('ยกเลิกใบ RB หลังเข้าพักไม่ได้ · ยกเลิกการจองหลังเข้าพักไม่ได้ · prefill ของการเข้าพักเห็นการจอง', [as('movein.cancel', { id: k1.rb, reason: 'ลองยกเลิกหลังเข้าพัก' }).ok, as('booking.cancel', { id: k1.id, reason: 'ลองยกเลิก', refundSatang: 0, expectUpdatedAt: rowOf(k1.id).updatedAt }).ok,
+    (r => [r.data.booking && r.data.booking.id === k1.id, r.data.booking && r.data.booking.rb && r.data.booking.rb.amountSatang])(as('movein.prefill', { tenancyId: ten1 }))], [false, false, [true, 100000]]);
+
+  // ---- หักค่าจอง: RD (เงินประกัน > ค่าจอง) ----
+  const lbl = pf1.data.booking.rb.label;
+  const rd1 = as('movein.draft.save', { record: { tenancyId: ten1, kind: 'RD', lines: [{ key: 'deposit', label: 'เงินประกัน', satang: 350000 }, { key: 'booking_deduct', label: lbl, satang: -100000 }] } });
+  check('RD: เงินประกัน 3,500 หักค่าจอง 1,000 → ยอดสุทธิ 2,500 ไม่ติดลบ · บรรทัด booking_deduct ตามชื่อ', [rd1.ok, rd1.data.receipt.amountSatang, rd1.data.receipt.lines.filter(l => l.key === 'booking_deduct')[0].label], [true, 250000, lbl]);
+  const rdOver = as('movein.draft.save', { record: { id: rd1.data.receipt.id, lines: [{ key: 'deposit', label: 'เงินประกัน', satang: 350000 }, { key: 'booking_deduct', label: lbl, satang: -100001 }] }, expectUpdatedAt: rd1.data.receipt.updatedAt });
+  check('หักเกินค่าจองที่รับไว้ → ปฏิเสธ · ร่างไม่เปลี่ยน', [rdOver.ok, /เกินค่าจองที่รับไว้/.test(rdOver.error || ''), findRow_(SHEETS.MOVEIN_RECEIPTS, rd1.data.receipt.id).amountSatang], [false, true, 250000]);
+  const prAfter = as('movein.prefill', { tenancyId: ten1 });
+  check('prefill นับยอดที่หักไปแล้วใน RD = 1,000 (RI ไม่ต้องหักเพิ่ม)', prAfter.data.booking.deductedSatang, 100000);
+  const riNo = as('movein.draft.save', { record: { tenancyId: ten1, kind: 'RI', lines: [{ key: 'rent', label: 'ค่าเช่า', satang: 300000 }, { key: 'booking_deduct', label: lbl, satang: -1 }] } });
+  check('RD หักเต็มแล้ว: ใบ RI หักเพิ่มอีกไม่ได้ (รวมเกินค่าจอง)', [riNo.ok, /เกินค่าจองที่รับไว้/.test(riNo.error || '')], [false, true]);
+  const rdC = conf(rd1.data.receipt.id, { payDate: '2025-05-01' });
+  check('ยืนยัน RD ที่มีบรรทัดหักค่าจอง → ออกเลข RD · ไม่ลง Finance · เงินประกันในสัญญา = ยอดเงินประกันรวม (ไม่หักค่าจอง)', [rdC.ok, /^RD202505/.test(rdC.data.receipt.docNo), readRows_(SHEETS.FINANCE).length, findRow_(SHEETS.TENANCIES, ten1).depositSatang], [true, true, 0, 350000]);
+
+  // ---- ค่าจอง > เงินประกัน: ส่วนเกินหักใน RI ----
+  const k2 = mkIss('212', tB, 500000);
+  const ten212 = readRows_(SHEETS.TENANCIES).filter(t => t.room === '212')[0];
+  as('tenancy.end', { id: ten212.id, moveOutDate: todayIso_(), reason: 'ล้างสำหรับทดสอบ' });
+  const c2v = conv('212', k2.id, { moveInDate: '2025-05-03', contractStart: '2025-05-03' });
+  const ten2 = c2v.data.tenancy.id;
+  const lbl2 = 'หักค่าจองห้องพัก (' + findRow_(SHEETS.MOVEIN_RECEIPTS, k2.rb).docNo + ' ลงวันที่ 20/4/2568)';
+  const rd2 = as('movein.draft.save', { record: { tenancyId: ten2, kind: 'RD', lines: [{ key: 'deposit', label: 'เงินประกัน', satang: 300000 }, { key: 'booking_deduct', label: lbl2, satang: -300000 }] } });
+  const pr2 = as('movein.prefill', { tenancyId: ten2 });
+  check('ค่าจอง 5,000 > เงินประกัน 3,000: RD หัก 3,000 (สุทธิ 0 · ร่างได้) · เหลือต้องหักใน RI = 2,000', [c2v.ok, rd2.ok, rd2.data.receipt.amountSatang, pr2.data.booking.rb.amountSatang - pr2.data.booking.deductedSatang], [true, true, 0, 200000]);
+  const ri2 = as('movein.draft.save', { record: { tenancyId: ten2, kind: 'RI', lines: [{ key: 'rent', label: 'ค่าเช่าเดือนแรก', satang: 350000 }, { key: 'booking_deduct', label: lbl2, satang: -200000 }] } });
+  const ri2neg = as('movein.draft.save', { record: { tenancyId: readRows_(SHEETS.TENANCIES).filter(t => t.id === ten2)[0].id, kind: 'RI', lines: [{ key: 'rent', label: 'x', satang: 100000 }, { key: 'booking_deduct', label: lbl2, satang: -200000 }] } });
+  check('RI หักส่วนที่เหลือ 2,000 → สุทธิ 1,500 · ซ้ำ/ยอดรวมติดลบถูกปฏิเสธ', [ri2.ok, ri2.data.receipt.amountSatang, ri2neg.ok], [true, 150000, false]);
+
+  // ---- ไม่ได้รับค่าจอง (RB ร่าง) → เข้าพักแล้วร่างถูกยกเลิก · หักไม่ได้ ----
+  const k3b = bk('214', { tenantId: tC, feeSatang: 40000, expectedMoveIn: '2025-05-01' });
+  const rb3 = rbs().filter(r => r.bookingId === k3b.data.booking.id)[0];
+  const c3v = conv('214', k3b.data.booking.id);
+  const rd3 = as('movein.draft.save', { record: { tenancyId: c3v.data.tenancy.id, kind: 'RD', lines: [{ key: 'deposit', label: 'เงินประกัน', satang: 300000 }, { key: 'booking_deduct', label: 'หักค่าจองห้องพัก', satang: -40000 }] } });
+  const pr3 = as('movein.prefill', { tenancyId: c3v.data.tenancy.id });
+  check('RB ยังเป็นร่างตอนเข้าพัก: ร่าง RB ถูกยกเลิก (ไม่มีเลข) · ไม่มีใบ RB ที่ออกแล้ว → หักค่าจองไม่ได้ · prefill ไม่มีข้อมูลหัก',
+    [c3v.ok, findRow_(SHEETS.MOVEIN_RECEIPTS, rb3.id).status, findRow_(SHEETS.MOVEIN_RECEIPTS, rb3.id).docNo, rowOf(k3b.data.booking.id).status, rd3.ok, /ยังไม่มีใบเสร็จค่าจองที่ออกแล้ว/.test(rd3.error || ''), pr3.data.booking.rb],
+    [true, 'ยกเลิก', '', 'เข้าพักแล้ว', false, true, null]);
+  const rd3ok = as('movein.draft.save', { record: { tenancyId: c3v.data.tenancy.id, kind: 'RD', lines: [{ key: 'deposit', label: 'เงินประกัน', satang: 300000 }] } });
+  check('เข้าพักไม่ผ่านการจอง: การเข้าพักที่ไม่ได้มาจากการจองหักค่าจองไม่ได้ (ไม่มีการจองให้หัก) · บรรทัดหักค่าจองที่เป็นบวกก็ไม่ได้',
+    [rd3ok.ok, (() => { const t = as('tenancy.save', { record: { room: '311', tenant: { name: 'ผู้เช่าตรง 311' }, moveInDate: '2025-05-01', contractStart: '2025-05-01', contractMonths: 12 } }).data.tenancy.id; return as('movein.draft.save', { record: { tenancyId: t, kind: 'RD', lines: [{ key: 'deposit', label: 'เงินประกัน', satang: 300000 }, { key: 'booking_deduct', label: 'หักค่าจองห้องพัก', satang: -50000 }] } }).ok; })()], [true, false]);
+
+  // ---- ล้มระหว่างผูก: เตือน ไม่ล้มทั้งการเข้าพัก · ผูกซ้ำได้ภายหลัง ----
+  const k5 = mkIss('315', tA, 30000);
+  const origUp5 = updateRow_;
+  updateRow_ = function (sh) { if (sh === SHEETS.BOOKINGS) throw new Error('boom'); return origUp5.apply(this, arguments); };
+  let c5; try { c5 = conv('315', k5.id); } finally { updateRow_ = origUp5; }
+  check('ผูกการจองพลาดหลังสร้างการเข้าพัก: การเข้าพักสำเร็จ + คำเตือน · การจองยัง จอง', [c5.ok, (c5.data.warnings || []).filter(w => /ผูกกับการจองไม่สำเร็จ/.test(w)).length, rowOf(k5.id).status], [true, 1, 'จอง']);
+  const c5h = as('tenancy.save', { record: { id: c5.data.tenancy.id, bookingId: k5.id } });
+  check('ผูกซ้ำตอนบันทึกขั้นสัญญา สำเร็จ: การจอง → เข้าพักแล้ว · tenancyId ถูกต้อง · RB ผูกการเข้าพัก', [c5h.ok, rowOf(k5.id).status, rowOf(k5.id).tenancyId === c5.data.tenancy.id, findRow_(SHEETS.MOVEIN_RECEIPTS, k5.rb).tenancyId === c5.data.tenancy.id], [true, 'เข้าพักแล้ว', true, true]);
+  check('ผูกการจองของห้องอื่น/ผู้เช่าอื่นตอนแก้ → ปฏิเสธ', as('tenancy.save', { record: { id: c5.data.tenancy.id, bookingId: k2.id } }).ok, false);
+
+  // ---- (a) ปิดบังชื่อผู้จองในใบ RB ----
+  const k6 = mkIss('316', tA, 20000);
+  const rl6a = as('movein.list', { bookingId: k6.id }), rl6e = ed('movein.list', { bookingId: k6.id }), rl6v = vw('movein.list', { bookingId: k6.id });
+  const bg6a = as('booking.get', { id: k6.id }), bg6e = ed('booking.get', { id: k6.id });
+  const dc6a = as('movein.doc', { ids: [k6.rb] }), dc6e = ed('movein.doc', { ids: [k6.rb] });
+  const fullName = 'ผู้จองเอ ทดสอบ';
+  check('(a) ชื่อผู้จองในใบ RB: ผู้ดูแลเห็นเต็ม · ผู้แก้ไขเห็นชื่อย่อ (movein.list/booking.get/movein.doc) · ผู้ดูอย่างเดียวไม่เห็นชื่อ',
+    [rl6a.data.receipts[0].payer, rl6e.data.receipts[0].payer !== fullName && rl6e.data.receipts[0].payer !== '', rl6v.data.receipts[0].payer, bg6a.data.receipts[0].payer, bg6e.data.receipts[0].payer !== fullName && bg6e.data.receipts[0].payer !== '',
+      dc6a.data.receipts[0].payer, dc6a.data.receipts[0].tenant, dc6e.data.receipts[0].payer !== fullName, dc6e.data.receipts[0].tenant !== fullName],
+    [fullName, true, '', fullName, true, fullName, fullName, true, true]);
+
+  // ---- (b) ร่าง RB รับวันที่จองใหม่ ----
+  const k7 = bk('411', { tenantId: tB, feeSatang: 10000, bookedAt: '2025-04-01', expectedMoveIn: '2025-06-01' });
+  const rb7 = () => rbs().filter(r => r.bookingId === k7.data.booking.id && r.status === 'รอชำระ')[0];
+  const d7a = rb7().payDate;
+  edit(k7.data.booking.id, { room: '411', tenantId: tB, bookedAt: '2025-04-05', expectedMoveIn: '2025-06-01', channel: 'Facebook', feeSatang: 20000 });
+  check('(b) แก้วันที่จองขณะ RB ยังเป็นร่าง → วันที่รับเงินในร่างตามวันที่จองใหม่ · วันอนาคต = ว่าง', [d7a, rb7().payDate, (() => { edit(k7.data.booking.id, { room: '411', tenantId: tB, bookedAt: '2999-01-01', expectedMoveIn: '2999-06-01', channel: 'Facebook', feeSatang: 20000 }); return rb7().payDate; })()], ['2025-04-01', '2025-04-05', '']);
+
+  // ---- (c) บันทึกการจองพลาด → ร่าง RB กลับสภาพเดิม ----
+  const before7 = JSON.stringify(rb7());
+  const origUp7 = updateRow_;
+  updateRow_ = function (sh) { if (sh === SHEETS.BOOKINGS) throw new Error('boom'); return origUp7.apply(this, arguments); };
+  let e7; try { e7 = edit(k7.data.booking.id, { room: '411', tenantId: tB, bookedAt: '2025-04-09', expectedMoveIn: '2999-06-01', channel: 'Facebook', feeSatang: 55000 }); } finally { updateRow_ = origUp7; }
+  const e7z = (() => { updateRow_ = function (sh) { if (sh === SHEETS.BOOKINGS) throw new Error('boom'); return origUp7.apply(this, arguments); }; try { return edit(k7.data.booking.id, { room: '411', tenantId: tB, bookedAt: '2025-04-09', expectedMoveIn: '2999-06-01', channel: 'Facebook', feeSatang: 0 }); } finally { updateRow_ = origUp7; } })();
+  check('(c) บันทึกการจองพลาด (ค่าจองแก้/ตั้ง 0) → ร่าง RB กลับเป็นแบบเดิมทุกช่อง (ยอด/สถานะ/วันที่)', [e7.ok, e7z.ok, JSON.stringify(rb7()) === before7, rbs().filter(r => r.bookingId === k7.data.booking.id && r.status === 'รอชำระ').length], [false, false, true, 1]);
+
+  [SHEETS.BOOKINGS, SHEETS.MOVEIN_RECEIPTS, SHEETS.FINANCE, SHEETS.TENANCIES].forEach(clearSheet_);
+
+  // ============================================================
+  console.log('\n── 2d-5. ค่าจองกับรายรับ: RD ยอดรวม · RI ลงรายรับก่อนหักค่าจอง · ผูก RB ก่อน · ปฏิทิน ──');
+  [SHEETS.BOOKINGS, SHEETS.MOVEIN_RECEIPTS, SHEETS.FINANCE, SHEETS.TENANCIES].forEach(clearSheet_);
+  ['RB', 'RI', 'RD'].forEach(pf => ['202504', '202505'].forEach(m => props.deleteProperty('BILL_' + pf + '_HW_' + m)));
+  const kk = mkIss('211', tA, 200000);
+  const cc = conv('211', kk.id);
+  const tt = cc.data.tenancy.id, rbN = findRow_(SHEETS.MOVEIN_RECEIPTS, kk.rb).docNo;
+  const lb = 'หักค่าจองห้องพัก (' + rbN + ' ลงวันที่ 20/4/2568)';
+  const rdq = as('movein.draft.save', { record: { tenancyId: tt, kind: 'RD', lines: [{ key: 'deposit', label: 'เงินประกัน', satang: 300000 }, { key: 'booking_deduct', label: lb, satang: -50000 }] } });
+  const riq = as('movein.draft.save', { record: { tenancyId: tt, kind: 'RI', lines: [{ key: 'rent', label: 'ค่าเช่าเดือนแรก', satang: 350000 }, { key: 'booking_deduct', label: lb, satang: -150000 }] } });
+  const rdqc = conf(rdq.data.receipt.id, { payDate: '2025-05-01' });
+  check('RD หักค่าจอง 500: ยอดสุทธิ 2,500 · เงินประกันในสัญญา = 3,000 (รวม ไม่หักค่าจอง) · ไม่ลง Finance', [rdqc.ok, rdqc.data.receipt.amountSatang, findRow_(SHEETS.TENANCIES, tt).depositSatang, readRows_(SHEETS.FINANCE).length], [true, 250000, 300000, 0]);
+  const tagsQ = fieldOptions_(SHEETS.BILL_SERVICES, 'taxTag'), exQ = tagsQ[tagsQ.length - 1];
+  const txRd = billReportTaxCalc_('2025', [], [], readRows_(SHEETS.BILL_SERVICES), 0, [], rows0());
+  function rows0() { return readRows_(SHEETS.MOVEIN_RECEIPTS); }
+  check('รายงานภาษี/เงินสด: เงินประกันรับ = 3,000 (รวมก่อนหักค่าจอง) · RB ไม่นับเป็นรายรับ', [txRd.depositReceived.total, txRd.months[3].total, billReportCashCalc_('2025-05', [], [], rows0()).deposits.total], [300000, 0, 300000]);
+  const riqc = conf(riq.data.receipt.id, { payDate: '2025-05-02' });
+  const finQ = findRow_(SHEETS.FINANCE, riqc.data.receipt.financeId);
+  check('RI หักค่าจอง 1,500: ยอดสุทธิรับจริง 2,000 · รายรับใน Finance = 3,500 (ก่อนหักค่าจอง) · หมายเหตุมี "รวมหักค่าจอง" + เลข RB', [riqc.ok, riqc.data.receipt.amountSatang, finQ && Number(finQ.amount), finQ && finQ.note === riqc.data.receipt.docNo + ' ห้อง 211 (รวมหักค่าจอง ' + rbN + ')'], [true, 200000, 3500, true]);
+  check('ตรวจรายรับของ RI (drift) ไม่เตือนเมื่อรายรับ = ยอดก่อนหักค่าจอง · แก้ยอดนอกระบบ → เตือน changed', [billPayFinanceDriftCalc_([], readRows_(SHEETS.FINANCE), rows0(), readRows_(SHEETS.BOOKINGS)).length,
+    (() => { const f = findRow_(SHEETS.FINANCE, finQ.id); updateRow_(SHEETS.FINANCE, f._row, Object.assign({}, f, { amount: 2000 })); const r = billPayFinanceDriftCalc_([], readRows_(SHEETS.FINANCE), rows0(), []).map(d => d.issue); updateRow_(SHEETS.FINANCE, findRow_(SHEETS.FINANCE, finQ.id)._row, Object.assign({}, findRow_(SHEETS.FINANCE, finQ.id), { amount: 3500 })); return r; })()], [0, ['changed']]);
+  const txRi = billReportTaxCalc_('2025', [], [], readRows_(SHEETS.BILL_SERVICES), 0, [], rows0());
+  check('รายงานภาษี: RI นับค่าเช่าเต็ม 3,500 (ป้ายค่าเช่า) · บรรทัดหักค่าจองไม่ถูกนำมาลบ · ไม่ระบุป้าย = 0', [txRi.months[4].groups[exQ], txRi.months[4].total, txRi.months[4].groups[BILL_RPT_UNTAGGED] || 0], [350000, 350000, 0]);
+  const cashQ = billReportCashCalc_('2025-05', readRows_(SHEETS.FINANCE), [], rows0());
+  check('รายงานเงินสด: รายรับ RI = 3,500 ครั้งเดียว (RB ไม่นับซ้ำ)', [cashQ.totalIn, cashQ.days.reduce((n, d) => n + d.items.length, 0)], [350000, 1]);
+  const cxq = as('movein.cancel', { id: riqc.data.receipt.id, reason: 'ทดสอบยกเลิก RI ที่หักค่าจอง' });
+  check('ยกเลิก RI ที่หักค่าจอง: ลบแถวรายรับ 3,500 · ใบยกเลิก เลขคงอยู่', [cxq.ok, !!findRow_(SHEETS.FINANCE, finQ.id), cxq.data.receipt.status], [true, false, 'ยกเลิก']);
+
+  // ---- รายงาน: ค่าจองไม่นับเป็นรายรับ · ค่าจองที่ยึดอยู่ในรายงานเงินสด แต่ไม่นับเข้าเกณฑ์ VAT ----
+  const mkF = mkIss('311', tB, 100000, todayIso_());
+  const cF = as('booking.cancel', { id: mkF.id, reason: 'ทดสอบยึดค่าจอง', refundSatang: 40000, refundDate: todayIso_(), refundChannel: 'เงินสด', expectUpdatedAt: rowOf(mkF.id).updatedAt });
+  const moF = todayIso_().slice(0, 7), yrF = todayIso_().slice(0, 4);
+  const cashF = as('billReport.cash', { month: moF });
+  check('รายงานเงินสด: ค่าจองรับ 1,000 · คืน 400 แสดงเป็นข้อมูลประกอบ · รายรับในตาราง = ค่าจองที่ยึด 600 ครั้งเดียว · ไม่มีเตือนรายรับคลาดเคลื่อน',
+    [cF.ok, cashF.ok, cashF.data.bookingFees.total, cashF.data.bookingFees.items.length, cashF.data.bookingRefunds.total, cashF.data.bookingRefunds.items[0].channel, cashF.data.totalIn, cashF.data.totalOut, cashF.data.days.reduce((n, d) => n + d.items.length, 0), cashF.data.warnings.length],
+    [true, true, 100000, 1, 40000, 'เงินสด', 60000, 0, 1, 0]);
+  const taxF = as('billReport.tax', { year: yrF });
+  check('รายงานภาษี: ค่าจองรับ 1,000 · ค่าจองที่ยึด 600 แสดงแยก ไม่นับในตารางรายได้และเกณฑ์ VAT · ไม่ถือว่าว่างเปล่า',
+    [taxF.ok, taxF.data.bookingReceived.total, taxF.data.bookingForfeit.total, taxF.data.full.total, taxF.data.vat.counted, taxF.data.empty], [true, 100000, 60000, 0, 0, false]);
+  check('รายงานภาษีปี 2025: ค่าจองรับ 2,000 (ใบ RB เดือนเมษายน) · ไม่มีค่าจองที่ยึด · เดือนอื่น 0',
+    (t => [t.bookingReceived.total, t.bookingReceived.months[3], t.bookingReceived.months[4], t.bookingForfeit.total])(billReportTaxCalc_('2025', [], [], readRows_(SHEETS.BILL_SERVICES), 0, [], rows0(), readRows_(SHEETS.BOOKINGS))), [200000, 200000, 0, 0]);
+  check('ผู้ที่ไม่ใช่ผู้ดูแลเรียกรายงานไม่ได้ (ค่าจองไม่รั่ว)', [ed('billReport.cash', { month: moF }).ok, ed('billReport.tax', { year: yrF }).ok], [false, false]);
+
+  // ---- ค่าจองที่ยังไม่ได้หัก: ยืนยัน RI/RD ไม่ได้ถ้าไม่เหลือร่างอื่นรับส่วนที่เหลือ · บรรทัดหักค่าจองต้องติดลบ · ไม่มีการจอง = หักไม่ได้ ----
+  const kU = mkIss('411', tA, 100000);
+  const ttU = conv('411', kU.id).data.tenancy.id;
+  const riU = as('movein.draft.save', { record: { tenancyId: ttU, kind: 'RI', lines: [{ key: 'rent', label: 'ค่าเช่า', satang: 300000 }] } });
+  const posU = as('movein.draft.save', { record: { tenancyId: ttU, kind: 'RD', lines: [{ key: 'deposit', label: 'เงินประกัน', satang: 300000 }, { key: 'booking_deduct', label: 'หักค่าจองห้องพัก', satang: 50000 }] } });
+  const cfU1 = conf(riU.data.receipt.id, { payDate: '2025-05-02' });
+  check('ยืนยัน RI โดยไม่หักค่าจองเลยและไม่มีร่างอื่น → ปฏิเสธ บอกยอดที่ยังไม่ได้หัก 1000 บาท · บรรทัดหักค่าจองที่เป็นบวกบันทึกไม่ได้',
+    [posU.ok, /ติดลบ/.test(posU.error || ''), cfU1.ok, /ค่าจองที่ยังไม่ได้หัก 1000 บาท/.test(cfU1.error || ''), findRow_(SHEETS.MOVEIN_RECEIPTS, riU.data.receipt.id).status], [false, true, false, true, 'รอชำระ']);
+  const riU2 = as('movein.draft.save', { record: { id: riU.data.receipt.id, tenancyId: ttU, kind: 'RI', lines: [{ key: 'rent', label: 'ค่าเช่า', satang: 300000 }, { key: 'booking_deduct', label: 'หักค่าจองห้องพัก', satang: -40000 }] }, expectUpdatedAt: riU.data.receipt.updatedAt });
+  const cfU2 = conf(riU.data.receipt.id, { payDate: '2025-05-02' });
+  check('หักบางส่วน 400 แล้วยังไม่มีร่างอื่น → ปฏิเสธ บอกยอดที่เหลือ 600 บาท',
+    [riU2.ok, cfU2.ok, /ค่าจองที่ยังไม่ได้หัก 600 บาท/.test(cfU2.error || '')], [true, false, true]);
+  const rdU = as('movein.draft.save', { record: { tenancyId: ttU, kind: 'RD', lines: [{ key: 'deposit', label: 'เงินประกัน', satang: 300000 }, { key: 'booking_deduct', label: 'หักค่าจองห้องพัก', satang: -60000 }] } });
+  const cfU3 = conf(riU.data.receipt.id, { payDate: '2025-05-02' }), cfU4 = conf(rdU.data.receipt.id, { payDate: '2025-05-02' });
+  check('มีร่าง RD รับส่วนที่เหลือ 600 → ยืนยัน RI ได้ แล้วยืนยัน RD ได้ (หักครบ 1,000)', [rdU.ok, cfU3.ok, cfU4.ok], [true, true, true]);
+  const rdCashU = billReportCashCalc_('2025-05', [], [], rows0(), []).deposits.items.filter(x => x.docNo === cfU4.data.receipt.docNo)[0] || {};
+  check('รายงานเงินสด: เงินประกันรับแสดงยอดรวม 3,000 พร้อมส่วนที่หักค่าจอง 600 (ให้หน้าจอเขียน "รวมค่าจองที่หัก")', [rdCashU.satang, rdCashU.deductSatang], [300000, 60000]);
+  const fF = findRow_(SHEETS.FINANCE, rowOf(mkF.id).forfeitFinanceId);
+  check('วันที่ยึดค่าจอง: เก็บเป็นวันที่ไทยเดียวกับแถวรายรับ · รายงานภาษีนับเดือนตามวันที่นั้น', [rowOf(mkF.id).cancelledDate === fF.date, fF.date === todayIso_(), taxF.data.bookingForfeit.months[Number(fF.date.slice(5, 7)) - 1]], [true, true, 60000]);
+
+  // ---- ค่าจองมากกว่าที่ RI+RD รับหักได้: ยืนยันได้ทั้งสองใบ แล้วตัดค่าจองคงเหลือที่การจอง (booking.settle) ----
+  const kD = mkIss('114', tA, 1000000);
+  const ttD = conv('114', kD.id).data.tenancy.id;
+  const riD = as('movein.draft.save', { record: { tenancyId: ttD, kind: 'RI', lines: [{ key: 'rent', label: 'ค่าเช่า', satang: 500000 }, { key: 'booking_deduct', label: 'หักค่าจองห้องพัก', satang: -499999 }] } });
+  const rdD = as('movein.draft.save', { record: { tenancyId: ttD, kind: 'RD', lines: [{ key: 'deposit', label: 'เงินประกัน', satang: 300000 }, { key: 'other', label: 'ส่วนลด', satang: -10000 }, { key: 'booking_deduct', label: 'หักค่าจองห้องพัก', satang: -290000 }] } });
+  const stD = as('booking.settle', { id: kD.id, refundSatang: 0, expectUpdatedAt: rowOf(kD.id).updatedAt });
+  check('ตัดค่าจองคงเหลือก่อนเข้าพัก/ผู้ที่ไม่ใช่ผู้ดูแล → ปฏิเสธ', [stD.ok, ed('booking.settle', { id: kD.id, refundSatang: 0 }).ok], [false, false]);
+  const cfD1 = conf(riD.data.receipt.id, { payDate: '2025-05-02' });
+  check('ค่าจอง 10,000 / RI 5,000 (หักได้ 4,999.99) / RD 3,000: ยืนยัน RI ได้ (ยังมีร่าง RD รับต่อ)', [riD.ok, rdD.ok, cfD1.ok], [true, true, true]);
+  const cfD2 = conf(rdD.data.receipt.id, { payDate: '2025-05-02' });
+  check('ยืนยัน RD ยอด 0 ได้แม้ค่าจองยังเหลือ (หักเพิ่มไม่ได้แล้ว) · เงินประกันในสัญญา = ผลรวมบรรทัด deposit เท่านั้น (ไม่ลดจากส่วนลด)',
+    [cfD2.ok, cfD2.data && cfD2.data.receipt.amountSatang, findRow_(SHEETS.TENANCIES, ttD).depositSatang], [true, 0, 300000]);
+  check('การจองแสดงค่าจองคงเหลือ 2,100.01 บาท (10,000 − 4,999.99 − 2,900)', [as('booking.get', { id: kD.id }).data.booking.leftoverSatang, rowOf(kD.id).status], [210001, 'เข้าพักแล้ว']);
+  check('ตัดค่าจองคงเหลือ: ต้องระบุคืน/ไม่คืน · คืนเกินคงเหลือไม่ได้ · ต้องมี expectUpdatedAt ที่ตรง',
+    [as('booking.settle', { id: kD.id, expectUpdatedAt: rowOf(kD.id).updatedAt }).ok, as('booking.settle', { id: kD.id, refundSatang: 210002, refundDate: todayIso_(), refundChannel: 'เงินสด', expectUpdatedAt: rowOf(kD.id).updatedAt }).ok,
+      as('booking.settle', { id: kD.id, refundSatang: 0, expectUpdatedAt: '1999-01-01' }).ok], [false, false, false]);
+  const finBeforeD = readRows_(SHEETS.FINANCE).length;
+  const stD2 = as('booking.settle', { id: kD.id, refundSatang: 110001, refundDate: todayIso_(), refundChannel: 'เงินสด', expectUpdatedAt: rowOf(kD.id).updatedAt });
+  const bD = rowOf(kD.id), fD = findRow_(SHEETS.FINANCE, bD.forfeitFinanceId) || {};
+  check('ตัดค่าจองคงเหลือ: คืน 1,100.01 · ยึด 1,000 ลงรายรับอื่น ๆ (วันที่ไทย = วันที่ตัด) · สถานะยังเข้าพักแล้ว · คงเหลือเป็น 0',
+    [stD2.ok, bD.status, Number(bD.refundSatang), Number(bD.forfeitSatang), Number(bD.settleSatang), fD.kind, Number(fD.amount), fD.date === todayIso_() && bD.settledDate === fD.date, readRows_(SHEETS.FINANCE).length - finBeforeD, stD2.data.booking.leftoverSatang],
+    [true, 'เข้าพักแล้ว', 110001, 100000, 210001, 'รายรับอื่น ๆ', 1000, true, 1, 0]);
+  check('ตัดซ้ำไม่ได้ · แถวรายรับที่ยึดแก้/ลบจากหน้ารายรับไม่ได้ · ไม่มีเตือนรายรับคลาดเคลื่อน',
+    [as('booking.settle', { id: kD.id, refundSatang: 0, expectUpdatedAt: rowOf(kD.id).updatedAt }).ok, as('finance.delete', { id: bD.forfeitFinanceId }).ok, billPayFinanceDriftCalc_([], readRows_(SHEETS.FINANCE), rows0(), readRows_(SHEETS.BOOKINGS)).length], [false, false, 0]);
+  const cxRiD = as('movein.cancel', { id: riD.data.receipt.id, reason: 'ทดสอบยกเลิกหลังตัดค่าจอง' }), cxRdD = as('movein.cancel', { id: rdD.data.receipt.id, reason: 'ทดสอบยกเลิกหลังตัดค่าจอง' });
+  let capErr = ''; try { bookingCheckDeductCap_(findRow_(SHEETS.TENANCIES, ttD), [{ key: 'booking_deduct', satang: -1 }], 'none'); } catch (e) { capErr = e.message; }
+  check('หลังตัดค่าจองคงเหลือ: ยกเลิก RI/RD ที่หักค่าจองไม่ได้ (ข้อความชัด) · เพดานหัก = ค่าจอง − ยอดที่ตัด (หักเพิ่มแม้ 1 สตางค์ก็เกิน) · คงเหลือ 0',
+    [cxRiD.ok, cxRdD.ok, /ตัดค่าจองคงเหลือแล้ว — ยกเลิกใบที่หักค่าจองไม่ได้/.test(cxRiD.error || ''), findRow_(SHEETS.MOVEIN_RECEIPTS, riD.data.receipt.id).status, /เกินค่าจอง/.test(capErr), bookingLeftover_(rowOf(kD.id))],
+    [false, false, true, 'ออกแล้ว', true, 0]);
+  const cxNoSettle = as('movein.cancel', { id: findRow_(SHEETS.MOVEIN_RECEIPTS, cfU3.data.receipt.id).id, reason: 'ทดสอบยกเลิกใบที่ยังไม่ตัดค่าจอง' });
+  check('การเข้าพักที่ยังไม่ได้ตัดค่าจองคงเหลือ: ยกเลิกใบที่หักค่าจองได้ตามเดิม', cxNoSettle.ok, true);
+  const taxD = as('billReport.tax', { year: todayIso_().slice(0, 4) }), cashD = as('billReport.cash', { month: todayIso_().slice(0, 7) });
+  check('รายงาน: ค่าจองที่ยึดตอนตัดคงเหลือนับครั้งเดียว (ภาษี: ค่าจองที่ยึด · เงินสด: รายรับ 1,000 + คืน 1,100.01 เป็นข้อมูลประกอบ)',
+    [taxD.data.bookingForfeit.total, cashD.data.bookingRefunds.items.filter(x => x.satang === 110001).length, cashD.data.days.reduce((n, d) => n + d.items.filter(i => i.inSatang === 100000).length, 0)], [taxD.data.bookingForfeit.total, 1, 1]);
+  check('ภาษี: ยอดค่าจองที่ยึดรวมมีส่วนของการตัดคงเหลือ 1,000 (เพิ่มจากก่อนหน้า 600) = 1,600', taxD.data.bookingForfeit.total, 160000);
+  // ร่างค้างอยู่ → ตัดไม่ได้
+  const kE = mkIss('212', tB, 50000), ttE = conv('212', kE.id).data.tenancy.id;
+  as('movein.draft.save', { record: { tenancyId: ttE, kind: 'RD', lines: [{ key: 'deposit', label: 'เงินประกัน', satang: 300000 }] } });
+  check('ยังมีร่าง RI/RD ที่ยังไม่ยืนยัน → ตัดค่าจองคงเหลือไม่ได้', [as('booking.settle', { id: kE.id, refundSatang: 0, expectUpdatedAt: rowOf(kE.id).updatedAt }).ok, /ร่าง/.test(as('booking.settle', { id: kE.id, refundSatang: 0, expectUpdatedAt: rowOf(kE.id).updatedAt }).error || '')], [false, true]);
+
+  // ---- ผูก RB ก่อนเปลี่ยนสถานะการจอง ----
+  const k8 = mkIss('511', tC, 70000);
+  const o8 = updateRow_;
+  updateRow_ = function (sh) { if (sh === SHEETS.BOOKINGS) throw new Error('boom'); return o8.apply(this, arguments); };
+  let c8; try { c8 = conv('511', k8.id); } finally { updateRow_ = o8; }
+  check('ผูกการจองพลาดตอนเปลี่ยนสถานะ: ใบ RB ผูกการเข้าพักแล้ว (ทำก่อน) · การจองยัง จอง · ผูกซ้ำสำเร็จ', [c8.ok, findRow_(SHEETS.MOVEIN_RECEIPTS, k8.rb).tenancyId === c8.data.tenancy.id, rowOf(k8.id).status,
+    as('tenancy.save', { record: { id: c8.data.tenancy.id, bookingId: k8.id } }).ok, rowOf(k8.id).status], [true, true, 'จอง', true, 'เข้าพักแล้ว']);
+
+  // ---- ปฏิทิน ----
+  [SHEETS.BOOKINGS, SHEETS.MOVEIN_RECEIPTS, SHEETS.FINANCE, SHEETS.TENANCIES].forEach(clearSheet_);
+  const td = todayIso_(), addD = n => tenAddDays_(td, n);
+  const ct = as('tenancy.save', { record: { room: '111', tenant: { name: 'ผู้เช่าปฏิทิน 111' }, moveInDate: addD(-100), contractStart: addD(-100), contractMonths: 4, contractEnd: addD(20) } }).data.tenancy.id;
+  as('tenancy.save', { record: { room: '112', tenant: { name: 'ผู้เช่าปฏิทิน 112' }, moveInDate: addD(-200), contractStart: addD(-200), contractMonths: 24 } });
+  const e112 = readRows_(SHEETS.TENANCIES).filter(t => t.room === '112')[0];
+  as('tenancy.end', { id: e112.id, moveOutDate: addD(-10), reason: 'ย้ายออกทดสอบ' });
+  const bkA = bk('114', { tenantId: tA, expectedMoveIn: addD(10), bookedAt: addD(-3) }), bkB = bk('115', { tenantId: tB, expectedMoveIn: td }), bkC = bk('211', { tenantId: tC, expectedMoveIn: addD(-5) }), bkD = bk('212', { tenantId: tA, expectedMoveIn: addD(3) });
+  const cal = as('booking.calendar', { from: addD(-30), to: addD(30) });
+  const segOf = room => cal.data.rooms.filter(r => r.room === room)[0].segments;
+  check('ปฏิทิน: ครบทุกห้องในผัง · เรียงเลขห้อง · มีชั้น', [cal.ok, FLOORS.every(f => f.rooms.every(x => cal.data.rooms.some(c => c.room === x))), cal.data.rooms[0].room, cal.data.rooms[0].floor, cal.data.today], [true, true, '111', 1, td]);
+  check('ห้องที่มีผู้เช่า = occupied ปลายเปิด + ending 30 วันสุดท้ายก่อนสัญญาสิ้นสุด · ชื่อเห็นเฉพาะผู้ดูแล', [segOf('111').map(s => s.type), segOf('111')[0].to, segOf('111')[0].label, segOf('111')[1].from, segOf('111')[1].to, segOf('111')[0].refId === ct],
+    [['occupied', 'ending'], '', 'ผู้เช่าปฏิทิน 111', addD(20 - 29), addD(20), true]);
+  check('ผู้เช่าที่ย้ายออก = occupied ช่วงปิด (เริ่ม–วันย้ายออก)', [segOf('112').map(s => [s.type, s.to === addD(-10)])], [[['occupied', true]]]);
+  check('การจอง "จอง" = booked เริ่มวันเข้าพักคาดไว้ ปลายเปิด · refId = รหัสการจอง', [segOf('114').map(s => s.type + ':' + s.from + ':' + s.to), segOf('114')[0].refId === bkA.data.booking.id, true], [['booked:' + addD(10) + ':'], true, true]);
+  check('ห้องว่างไม่มีช่วง · การจองที่ยกเลิก/เข้าพักแล้วไม่ขึ้น', [segOf('311').length, (() => { setSt(bkD.data.booking.id, 'ยกเลิก'); const c = as('booking.calendar', { from: addD(-30), to: addD(30) }); return c.data.rooms.filter(r => r.room === '212')[0].segments.length; })()], [0, 0]);
+  const ec = ed('booking.calendar', { from: addD(-30), to: addD(30) });
+  check('ผู้แก้ไขเห็นปฏิทิน แต่ไม่เห็นชื่อ · ผู้ดูอย่างเดียวเรียกไม่ได้', [ec.ok, ec.data.rooms.filter(r => r.room === '111')[0].segments.map(s => s.label), vw('booking.calendar', { from: td, to: td }).ok], [true, ['', ''], false]);
+  const sm = cal.data.summary;
+  check('สรุปวันนี้: เข้าพักวันนี้ (115) · ภายใน 7 วัน (212 อีก 3 วัน) · เลยวันเข้าพัก (211) · 114 อีก 10 วัน ไม่ขึ้น',
+    [sm.today.map(x => x.room), sm.upcoming.map(x => x.room), sm.overdue.map(x => x.room), sm.today[0].name, ec.data.summary.today[0].name], [['115'], ['212'], ['211'], 'ผู้จองบี ทดสอบ', '']);
+  check('ช่วงวันที่ผิด/เกิน 400 วัน → error · ใช้นอก Cloudflare ไม่ได้', [as('booking.calendar', { from: td, to: addD(-1) }).ok, as('booking.calendar', { from: addD(-500), to: td }).ok, as('booking.calendar', { from: 'x', to: td }).ok], [false, false, false]);
+
+  // ---- อัปเกรดจาก 2c: ตารางใบแรกเข้าเดิมไม่มีคอลัมน์ bookingId (อยู่กลางตาราง) → ข้อมูลเดิมไม่เพี้ยน ใบเก่ายังใช้ได้ ----
+  {
+    clearSheet_(SHEETS.MOVEIN_RECEIPTS);
+    const shM = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEETS.MOVEIN_RECEIPTS);
+    const colsM = SCHEMA[SHEETS.MOVEIN_RECEIPTS], oldCols = colsM.filter(c => c.key !== 'bookingId');
+    shM.getRange(1, 1, shM.getMaxRows(), colsM.length).clearContent();
+    shM.getRange(1, 1, 1, oldCols.length).setValues([oldCols.map(c => c.label)]);
+    const vals = oldCols.map(c => c.key === 'id' ? 'MI-old2c' : c.key === 'kind' ? 'RI' : c.key === 'docNo' ? 'RI202501000001' : c.key === 'amountSatang' ? 350000 : c.key === 'status' ? 'ออกแล้ว' : c.key === 'room' ? '311' : c.key === 'payer' ? 'ผู้เช่าเก่า 2c' : '');
+    shM.getRange(2, 1, 1, vals.length).setValues([vals]);
+    check('จำลองรุ่น 2c: หัวตารางไม่มีคอลัมน์ bookingId', shM.getRange(1, 1, 1, shM.getLastColumn()).getValues()[0].indexOf(colsM.filter(c => c.key === 'bookingId')[0].label), -1);
+    const oldRows = readRows_(SHEETS.MOVEIN_RECEIPTS).filter(r => r.id === 'MI-old2c');
+    check('อ่านใบแรกเข้าเก่าได้หลังเพิ่มคอลัมน์: ข้อมูลเดิมไม่เพี้ยน · bookingId ว่าง · หัวตารางครบรุ่นใหม่',
+      [oldRows.length, oldRows[0].kind, oldRows[0].docNo, Number(oldRows[0].amountSatang), oldRows[0].status, oldRows[0].payer, String(oldRows[0].bookingId || ''), shM.getRange(1, 1, 1, colsM.length).getValues()[0].map(String).join('|') === colsM.map(c => c.label).join('|')],
+      [1, 'RI', 'RI202501000001', 350000, 'ออกแล้ว', 'ผู้เช่าเก่า 2c', '', true]);
+    check('ใบเก่า (ไม่มีการจอง) ยังใช้งานได้: movein.list เห็น · ใบ RI ไม่ถูกนับเป็น RB · booking.list ทำงาน',
+      [as('movein.list', { room: '311' }).data.receipts.filter(r => r.id === 'MI-old2c').length, as('booking.list', {}).ok], [1, true]);
+    clearSheet_(SHEETS.MOVEIN_RECEIPTS);
+  }
+
+  [SHEETS.BOOKINGS, SHEETS.MOVEIN_RECEIPTS, SHEETS.FINANCE, SHEETS.TENANCIES, SHEETS.TENANTS].forEach(clearSheet_);
+
+  // ---- ล้าง ----
+  [SHEETS.BOOKINGS, SHEETS.MOVEIN_RECEIPTS, SHEETS.TENANCIES, SHEETS.TENANTS, SHEETS.FINANCE, SHEETS.HORGA_RECEIPTS].forEach(clearSheet_);
+  ['202504', '202505', '202506'].forEach(m => ['RB', 'RI', 'RD'].forEach(pf => props.deleteProperty('BILL_' + pf + '_HW_' + m)));
+  ['bill_rb_horga_last', 'bill_booking_fee_default'].forEach(k => setSetting_(k, ''));
+  setSetting_('bill_booking_channels', JSON.stringify(['จองโดยตรงกับที่พัก']));
+  PropertiesService.getScriptProperties().deleteProperty('TENANCY_MIGRATED_AT');
+  horgaSeqReset_();
+}
+onCloudflare_ = _cfHost;
+
 onCloudflare_ = _cfHost;
 
 console.log('\n════════════════════════════');

@@ -569,7 +569,7 @@ function billPayOutstanding_(p) {
       overdue: invoices.some(function (i) { return i.daysOverdue > 0; })
     };
   });
-  return { today: today, rooms: rooms, financeDrift: billPayFinanceDriftCalc_(payRows, readRows_(SHEETS.FINANCE), billMoveInRows_()).map(function (d) { return d.docNo; }) };
+  return { today: today, rooms: rooms, financeDrift: billPayFinanceDriftCalc_(payRows, readRows_(SHEETS.FINANCE), billMoveInRows_(), billBookingRows_()).map(function (d) { return d.docNo; }) };
 }
 
 /* ------------------------------------------------------------------ */
@@ -632,21 +632,30 @@ function billPayFinanceGuard_(financeId) {
     if (r.status !== 'ยกเลิก' && String(r.financeId) === String(financeId) && r.docNo) hit = r;
   });
   if (hit) throw new Error('รายการนี้ผูกกับใบเสร็จ ' + hit.docNo + ' — ยกเลิกที่หน้าจ่ายบิล');
+  billBookingForfeitRows_().forEach(function (b) {
+    if (String(b.forfeitFinanceId) === String(financeId)) throw new Error('รายการนี้คือค่าจองที่ยึดจากการยกเลิกการจองห้อง ' + b.room + ' — แก้/ลบที่หน้าจองห้องไม่ได้ (บันทึกตามการยกเลิกการจอง)');
+  });
 }
 
 /**
  * ใบเสร็จที่ยืนยันแล้วแต่แถวรายรับ (Finance) หาย หรือยอด/วันที่ไม่ตรงกับใบเสร็จ — เกิดได้เมื่อ Apps Script รุ่นเก่าซิงก์การแก้/ลบแถวมาทับ
  * (ซิงก์ไม่ผ่าน billPayFinanceGuard_ จึงไม่ปฏิเสธ แต่เตือนให้ตรวจ) → [{ docNo, payDate, issue: 'missing'|'changed' }] · ฟังก์ชันบริสุทธิ์
  */
-function billPayFinanceDriftCalc_(payRows, finRows, moveIns) {
+function billPayFinanceDriftCalc_(payRows, finRows, moveIns, bookings) {
   var fin = {}, out = [];
   finRows.forEach(function (f) { fin[String(f.id)] = f; });
   // ใบแรกเข้า RI (เฟส 2c) ตรวจแบบเดียวกัน: ออกแล้ว + มีรหัสรายรับ · ยอดอยู่ที่ amountSatang
   (moveIns || []).forEach(function (m) {            // RI ที่ออกแล้วแต่ไม่มีรหัสรายรับเลย = ผิดปกติ (ต่างจาก RC เก่าที่ไม่เคยมีรหัส) → เตือน ไม่ข้าม
     if (m.kind === 'RI' && m.status === 'ออกแล้ว' && m.docNo && !m.financeId) out.push({ docNo: String(m.docNo), payDate: String(m.payDate).slice(0, 10), issue: 'missing' });
   });
-  var all = payRows.concat((moveIns || []).filter(function (m) { return m.status === 'ออกแล้ว' && m.financeId; }).map(function (m) {
-    return { status: 'ยืนยันแล้ว', docNo: m.docNo, financeId: m.financeId, payDate: m.payDate, amount: m.amountSatang };
+  // ค่าจองที่ยึด (เฟส 2d): แถวรายรับต้องมีและตรงยอด/วันที่ยกเลิก · ใช้เลขที่ใบ RB ที่ยึดเป็นป้ายเตือน
+  var rbNo = {};
+  (moveIns || []).forEach(function (m) { if (m.kind === 'RB' && m.docNo) rbNo[String(m.bookingId)] = String(m.docNo); });
+  var forfeits = (bookings || []).filter(function (b) { return b.forfeitFinanceId; }).map(function (b) {
+    return { status: 'ยืนยันแล้ว', docNo: rbNo[String(b.id)] || ('ยึดค่าจองห้อง ' + b.room), financeId: b.forfeitFinanceId, payDate: fin[String(b.forfeitFinanceId)] ? String(fin[String(b.forfeitFinanceId)].date || '').slice(0, 10) : String(b.cancelledAt || '').slice(0, 10), amount: b.forfeitSatang };
+  });
+  var all = forfeits.concat(payRows).concat((moveIns || []).filter(function (m) { return m.status === 'ออกแล้ว' && m.financeId; }).map(function (m) {
+    return { status: 'ยืนยันแล้ว', docNo: m.docNo, financeId: m.financeId, payDate: m.payDate, amount: m.kind === 'RI' ? moveInRowGross_(m) : m.amountSatang };   // รายรับของ RI = ยอดก่อนหักค่าจอง
   }));
   all.forEach(function (r) {
     if (r.status !== 'ยืนยันแล้ว' || !r.docNo || !r.financeId) return;
@@ -672,7 +681,14 @@ function billPayFinanceLinks_() {
   var out = {};
   if (!onCloudflare_()) return out;
   readRows_(SHEETS.BILL_PAYMENTS).concat(billMoveInRows_()).forEach(function (r) { if (r.status !== 'ยกเลิก' && r.financeId && r.docNo) out[String(r.financeId)] = String(r.docNo); });
+  billBookingForfeitRows_().forEach(function (b) { out[String(b.forfeitFinanceId)] = 'ยึดค่าจอง'; });
   return out;
+}
+
+/** แถวการจองทั้งหมด — ไม่ใช่ Cloudflare/ยังไม่มีตาราง = ว่าง */
+function billBookingRows_() {
+  if (!onCloudflare_() || hostSheets_().indexOf(SHEETS.BOOKINGS) < 0) return [];
+  return readRows_(SHEETS.BOOKINGS);
 }
 
 /** แถวใบแรกเข้า RI/RD (เฟส 2c) — ไม่ใช่ Cloudflare/ยังไม่มีตาราง = ว่าง */

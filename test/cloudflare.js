@@ -611,6 +611,7 @@ function makeCtx(db) {
 
     cf.store.setProp('BILL_INV_HW_209901', '7');
     cf.store.setProp('BILL_RC_HW_209901', '5');
+    cf.store.setProp('BILL_RB_HW_209901', '3');
     r = await post('/setup/pair', { gasUrl: GAS_URL, adminKey });
     check('เชื่อมต่อใหม่สำเร็จ (14c)', r.ok, true);
     const ses5 = (await capi('auth.login', { username: 'owner', password: 'Owner#2026pass' })).data.session;
@@ -621,6 +622,7 @@ function makeCtx(db) {
     check('หลังจับคู่ใหม่ เปิดรูปทั้ง 3 ได้ครบ', after, [1, 2, 3].map(i => png(i).split(',')[1]));
     check('หลังจับคู่ใหม่ ระดับเลขใบแจ้งหนี้สูงสุดไม่ถูกล้าง', cf.store.getProp('BILL_INV_HW_209901'), '7');
     check('หลังจับคู่ใหม่ ระดับเลขใบเสร็จสูงสุดไม่ถูกล้าง', cf.store.getProp('BILL_RC_HW_209901'), '5');
+    check('หลังจับคู่ใหม่ ระดับเลขใบเสร็จค่าจอง (RB) สูงสุดไม่ถูกล้าง', cf.store.getProp('BILL_RB_HW_209901'), '3');
     check('หลังจับคู่ใหม่ แถว BillMeters ยังอยู่', cf.app.readRows('BillMeters').map(x => x.id), ['MTR-c1']);
     check('หลังจับคู่ใหม่ รูปเก่า 1a ยังอยู่', ((await capi('billFile.get', { _session: ses5, id: 'IMGold1a' })).data || {}).data, oldB64);
   }
@@ -1234,7 +1236,7 @@ function makeCtx(db) {
       // หลังล็อกอินครั้งแรกระบบถามว่าจะตั้ง PIN ไหม — ตอบ "ไว้ก่อน" แบบผู้ใช้จริง
       await pg.getByText('ไว้ก่อน').click({ timeout: 5000 }).catch(() => {});
       const nav = await pg.$$eval('.nav-item', els => els.map(e => e.innerText.trim()));
-      check(name + ': เมนูเฉพาะงานค่าเช่า 12 หน้า (รวมรายงานสรุป) (มี "ตั้งค่าหอพัก" "จดมิเตอร์" และ "บิลค่าเช่า")', [nav.length, nav.some(t => /ตั้งค่าหอพัก/.test(t)), nav.some(t => /จดมิเตอร์/.test(t))], [12, true, true]);
+      check(name + ': เมนูเฉพาะงานค่าเช่า 13 หน้า (รวมรายงานสรุป · จองห้อง) (มี "ตั้งค่าหอพัก" "จดมิเตอร์" และ "บิลค่าเช่า")', [nav.length, nav.some(t => /ตั้งค่าหอพัก/.test(t)), nav.some(t => /จดมิเตอร์/.test(t))], [13, true, true]);
       check(name + ': หัวข้อ "ระบบ" ในเมนูขึ้นครั้งเดียว', await pg.$$eval('.nav-sec', els => els.filter(e => e.textContent.trim() === 'ระบบ').length), 1);
       check(name + ': ชื่อเว็บที่หัวเมนู', /M Corner Rent/.test(await pg.innerText('.brand')), true);
       check(name + ': ผังห้องครบ 24 ห้อง', (await pg.$$('#view .room')).length, 24);
@@ -2552,7 +2554,7 @@ function makeCtx(db) {
           {
             const mi = await mp.evaluate(async () => {
               const hdr = IDOC.data.header, mat = []; for (let y = 0; y < 25; y++) { const r = []; for (let x = 0; x < 25; x++) r.push((x * 7 + y * 3 + x * y) % 3 === 0 ? 1 : 0); mat.push(r); }
-              const base = { payer: 'ผู้เช่าทดสอบ', tenant: 'ผู้เช่าทดสอบ', room: '111', payDate: '2026-12-01', lines: [{ key: 'deposit', label: 'เงินประกัน', satang: 300000 }, { key: 'booking_deduct', label: 'หักค่าจองห้องพัก', satang: -50000 }], amount: 250000, amountText: 'สองพันห้าร้อยบาทถ้วน', channel: 'เงินสด', note: '', receiver: 'ผู้รับ', replacesDocNo: '', cancelReason: '', remainingSatang: 250000, paidSatang: 0 };
+              const base = { payer: 'ผู้เช่าทดสอบ', tenant: 'ผู้เช่าทดสอบ', room: '111', payDate: '2026-12-01', lines: [{ key: 'deposit', label: 'เงินประกัน', satang: 300000 }, { key: 'other', label: 'หักค่าจองห้องพัก', satang: -50000 }], amount: 250000, amountText: 'สองพันห้าร้อยบาทถ้วน', channel: 'เงินสด', note: '', receiver: 'ผู้รับ', replacesDocNo: '', cancelReason: '', remainingSatang: 250000, paidSatang: 0 };
               const recs = [
                 Object.assign({}, base, { id: 'MI-A', kind: 'RD', docNo: 'RD202612000001', status: 'ออกแล้ว', cancelled: false, notice: false, title: 'ใบรับเงินประกัน', pay: null }),
                 Object.assign({}, base, { id: 'MI-B', kind: 'RI', docNo: 'RI202612000001', status: 'ยกเลิก', cancelled: true, notice: false, title: 'ใบเสร็จรับเงิน (แรกเข้า)', cancelReason: 'ทดสอบ', pay: null }),
@@ -2877,7 +2879,7 @@ function makeCtx(db) {
         await mp.evaluate(() => { go('rooms'); }); await mp.waitForSelector('#tnBanner', { timeout: 15000 }).catch(() => {});
         await mp.evaluate(() => openRoom('515'));
         await mp.waitForSelector('#tnrTabs', { timeout: 15000 }).catch(() => {});
-        check(name + ': 2a — หน้าต่างห้อง: แท็บ ห้อง · ผู้เช่า · สัญญาเช่า · ชำระเงิน', await mp.$$eval('#tnrTabs .bs-tab', e => e.map(x => x.innerText.trim())), ['ห้อง', 'ผู้เช่า', 'สัญญาเช่า', 'ชำระเงิน']);
+        check(name + ': 2a — หน้าต่างห้อง: แท็บ ห้อง · ผู้เช่า · สัญญาเช่า · ชำระเงิน · จองห้อง', await mp.$$eval('#tnrTabs .bs-tab', e => e.map(x => x.innerText.trim())), ['ห้อง', 'ผู้เช่า', 'สัญญาเช่า', 'ชำระเงิน', 'จองห้อง']);
         await mp.click('#tnrTab-tenant');
         const tp = await mp.innerText('#tnrPane-tenant');
         check(name + ': 2a — แท็บผู้เช่า: ผู้ดูแลเห็นข้อมูลเต็มตามป้าย Horga + ปุ่มแก้ไข/เพิ่มผู้พักร่วม', [tp.indexOf(FULL) >= 0, /เลขบัตรประชาชน/.test(tp), tp.indexOf('1111111111119') < 0 && /1119/.test(tp), /ที่อยู่/.test(tp), await mp.$$eval('#tnrEditTenant, #tnrAddCo', e => e.length)], [true, true, true, true, 2]);
@@ -2973,7 +2975,7 @@ function makeCtx(db) {
           await mp.fill('#miwBkAmt', '500'); await mp.click('#miwNext'); await mp.waitForSelector('#miwElec', { timeout: 15000 }).catch(() => {});
           const ten = cf.app.readRows('Tenancies').filter(r => r.room === MR && r.status === 'active')[0] || {};
           const rd0 = cf.app.readRows('MoveInReceipts').filter(r => r.tenancyId === ten.id && r.kind === 'RD')[0] || {};
-          check(name + ' 360px: 2c-D — บันทึกสัญญา: สร้างผู้เช่า+การเข้าพักพร้อมกัน · เงินประกัน 3,200 · ร่างใบ RD ยอด 2,700 (มีบรรทัดหักค่าจองติดลบ)', [cf.app.readRows('Tenants').filter(r => r.name === WZN).length, Number(ten.depositSatang), ten.moveInDate, rd0.status, Number(rd0.amountSatang), JSON.parse(rd0.lines || '[]').map(l => l.key + ':' + l.satang)], [1, 320000, dIso(0), 'รอชำระ', 270000, ['deposit:300000', 'deposit:20000', 'booking_deduct:-50000']]);
+          check(name + ' 360px: 2c-D — บันทึกสัญญา: สร้างผู้เช่า+การเข้าพักพร้อมกัน · เงินประกัน 3,200 · ร่างใบ RD ยอด 2,700 (มีบรรทัดหักค่าจองติดลบ)', [cf.app.readRows('Tenants').filter(r => r.name === WZN).length, Number(ten.depositSatang), ten.moveInDate, rd0.status, Number(rd0.amountSatang), JSON.parse(rd0.lines || '[]').map(l => l.key + ':' + l.satang)], [1, 320000, dIso(0), 'รอชำระ', 270000, ['deposit:300000', 'deposit:20000', 'other:-50000']]);
           // ขั้น 3: มิเตอร์
           check(name + ' 360px: 2c-D — ขั้น 3 มีช่องเลขไฟ/น้ำ + ปุ่มข้าม · ไม่ล้นจอ', [(await mp.$$('#miwElec, #miwWater, #miwSkip')).length, await noOverflow(mp)], [3, 0]);
           await mp.fill('#miwElec', '1500'); await mp.fill('#miwWater', '30'); await mp.click('#miwNext');
@@ -3061,7 +3063,7 @@ function makeCtx(db) {
             await mp.click('#miwNext'); await mp.waitForTimeout(800); await settle();
             check(name + ' 360px: 2c-8 — ล้างบรรทัดเงินประกันทั้งหมดที่ขั้น 2: ร่าง RD ถูกยกเลิก · เงินประกันในการเข้าพักว่าง', [rooms().filter(r => r.tenancyId === E.id && r.kind === 'RD').map(r => r.status), String(cf.app.readRows('Tenancies').filter(r => r.id === E.id)[0].depositSatang || '')], [['ยกเลิก'], '']);
             // RD ยอดรวม 0: ยืนยันต้องถามก่อน (ปฏิเสธ → ไม่ออกเลข · ตอบตกลง → ออกเลข)
-            await capi('movein.draft.save', { _session: ses2, record: { tenancyId: E.id, kind: 'RD', lines: [{ key: 'deposit', label: 'เงินประกัน', satang: 50000 }, { key: 'booking_deduct', label: 'หักค่าจองห้องพัก', satang: -50000 }] } });
+            await capi('movein.draft.save', { _session: ses2, record: { tenancyId: E.id, kind: 'RD', lines: [{ key: 'deposit', label: 'เงินประกัน', satang: 50000 }, { key: 'other', label: 'หักค่าจองห้องพัก', satang: -50000 }] } });
             await mp.evaluate(() => miwGo(5)); await mp.waitForSelector('#miwCard_RD', { timeout: 15000 }).catch(() => {});
             let asked = [];
             mp.once('dialog', async d => { asked.push(d.message()); await d.dismiss(); });
@@ -3083,6 +3085,53 @@ function makeCtx(db) {
             await mp.waitForFunction(() => !document.getElementById('f_moveOutDate'), null, { timeout: 15000 }).catch(() => {}); await settle();
             check(name + ' 360px: 2c-8 — จบการเข้าพักแล้ว: ร่างค้างถูกยกเลิก · ใบ RD ที่ออกแล้วไม่ถูกแตะ', [rooms().filter(r => r.tenancyId === E.id && r.status === 'รอชำระ').length, rooms().filter(r => r.id === (rdZ1 || {}).id)[0].status], [0, 'ออกแล้ว']);
             await mp.evaluate(() => closeModal());
+          }
+          /* ---- 2d: จองห้อง — ปฏิทิน · ฟอร์มจอง · รับค่าจอง/ใบ RB · แท็บจองห้องในหน้าต่างห้อง · ยกเลิกการจอง ---- */
+          {
+            const bks = () => cf.app.readRows('Bookings');
+            const Ebk = (await capi('tenancy.save', { _session: ses2, record: { room: MR, tenant: { name: 'ผู้จองหน้าจอ ' + name, phone: '0866660514' }, moveInDate: dIso(-3), contractStart: dIso(-3), contractMonths: 12 } })).data.tenancy;
+            await capi('tenancy.end', { _session: ses2, id: Ebk.id, moveOutDate: dIso(0), reason: 'เตรียมทดสอบจอง' });
+            await mp.evaluate(() => { BK.month = ''; go('booking'); });
+            await mp.waitForSelector('#bkCal', { timeout: 30000 }).catch(() => {});
+            check(name + ' 360px: 2d — หน้า "จองห้อง": มีปฏิทิน · สรุปวันนี้ 3 กล่อง · ปุ่มเพิ่มการจอง · ไม่ล้นจอ',
+              [(await mp.$$('#bkCal')).length, (await mp.$$('#bkSummary .bk-sum')).length, (await mp.$$('#bkAdd')).length, await noOverflow(mp), (await mp.$$eval('#bkCal tbody tr', e => e.length)) >= 24], [1, 3, 1, 0, true]);
+            await mp.click('#bkAdd'); await mp.waitForSelector('#bkfTn', { timeout: 15000 }).catch(() => {});
+            const chanV = await mp.$eval('#bkfChan option:nth-child(2)', e => e.value).catch(() => '');
+            await mp.selectOption('#bkfTn', Ebk.tenantId); await mp.selectOption('#bkfChan', chanV); await mp.selectOption('#bkfRoom', MR);
+            await mp.fill('#bkfMoveIn', dIso(5)); await mp.fill('#bkfFee', '500');
+            check(name + ' 360px: 2d — ฟอร์มจอง: ช่องครบตามลำดับ Horga · ไม่ล้นจอ', [await mp.$$eval('#modalRoot .bk-f > span', e => e.map(x => x.innerText.trim())), await noOverflow(mp)],
+              [['ผู้จอง *', 'วันที่จอง', 'ช่องทางการจอง *', 'วันที่เข้าพัก *', 'ห้อง *', 'ค่าจอง (บาท)', 'หมายเหตุ'], 0]);
+            await mp.click('#bkfSave'); await mp.waitForFunction(() => !document.getElementById('bkfSave'), null, { timeout: 15000 }).catch(() => {}); await settle();
+            const bkRow = bks().filter(b => String(b.room) === String(MR) && b.status === 'จอง')[0] || {};
+            const rbRow = cf.app.readRows('MoveInReceipts').filter(r => r.bookingId === bkRow.id && r.kind === 'RB')[0] || {};
+            check(name + ' 360px: 2d — บันทึกการจองจากฟอร์ม: มีการจอง · ร่างใบ RB 500 บาท', [bkRow.expectedMoveIn, Number(bkRow.feeSatang), rbRow.status, Number(rbRow.amountSatang)], [dIso(5), 50000, 'รอชำระ', 50000]);
+            check(name + ' 360px: 2d — ปฏิทิน: วันเข้าพักที่จองขึ้นช่องสีจอง', (await mp.$$eval('#bkCal .bk-b', e => e.length)) > 0, true);
+            await mp.evaluate(id => bkOpen(id), bkRow.id); await mp.waitForSelector('#bkRbConfirm', { timeout: 15000 }).catch(() => {});
+            check(name + ' 360px: 2d — รายละเอียดการจอง: ปุ่มรับค่าจอง · แก้ไข · เข้าพักรายเดือน · ยกเลิกการจอง · ไม่ล้นจอ',
+              [(await mp.$$('#bkRbConfirm, #bkEdit, #bkMoveIn, #bkCancel')).length, await noOverflow(mp)], [4, 0]);
+            await mp.click('#bkRbConfirm'); await mp.waitForSelector('#bkcGo', { timeout: 15000 }).catch(() => {});
+            await mp.click('#bkcGo'); await mp.waitForSelector('#idocRoot .idoc-sheet', { timeout: 20000 }).catch(() => {}); await settle();
+            const rbDone = cf.app.readRows('MoveInReceipts').filter(r => r.id === rbRow.id)[0] || {};
+            check(name + ' 360px: 2d — รับค่าจอง: ออกเลข RB · ไม่ลง Finance', [rbDone.status, /^RB\d+/.test(String(rbDone.docNo)), String(rbDone.financeId || '')], ['ออกแล้ว', true, '']);
+            await mp.click('#idocClose').catch(() => {}); await mp.evaluate(() => closeModal());
+            await mp.evaluate(r => openRoom(r, 'book'), MR); await mp.waitForSelector('#tnrPane-book:not([hidden]) #bkTable', { timeout: 15000 }).catch(() => {});
+            check(name + ' 360px: 2d — แท็บ "จองห้อง" ในหน้าต่างห้อง: แสดงรายการจองของห้องครบทุกสถานะ · ปุ่มเพิ่ม/เข้าพักรายเดือน · ไม่ล้นจอ',
+              [(await mp.$$('#tnrPane-book .bk-row')).length, (await mp.$$('#bkRoomAdd, #bkRoomMoveIn')).length, await noOverflow(mp)], [bks().filter(b => String(b.room) === String(MR)).length, 2, 0]);
+            await mp.evaluate(() => closeModal());
+            await mp.evaluate(id => bkOpen(id), bkRow.id); await mp.waitForSelector('#bkCancel', { timeout: 15000 }).catch(() => {});
+            await mp.click('#bkCancel'); await mp.waitForSelector('#bkxGo', { timeout: 15000 }).catch(() => {});
+            await mp.fill('#bkxReason', 'ทดสอบยกเลิกจากหน้าจอ'); await mp.click('#bkxGo');
+            await mp.waitForFunction(() => !document.getElementById('bkxGo'), null, { timeout: 15000 }).catch(() => {}); await settle();
+            const bkC = bks().filter(b => b.id === bkRow.id)[0] || {};
+            check(name + ' 360px: 2d — ยกเลิกการจองจากหน้าจอ (คืนเต็มจำนวน): สถานะ ยกเลิก · คืน 500 · ไม่ยึด', [bkC.status, Number(bkC.refundSatang), Number(bkC.forfeitSatang)], ['ยกเลิก', 50000, 0]);
+            await mp.evaluate(() => closeModal());
+            const unusedUi = await mp.evaluate(() => {
+              const sv = [MIW.booking, MIW.rc]; MIW.booking = { rb: { amountSatang: 100000, docNo: 'RB000', label: 'หักค่าจองห้องพัก (RB000)' } };
+              MIW.rc = { RI: { rec: null, lines: [{ key: 'rent', label: 'ค่าเช่า', baht: '3000' }, { key: 'booking_deduct', label: 'x', baht: '-400' }] }, RD: null };
+              const r = [miwBkUnused(), /ค่าจองที่ยังไม่ได้หัก ฿600.00/.test(miwBkUnusedHtml()), /miwBkAddRem/.test(miwBkUnusedHtml())];
+              MIW.booking = sv[0]; MIW.rc = sv[1]; return r;
+            });
+            check(name + ' 360px: 2d — วิซาร์ดขั้น 5: คำนวณ "ค่าจองที่ยังไม่ได้หัก" = ค่าจอง − บรรทัดหักในใบ (600) · มีปุ่มเพิ่มบรรทัดหักส่วนที่เหลือ', unusedUi, [60000, true, true]);
           }
           await mp.setViewportSize(wvp || vp2);
         }

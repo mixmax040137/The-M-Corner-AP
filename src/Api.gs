@@ -299,9 +299,17 @@ var API_ROUTES = {
   'tenantDoc.save': function (p, role) { return tenantDocSave_({ tenantId: p.tenantId, kind: p.kind, dataUrl: p.dataUrl, by: actorUsername_(p), role: role }); },
   'tenantDoc.openLogged': function (p, role) { return tenantDocOpen_({ id: p.id, by: actorUsername_(p), role: role }); },
   'tenantDoc.delete': function (p, role) { return tenantDocDelete_({ id: p.id, by: actorUsername_(p), role: role }); },
-  'movein.prefill': function (p, role) { return moveInPrefill_({ room: p.room, tenancyId: p.tenancyId, role: role }); },
+  'movein.prefill': function (p, role) { return moveInPrefill_({ room: p.room, tenancyId: p.tenancyId, bookingId: p.bookingId, role: role }); },
   'movein.meter.save': function (p, role) { return moveInMeters_({ tenancyId: p.tenancyId, elec: p.elec, water: p.water, by: actorUsername_(p), role: role }); },
-  'movein.list': function (p, role) { return moveInList_({ tenancyId: p.tenancyId, room: p.room, kind: p.kind, status: p.status, role: role }); },
+  'movein.list': function (p, role) { return moveInList_({ tenancyId: p.tenancyId, bookingId: p.bookingId, room: p.room, kind: p.kind, status: p.status, role: role }); },
+
+  /* ---------- จองห้อง + ใบเสร็จค่าจอง RB (เฟส 2d · Cloudflare อย่างเดียว) ---------- */
+  'booking.list': function (p, role) { return bookingList_({ room: p.room, status: p.status, from: p.from, to: p.to, role: role }); },
+  'booking.get': function (p, role) { return bookingGet_({ id: p.id, role: role }); },
+  'booking.calendar': function (p, role) { return bookingCalendar_({ from: p.from, to: p.to, role: role }); },
+  'booking.settle': function (p, role) { return bookingSettle_({ id: p.id, refundSatang: p.refundSatang, refundDate: p.refundDate, refundChannel: p.refundChannel, expectUpdatedAt: p.expectUpdatedAt, by: actorUsername_(p), role: role }); },
+  'booking.cancel': function (p, role) { return bookingCancel_({ id: p.id, reason: p.reason, refundSatang: p.refundSatang, refundDate: p.refundDate, refundChannel: p.refundChannel, expectUpdatedAt: p.expectUpdatedAt, by: actorUsername_(p), role: role }); },
+  'booking.save': function (p, role) { return bookingSave_({ record: p.record, expectUpdatedAt: p.expectUpdatedAt, by: actorUsername_(p), role: role }); },
 
   /* ---------- ผู้เช่า/การเข้าพัก (เฟส 2a · Cloudflare อย่างเดียว) ---------- */
   'tenant.list': function (p, role) { return tenantList_({ scope: p.scope, q: p.q, contractStatus: p.contractStatus }, role); },

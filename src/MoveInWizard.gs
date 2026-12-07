@@ -41,14 +41,16 @@ function moveInPrefill_(p) {
   requireBillHost_();
   p = p || {};
   if (roleRank_(p.role) < roleRank_(ROLE.EDITOR)) throw new Error('บัญชีนี้เปิดดูได้อย่างเดียว');
-  var tn = null;
+  var tn = null, bkRow = null;
   if (p.tenancyId) { tn = findRow_(SHEETS.TENANCIES, String(p.tenancyId)); if (!tn) throw new Error('ไม่พบการเข้าพักนี้'); }
   var room = tn ? String(tn.room) : cleanRoom_(p.room, true);
   if (!tn && ROOMS.indexOf(room) < 0 && !findRow_(SHEETS.ROOMS, room, 'room')) throw new Error('ห้อง ' + room + ': ไม่พบห้องนี้ในทะเบียนห้อง');
+  if (!tn && p.bookingId) bkRow = bookingCheckConvert_(String(p.bookingId), room, '');   // เข้าพักจากการจอง: ห้องต้องว่าง + การจองยัง "จอง"
   if (!tn) tn = tenancyActive_(room);
   var month = tn ? String(tn.moveInDate || '').slice(0, 7) : '';
   var cfg = moveInRiLines_(room, BILL_MONTH_RE.test(month) ? month : todayIso_().slice(0, 7));
-  var out = { room: room, tenancy: null, month: BILL_MONTH_RE.test(month) ? month : '', cfg: cfg, meters: null, condition: { saved: false, updatedAt: '' }, receipts: [], steps: { tenant: false, contract: false, meter: false, condition: false, riDraft: false, rdDraft: false, riIssued: false, rdIssued: false } };
+  if (tn && !bkRow && hostSheets_().indexOf(SHEETS.BOOKINGS) >= 0) bkRow = readRows_(SHEETS.BOOKINGS).filter(function (x) { return String(x.tenancyId) === String(tn.id); })[0] || null;
+  var out = { booking: bkRow ? bookingConvertInfo_(bkRow, tn, p.role) : null, room: room, tenancy: null, month: BILL_MONTH_RE.test(month) ? month : '', cfg: cfg, meters: null, condition: { saved: false, updatedAt: '' }, receipts: [], steps: { tenant: false, contract: false, meter: false, condition: false, riDraft: false, rdDraft: false, riIssued: false, rdIssued: false } };
   if (!tn) return out;
   out.tenancy = tenancyView_(tn, tenantMap_(), p.role, todayIso_(), tenancyWarnDays_());
   out.meters = moveInMeterState_(tn);

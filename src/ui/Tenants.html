@@ -210,9 +210,11 @@ function tnRoomLoad(room){
 /** ครอบเนื้อหาห้องเดิมด้วยแท็บ — ใช้ใน openRoom */
 function tnRoomWrap(room, T, roomHtml, tab){
   TNR.room = room; TNR.cache = T.L; var mo = tnIsAdmin() && !!tnmoTarget(T.L);
-  TNR.tab =['room', 'tenant', 'contract', 'pay', 'book', 'moveout'].indexOf(tab) >= 0 && (tab !== 'book' || T.bk) && (tab !== 'moveout' || mo) ? tab : 'room';
+  var tx = tnIsAdmin() && !!(T.L && T.L.active);
+  TNR.tab =['room', 'tenant', 'contract', 'pay', 'book', 'moveout', 'transfer'].indexOf(tab) >= 0 && (tab !== 'book' || T.bk) && (tab !== 'moveout' || mo) && (tab !== 'transfer' || tx) ? tab : 'room';
   var tabs = [['room', 'ห้อง'], ['tenant', 'ผู้เช่า'], ['contract', 'สัญญาเช่า'], ['pay', 'ชำระเงิน']];
   if (mo) tabs.push(['moveout', 'ย้ายออก']);
+  if (tx) tabs.push(['transfer', 'ย้ายห้อง']);
   if (T.bk) tabs.push(['book', 'จองห้อง']);
   var bar = '<div class="bs-tabs" id="tnrTabs" role="tablist" aria-label="หน้าต่างห้อง">' + tabs.map(function(t){
     var on = TNR.tab === t[0];
@@ -221,17 +223,24 @@ function tnRoomWrap(room, T, roomHtml, tab){
   var pane = function(id, html){ return '<div class="tnr-pane" id="tnrPane-' + id + '" role="tabpanel"' + (TNR.tab === id ? '' : ' hidden') + '>' + html + '</div>'; };
   if (TNR.tab === 'contract' && typeof ctRoomInit === 'function') setTimeout(ctRoomInit, 0);
   if (TNR.tab === 'moveout') setTimeout(function(){ tnmoLoad(true); }, 0);
-  return bar + pane('room', roomHtml) + pane('tenant', tnrTenantPane(T.L)) + pane('contract', tnrContractPane(T.L)) + pane('pay', tnrPayPane(T)) + (mo ? pane('moveout', tnmoPane(T)) : '') + (T.bk ? pane('book', bkRoomPane(T.bk, room)) : '');
+  if (TNR.tab === 'transfer') setTimeout(function(){ tnxLoad(true); }, 0);
+  return tnxBanner(T.L) + bar + pane('room', roomHtml) + pane('tenant', tnrTenantPane(T.L)) + pane('contract', tnrContractPane(T.L)) + pane('pay', tnrPayPane(T)) + (mo ? pane('moveout', tnmoPane(T)) : '') + (tx ? pane('transfer', tnxPane(T)) : '') + (T.bk ? pane('book', bkRoomPane(T.bk, room)) : '');
+}
+function tnxBanner(L){
+  var a = L && L.active, sc = a && a.scheduledTransfer;
+  if (!sc || !tnIsAdmin() || String(sc.moveDate) > today()) return '';
+  return '<div class="bs-note warn mb12" id="tnxDueBanner">ถึงวันย้ายห้องแล้ว (' + esc(thDate(sc.moveDate)) + ') → ห้อง ' + esc(sc.toRoom) + ' <button type="button" class="btn sm pri" onclick="tnrTab(\'transfer\')">ทำการย้ายห้องต่อ</button></div>';
 }
 function tnrTab(t){
   TNR.tab = t;
-  ['room', 'tenant', 'contract', 'pay', 'book', 'moveout'].forEach(function(id){
+  ['room', 'tenant', 'contract', 'pay', 'book', 'moveout', 'transfer'].forEach(function(id){
     var b = document.getElementById('tnrTab-' + id), p = document.getElementById('tnrPane-' + id), on = id === t;
     if (b) { b.classList.toggle('on', on); b.setAttribute('aria-selected', on ? 'true' : 'false'); }
     if (p) p.hidden = !on;
   });
   if (t === 'contract' && typeof ctRoomInit === 'function') ctRoomInit();
   if (t === 'moveout') tnmoLoad(true);
+  if (t === 'transfer') tnxLoad(true);
 }
 function tnrReopen(){ openRoom(TNR.room, TNR.tab); load({ quiet: true }); }
 
@@ -264,6 +273,9 @@ function tnrTenantPane(L){
       (canEdit() ? '<button type="button" class="btn sm" id="tnrAddCo" onclick="tnrFormCo(' + jsq(a.id) + ')">+ เพิ่มผู้พักร่วม</button>' : '') + '</div><div class="card-b">' +
       ((a.coTenants || []).length ? '<ul class="tn-list">' + a.coTenants.map(function(c){ return '<li>' + esc(c.name || '–') + (c.phone ? ' · ' + esc(c.phone) : '') + '</li>'; }).join('') + '</ul>' : '<div class="faint">ไม่มี</div>') + '</div></div>';
   }
+  if (a && (a.roomHistory || []).length) h += '<div class="card mb12" id="tnrRoomHist"><div class="card-h"><h3>🚪 ประวัติห้อง (ย้ายห้อง)</h3></div><div class="card-b"><ul class="tn-list">' + a.roomHistory.map(function(r){ return '<li>ห้อง ' + esc(r.room) + ' <span class="faint">· ' + esc(tnRange(r)) + (r.current ? ' · ปัจจุบัน' : '') + '</span></li>'; }).join('') + '</ul></div></div>';
+  var pendCarry = (L.tenancies || []).filter(function(x){ return x.status === 'ended' && Number(x.carryPending) > 0; });
+  if (pendCarry.length) h += '<div class="bs-note warn mb12" id="tnrCarryWarn">มีรายการยกยอดจากการย้ายห้องที่ยังค้างอยู่ในการเข้าพักที่จบแล้ว ' + pendCarry.length + ' รายการ — ตรวจที่แท็บ "ย้ายห้อง" ของห้องปัจจุบันของผู้เช่า</div>';
   var past = (L.tenancies || []).filter(function(x){ return x.status === 'ended'; });
   if (past.length) {
     h += '<div class="card"><div class="card-h"><h3>🕘 ผู้เช่าเก่าของห้องนี้ (' + past.length + ')</h3></div><div class="card-b"><ul class="tn-list">' + past.map(function(x){
@@ -764,6 +776,261 @@ function tnmoRender(){
     (ro && !(issued && m.refund) ? '<button type="button" class="btn dgr" onclick="tnmoCancelAsk()">ยกเลิกใบย้ายออก</button>' : '') + '</div>';
   if ((d.cancelledRo || []).length) h += '<div class="fs12 muted mt8">ใบที่ยกเลิก: ' + d.cancelledRo.map(function(x){ return esc(x.docNo); }).join(', ') + '</div>';
   h += '</div></div>';
+  host.innerHTML = h;
+}
+/* ---------------- แท็บ "ย้ายห้อง" (เฟส 2f · ADMIN) ---------------- */
+var TNX = { tid: '', d: null, date: '', toRoom: '', note: '', elA: '', waA: '', elS: '', waS: '', noElec: false, noWater: false, lines: [], newEl: '', newWa: '',
+  assetIn: [], assetOut: [], cMode: 'keep', tpl: '', tplList: null, cStart: '', cMonths: '', depNew: '', diffMode: '', rdChannel: 'เงินสด', rdPayDate: '', busy: false };
+
+function tnxPane(T){
+  var t = T.L && T.L.active;
+  if (!t) return '<div class="empty">ห้องนี้ยังไม่มีผู้เข้าพัก — ย้ายห้องได้เฉพาะผู้เช่าที่พักอยู่</div>';
+  return '<div id="tnxHost" data-tid="' + esc(t.id) + '"><div class="empty">กำลังโหลด…</div></div>';
+}
+function tnxSat(v){ var s = String(v === null || v === undefined ? '' : v).replace(/,/g, '').trim(); if (s === '') return null; var n = Number(s); return isFinite(n) ? Math.round(n * 100) : NaN; }
+function tnxInit(tid, d){
+  TNX.tid = tid; TNX.date = (d.scheduled && d.scheduled.moveDate) || d.moveDate || d.today; TNX.toRoom = (d.scheduled && d.scheduled.toRoom) || ''; TNX.note = '';
+  TNX.elA = ''; TNX.waA = ''; TNX.elS = ''; TNX.waS = ''; TNX.noElec = false; TNX.noWater = false; TNX.lines = []; TNX.newEl = ''; TNX.newWa = ''; TNX.assetIn = []; TNX.assetOut = [];
+  TNX.cMode = 'keep'; TNX.tpl = ''; TNX.cStart = ''; TNX.cMonths = ''; TNX.depNew = ''; TNX.diffMode = ''; TNX.rdChannel = 'เงินสด'; TNX.rdPayDate = d.today;
+}
+function tnxInput(){
+  var lines = [];
+  for (var i = 0; i < TNX.lines.length; i++) {
+    var l = TNX.lines[i], s = tnxSat(l.baht);
+    if (!String(l.label).trim() && (s === null || s === 0)) continue;
+    if (s === null || isNaN(s)) throw new Error('รายการที่ ' + (i + 1) + ': ยอดเงินไม่ถูกต้อง');
+    lines.push({ key: l.key, label: String(l.label).trim(), satang: l.key === 'discount' ? -Math.abs(s) : s });
+  }
+  var o = { tenancyId: TNX.tid, moveDate: TNX.date, toRoom: TNX.toRoom || undefined, lines: lines, note: TNX.note };
+  if (String(TNX.elA).trim() !== '') o.meterElecAfter = TNX.elA;
+  if (String(TNX.waA).trim() !== '') o.meterWaterAfter = TNX.waA;
+  var es = tnxSat(TNX.elS), ws = tnxSat(TNX.waS), dn = tnxSat(TNX.depNew);
+  if (isNaN(es) || isNaN(ws) || isNaN(dn)) throw new Error('ยอดเงินที่พิมพ์ไม่ถูกต้อง');
+  if (es !== null) o.elecSatang = es;
+  if (ws !== null) o.waterSatang = ws;
+  if (TNX.noElec) o.noElec = true;
+  if (TNX.noWater) o.noWater = true;
+  if (String(TNX.newEl).trim() !== '') o.newMeterElec = TNX.newEl;
+  if (String(TNX.newWa).trim() !== '') o.newMeterWater = TNX.newWa;
+  var dep = {};
+  if (dn !== null) dep.newSatang = dn;
+  if (TNX.diffMode) dep.diffMode = TNX.diffMode;
+  if (TNX.diffMode === 'rd') dep.rd = { channel: TNX.rdChannel, payDate: TNX.rdPayDate || undefined };
+  o.deposit = dep;
+  if (TNX.assetOut.length) o.assetOut = TNX.assetOut.map(function(a){ return { label: a.label, present: a.st !== 'missing', ok: a.st === 'ok', note: a.note || '', photos: [] }; });
+  if (TNX.assetIn.length) o.assetIn = TNX.assetIn.map(function(a){ return { label: a.label, present: a.st !== 'missing', ok: a.st === 'ok', note: a.note || '', photos: [] }; });
+  if (TNX.cMode === 'new') o.contract = { mode: 'new', templateId: TNX.tpl, contractStart: TNX.cStart || undefined, contractMonths: TNX.cMonths || undefined };
+  return o;
+}
+function tnxLoad(keep){
+  var host = document.getElementById('tnxHost'); if (!host) return Promise.resolve();
+  var tid = host.getAttribute('data-tid'), same = TNX.tid === tid && keep, o;
+  if (same) { try { o = tnxInput(); } catch (e) { o = { tenancyId: tid, moveDate: TNX.date, toRoom: TNX.toRoom || undefined }; } } else o = { tenancyId: tid };
+  return callApi('transfer.get', o).then(function(d){
+    if (!same) tnxInit(tid, d);
+    TNX.d = d;
+    if (d.assetItems && !TNX.assetIn.length) TNX.assetIn = d.assetItems.map(function(l){ return { label: l, st: 'ok', note: '' }; });
+    if (d.assetItems && !TNX.assetOut.length) TNX.assetOut = d.assetItems.map(function(l){ var sv = ((d.roomCond && d.roomCond.out && d.roomCond.out.items) || []).filter(function(x){ return x.label === l; })[0]; return { label: l, st: !sv ? 'ok' : (sv.present === false ? 'missing' : (sv.ok === false ? 'bad' : 'ok')), note: sv && sv.note || '' }; });
+    tnxRender();
+    if (!TNX.tplList) callApi('contractTpl.list').then(function(r){ TNX.tplList = (r.templates || []).filter(function(x){ return !x.archived; }); tnxRender(); }).catch(function(){ TNX.tplList = []; });
+  }).catch(function(e){ host.innerHTML = '<div class="empty">โหลดไม่สำเร็จ: ' + esc(e && e.message || e) + '</div>'; });
+}
+function tnxBusy(on){ TNX.busy = on; [].forEach.call(document.querySelectorAll('#tnxHost button'), function(b){ b.disabled = on; }); }
+function tnxErr(e){ tnxBusy(false); toast(e && e.message || e, 'err'); }
+function tnxSetDate(v){ TNX.date = v; tnxLoad(true); }
+function tnxPickRoom(r){ TNX.toRoom = r; tnxLoad(true); }
+function tnxSetLine(i, k, v){ TNX.lines[i][k] = v; }
+function tnxDelLine(i){ TNX.lines.splice(i, 1); tnxRender(); }
+function tnxAddLine(kind, i){
+  var used = {}; TNX.lines.forEach(function(l){ used[l.key] = true; });
+  var key = function(p){ for (var n = 1; n < 1000; n++) if (!used[p + '_' + n]) { used[p + '_' + n] = true; return p + '_' + n; } return 'custom'; };
+  if (kind === 'preset') { var p = TNX.d.presets[i]; TNX.lines.push({ key: key('clean'), label: p.label, baht: String(p.baht || 0) }); }
+  else if (kind === 'damaged') {
+    var n = 0;
+    TNX.assetOut.filter(function(x){ return x.st !== 'ok'; }).map(function(x){ return { label: x.label, missing: x.st === 'missing', baht: (TNX.d.assetPrices || {})[x.label] || 0 }; }).forEach(function(a){
+      var label = (a.missing ? 'ค่าทรัพย์สินสูญหาย: ' : 'ค่าทรัพย์สินเสียหาย: ') + a.label;
+      if (!(a.baht > 0) || TNX.lines.some(function(l){ return l.label === label; })) return;
+      TNX.lines.push({ key: key('asset'), label: label, baht: String(a.baht) }); n++;
+    });
+    if (!n) toast('ไม่มีทรัพย์สินที่ต้องคิดค่าเสียหาย (ตรวจสภาพห้องและราคาในตั้งค่าหอพัก)', '');
+  }
+  else if (kind === 'discount') { if (TNX.lines.some(function(l){ return l.key === 'discount'; })) { toast('มีส่วนลดแล้ว', 'err'); return; } TNX.lines.push({ key: 'discount', label: 'ส่วนลด', baht: '' }); }
+  else TNX.lines.push({ key: 'custom', label: '', baht: '' });
+  tnxRender();
+}
+function tnxRecalc(){ tnxLoad(true); }
+function tnxCond(){
+  openModal('บันทึกสภาพห้อง (ตอนย้ายออกจากห้องเดิม)', '<div id="rmcHost"></div>', '<button type="button" class="btn" onclick="tnrReopen2()">กลับไปหน้าย้ายห้อง</button>');
+  rmcMount(document.getElementById('rmcHost'), TNX.tid, 'out');
+}
+function tnxSaveSchedule(){
+  var o; try { o = tnxInput(); } catch (e) { toast(e.message, 'err'); return; }
+  if (!o.toRoom) { toast('กรุณาเลือกห้องใหม่', 'err'); return; }
+  var sc = TNX.d.scheduled;
+  tnxBusy(true);
+  callApi('transfer.save', { id: sc ? sc.id : undefined, tenancyId: TNX.tid, toRoom: o.toRoom, moveDate: o.moveDate, note: TNX.note }).then(function(){ toast('บันทึกการย้ายห้องล่วงหน้าแล้ว', 'ok'); tnxBusy(false); TNX.tid = ''; return tnxLoad(false); }).catch(tnxErr);
+}
+function tnxCancelScheduled(){
+  var sc = TNX.d.scheduled; if (!sc || TNX.busy) return;
+  confirmAction('ยกเลิกการย้ายห้องที่กำหนดไว้ (ห้อง ' + sc.toRoom + ' วันที่ ' + thDate(sc.moveDate) + ')?', function(){
+    tnxBusy(true);
+    callApi('transfer.cancel', { id: sc.id }).then(function(){ toast('ยกเลิกแล้ว', 'ok'); TNX.busy = false; TNX.tid = ''; tnxLoad(false); }).catch(tnxErr);
+  });
+}
+function tnxConfirmAsk(){
+  var o; try { o = tnxInput(); } catch (e) { toast(e.message, 'err'); return; }
+  var d = TNX.d, sc = d.scheduled;
+  if (!o.toRoom) { toast('กรุณาเลือกห้องใหม่', 'err'); return; }
+  if (!TNX.noElec && o.meterElecAfter === undefined && o.elecSatang === undefined) { toast('ค่าไฟห้องเดิม: กรอกเลขมิเตอร์ล่าสุด หรือยอดค่าไฟ หรือติ๊ก "ไม่คิดค่าไฟ"', 'err'); return; }
+  if (d.meters.hasWater && !TNX.noWater && o.meterWaterAfter === undefined && o.waterSatang === undefined) { toast('ค่าน้ำห้องเดิม: กรอกเลขมิเตอร์ล่าสุด หรือยอดค่าน้ำ หรือติ๊ก "ไม่คิดค่าน้ำ"', 'err'); return; }
+  if (sc) o.id = sc.id;
+  confirmAction('ยืนยันย้ายห้อง ' + d.tenancy.room + ' → ' + o.toRoom + ' วันที่ ' + thDate(o.moveDate) + '? ห้องเดิมจะว่างทันที', function(){
+    if (TNX.busy) return;
+    tnxBusy(true);
+    callApi('transfer.confirm', o).then(function(){ toast('ย้ายห้องเรียบร้อย', 'ok'); TNX.busy = false; TNX.tid = ''; tnrReopen(); }).catch(tnxErr);
+  });
+}
+function tnxCancelDoneAsk(id){
+  tnForm('ยกเลิกการย้ายห้อง (ย้อนทั้งชุด)', [{ key: 'reason', label: 'เหตุผลที่ยกเลิก', required: true, full: true }], {}, function(data){
+    return callApi('transfer.cancel', { id: id, reason: data.reason });
+  }, 'ย้อนการย้ายห้อง');
+}
+function tnxRefundAsk(id, sat, clear){
+  if (TNX.busy) return;
+  if (clear) { confirmAction('ล้างบันทึกการคืนเงินประกัน?', function(){ tnxBusy(true); callApi('transfer.refund', { id: id, clear: true }).then(function(){ toast('ล้างบันทึกแล้ว', 'ok'); TNX.busy = false; TNX.tid = ''; tnxLoad(false); }).catch(tnxErr); }); return; }
+  tnForm('บันทึกการคืนเงินประกัน ' + tnSat(sat) + ' บาท', [{ key: 'date', label: 'วันที่คืนเงิน', type: 'date', required: true }, { key: 'channel', label: 'ช่องทาง', type: 'select', options: ['เงินสด', 'โอน'], blank: false, required: true }, { key: 'note', label: 'หมายเหตุ', full: true }],
+    { date: TNX.d.today, channel: 'เงินสด' }, function(data){ return callApi('transfer.refund', { id: id, date: data.date, channel: data.channel, note: data.note || '' }); }, 'บันทึกการคืนเงิน');
+}
+function tnxOffsetAsk(trId, pending){
+  if (TNX.busy) return;
+  var inv = (TNX.d.openInvoices || []);
+  if (!inv.length) { toast('ไม่มีบิลค้างชำระให้หัก', 'err'); return; }
+  tnForm('หักส่วนต่างเงินประกันจากบิลค้าง (รอหัก ' + tnSat(pending) + ' บาท)', [{ key: 'invoiceId', label: 'บิลที่หัก', type: 'select', options: inv.map(function(i){ return { value: i.id, label: i.docNo + ' · ' + i.month + ' · ค้าง ' + tnSat(i.remaining) }; }), blank: false, required: true }, { key: 'baht', label: 'ยอดที่หัก (บาท)', type: 'money', required: true }],
+    { invoiceId: inv[0].id, baht: Math.min(pending, inv[0].remaining) / 100 }, function(data){
+      var s = tnxSat(data.baht); if (!s || isNaN(s) || s <= 0) throw new Error('ยอดที่หักไม่ถูกต้อง');
+      return callApi('transfer.offset', { id: trId, invoiceId: data.invoiceId, satang: s });
+    }, 'หักจากเงินประกัน');
+}
+function tnxCarryAsk(id){
+  var c = null; ((TNX.d && TNX.d.carry) || []).forEach(function(x){ if (x.id === id) c = x; });
+  var neg = !c || c.key === 'manual';
+  tnForm(c ? 'แก้รายการยกยอด' : 'เพิ่มรายการยกยอด', [{ key: 'label', label: 'ชื่อรายการ', required: true, full: true }, { key: 'baht', label: 'จำนวนเงิน (บาท)' + (neg ? ' — ติดลบ = ลดในบิล' : ''), type: 'money', required: true }],
+    c ? { label: c.label, baht: c.amountSatang / 100 } : {}, function(data){
+      var s = tnxSat(data.baht); if (s === null || isNaN(s) || s === 0) throw new Error('จำนวนเงินไม่ถูกต้อง');
+      return callApi('transfer.carry.save', c ? { id: c.id, label: data.label, amountSatang: s } : { tenancyId: TNX.tid, label: data.label, amountSatang: s });
+    }, 'บันทึก');
+}
+function tnxCarryDel(id){
+  if (TNX.busy) return;
+  confirmAction('ลบรายการยกยอดนี้?', function(){ tnxBusy(true); callApi('transfer.carry.save', { id: id, delete: true }).then(function(){ toast('ลบแล้ว', 'ok'); TNX.busy = false; TNX.tid = ''; tnxLoad(false); }).catch(tnxErr); });
+}
+
+function tnxHistoryHtml(d){
+  var h = '', done = (d.chain || []).filter(function(r){ return r.status !== 'กำหนดไว้'; });
+  if (done.length) h += '<h4 class="tn-h">ประวัติการย้ายห้อง</h4>' + tnMigTable(['ห้องเดิม', 'ห้องใหม่', 'วันที่ย้าย', 'สถานะ', ''], done.map(function(r){
+    var back = r.status === 'เสร็จ' && r.toTenancyId === TNX.tid;
+    return [r.fromRoom, r.toRoom, thDate(r.moveDate), r.status, { h: back ? '<button type="button" class="btn sm dgr" onclick="tnxCancelDoneAsk(' + jsq(r.id) + ')">ยกเลิกการย้ายห้อง</button>' : '' }];
+  }));
+  var tr = done.filter(function(r){ return r.status === 'เสร็จ' && r.toTenancyId === TNX.tid; })[0];
+  if (tr) {
+    var dp = (tr.meta && tr.meta.deposit) || {};
+    if (Number(dp.refundSatang) > 0) h += '<div class="bs-note mt8">เงินประกันห้องใหม่ต่ำกว่าเดิม — ต้องคืนผู้เช่า ' + tnSat(dp.refundSatang) + ' บาท ' + (dp.refund ? '(คืนแล้ว ' + esc(thDate(dp.refund.date)) + ') <button type="button" class="btn sm" onclick="tnxRefundAsk(' + jsq(tr.id) + ',0,true)">ล้างบันทึกคืนเงิน</button>' : '<button type="button" class="btn sm pri" onclick="tnxRefundAsk(' + jsq(tr.id) + ',' + Number(dp.refundSatang) + ')">บันทึกการคืนเงินประกัน</button>') + '</div>';
+    if (dp.rd) h += '<div class="fs12 muted mt8">เก็บเงินประกันส่วนต่างในใบ ' + esc(dp.rd.docNo) + '</div>';
+    if (Number(tr.offsetPending) > 0) h += '<div class="bs-note mt8" id="tnxOffset">ส่วนต่างเงินประกันรอหักบิล <b>' + tnSat(tr.offsetPending) + '</b> บาท <button type="button" class="btn sm pri" id="tnxOffsetBtn" onclick="tnxOffsetAsk(' + jsq(tr.id) + ',' + Number(tr.offsetPending) + ')">หักจากบิลค้าง</button></div>';
+    (tr.offsetPayments || []).forEach(function(x){ h += '<div class="fs12 muted mt8">หักส่วนต่างเงินประกันแล้ว ' + tnSat(x.satang) + ' บาท · ใบ ' + esc(x.docNo) + '</div>'; });
+  }
+  var carry = (d.carry || []).filter(function(c){ return c.tenancyId === TNX.tid && c.status !== 'ยกเลิก'; });
+  if (tr || carry.length) {
+    h += '<h4 class="tn-h">รายการยกยอดเข้าบิลถัดไป</h4>';
+    h += carry.length ? tnMigTable(['รายการ', 'จำนวนเงิน (บาท)', 'สถานะ', ''], carry.map(function(c){
+      var st = c.status === 'ใช้ในใบย้ายออก' ? 'ใช้ในใบย้ายออกแล้ว' : (c.used ? 'ออกบิลแล้ว' + (c.inInvoice && c.inInvoice.docNo ? ' ' + c.inInvoice.docNo : '') : (c.inInvoice ? 'อยู่ในบิลร่าง' : 'รอเข้าบิล'));
+      var edit = c.status === 'รอ' && !c.inInvoice;
+      return [c.label, tnSat(c.amountSatang), st, { h: edit ? '<button type="button" class="btn sm" onclick="tnxCarryAsk(' + jsq(c.id) + ')">แก้</button> <button type="button" class="btn sm" onclick="tnxCarryDel(' + jsq(c.id) + ')" aria-label="ลบรายการ">✕</button>' : '' }];
+    })) : '<div class="faint fs12">ไม่มีรายการยกยอด</div>';
+    if (tr) h += '<div class="mt8"><button type="button" class="btn sm" onclick="tnxCarryAsk(\'\')">+ เพิ่มรายการยกยอด</button></div>';
+  }
+  return h;
+}
+
+function tnxRadio(v, label){ return '<label class="fs12" style="margin-right:12px"><input type="radio" name="tnxDm" value="' + v + '"' + (TNX.diffMode === v || (!TNX.diffMode && v === (TNX.d.depositPlan || {}).mode) ? ' checked' : '') + ' onchange="TNX.diffMode=\'' + v + '\';tnxLoad(true)"> ' + esc(label) + '</label>'; }
+
+function tnxRender(){ tnxRender0(); if (TNX.busy) tnxBusy(true); }      // วาดใหม่ระหว่างทำรายการ ปุ่มต้องไม่กลับมากดได้
+function tnxRender0(){
+  var host = document.getElementById('tnxHost'), d = TNX.d; if (!host || !d) return;
+  var h = tnxHistoryHtml(d);
+  if (!d.canTransfer) {
+    host.innerHTML = h + (d.blockReason ? '<div class="bs-note warn mt12" id="tnxBlock">' + esc(d.blockReason) + '</div>' : '');
+    return;
+  }
+  var sc = d.scheduled, future = String(TNX.date) > String(d.today), reached = sc && String(sc.moveDate) <= String(d.today);
+  h = '<div class="bs-note mb12"><b>ขั้นตอนการย้ายห้อง 4 ขั้นตอน</b> เลือกห้องใหม่ → ห้องเดิม (มิเตอร์/ทรัพย์สิน/ค่าใช้จ่าย) → ห้องใหม่ (มิเตอร์/ทรัพย์สิน/สัญญา) → สรุปและเงินประกัน</div>' + h;
+  if (sc) h += '<div class="bs-note' + (reached ? ' warn' : '') + ' mb12" id="tnxSched">' + (reached ? 'ถึงวันย้ายห้องแล้ว (' + esc(thDate(sc.moveDate)) + ') — ทำขั้นตอนต่อให้ครบแล้วกด "ยืนยันย้ายห้อง"' : 'กำหนดย้ายไปห้อง ' + esc(sc.toRoom) + ' วันที่ ' + esc(thDate(sc.moveDate))) + ' <button type="button" class="btn sm dgr" onclick="tnxCancelScheduled()">ยกเลิกการย้ายที่กำหนดไว้</button></div>';
+  (d.warnings || []).forEach(function(w){ h += '<div class="bs-note warn mb12">' + esc(w) + '</div>'; });
+  h += tnKv([['ผู้เช่า', d.tenancy.tenantName], ['ห้องเดิม', d.tenancy.room], ['เข้าพักเมื่อ', d.tenancy.moveInDate ? thDate(d.tenancy.moveInDate) : ''], ['เงินประกันที่ถืออยู่', d.depositPlan ? tnSat(d.depositPlan.availSatang) + ' บาท' : '']]);
+  // STEP 1
+  h += '<h4 class="tn-h">STEP 1 · เลือกห้องใหม่และวันที่ย้าย</h4>';
+  h += '<label class="fs12">วันที่ย้ายห้อง* <input class="inp" type="date" id="tnxDate" value="' + esc(TNX.date) + '" onchange="tnxSetDate(this.value)"></label>';
+  h += '<div class="tnx-rooms mt8" id="tnxRooms" role="group" aria-label="ห้องใหม่">' + (d.rooms || []).map(function(r){
+    return '<button type="button" class="btn sm tnx-room' + (TNX.toRoom === r.room ? ' pri' : '') + '" data-room="' + esc(r.room) + '"' + (r.selectable ? ' onclick="tnxPickRoom(' + jsq(r.room) + ')"' : ' disabled') + ' title="' + esc(r.label) + '"><b>' + esc(r.room) + '</b> <span class="fs12">' + esc(r.label) + '</span></button>';
+  }).join('') + '</div>';
+  h += '<label class="fs12 mt8" style="display:block">หมายเหตุ<input class="inp" maxlength="200" value="' + esc(TNX.note) + '" oninput="TNX.note=this.value" aria-label="หมายเหตุ"></label>';
+  if (future || !TNX.toRoom) {
+    h += '<div class="bs-note mt12" id="tnxFuture">' + (future ? 'วันที่ย้ายยังไม่ถึง — บันทึกการย้ายล่วงหน้าไว้ได้ (ระบบกันห้องใหม่ให้ ห้องเดิมยังอยู่ตามปกติ) แล้วกลับมาทำขั้นตอนต่อเมื่อถึงวัน' : 'เลือกห้องใหม่ก่อนเพื่อทำขั้นตอนต่อไป') + '</div>';
+    if (future && TNX.toRoom) h += '<div class="mt8"><button type="button" class="btn pri" id="tnxSaveSch" onclick="tnxSaveSchedule()">บันทึกการย้ายล่วงหน้า</button></div>';
+    host.innerHTML = h; return;
+  }
+  // STEP 2
+  h += '<h4 class="tn-h">STEP 2 · ห้องเดิม ' + esc(d.tenancy.room) + ' — มิเตอร์ ทรัพย์สิน ค่าใช้จ่าย</h4>';
+  if (!(d.openInvoices || []).length) h += '<div class="faint fs12">ไม่มีบิลค้างชำระ</div>';
+  else h += '<div class="bs-note warn mb8">มีบิลค้างชำระ — ยังจ่ายได้ต่อที่ห้องใหม่ (ผู้เช่าคนเดียวกัน)</div>' + tnMigTable(['เลขที่', 'เดือน', 'ค้างชำระ'], d.openInvoices.map(function(i){ return [i.docNo, i.month, tnSat(i.remaining)]; }));
+  var me = d.meters, meterRow = function(lab, o, aKey, sKey, nKey){
+    var before = o ? o.value + ' (' + thDateShort(o.readAt) + ')' : 'ไม่พบเลขเริ่มนับ';
+    return '<div class="fgrid"><label>เลขมิเตอร์' + lab + 'ก่อนหน้า<input class="inp" readonly value="' + esc(before) + '"></label>' +
+      '<label>เลขมิเตอร์' + lab + 'ล่าสุด<input class="inp" inputmode="numeric" value="' + esc(TNX[aKey]) + '" oninput="TNX.' + aKey + '=this.value"></label>' +
+      '<label>หรือพิมพ์ยอดค่า' + lab + 'เอง (บาท)<input class="inp" inputmode="decimal" value="' + esc(TNX[sKey]) + '" oninput="TNX.' + sKey + '=this.value"></label>' +
+      '<label class="fs12"><input type="checkbox" id="tnx-' + nKey + '"' + (TNX[nKey] ? ' checked' : '') + ' onchange="TNX.' + nKey + '=this.checked"> ไม่คิดค่า' + lab + '</label></div>';
+  };
+  h += meterRow('ไฟฟ้า', me.elec, 'elA', 'elS', 'noElec') + (me.hasWater ? meterRow('น้ำ', me.water, 'waA', 'waS', 'noWater') : '');
+  h += '<div class="tn-tools mt8"><button type="button" class="btn sm" onclick="tnxAddLine(\'damaged\')">ใส่ค่าเสียหายตามราคาที่ตั้งไว้</button></div>';
+  if (TNX.assetOut.length) h += '<div class="rp-scroll mt8"><table class="rp-t" id="tnxAssetsOut"><thead><tr><th>ทรัพย์สินห้องเดิม (ตรวจตอนย้ายออก)</th><th>สภาพ</th><th>หมายเหตุ</th></tr></thead><tbody>' + TNX.assetOut.map(function(a, i){
+    return '<tr><td>' + esc(a.label) + '</td><td><select class="inp" aria-label="สภาพ ' + esc(a.label) + ' (ห้องเดิม)" onchange="TNX.assetOut[' + i + '].st=this.value"><option value="ok"' + (a.st === 'ok' ? ' selected' : '') + '>ปกติ</option><option value="bad"' + (a.st === 'bad' ? ' selected' : '') + '>เสียหาย</option><option value="missing"' + (a.st === 'missing' ? ' selected' : '') + '>ไม่มี</option></select></td>' +
+      '<td><input class="inp" maxlength="120" value="' + esc(a.note) + '" aria-label="หมายเหตุ" oninput="TNX.assetOut[' + i + '].note=this.value"></td></tr>';
+  }).join('') + '</tbody></table></div>';
+  h += '<div class="rp-scroll mt8"><table class="rp-t" id="tnxLines"><thead><tr><th>รายการ (ค่าทำความสะอาด/ล้างแอร์/ค่าเสียหาย)</th><th>จำนวนเงิน (บาท)</th><th></th></tr></thead><tbody>' + (TNX.lines.length ? TNX.lines.map(function(l, i){
+    return '<tr><td><input class="inp" maxlength="120" value="' + esc(l.label) + '" aria-label="ชื่อรายการ" oninput="tnxSetLine(' + i + ',\'label\',this.value)"></td>' +
+      '<td><input class="inp" inputmode="decimal" value="' + esc(l.baht) + '" aria-label="จำนวนเงิน" oninput="tnxSetLine(' + i + ',\'baht\',this.value)"></td>' +
+      '<td><button type="button" class="btn sm" onclick="tnxDelLine(' + i + ')" aria-label="ลบรายการ">✕</button></td></tr>';
+  }).join('') : '<tr><td colspan="3" class="faint">ยังไม่มีรายการอื่น</td></tr>') + '</tbody></table></div>';
+  h += '<div class="tn-tools mt8">' + (d.presets || []).map(function(p, i){ return '<button type="button" class="btn sm" onclick="tnxAddLine(\'preset\',' + i + ')">+ ' + esc(p.label) + (p.baht ? ' (' + p.baht + ')' : '') + '</button>'; }).join('') +
+    '<button type="button" class="btn sm" onclick="tnxAddLine(\'custom\')">+ เพิ่มรายการ</button><button type="button" class="btn sm" onclick="tnxAddLine(\'discount\')">+ เพิ่มส่วนลด</button><button type="button" class="btn sm pri" onclick="tnxRecalc()">คำนวณยอดใหม่</button></div>';
+  var c = d.calc;
+  h += c.ok ? '<div class="bs-note mt8" id="tnxCalc">ค่าใช้จ่ายห้องเดิมที่จะยกยอดเข้าบิลห้องใหม่: <b>' + tnSat(c.amount) + '</b> บาท' + (c.lines.length ? ' (' + c.lines.map(function(l){ return esc(l.label) + ' ' + tnSat(l.satang); }).join(' · ') + ')' : '') + '</div>' : '<div class="bs-note warn mt8" id="tnxCalc">' + esc(c.error) + '</div>';
+  // STEP 3
+  var nr = d.newRoom;
+  h += '<h4 class="tn-h">STEP 3 · ห้องใหม่ ' + esc(TNX.toRoom) + ' — มิเตอร์ ทรัพย์สิน สัญญา</h4>';
+  if (nr) h += tnKv([['ค่าเช่าห้อง', nr.configured ? tnSat(nr.rentSatang) + ' บาท' : 'ยังไม่ได้ตั้งค่าห้องนี้'], ['ค่าเฟอร์นิเจอร์', tnSat(nr.furnitureSatang) + ' บาท']]);
+  h += '<div class="fgrid"><label>เลขมิเตอร์ไฟฟ้าห้องใหม่ (ตั้งต้น)<input class="inp" inputmode="numeric" value="' + esc(TNX.newEl) + '" oninput="TNX.newEl=this.value"></label>' +
+    '<label>เลขมิเตอร์น้ำห้องใหม่ (ตั้งต้น)<input class="inp" inputmode="numeric" value="' + esc(TNX.newWa) + '" oninput="TNX.newWa=this.value"></label></div>';
+  if (TNX.assetIn.length) h += '<div class="rp-scroll mt8"><table class="rp-t" id="tnxAssets"><thead><tr><th>ทรัพย์สินห้องใหม่ (รับห้อง)</th><th>สภาพ</th><th>หมายเหตุ</th></tr></thead><tbody>' + TNX.assetIn.map(function(a, i){
+    return '<tr><td>' + esc(a.label) + '</td><td><select class="inp" aria-label="สภาพ ' + esc(a.label) + '" onchange="TNX.assetIn[' + i + '].st=this.value"><option value="ok"' + (a.st === 'ok' ? ' selected' : '') + '>ปกติ</option><option value="bad"' + (a.st === 'bad' ? ' selected' : '') + '>เสียหาย</option><option value="missing"' + (a.st === 'missing' ? ' selected' : '') + '>ไม่มี</option></select></td>' +
+      '<td><input class="inp" maxlength="120" value="' + esc(a.note) + '" aria-label="หมายเหตุ" oninput="TNX.assetIn[' + i + '].note=this.value"></td></tr>';
+  }).join('') + '</tbody></table></div>';
+  var cr = d.contract || {};
+  h += '<div class="mt12" role="group" aria-label="สัญญา"><label class="fs12"><input type="radio" name="tnxCm" id="tnxCmKeep"' + (TNX.cMode === 'keep' ? ' checked' : '') + ' onchange="TNX.cMode=\'keep\';tnxRender()"> ใช้สัญญาเดิมต่อ (สิ้นสุด ' + esc(cr.contractEnd ? thDate(cr.contractEnd) : '–') + ')</label> ' +
+    '<label class="fs12"><input type="radio" name="tnxCm" id="tnxCmNew"' + (TNX.cMode === 'new' ? ' checked' : '') + ' onchange="TNX.cMode=\'new\';tnxRender()"> ทำสัญญาใหม่จากแม่แบบ</label></div>';
+  if (TNX.cMode === 'new') h += '<div class="fgrid mt8"><label>แม่แบบสัญญา<select class="inp" id="tnxTpl" onchange="TNX.tpl=this.value"><option value="">เลือกแม่แบบ…</option>' + (TNX.tplList || []).map(function(t){ return '<option value="' + esc(t.id) + '"' + (TNX.tpl === t.id ? ' selected' : '') + '>' + esc(t.name) + '</option>'; }).join('') + '</select></label>' +
+    '<label>วันที่ทำสัญญา<input class="inp" type="date" value="' + esc(TNX.cStart || TNX.date) + '" onchange="TNX.cStart=this.value"></label><label>ระยะสัญญา (เดือน)<input class="inp" inputmode="numeric" value="' + esc(TNX.cMonths) + '" oninput="TNX.cMonths=this.value"></label></div>';
+  // STEP 4
+  var dp = d.depositPlan || {};
+  h += '<h4 class="tn-h">STEP 4 · สรุปและเงินประกัน</h4>';
+  h += '<div class="fgrid"><label>เงินประกันห้องใหม่ (บาท) — เว้นว่าง = เท่าเดิม ' + tnSat(dp.availSatang || 0) + '<input class="inp" id="tnxDepNew" inputmode="decimal" value="' + esc(TNX.depNew) + '" oninput="TNX.depNew=this.value" onchange="tnxRecalc()"></label></div>';
+  if (d.depositError) h += '<div class="bs-note warn mt8">' + esc(d.depositError) + '</div>';
+  if (dp.diffSatang > 0) h += '<div class="bs-note mt8" id="tnxDiff">เงินประกันห้องใหม่สูงกว่าเดิม ' + tnSat(dp.diffSatang) + ' บาท: ' + tnxRadio('rd', 'เก็บส่วนต่าง (ออกใบรับเงินประกัน RD)') + tnxRadio('none', 'ไม่ปรับ') + '</div>' +
+    (TNX.diffMode === 'rd' ? '<div class="fgrid mt8"><label>ช่องทางรับเงิน<select class="inp" id="tnxRdCh" onchange="TNX.rdChannel=this.value"><option' + (TNX.rdChannel === 'เงินสด' ? ' selected' : '') + '>เงินสด</option><option' + (TNX.rdChannel === 'โอน' ? ' selected' : '') + '>โอน</option></select></label><label>วันที่รับเงิน<input class="inp" type="date" value="' + esc(TNX.rdPayDate) + '" onchange="TNX.rdPayDate=this.value"></label></div>' : '');
+  else if (dp.diffSatang < 0) h += '<div class="bs-note mt8" id="tnxDiff">เงินประกันห้องใหม่ต่ำกว่าเดิม ' + tnSat(-dp.diffSatang) + ' บาท: ' + tnxRadio('refund', 'คืนเงินให้ผู้เช่า') + tnxRadio('carry', 'หักจากบิลค้าง/บิลถัดไป (หักตอนไหนก็ได้ภายหลัง)') + tnxRadio('none', 'ไม่ปรับ') + '</div>';
+  h += '<div class="card mt12" id="tnxSummary"><div class="card-b"><b>สรุปการย้ายห้อง</b>' + tnKv([['ย้ายจากห้อง → ห้อง', esc(d.tenancy.room) + ' → ' + esc(TNX.toRoom), true], ['วันที่ย้าย', thDate(TNX.date)], ['ค่าใช้จ่ายห้องเดิมยกยอดเข้าบิลถัดไป', c.ok ? tnSat(c.amount) + ' บาท' : '–'],
+    ['เงินประกันหลังย้าย', dp.newTotalSatang !== undefined ? tnSat(dp.newTotalSatang) + ' บาท' : '–'], ['สัญญา', TNX.cMode === 'new' ? 'ทำสัญญาใหม่' : 'ใช้สัญญาเดิมต่อ']]) +
+    '<div class="tn-tools mt12"><button type="button" class="btn pri" id="tnxConfirm" onclick="tnxConfirmAsk()">ยืนยันย้ายห้อง</button></div></div></div>';
   host.innerHTML = h;
 }
 </script>

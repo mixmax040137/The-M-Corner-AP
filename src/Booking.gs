@@ -203,6 +203,7 @@ function bookingSave_(p) {
       throw new Error('ห้อง ' + room + ' มีการจองที่ยังไม่เข้าพักอยู่แล้ว (เข้าพัก ' + (b.expectedMoveIn || '-') + ') — ยกเลิกหรือแก้การจองเดิมก่อน');
     }
   });
+  transferCheckRoomFree_(room, '');                          // ห้องที่กันไว้ย้ายห้อง (เฟส 2f) จองไม่ได้
   var rbs = row ? bookingRbRows_(row.id) : [];
   var active = rbs.filter(function (r) { return r.status !== 'ยกเลิก'; })[0] || null;
   if (active && active.status === 'ออกแล้ว') {
@@ -447,6 +448,7 @@ function bookingCheckConvert_(bookingId, room, tenantId) {
   if (room && String(b.room) !== String(room)) throw new Error('การจองนี้เป็นของห้อง ' + b.room + ' — เข้าพักห้อง ' + room + ' จากการจองนี้ไม่ได้');
   if (tenantId && String(tenantId) !== String(b.tenantId)) throw new Error('ผู้เช่าต้องเป็นผู้จอง — เปลี่ยนผู้เช่าไม่ได้เมื่อเข้าพักจากการจอง');
   if (bookingActiveTenancy_(b.room)) throw new Error('ห้อง ' + b.room + ' ยังมีผู้เช่าอยู่ — เข้าพักจากการจองได้เมื่อห้องว่าง');
+  transferCheckRoomFree_(b.room, '');
   return b;
 }
 

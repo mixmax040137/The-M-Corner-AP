@@ -12,6 +12,12 @@ function listRooms_() {
   var map = {};
   rows.forEach(function (r) { map[String(r.room)] = r; });
   var fans = fanRooms_();
+  var xfTag = {};      // ป้ายย้ายห้องที่กำหนดไว้ (เฟส 2f) — ไม่ใช่คอลัมน์ในชีต
+  (typeof transferRows_ === 'function' ? transferRows_() : []).forEach(function (x) {      // เว็บแอปหน้าเดียว (artifact) ไม่มี Transfer.gs
+    if (x.status !== 'กำหนดไว้') return;
+    xfTag[String(x.fromRoom)] = { kind: 'out', date: String(x.moveDate), other: String(x.toRoom) };
+    xfTag[String(x.toRoom)] = { kind: 'in', date: String(x.moveDate), other: String(x.fromRoom) };
+  });
 
   // เติมห้องที่ยังไม่มีในชีตให้ครบ 24 ห้องเสมอ
   return FLOORS.map(function (f) {
@@ -20,6 +26,7 @@ function listRooms_() {
       rooms: f.rooms.map(function (room) {
         var r = map[room] || { room: room, floor: f.floor, status: 'มีผู้เช่า', tenant: '', phone: '', rent: null, moveIn: '', note: '' };
         r.cooling = coolingOf_(room, fans);
+        r.transferTag = xfTag[String(room)] || null;
         return r;
       })
     };

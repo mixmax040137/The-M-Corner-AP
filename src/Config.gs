@@ -8,7 +8,7 @@
 var APP = {
   NAME: 'The M Corner AP',
   SUBTITLE: 'ระบบบริหารหอพัก',
-  VERSION: '1.22.0',
+  VERSION: '1.23.0',
   TIMEZONE: 'Asia/Bangkok',
   CURRENCY: 'THB'
 };
@@ -69,6 +69,8 @@ var SHEETS = {
   ROOM_CONDITIONS: 'RoomConditions',  // บันทึกสภาพห้อง แนบท้ายสัญญา (เฟส 2c)
   SIGN_LINKS: 'SignLinks',            // ลิงก์เซ็นสัญญาออนไลน์ (เฟส 2c ส่วน G) — เก็บเฉพาะค่าแฮชของกุญแจ
   BOOKINGS: 'Bookings',               // การจองห้อง (เฟส 2d) — Cloudflare อย่างเดียว · เก็บแค่รหัสผู้เช่า
+  ROOM_TRANSFERS: 'RoomTransfers',    // การย้ายห้อง (เฟส 2f) — Cloudflare อย่างเดียว · ไม่มีข้อมูลส่วนบุคคล
+  BILL_CARRY_LINES: 'BillCarryLines', // รายการยกยอดไปบิลถัดไปของการเข้าพักใหม่ (เฟส 2f)
   TENANT_DOCS: 'TenantDocs'           // รูปบัตรประชาชนผู้เช่า (เฟส 2c ส่วน F) — ผู้ดูแลเท่านั้น · ไม่ส่งลง Drive
 };
 
@@ -76,7 +78,7 @@ var SHEETS = {
 var BILL_SHEETS = [
   SHEETS.BILL_ROOMS, SHEETS.BILL_SERVICES, SHEETS.BILL_ROOM_SERVICES,
   SHEETS.BILL_ACCOUNTS, SHEETS.BILL_UTILITIES, SHEETS.BILL_FILES, SHEETS.BILL_METERS, SHEETS.BILL_INVOICES, SHEETS.BILL_PAYMENTS,
-  SHEETS.HORGA_INVOICES, SHEETS.HORGA_RECEIPTS, SHEETS.HORGA_TENANTS, SHEETS.TENANTS, SHEETS.TENANCIES, SHEETS.CONTRACT_TEMPLATES, SHEETS.MOVEIN_RECEIPTS, SHEETS.ROOM_CONDITIONS, SHEETS.SIGN_LINKS, SHEETS.TENANT_DOCS, SHEETS.BOOKINGS
+  SHEETS.HORGA_INVOICES, SHEETS.HORGA_RECEIPTS, SHEETS.HORGA_TENANTS, SHEETS.TENANTS, SHEETS.TENANCIES, SHEETS.CONTRACT_TEMPLATES, SHEETS.MOVEIN_RECEIPTS, SHEETS.ROOM_CONDITIONS, SHEETS.SIGN_LINKS, SHEETS.TENANT_DOCS, SHEETS.BOOKINGS, SHEETS.ROOM_TRANSFERS, SHEETS.BILL_CARRY_LINES
 ];
 
 /** มิเตอร์ที่จด · ชนิดจุดอ่าน (ลำดับ = ลำดับจุดในเดือนเดียวกัน) */
@@ -92,6 +94,9 @@ var MOVEIN_KINDS = ['RI', 'RD', 'RB', 'RO'];
 var MOVEIN_STATUSES = ['รอชำระ', 'ออกแล้ว', 'ยกเลิก'];
 /** การจองห้อง (เฟส 2d): RB = ใบเสร็จค่าจองห้อง (เก็บใน MoveInReceipts) */
 var BOOKING_STATUSES = ['จอง', 'เข้าพักแล้ว', 'ยกเลิก'];
+/** ย้ายห้อง (เฟส 2f) · รายการยกยอด (ใช้แล้ว = คำนวณจากบิล ไม่เก็บ) */
+var TRANSFER_STATUSES = ['กำหนดไว้', 'เสร็จ', 'ยกเลิก'];
+var CARRY_STATUSES = ['รอ', 'ยกเลิก', 'ใช้ในใบย้ายออก'];
 
 /**
  * โครงสร้างคอลัมน์ของแต่ละชีต
@@ -581,7 +586,9 @@ SCHEMA[SHEETS.TENANCIES] = [
   { key: 'contractHtml',  label: 'ข้อความสัญญาเฉพาะห้อง (HTML)', type: 'multiline' },
   { key: 'contractHtmlAt', label: 'แก้ข้อความสัญญาเมื่อ',   type: 'text' },
   { key: 'contractHtmlBy', label: 'แก้ข้อความสัญญาโดย',    type: 'text' },
-  { key: 'roId',          label: 'รหัสใบย้ายออก (RO)',     type: 'text' }
+  { key: 'roId',          label: 'รหัสใบย้ายออก (RO)',     type: 'text' },
+  { key: 'movedFromTenancyId', label: 'ย้ายห้องมาจากการเข้าพัก', type: 'text' },
+  { key: 'movedToTenancyId',   label: 'ย้ายห้องไปการเข้าพัก',    type: 'text' }
 ];
 SCHEMA[SHEETS.MOVEIN_RECEIPTS] = [
   { key: 'id',            label: 'รหัส',                 type: 'text' },
@@ -642,6 +649,40 @@ SCHEMA[SHEETS.BOOKINGS] = [
   { key: 'createdAt',      label: 'สร้างเมื่อ',              type: 'text' },
   { key: 'createdBy',      label: 'สร้างโดย',               type: 'text' },
   { key: 'updatedAt',      label: 'แก้ไขล่าสุด',             type: 'text' }
+];
+SCHEMA[SHEETS.ROOM_TRANSFERS] = [
+  { key: 'id',             label: 'รหัส',                  type: 'text' },
+  { key: 'fromTenancyId',  label: 'การเข้าพักห้องเดิม',      type: 'text' },
+  { key: 'toTenancyId',    label: 'การเข้าพักห้องใหม่',      type: 'text' },
+  { key: 'fromRoom',       label: 'ห้องเดิม',               type: 'text' },
+  { key: 'toRoom',         label: 'ห้องใหม่',               type: 'text' },
+  { key: 'moveDate',       label: 'วันที่ย้ายห้อง',          type: 'text' },
+  { key: 'status',         label: 'สถานะ',                 type: 'select', options: TRANSFER_STATUSES },
+  { key: 'meta',           label: 'ข้อมูลเพิ่มเติม (JSON)',   type: 'text' },
+  { key: 'note',           label: 'หมายเหตุ',               type: 'multiline' },
+  { key: 'history',        label: 'ประวัติ (JSON)',          type: 'multiline' },
+  { key: 'createdAt',      label: 'สร้างเมื่อ',              type: 'text' },
+  { key: 'createdBy',      label: 'สร้างโดย',               type: 'text' },
+  { key: 'doneAt',         label: 'ย้ายเสร็จเมื่อ',           type: 'text' },
+  { key: 'doneBy',         label: 'ย้ายเสร็จโดย',            type: 'text' },
+  { key: 'cancelledAt',    label: 'ยกเลิกเมื่อ',             type: 'text' },
+  { key: 'cancelledBy',    label: 'ยกเลิกโดย',              type: 'text' },
+  { key: 'cancelReason',   label: 'เหตุผลที่ยกเลิก',         type: 'text' },
+  { key: 'updatedAt',      label: 'แก้ไขล่าสุด',             type: 'text' }
+];
+SCHEMA[SHEETS.BILL_CARRY_LINES] = [
+  { key: 'id',             label: 'รหัส',                  type: 'text' },
+  { key: 'tenancyId',      label: 'รหัสการเข้าพัก (ที่จะเก็บเงิน)', type: 'text' },
+  { key: 'transferId',     label: 'รหัสการย้ายห้อง',         type: 'text' },
+  { key: 'key',            label: 'ชนิดรายการ',             type: 'text' },
+  { key: 'label',          label: 'ชื่อรายการ',             type: 'text' },
+  { key: 'amountSatang',   label: 'ยอด (สตางค์)',           type: 'number' },
+  { key: 'status',         label: 'สถานะ',                 type: 'select', options: CARRY_STATUSES },
+  { key: 'note',           label: 'หมายเหตุ',               type: 'text' },
+  { key: 'createdAt',      label: 'สร้างเมื่อ',              type: 'text' },
+  { key: 'createdBy',      label: 'สร้างโดย',               type: 'text' },
+  { key: 'updatedAt',      label: 'แก้ไขล่าสุด',             type: 'text' },
+  { key: 'updatedBy',      label: 'แก้ไขโดย',              type: 'text' }
 ];
 SCHEMA[SHEETS.ROOM_CONDITIONS] = [
   { key: 'id',         label: 'รหัส',                type: 'text' },

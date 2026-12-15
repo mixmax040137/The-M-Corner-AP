@@ -69,6 +69,13 @@ function moveInDepositSatang_(lines) {
   return s;
 }
 
+/** เงินประกันของการเข้าพักที่ย้ายห้องมา = ที่ตามมาจากห้องเดิม + Σ ใบ RD ของการเข้าพักนี้ที่ออกแล้วและไม่ยกเลิก */
+function moveInTransferDeposit_(tenancyId) {
+  var tn = findRow_(SHEETS.TENANCIES, tenancyId), sum = tn ? transferInheritedSatang_(tn) : 0;
+  readRows_(SHEETS.MOVEIN_RECEIPTS).forEach(function (r) { if (r.kind === 'RD' && r.status === 'ออกแล้ว' && String(r.tenancyId) === String(tenancyId)) sum += moveInRowDeposit_(r); });
+  return sum;
+}
+
 /** เงินประกันของแถว RD (ใช้ในรายงาน) · ไม่มีบรรทัดรายการ = ใช้ยอดรวมเดิม */
 function moveInRowDeposit_(r) {
   var lines = billInvParse_(r.lines, []);
@@ -283,7 +290,7 @@ function moveInConfirm_(p) {
   }
   billDocHwCommit_(row.kind, { docNo: docNo, month: month });
   if (row.kind === 'RD') {                      // เลขที่ใบรับเงินประกัน + ยอดเงินประกันไปอยู่ที่สัญญา (หน้าสัญญา/แม่แบบสัญญาใช้ค่านี้)
-    try { tenancySave_({ record: { id: tnC.id, depositDocNo: docNo, depositSatang: moveInDepositSatang_(calc.lines) } }, ROLE.ADMIN, by); }
+    try { tenancySave_({ record: { id: tnC.id, depositDocNo: docNo, depositSatang: String(tnC.movedFromTenancyId || '') ? moveInTransferDeposit_(tnC.id) : moveInDepositSatang_(calc.lines) } }, ROLE.ADMIN, by); }
     catch (e) { console.error('moveIn deposit sync -> ' + e); }
   }
   try { logActivity_('ยืนยันใบ ' + row.kind, row.room, docNo + ' · ' + calc.amount); } catch (e) { console.error('moveIn log -> ' + e); }
@@ -328,6 +335,12 @@ function moveInCancel_(p) {
     if (tnX && String(tnX.depositDocNo || '') === String(row.docNo)) {
       try { updateRow_(SHEETS.TENANCIES, tnX._row, Object.assign({}, tnX, { depositDocNo: '', updatedAt: nowIso, updatedBy: by, history: tenPush_(tnX, { at: nowIso, by: by, action: 'ล้างเลขที่ใบเสร็จเงินประกัน (ยกเลิกใบ ' + row.docNo + ')' }) })); }
       catch (e3) { console.error('moveIn deposit clear -> ' + e3); }
+    }
+  }
+  if (row.kind === 'RD' && row.docNo) {        // การเข้าพักที่ย้ายห้องมา: ยอดเงินประกัน = ที่ตามมา + ใบ RD ที่ออกแล้วและยังไม่ยกเลิก (ตรงกับ moveOutDeposit_)
+    var tnY = findRow_(SHEETS.TENANCIES, row.tenancyId);
+    if (tnY && String(tnY.movedFromTenancyId || '')) {
+      try { updateRow_(SHEETS.TENANCIES, tnY._row, Object.assign({}, findRow_(SHEETS.TENANCIES, row.tenancyId), { depositSatang: moveInTransferDeposit_(tnY.id) })); } catch (e4) { console.error('moveIn deposit resync -> ' + e4); }
     }
   }
   logActivity_('ยกเลิกใบ ' + row.kind, row.room, (row.docNo || row.id) + ' · ' + reason);

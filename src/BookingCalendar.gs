@@ -1,6 +1,6 @@
 /**
  * BookingCalendar.gs — ข้อมูลปฏิทินห้องว่าง/จอง (เฟส 2d ขั้น 5) · อ่านอย่างเดียว
- * ต่อห้อง: ช่วงเวลา (segments) ชนิด occupied (มีผู้เช่า) · moving_out (วางแผนย้ายออก: วันนี้ถึงวันย้ายออก) · ending (30 วันก่อนสัญญาสิ้นสุด) · booked (จอง · ปลายเปิด) · ช่วงที่เหลือ = ว่าง (หน้าจอวาดเอง)
+ * ต่อห้อง: ช่วงเวลา (segments) ชนิด occupied (มีผู้เช่า) · transfer_in (ห้องปลายทางที่กันไว้ย้ายห้อง: จากวันย้ายห้อง · ปลายเปิด) · moving_out (วางแผนย้ายออก: วันนี้ถึงวันย้ายออก) · ending (30 วันก่อนสัญญาสิ้นสุด) · booked (จอง · ปลายเปิด) · ช่วงที่เหลือ = ว่าง (หน้าจอวาดเอง)
  * ชื่อผู้เช่า/ผู้จองมีเฉพาะผู้ดูแล (คนอื่นเห็นแค่ห้อง/สถานะ) · วันที่เป็นข้อความ YYYY-MM-DD
  */
 
@@ -25,17 +25,26 @@ function bookingCalendar_(p) {
   readRows_(SHEETS.ROOMS).forEach(function (r) { var k = String(r.room); if (roomList.indexOf(k) < 0) { roomList.push(k); floorOf[k] = r.floor || ''; } });
   roomList.forEach(function (r) { byRoom[r] = []; });
   var add = function (room, seg) { if (byRoom[room]) byRoom[room].push(seg); };
+  var sched = {};                          // การย้ายห้องที่กำหนดไว้ (เฟส 2f): ห้องเดิมว่างตั้งแต่วันย้าย · ห้องใหม่ถูกกันไว้ตั้งแต่วันย้าย
+  transferRows_().forEach(function (x) { if (x.status === 'กำหนดไว้' && tenIsDate_(x.moveDate)) sched[String(x.fromTenancyId)] = x; });
   readRows_(SHEETS.TENANCIES).forEach(function (t) {
+    if (tenancyVoid_(t)) return;
     var start = String(t.moveInDate || t.contractStart || '');
     if (!tenIsDate_(start)) return;
     var planned = t.status === TENANCY_ACTIVE && tenIsDate_(t.moveOutDate) ? String(t.moveOutDate) : '';     // วางแผนย้ายออกล่วงหน้า (เฟส 2e): ห้องยังมีผู้เช่าจนถึงวันนั้น
+    var xf = t.status === TENANCY_ACTIVE ? sched[String(t.id)] : null, byXf = false;
+    if (xf && !planned) {
+      byXf = true;
+      planned = String(xf.moveDate);
+      if (planned <= to) add(String(xf.toRoom), { type: 'transfer_in', from: planned, to: '', label: nameOf(t.tenantId), refId: String(xf.id), fromRoom: String(t.room) });
+    }
     var end = t.status === TENANCY_ACTIVE ? planned : String(t.moveOutDate || '');
     if (t.status !== TENANCY_ACTIVE && !tenIsDate_(end)) end = tenIsDate_(t.contractEnd) ? String(t.contractEnd) : start;
     var seg = { type: 'occupied', from: start, to: end, label: nameOf(t.tenantId), refId: String(t.id) };
     if ((!seg.to || seg.to >= from) && seg.from <= to) add(String(t.room), seg);
     if (planned) {
       var ms = today < start ? start : (today > planned ? planned : today);
-      if (planned >= from && ms <= to) add(String(t.room), { type: 'moving_out', from: ms, to: planned, label: nameOf(t.tenantId), refId: String(t.id) });
+      if (planned >= from && ms <= to) add(String(t.room), { type: 'moving_out', from: ms, to: planned, label: nameOf(t.tenantId), refId: String(t.id), transfer: byXf, toRoom: byXf ? String(xf.toRoom) : '' });
     } else if (t.status === TENANCY_ACTIVE && tenIsDate_(t.contractEnd)) {
       var es = tenAddDays_(t.contractEnd, -(BOOKING_ENDING_DAYS - 1));
       if (es < start) es = start;

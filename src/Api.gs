@@ -11,7 +11,7 @@
  * และการล้างรายการหมดอายุตอนล็อกอินก็ลบแถวเหมือนกัน — ให้รอคิวกันทีละคน
  * (คำสั่งอ่านไม่ต้องรอ หน้าเว็บจึงไม่ช้าลง)
  */
-var WRITE_ACTIONS = /\.(save|delete|savePayment|deletePayment|reconcile|setStatus|bulkBook|toggle|import|backupNow|rotateToken|send|login|unlock|logout|setPin|forgetDevice|forgetAllDevices|changePassword|resetPin|signOutAll|saveDraft|issue|cancel|markSent|record|confirm|reject|edit|setLate|applyDocSeeds|applyRoom|renew|addCo|end|remove|migrateApply|syncRoom|setDefault|saveRoomText|resetRoomText|setTemplate|openLogged|deduct|refund)$/;
+var WRITE_ACTIONS = /\.(save|delete|savePayment|deletePayment|reconcile|setStatus|bulkBook|toggle|import|backupNow|rotateToken|send|login|unlock|logout|setPin|forgetDevice|forgetAllDevices|changePassword|resetPin|signOutAll|saveDraft|issue|cancel|markSent|record|confirm|reject|edit|setLate|applyDocSeeds|applyRoom|renew|addCo|end|remove|migrateApply|syncRoom|setDefault|saveRoomText|resetRoomText|setTemplate|openLogged|deduct|refund|offset)$/;
 
 function api(action, payload) {
   payload = payload || {};
@@ -317,6 +317,14 @@ var API_ROUTES = {
   'moveout.confirm': function (p, role) { return moveOutConfirm_({ id: p.id, channel: p.channel, accountId: p.accountId, payDate: p.payDate, slips: p.slips, note: p.note, by: actorUsername_(p), role: role }); },
   'moveout.cancel': function (p, role) { return moveOutCancel_({ id: p.id, reason: p.reason, by: actorUsername_(p), role: role }); },
   'moveout.refund': function (p, role) { return moveOutRefund_({ id: p.id, date: p.date, channel: p.channel, note: p.note, clear: p.clear, by: actorUsername_(p), role: role }); },
+  /* ---------- ย้ายห้อง (เฟส 2f · ผู้ดูแลเท่านั้น · Cloudflare อย่างเดียว) ---------- */
+  'transfer.get': function (p, role) { return transferGet_({ input: p, role: role }); },
+  'transfer.save': function (p, role) { return transferSave_({ input: p, by: actorUsername_(p), role: role }); },
+  'transfer.confirm': function (p, role) { transferChainReset_(); try { return transferConfirm_({ input: p, by: actorUsername_(p), role: role }); } finally { transferChainReset_(); } },
+  'transfer.cancel': function (p, role) { transferChainReset_(); try { return transferCancel_({ id: p.id, reason: p.reason, by: actorUsername_(p), role: role }); } finally { transferChainReset_(); } },
+  'transfer.offset': function (p, role) { return transferOffset_({ id: p.id, invoiceId: p.invoiceId, satang: p.satang, by: actorUsername_(p), role: role }); },
+  'transfer.refund': function (p, role) { return transferRefund_({ id: p.id, date: p.date, channel: p.channel, note: p.note, clear: p.clear, by: actorUsername_(p), role: role }); },
+  'transfer.carry.save': function (p, role) { return transferCarrySave_({ input: p, by: actorUsername_(p), role: role }); },
 
   /* ---------- ผู้เช่า/การเข้าพัก (เฟส 2a · Cloudflare อย่างเดียว) ---------- */
   'tenant.list': function (p, role) { return tenantList_({ scope: p.scope, q: p.q, contractStatus: p.contractStatus }, role); },

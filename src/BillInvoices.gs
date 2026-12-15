@@ -107,7 +107,7 @@ function billInvRowKey_(room, endedTenancyId) { return endedTenancyId ? String(r
 function billInvEndedTenancies_(month, room, exceptTid, tenancyRows) {
   var first = month + '-01', last = billInvDate_(month, 31).iso;
   return (tenancyRows || readRows_(SHEETS.TENANCIES)).filter(function (t) {
-    if (t.status !== TENANCY_ENDED || String(t.room) !== String(room) || String(t.id) === String(exceptTid || '')) return false;
+    if (t.status !== TENANCY_ENDED || tenancyVoid_(t) || String(t.room) !== String(room) || String(t.id) === String(exceptTid || '')) return false;
     var mo = tenText_(t.moveOutDate), mi = tenText_(t.moveInDate || t.contractStart);
     return tenIsDate_(mo) && mo >= first && (!tenIsDate_(mi) || mi <= last);
   });
@@ -271,7 +271,8 @@ function billInvLateMode_(br, vals) {
 function billInvLate_(room, month, br, vals, invRows, payRows, endIso, tenant) {
   var prevMonth = billMonthAdd_(month, -1), src = null;
   invRows.forEach(function (r) {
-    if (r.status === 'ออกแล้ว' && String(r.room) === room && String(r.month) === prevMonth && (tenant === undefined || billSameParty_(billPartyInv_(r), tenant))) src = r;   // บิลของผู้เช่าเดิมไม่คิดค่าปรับให้ผู้เช่าใหม่
+    // บิลของผู้เช่าเดิมไม่คิดค่าปรับให้ผู้เช่าใหม่ · ย้ายห้อง (เฟส 2f): บิลสุดท้ายของห้องเดิมในสายเดียวกันนับเป็นบิลเดือนก่อนของห้องใหม่
+    if (r.status === 'ออกแล้ว' && String(r.month) === prevMonth && billPayRoomOk_(r.room, room, billPartyInv_(r), tenant) && (tenant === undefined || billSameParty_(billPartyInv_(r), tenant))) src = r;
   });
   return src ? billInvLateFor_(src, billInvLateMode_(br, vals), billInvLateCfg_(vals), payRows, endIso) : null;
 }
@@ -283,6 +284,44 @@ function billInvPrevDue_(room, month, invRows, payRows, tenant) {
   var sum = 0;
   list.forEach(function (x) { sum += x.remaining; });
   return { list: list, satang: sum, text: list.length ? 'มียอดค้างเดิม ' + billMoneyText_(sum) + ' บาท (' + list.map(function (x) { return x.docNo; }).join(', ') + ')' : '' };
+}
+
+/* ------------------------------------------------------------------ */
+/*  ย้ายห้อง (เฟส 2f): เดือนที่ย้าย + รายการยกยอด                              */
+/* ------------------------------------------------------------------ */
+
+/** การเข้าพัก tn ย้ายห้องมา และเดือนเข้าพัก = เดือนบิล month → ค่าห้องเดือนนี้คิดที่ห้องเดิมแล้ว (ไม่มี INV ของเดือนนี้) */
+function billInvTransferCover_(tn, month) {
+  if (!tn || !String(tn.movedFromTenancyId || '')) return false;
+  var mi = tenText_(tn.moveInDate || tn.contractStart);
+  return tenIsDate_(mi) && mi.slice(0, 7) === month;
+}
+
+/**
+ * รายการยกยอดที่รออยู่ของการเข้าพัก ที่ร่างบิลเดือน month ต้องดึงเข้า — เฉพาะ "เดือนแรกที่ยังไม่ออกบิล" นับจากเดือนถัดจากเดือนที่ย้ายเข้า
+ * (เดือนแรกออกบิลไปแล้วก็ไปเดือนถัดไป) · ไม่มี/ไม่ใช่เดือนนั้น → []
+ */
+function billInvCarryFor_(tn, month, invRows, carryPending) {
+  if (!tn || !carryPending || !carryPending[String(tn.id)] || !carryPending[String(tn.id)].length) return [];
+  var mi = tenText_(tn.moveInDate || tn.contractStart);
+  var first = tenIsDate_(mi) ? billMonthAdd_(mi.slice(0, 7), 1) : month;
+  // ทุกเดือนตั้งแต่เดือนถัดจากเดือนที่ย้ายเข้า (ไม่ต้องรอให้เดือนก่อนหน้าออกบิลครบ) · ใบที่ออกแล้วใบแรกเก็บรายการไป ที่เหลือเห็นว่าใช้แล้ว
+  if (month < first) return [];
+  return carryPending[String(tn.id)];
+}
+
+/** รายการยกยอดที่รอทั้งหมด → { tenancyId: [แถว...] } (ไม่มีตาราง/ไม่มีรายการ = {}) */
+function billInvCarryPendingMap_() {
+  var out = {};
+  if (hostSheets_().indexOf(SHEETS.BILL_CARRY_LINES) < 0) return out;
+  var pend = transferCarryRows_();
+  if (!pend.length) return out;
+  var used = transferCarryUsedMap_('');
+  pend.forEach(function (c) {
+    if (c.status !== 'รอ' || used[String(c.id)]) return;
+    (out[String(c.tenancyId)] = out[String(c.tenancyId)] || []).push(c);
+  });
+  return out;
 }
 
 /* ------------------------------------------------------------------ */
@@ -335,6 +374,7 @@ function billInvDraft_(month, role) {
   var summary = { ready: 0, incomplete: 0, vacant: 0, issued: 0, totalSatang: 0, ended: { ready: 0, incomplete: 0, issued: 0, totalSatang: 0 } };      // ended = แถวของผู้เช่าเดิม (ออกจากห้องแล้ว) นับแยก ไม่รวมใน ready/ยอดรวมของห้องปัจจุบัน
 
   var tnRows = readRows_(SHEETS.TENANCIES), tenantsMap = tenantMap_();
+  var carryPend = billInvCarryPendingMap_();
   // endedTn = การเข้าพักที่จบแล้วแต่ทับเดือนบิลนี้ (ผู้เช่าเก่าย้ายออกกลางเดือน) → แถวเพิ่มของห้องเดียวกัน (เฟส 2e)
   var buildRow = function (rr, party, endedTn) {
     var room = String(rr.room), sm = endedTn ? summary.ended : summary;
@@ -377,6 +417,12 @@ function billInvDraft_(month, role) {
       summary.coveredRi = (summary.coveredRi || 0) + 1;
       return out;
     }
+    var tnSelf = endedTn || (out.tenancyId ? tnRows.filter(function (t) { return String(t.id) === String(out.tenancyId); })[0] : null);
+    if (billInvTransferCover_(tnSelf, month)) {   // ย้ายห้องมาในเดือนนี้: ค่าห้องเดือนนี้คิดที่ห้องเดิมแล้ว (แถวผู้เช่าเดิมของห้องเดิมออกได้เต็มเดือน)
+      out.status = BILL_INV_INCOMPLETE; out.reasons.push('ย้ายห้องเดือนนี้ — ค่าห้องคิดที่ห้องเดิม'); out.coveredByTransfer = true;
+      summary.coveredTransfer = (summary.coveredTransfer || 0) + 1;
+      return out;
+    }
     if (out.tenancyId && riDraftBy[String(out.tenancyId)]) out.warnings.push('ห้อง ' + room + ': มีร่าง RI ยังไม่ชำระ (เดือน ' + month + ') — ห้องนี้ยังออกบิลได้ ถ้าเก็บค่าเช่าเดือนนี้ในบิลนี้ ให้ยกเลิกร่าง RI');
     if (out.prevDue.length && out.extras.some(function (x) { return x && x.kind === 'carry'; })) {
       out.warnings.push('ห้อง ' + room + ': มีรายการ "ยอดค้างยกมา" ที่กรอกเอง แต่ระบบพบบิลเดิมที่ยังค้างอยู่ (' + out.prevDueText + ') — ระวังเก็บเงินซ้ำ');
@@ -406,6 +452,11 @@ function billInvDraft_(month, role) {
       }
     }
     billInvServiceLines_(room, services, allServices, roomServices, lines, reasons);
+    billInvCarryFor_(tnSelf, month, invRows, carryPend).forEach(function (c) {       // รายการยกยอดจากการย้ายห้อง (ก่อนรายการที่เจ้าของเพิ่มเอง)
+      var cl = billInvLine_('carry-' + c.id, 'extra', String(c.label), 'ยกยอดจากการย้ายห้อง', Math.round(billNum_(c.amountSatang)));
+      cl.carryId = String(c.id);
+      lines.push(cl);
+    });
     billInvExtraLines_(out.extras, lines);
     // ค่าปรับชำระล่าช้าจากบิลเดือนก่อน (คำนวณสด · เจ้าของลด/ยกเว้นได้ด้วย billInv.setLate)
     var late = billInvLate_(room, month, br, vals, invRows, payRows, dates.effIssueDate, tenantNow);
@@ -442,14 +493,17 @@ function billInvDraft_(month, role) {
     }
     out.subtotal = t.subtotal; out.roundAdjust = t.roundAdjust; out.total = t.total;
     if (t.total === 0 && !reasons.length && !out.creditApplied) { out.warnings.push('ยอดรวมเป็น 0 บาท'); warnings.push('ห้อง ' + room + ': ยอดรวมเป็น 0 บาท'); }
-    if (t.total < 0) reasons.push('ยอดรวมติดลบ (ส่วนลดมากกว่ายอดบิล)');
+    if (t.total < 0) {
+      var negCarry = lines.filter(function (l) { return l.carryId && l.satang < 0; })[0];
+      reasons.push(negCarry ? 'ยอดรวมติดลบ เพราะรายการยกยอดจากการย้ายห้อง "' + negCarry.label + '" — แก้ยอดรายการนี้ที่หน้าการย้ายห้อง (ย้ายห้อง → รายการยกยอด) หรือลบรายการ' : 'ยอดรวมติดลบ (ส่วนลดมากกว่ายอดบิล)');
+    }
     if (reasons.length) { out.status = BILL_INV_INCOMPLETE; sm.incomplete++; }
     else { out.status = BILL_INV_READY; sm.ready++; sm.totalSatang += out.total; }
     return out;
   };
   var rooms = [];
   roomRows.forEach(function (rr) {
-    var room = String(rr.room), party = billPartyCurrent_(room, rr, parties);
+    var room = String(rr.room), party = billVacantParty_(rr, billPartyCurrent_(room, rr, parties));
     rooms.push(buildRow(rr, party, null));
     billInvEndedTenancies_(month, room, party.tenancyId, tnRows).sort(function (a, b) { return String(a.moveOutDate) < String(b.moveOutDate) ? -1 : String(a.moveOutDate) > String(b.moveOutDate) ? 1 : 0; })
       .forEach(function (t) { rooms.push(buildRow(rr, tenancyParty_(t, tenantsMap), t)); });
@@ -467,6 +521,16 @@ function billInvDraft_(month, role) {
     issueDateIfToday: dates.effIssueDate, dueGapIfToday: dates.effGapDays, lateWarning: dates.lateWarning,
     roundMode: mode, warnings: warnings, waterCheck: waterCheck, summary: summary, rooms: rooms
   };
+}
+
+/**
+ * ห้องว่างที่ผู้เช่าล่าสุดจบการเข้าพักแล้ว (ย้ายออก/ย้ายห้อง): แถวหลักของห้องไม่ใช่ของผู้เช่าคนนั้นอีก — บิลเดือนสุดท้ายของเขาไปอยู่แถวผู้เช่าเดิม (ended)
+ * (ถ้าไม่ตัด แถวหลักจะแย่งรหัสการเข้าพักนั้นไว้ แล้วแถวผู้เช่าเดิมไม่โผล่)
+ */
+function billVacantParty_(roomRow, party) {
+  // เฉพาะการเข้าพักที่จบด้วยการย้ายห้อง (มีการเข้าพักถัดไปในสาย) — ย้ายออกแบบ 2e และบิลเดิมทำงานเหมือนเดิมทุกอย่าง
+  if (party && party.ended && party.tenancyId && transferChainHasDescendant_(party.tenancyId) && roomRow && roomRow.status !== BILL_OCCUPIED) return { name: '', tenancyId: '' };
+  return party;
 }
 
 /** แถวที่ยกเลิกล่าสุดของห้อง/เดือน (ไม่มี → null) */
@@ -562,7 +626,7 @@ function billInvSaveDraft_(p) {
  * → { party, ended, key } · รหัสที่ไม่ใช่สองแบบนี้ → error
  */
 function billInvResolveParty_(month, room, roomRow, tenancyId) {
-  var cur = billPartyCurrent_(room, roomRow, billCurrentParties_());
+  var cur = billVacantParty_(roomRow, billPartyCurrent_(room, roomRow, billCurrentParties_()));
   var tid = String(tenancyId === undefined || tenancyId === null ? '' : tenancyId).trim();
   if (!tid || tid === String(cur.tenancyId || '')) return { party: cur, ended: false, key: String(room) };
   var t = billInvEndedTenancies_(month, room, cur.tenancyId).filter(function (x) { return String(x.id) === tid; })[0];
@@ -652,6 +716,7 @@ function billInvIssue_(p) {
     var d = byRoom[rkey], room = d.room;
     try {
       if (d.status === 'ออกแล้ว') return { room: room, key: rkey, ok: false, error: 'ห้อง ' + room + ': ออกบิลไปแล้ว (เลขที่ ' + d.invoice.docNo + ')' };
+      if (d.coveredByTransfer) return { room: room, key: rkey, ok: false, error: 'ห้อง ' + room + ': ย้ายห้องเดือน ' + month + ' — ค่าห้องเดือนนี้คิดที่ห้องเดิมแล้ว ออกบิล INV ของห้องนี้ไม่ได้' };
       if (d.coveredByRi) return { room: room, key: rkey, ok: false, error: 'ห้อง ' + room + ': เก็บในใบ RI แล้ว (' + d.coveredByRi + ') เดือน ' + month + ' — ออกบิล INV ซ้ำไม่ได้ · ยกเลิกใบ RI ก่อนถ้าจะออกบิลแทน' };
       if (d.status !== BILL_INV_READY) return { room: room, key: rkey, ok: false, error: 'ห้อง ' + room + ': ออกบิลไม่ได้ — ' + (d.reasons.join(' · ') || d.status), reasons: d.reasons };
       // ยืนยันยอดที่เจ้าของเห็นบนจอ: ยอดคำนวณใหม่ต้องตรงเป๊ะ ไม่งั้นไม่ออกเลข

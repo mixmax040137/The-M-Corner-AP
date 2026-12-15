@@ -113,6 +113,7 @@ function importAll_(payload) {
 }
 
 function clearSheet_(name) {
+  if (name === SHEETS.TENANCIES) transferChainReset_();      // สายย้ายห้องจำไว้ — แก้ตารางการเข้าพักแล้วต้องอ่านใหม่
   var sh = ensureSheet_(name);
   var last = sh.getLastRow();
   if (last > 1) sh.getRange(2, 1, last - 1, SCHEMA[name].length).clearContent();

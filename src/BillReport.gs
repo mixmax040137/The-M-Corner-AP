@@ -30,7 +30,7 @@ function billReportSources_() {
     horgaReceipts: readRows_(SHEETS.HORGA_RECEIPTS),
     moveIns: readRows_(SHEETS.MOVEIN_RECEIPTS),
     bookings: readRows_(SHEETS.BOOKINGS),
-    tenancies: readRows_(SHEETS.TENANCIES),
+    tenancies: readRows_(SHEETS.TENANCIES).filter(function (t) { return !tenancyVoid_(t); }),
     rooms: readRows_(SHEETS.ROOMS),
     building: billBuildingValues_()
   };
@@ -302,10 +302,18 @@ function billReportCashCalc_(month, finRows, payRows, moveIns, bookings, tenanci
   var hasRo = {};
   (moveIns || []).forEach(function (r) { if (r.kind === 'RD' && r.status === 'ออกแล้ว') hasRd[String(r.tenancyId)] = true; if (r.kind === 'RO' && r.status === 'ออกแล้ว') hasRo[String(r.tenancyId)] = true; });
   (tenancies || []).forEach(function (t) {
-    if (hasRd[String(t.id)] || (t.status !== TENANCY_ACTIVE && !hasRo[String(t.id)])) return;      // ที่จบการเข้าพักโดยไม่มีใบย้ายออก = ไม่ทราบว่าคืนแล้วหรือยัง → ไม่นับ
+    if (String(t.movedFromTenancyId || '')) return;      // ย้ายห้องมา (เฟส 2f): เงินประกันที่ตามมาคือก้อนเดียวกับของห้องเดิม (นับที่ห้องเดิมแล้ว) · ใบ RD ของห้องนี้เองนับข้างบน
+    var byTransfer = String(t.movedToTenancyId || '') !== '' && t.status !== TENANCY_ACTIVE;      // จบด้วยการย้ายห้อง: ถือเงินประกันต่อที่ห้องใหม่ จึงนับก้อนนี้ที่นี่ครั้งเดียว
+    if (hasRd[String(t.id)] || (t.status !== TENANCY_ACTIVE && !hasRo[String(t.id)] && !byTransfer)) return;      // ที่จบการเข้าพักโดยไม่มีใบย้ายออก = ไม่ทราบว่าคืนแล้วหรือยัง → ไม่นับ
     var from = String(t.moveInDate || t.contractStart || '').slice(0, 10);
     if (from && from > monthEnd) return;
     heldIn += Math.max(0, Math.round(billNum_(t.depositSatang)));
+  });
+  // ย้ายห้อง: คืนเงินส่วนต่างที่บันทึกแล้ว (นับตั้งแต่วันที่คืน) · ส่วนต่างที่หักบิลเป็น RC หักเงินประกัน นับในบรรทัดข้างล่างตามวันที่ RC
+  transferRows_().forEach(function (tr) {
+    if (tr.status !== 'เสร็จ' || String(tr.moveDate || '') > monthEnd) return;
+    var dp = transferMeta_(tr).deposit || {};
+    if (dp.refund && dp.refund.date && String(dp.refund.date) <= monthEnd) heldOut += Math.round(billNum_(dp.refundSatang));
   });
   (payRows || []).forEach(function (p) {
     if (p.status !== 'ยืนยันแล้ว' || String(p.channel || '') !== MOVEOUT_DEDUCT_CHANNEL || String(p.payDate || '') > monthEnd) return;
@@ -317,7 +325,15 @@ function billReportCashCalc_(month, finRows, payRows, moveIns, bookings, tenanci
     var q = billInvParse_(r.meta, {}) || {};
     if (q.refund && monthOf(q.refund.date)) depositSummary.refunded += Math.round(billNum_(q.refundSatang));
   });
-  return { month: month, moveOuts: { items: mo, sum: moSum, note: 'ใบย้ายออก (RO) ที่ออกแล้วในเดือนนี้ — ข้อมูลประกอบ ยอดเงินจริงอยู่ในรายงานเงินสดแล้ว' }, depositSummary: depositSummary, days: days, totalIn: tin, totalOut: tout, balance: bal, skippedCancelled: skipped, empty: items.length === 0, deposits: { items: dep, total: depTotal, note: 'เงินประกันรับ (ไม่นับเป็นรายรับ — ไม่รวมในยอดข้างบน)' },
+  var trItems = [], tnMap = {}, tenants = tenantMap_();
+  (tenancies || []).forEach(function (t) { tnMap[String(t.id)] = t; });
+  transferRows_().forEach(function (tr) {
+    if (tr.status !== 'เสร็จ' || String(tr.moveDate || '').slice(0, 7) !== month) return;
+    var m = transferMeta_(tr), t0 = tnMap[String(tr.fromTenancyId)], tt = t0 ? tenants[String(t0.tenantId)] : null, dp = m.deposit || {};
+    trItems.push({ date: String(tr.moveDate), fromRoom: String(tr.fromRoom), toRoom: String(tr.toRoom), tenant: tt ? String(tt.name || '') : '', charges: Math.round(billNum_((m.charges || {}).amountSatang)), depositDiff: Math.round(billNum_(dp.diffSatang)), depositMode: String(dp.mode || ''), refund: Math.round(billNum_(dp.refundSatang)) });
+  });
+  trItems.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
+  return { month: month, transfers: { items: trItems, count: trItems.length, note: 'การย้ายห้องที่ทำเสร็จในเดือนนี้ — ข้อมูลประกอบ (ไม่ใช่ย้ายเข้า/ย้ายออก ไม่มีรายรับในตัวเอง ค่าใช้จ่ายห้องเดิมไปอยู่ในบิลถัดไป)' }, moveOuts: { items: mo, sum: moSum, note: 'ใบย้ายออก (RO) ที่ออกแล้วในเดือนนี้ — ข้อมูลประกอบ ยอดเงินจริงอยู่ในรายงานเงินสดแล้ว' }, depositSummary: depositSummary, days: days, totalIn: tin, totalOut: tout, balance: bal, skippedCancelled: skipped, empty: items.length === 0, deposits: { items: dep, total: depTotal, note: 'เงินประกันรับ (ไม่นับเป็นรายรับ — ไม่รวมในยอดข้างบน)' },
     depositDeducted: { items: nc.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; }), total: ncTotal, note: 'หักจากเงินประกัน (เป็นรายรับ แต่ไม่ใช่เงินสดเข้า — ไม่รวมในยอดเงินสดข้างบน)' },
     bookingFees: { items: bkf, total: bkfTotal, note: 'ค่าจองรับ (ไม่นับเป็นรายรับ — ไม่รวมในยอดข้างบน)' },
     bookingRefunds: { items: bkr, total: bkrTotal, note: 'คืนค่าจอง (ไม่นับเป็นรายจ่าย — ไม่รวมในยอดข้างบน) · ค่าจองที่ยึดลงรายรับอื่น ๆ แล้ว นับอยู่ในยอดข้างบน' } };

@@ -259,6 +259,7 @@ function serializeValue_(v, type) {
 
 /** เพิ่มแถวใหม่ คืน object ที่บันทึกแล้ว */
 function insertRow_(name, obj) {
+  if (name === SHEETS.TENANCIES) transferChainReset_();      // สายย้ายห้องจำไว้ — แก้ตารางการเข้าพักแล้วต้องอ่านใหม่
   var sh = ensureSheet_(name);
   var cols = SCHEMA[name];
   var row = cols.map(function (c) { return serializeValue_(obj[c.key], c.type); });
@@ -272,6 +273,7 @@ function insertRow_(name, obj) {
 
 /** เขียนทับแถวเดิมทั้งแถว */
 function updateRow_(name, rowNumber, obj) {
+  if (name === SHEETS.TENANCIES) transferChainReset_();      // สายย้ายห้องจำไว้ — แก้ตารางการเข้าพักแล้วต้องอ่านใหม่
   var sh = ensureSheet_(name);
   rowNumber = verifyRow_(sh, name, rowNumber, obj);
   var cols = SCHEMA[name];
@@ -286,6 +288,7 @@ function updateRow_(name, rowNumber, obj) {
 
 /** @param {Object=} expect แถวที่อ่านมา (ใส่ไว้เพื่อตรวจว่ายังเป็นรายการเดิมก่อนลบ) */
 function deleteRow_(name, rowNumber, expect) {
+  if (name === SHEETS.TENANCIES) transferChainReset_();      // สายย้ายห้องจำไว้ — แก้ตารางการเข้าพักแล้วต้องอ่านใหม่
   var sh = ensureSheet_(name);
   var at = verifyRow_(sh, name, rowNumber, expect);
   var key = sh.getRange(at, 1).getValue();       // รหัสของแถวที่ลบจริง (ส่งให้อีกฝั่งลบตาม)

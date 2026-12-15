@@ -6,7 +6,7 @@ const SRC = path.join(__dirname, '..', 'src');
 const order = ['Config.gs','Util.gs','Setup.gs','Users.gs','Auth.gs','Settings.gs','Drive.gs','Ocr.gs',
                'Seed.gs','Finance.gs','Backup.gs','Migrate.gs',
                'Debt.gs','Purchase.gs','Maintenance.gs','Building.gs','Dashboard.gs',
-               'BillCalc.gs','BillSettings.gs','BillMeterCalc.gs','BillMeters.gs','BillInvoices.gs','BillPayments.gs','BillReport.gs','BillPromptPay.gs','BillDoc.gs','HorgaImport.gs','Tenancy.gs','Contract.gs','Booking.gs','BookingCalendar.gs','MoveIn.gs','MoveOut.gs','MoveInWizard.gs','RoomCondition.gs','TenantDocs.gs','Sign.gs','Api.gs','Sync.gs','Web.gs','Notify.gs'];
+               'BillCalc.gs','BillSettings.gs','BillMeterCalc.gs','BillMeters.gs','BillInvoices.gs','BillPayments.gs','BillReport.gs','BillPromptPay.gs','BillDoc.gs','HorgaImport.gs','Tenancy.gs','Contract.gs','Booking.gs','BookingCalendar.gs','MoveIn.gs','MoveOut.gs','Transfer.gs','MoveInWizard.gs','RoomCondition.gs','TenantDocs.gs','Sign.gs','Api.gs','Sync.gs','Web.gs','Notify.gs'];
 order.forEach(f => vm.runInThisContext(fs.readFileSync(path.join(SRC, f), 'utf8'), { filename: f }));
 
 let pass = 0, fail = 0;
@@ -40,7 +40,7 @@ check('ทะเบียนห้อง 24 แถว', readRows_(SHEETS.ROOMS).
 check('setupSystem ซ้ำไม่สร้างห้องเกิน', (setupSystem(), readRows_(SHEETS.ROOMS).length), 24);
 
 console.log('\n── 2b. ตาราง Bill เก็บบน Cloudflare อย่างเดียว ──');
-check('BILL_SHEETS มี 20 ตาราง', BILL_SHEETS.length, 20);
+check('BILL_SHEETS มี 22 ตาราง', BILL_SHEETS.length, 22);
 check('ตาราง Bill ไม่ซิงก์', BILL_SHEETS.every(n => !syncable_(n)), true);
 check('Apps Script ไม่สร้างตาราง Bill', BILL_SHEETS.some(n => !!SpreadsheetApp.getActiveSpreadsheet().getSheetByName(n)), false);
 check('ส่งออกให้อีกฝั่งไม่มีตาราง Bill', BILL_SHEETS.some(n => n in syncExport_().sheets), false);
@@ -458,7 +458,7 @@ check('api bootstrap สำเร็จ', boot.ok, true);
 check('bootstrap ส่ง 24 ห้อง', boot.data.rooms.length, 24);
 check('bootstrap ส่งตัวเลือกหมวดหมู่', boot.data.schema.purchaseCategories.length > 5, true);
 check('api คำสั่งผิดคืน error', api('ไม่มีจริง').ok, false);
-check("api ทุก route เรียกได้", Object.keys(API_ROUTES).length, 178);
+check("api ทุก route เรียกได้", Object.keys(API_ROUTES).length, 185);
 
 console.log('\n── 10. รายรับ-รายจ่ายรายเดือน ──');
 check('นำเข้า 32 รายการ', readRows_(SHEETS.FINANCE).length, 32);
@@ -4652,7 +4652,7 @@ onCloudflare_ = () => true;
   const S = contractSanitize_;
 
   // ---- ตาราง/สิทธิ์ ----
-  check('ContractTemplates อยู่ใน BILL_SHEETS · ไม่ซิงก์ · Tenancies มีคอลัมน์ใหม่ต่อท้าย', [BILL_SHEETS.indexOf('ContractTemplates') >= 0, syncable_('ContractTemplates'), SCHEMA.Tenancies.slice(-5, -1).map(c => c.key), SCHEMA.ContractTemplates.map(c => c.key)],
+  check('ContractTemplates อยู่ใน BILL_SHEETS · ไม่ซิงก์ · Tenancies มีคอลัมน์ใหม่ต่อท้าย', [BILL_SHEETS.indexOf('ContractTemplates') >= 0, syncable_('ContractTemplates'), SCHEMA.Tenancies.slice(-7, -3).map(c => c.key), SCHEMA.ContractTemplates.map(c => c.key)],
     [true, false, ['templateId', 'contractHtml', 'contractHtmlAt', 'contractHtmlBy'], ['id', 'name', 'html', 'isDefault', 'archived', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy', 'history']]);
   const writes = ['contractTpl.save', 'contractTpl.remove', 'contractTpl.setDefault', 'contract.saveRoomText', 'contract.resetRoomText', 'contract.setTemplate'];
   const reads = ['contractTpl.list', 'contractTpl.get', 'contractTpl.fields', 'contractTpl.preview', 'contract.render'];
@@ -6763,6 +6763,593 @@ onCloudflare_ = () => true;
 }
 onCloudflare_ = _cfHost;
 
+console.log('\n── 2f-1. ย้ายห้อง (ขั้น 1-2 เซิร์ฟเวอร์): โครงสร้าง · สิทธิ์ · ห้องปลายทาง · กำหนดไว้ · ยืนยัน · เงินประกัน · ยกเลิก ──');
+onCloudflare_ = () => true;
+{
+  const as = (action, p) => api(action, Object.assign({ _key: adminKey }, p || {}));
+  const login = u => api('auth.login', { username: u, password: 'TestPass#2026' }).data.session;
+  const edS = login('invedit'), vwS = login('rptview');
+  const ed = (action, p) => api(action, Object.assign({ _session: edS }, p || {}));
+  const vw = (action, p) => api(action, Object.assign({ _session: vwS }, p || {}));
+  const props = PropertiesService.getScriptProperties();
+  const TODAY = todayIso_(), addD = n => tenAddDays_(TODAY, n), TMK = TODAY.slice(0, 7).replace('-', '');
+  const wipe = () => [SHEETS.MOVEIN_RECEIPTS, SHEETS.TENANCIES, SHEETS.TENANTS, SHEETS.BILL_INVOICES, SHEETS.BILL_PAYMENTS, SHEETS.FINANCE, SHEETS.BILL_METERS, SHEETS.BILL_ROOMS, SHEETS.ROOM_CONDITIONS,
+    SHEETS.BOOKINGS, SHEETS.ROOM_TRANSFERS, SHEETS.BILL_CARRY_LINES, SHEETS.HORGA_RECEIPTS].forEach(clearSheet_);
+  wipe();
+  ['RO', 'RD', 'RC', 'RB'].forEach(pf => props.deleteProperty('BILL_' + pf + '_HW_' + TMK));
+  horgaSeqReset_();
+
+  // ---- โครงสร้าง ----
+  check('ตารางใหม่ RoomTransfers/BillCarryLines อยู่ใน SHEETS + BILL_SHEETS (ไม่ซิงก์) · Tenancies มี movedFrom/movedTo ท้ายตาราง',
+    [BILL_SHEETS.indexOf('RoomTransfers') >= 0, BILL_SHEETS.indexOf('BillCarryLines') >= 0, syncable_('RoomTransfers'), syncable_('BillCarryLines'),
+      SCHEMA.Tenancies.slice(-2).map(c => c.key)], [true, true, false, false, ['movedFromTenancyId', 'movedToTenancyId']]);
+
+  // ---- เส้นทาง/สิทธิ์ ----
+  const acts = ['transfer.get', 'transfer.save', 'transfer.confirm', 'transfer.cancel', 'transfer.refund', 'transfer.carry.save'];
+  check('คำสั่ง transfer.* ครบมีเส้นทาง · ทั้งหมด ADMIN เท่านั้น · คำสั่งเขียน = WRITE+MUTATING (get ไม่ใช่)',
+    [acts.filter(a => typeof API_ROUTES[a] !== 'function').length, acts.every(a => ADMIN_ONLY_ACTIONS.test(a)), acts.map(a => WRITE_ACTIONS.test(a) && MUTATING_ACTIONS.test(a))],
+    [0, true, [false, true, true, true, true, true]]);
+  check('ผู้แก้ไข/ผู้ดูอย่างเดียวเรียก transfer.* ไม่ได้', acts.map(a => [ed(a, { tenancyId: 'x', id: 'x' }).ok, vw(a, { tenancyId: 'x', id: 'x' }).ok]).reduce((s, r) => s.concat(r), []).every(v => v === false), true);
+  check('ใช้ไม่ได้นอก Cloudflare', (() => { onCloudflare_ = _cfHost; const r = [as('transfer.get', { tenancyId: 'x' }).ok, as('transfer.confirm', { tenancyId: 'x' }).ok]; onCloudflare_ = () => true; return r; })(), [false, false]);
+
+  // ---- ตัวช่วย ----
+  const mk = (room, name, extra) => { const r = as('tenancy.save', { record: Object.assign({ room: room, tenant: { name: name, phone: '0812345678' }, moveInDate: '2026-10-01', contractStart: '2026-10-01', contractMonths: 12 }, extra || {}) }); if (!r.ok) throw new Error(room + ' ' + r.error); return r.data.tenancy.id; };
+  const mkRd = (tn, satang) => { const d = as('movein.draft.save', { record: { tenancyId: tn, kind: 'RD', lines: [{ key: 'deposit', label: 'เงินประกัน', satang: satang }] } }); return as('movein.confirm', { id: d.data.receipt.id, payDate: TODAY, channel: 'เงินสด', expectUpdatedAt: d.data.receipt.updatedAt }); };
+  const tnRow = id => findRow_(SHEETS.TENANCIES, id);
+  const roomRow = r => readRows_(SHEETS.ROOMS).filter(x => x.room === r)[0];
+  const carryOf = tid => readRows_(SHEETS.BILL_CARRY_LINES).filter(c => c.transferId === tid);
+  const issuedRc = () => readRows_(SHEETS.MOVEIN_RECEIPTS).filter(r => r.status === 'ออกแล้ว');
+  const mt = (id, room, type, month, value, readAt) => insertRow_(SHEETS.BILL_METERS, { id: id, room: room, kind: 'ไฟ', month: month, type: type, value: value, readAt: readAt, status: 'มีผู้เช่า', photo: '', note: '', history: '', updatedBy: 'a', updatedAt: '2026-10-01T00:00:00.000Z' });
+  const billRoom = room => insertRow_(SHEETS.BILL_ROOMS, { room: room, rentRoom: 3000, rentFurniture: 0, elecMethod: 'คิดตามจริง', elecRate: 8, elecParams: '{}', waterMethod: '', waterRate: '' });
+  const rooms = (g, r) => g.data.rooms.filter(x => x.room === r)[0];
+
+  // ---- ห้องปลายทาง ----
+  const TA = mk('311', 'ผู้เช่า เอฟหนึ่ง'), TB = mk('314', 'ผู้เช่า เอฟสอง'), TC = mk('316', 'ผู้เช่า เอฟสาม'), TD = mk('211', 'ผู้เช่า เอฟสี่');
+  mkRd(TA, 300000);
+  as('tenancy.end', { id: TB, moveOutDate: addD(5), reason: 'ย้ายตามแผน' });
+  const bkTenant = as('tenant.save', { record: { name: 'ผู้จอง เอฟ' } }).data.tenant.id;
+  const bk = as('booking.save', { record: { room: '315', tenantId: bkTenant, channel: 'โทร', expectedMoveIn: addD(3), feeSatang: 0 } });
+  check('เตรียมข้อมูล: จองห้อง 315 ได้', bk.ok, true);
+  const sD = as('transfer.save', { tenancyId: TD, toRoom: '215', moveDate: addD(2) });
+  check('กำหนดย้ายห้องล่วงหน้า 211 → 215: ok · สถานะ กำหนดไว้ · การเข้าพักยังอยู่ · ห้อง 211 ยังมีผู้เช่า',
+    [sD.ok, sD.data.transfer.status, tnRow(TD).status, roomRow('211').status === 'ว่าง'], [true, 'กำหนดไว้', 'active', false]);
+  readRows_(SHEETS.ROOMS).forEach(x => { if (x.status === 'มีผู้เช่า' && !readRows_(SHEETS.TENANCIES).some(t => t.room === x.room && t.status === 'active')) updateRow_(SHEETS.ROOMS, x._row, Object.assign({}, x, { status: 'ว่าง', tenant: '', phone: '', moveIn: '' })); });      // ผังห้องที่บอกมีผู้เช่าแต่ไม่มีทะเบียน ย้ายเข้าไม่ได้ → ล้างก่อนทดสอบ
+  const g1 = as('transfer.get', { tenancyId: TA, moveDate: TODAY });
+  check('transfer.get: ห้องเดิมไม่อยู่ในรายการ · 312 ว่าง เลือกได้ · 316 มีผู้เช่า · 315 มีการจอง · 215 กันไว้ย้ายห้อง',
+    [g1.ok, !rooms(g1, '311'), rooms(g1, '312').label + '/' + rooms(g1, '312').selectable, rooms(g1, '316').label + '/' + rooms(g1, '316').selectable, rooms(g1, '315').label + '/' + rooms(g1, '315').selectable, rooms(g1, '215').label + '/' + rooms(g1, '215').selectable],
+    [true, true, 'ว่าง/true', 'มีผู้เช่า/false', 'มีการจอง/false', 'กันไว้ย้ายห้อง/false']);
+  check('ห้อง 314 ผู้เช่าย้ายออกใน 5 วัน: ย้ายวันนี้เลือกไม่ได้ · ย้ายหลังวันนั้นเลือกได้ · ป้าย "ว่างวันที่ dd/mm/yyyy"',
+    [rooms(g1, '314').selectable, /^ว่างวันที่ \d\d\/\d\d\/\d{4}$/.test(rooms(g1, '314').label), rooms(as('transfer.get', { tenancyId: TA, moveDate: addD(6) }), '314').selectable], [false, true, true]);
+  check('ห้องเดิมมีเงินประกัน: transfer.get เห็นเงินประกัน 300000', [g1.data.depositPlan.availSatang, g1.data.canTransfer], [300000, true]);
+  check('ปลายทางที่เลือกไม่ได้ → ปฏิเสธทั้งตอนกำหนดไว้/ยืนยัน: มีผู้เช่า · จอง · กันไว้ · ห้องเดิม · ห้องที่ไม่มี',
+    ['316', '315', '215', '311', '999'].map(r => [as('transfer.save', { tenancyId: TA, toRoom: r, moveDate: addD(3) }).ok, as('transfer.confirm', { tenancyId: TA, toRoom: r, moveDate: TODAY }).ok]).reduce((s, x) => s.concat(x), []).every(v => v === false), true);
+  check('ย้ายห้องย้อนหลังด้วย save ไม่ได้', as('transfer.save', { tenancyId: TA, toRoom: '312', moveDate: addD(-1) }).ok, false);
+  const sA = as('transfer.save', { tenancyId: TA, toRoom: '312', moveDate: addD(3), note: 'ทดสอบ' });
+  check('กำหนด 311 → 312 ได้ · ซ้ำของการเข้าพักเดียวกันไม่ได้ · แก้ id เดิมได้ (เปลี่ยนวัน)',
+    [sA.ok, as('transfer.save', { tenancyId: TA, toRoom: '312', moveDate: addD(4) }).ok, as('transfer.save', { id: sA.data.transfer.id, toRoom: '312', moveDate: addD(4) }).data.transfer.moveDate], [true, false, addD(4)]);
+  check('ห้องที่กันไว้: จองห้อง/เข้าพักใหม่/กำหนดย้ายห้องของรายอื่นเข้าห้อง 312 ไม่ได้ (ทั้งสามทาง)',
+    [as('booking.save', { record: { room: '312', tenantId: bkTenant, channel: 'โทร', expectedMoveIn: addD(9), feeSatang: 0 } }).ok,
+      as('tenancy.save', { record: { room: '312', tenant: { name: 'คนใหม่ เอฟ' }, moveInDate: TODAY, contractStart: TODAY, contractMonths: 12 } }).ok,
+      as('transfer.save', { tenancyId: TC, toRoom: '312', moveDate: addD(8) }).ok], [false, false, false]);
+  check('การเข้าพักที่มีการย้ายห้องรออยู่: ตั้งวันย้ายออก/ออกใบ RO/ลบไม่ได้',
+    [as('tenancy.end', { id: TA, moveOutDate: addD(20) }).ok, as('moveout.draft.save', { tenancyId: TA, mode: 'normal', moveOutDate: TODAY, lines: [] }).ok, as('tenancy.remove', { id: TA, reason: 'ทดสอบลบ' }).ok], [false, false, false]);
+  check('ยืนยันก่อนถึงวันย้ายไม่ได้ (วันย้ายในอนาคต)', as('transfer.confirm', { id: sA.data.transfer.id }).ok, false);
+  const cal = as('booking.calendar', { from: addD(-2), to: addD(20) }).data;
+  const seg = (r, t) => cal.rooms.filter(x => x.room === r)[0].segments.filter(s => s.type === t)[0];
+  check('ปฏิทิน: 312 มีช่วง transfer_in จากวันย้าย · 311 occupied สิ้นสุดวันย้าย + moving_out',
+    [seg('312', 'transfer_in') && seg('312', 'transfer_in').from, seg('311', 'occupied').to, seg('311', 'moving_out') && seg('311', 'moving_out').to], [addD(4), addD(4), addD(4)]);
+  check('transfer.get ของการเข้าพักที่มีการย้ายที่กำหนดไว้: แสดง scheduled · 312 เลือกได้ (ไม่นับว่าถูกกันโดยตัวเอง)', (() => { const g = as('transfer.get', { tenancyId: TA, moveDate: addD(4) }); return [g.data.scheduled.id === sA.data.transfer.id, rooms(g, '312').selectable]; })(), [true, true]);
+  const cX = as('transfer.cancel', { id: sA.data.transfer.id });
+  check('ยกเลิกการย้ายที่กำหนดไว้ ไม่ต้องใส่เหตุผล · ห้อง 312 กลับมาเลือกได้ · ยกเลิกซ้ำไม่ได้',
+    [cX.ok, cX.data.transfer.status, cX.data.reversed, rooms(as('transfer.get', { tenancyId: TA }), '312').selectable, as('transfer.cancel', { id: sA.data.transfer.id }).ok], [true, 'ยกเลิก', false, true, false]);
+  as('transfer.cancel', { id: sD.data.transfer.id });
+
+  // ================= A: ย้ายทันที 311 → 312 (เงินประกันเพิ่ม เก็บ RD) =================
+  billRoom('311'); billRoom('312');
+  mt('MT-f1', '311', 'ตั้งต้น', '2026-10', 1000, '2026-10-01');
+  const nameA = findRow_(SHEETS.TENANTS, tnRow(TA).tenantId).name;
+  const base = { tenancyId: TA, toRoom: '312', moveDate: TODAY, meterElecAfter: 1050, lines: [{ key: 'clean_0', label: 'ค่าทำความสะอาด', satang: 50000 }, { key: 'asset_0', label: 'แอร์เสียหาย', satang: 300000 }],
+    newMeterElec: 2000, assetOut: [{ label: 'แอร์', present: true, ok: false, note: 'พัง', photos: [] }], assetIn: [{ label: 'แอร์', present: true, ok: true, note: '', photos: [] }],
+    deposit: { newSatang: 500000, diffMode: 'rd', rd: { channel: 'เงินสด' } } };
+  const gp = as('transfer.get', base);
+  check('ดูตัวอย่าง: ค่าไฟ 400 บาท + ทำความสะอาด + ทรัพย์สิน เป็นรายการยกยอด 3 บรรทัด · แผนเงินประกัน rd ส่วนต่าง 200000',
+    [gp.data.calc.ok, gp.data.calc.carry.map(c => c.key + ':' + c.amountSatang), gp.data.depositPlan.mode, gp.data.depositPlan.diffSatang, gp.data.depositPlan.newTotalSatang],
+    [true, ['move_elec:40000', 'move_clean:50000', 'move_damage:แอร์เสียหาย:300000'], 'rd', 200000, 500000]);
+  check('เงินประกันห้องใหม่สูงกว่าเดิมแต่ไม่เลือกช่องทางรับเงิน → ปฏิเสธ ไม่เปลี่ยนอะไร',
+    [as('transfer.confirm', Object.assign({}, base, { deposit: { newSatang: 500000, diffMode: 'rd', rd: {} } })).ok, tnRow(TA).status, readRows_(SHEETS.BILL_CARRY_LINES).length, readRows_(SHEETS.ROOM_TRANSFERS).filter(r => r.status === 'เสร็จ').length], [false, 'active', 0, 0]);
+  const cfA = as('transfer.confirm', base);
+  check('ยืนยันย้ายห้อง 311 → 312 สำเร็จ', [cfA.ok, cfA.error], [true, undefined]);
+  const NA = cfA.ok ? cfA.data.tenancy.id : '', trA = cfA.ok ? cfA.data.transfer : { meta: {} };
+  check('การเข้าพักเดิมจบ (เหตุผล ย้ายห้อง · วันย้าย=วันนี้ · ชี้การเข้าพักใหม่ · ไม่มี RO) · ห้อง 311 ว่าง',
+    [tnRow(TA).status, tnRow(TA).endReason, tnRow(TA).moveOutDate, tnRow(TA).movedToTenancyId === NA, tnRow(TA).roId, roomRow('311').status, roomRow('311').tenant, readRows_(SHEETS.MOVEIN_RECEIPTS).filter(r => r.kind === 'RO').length], ['ended', 'ย้ายห้อง', TODAY, true, '', 'ว่าง', '', 0]);
+  const nn = tnRow(NA);
+  check('การเข้าพักใหม่: ห้อง 312 · ผู้เช่าคนเดิม · เข้าพักวันย้าย · ชี้ที่มา · สัญญาเดิมคัดลอก · ห้อง 312 มีผู้เช่า (เขียนกลับทะเบียนห้อง)',
+    [nn.room, nn.tenantId === tnRow(TA).tenantId, nn.status, nn.moveInDate, nn.movedFromTenancyId === TA, nn.contractEnd === tnRow(TA).contractEnd, nn.contractMonths, roomRow('312').status, roomRow('312').tenant === nameA, roomRow('312').moveIn],
+    ['312', true, 'active', TODAY, true, true, 12, 'มีผู้เช่า', true, TODAY]);
+  check('รายการยกยอด 3 รายการ (ไฟ · ทำความสะอาด · ทรัพย์สิน) ผูกกับการเข้าพักใหม่ สถานะ รอ',
+    [carryOf(trA.id).map(c => c.key + ':' + c.amountSatang + ':' + c.status + ':' + (c.tenancyId === NA)).join('|')], ['move_elec:40000:รอ:true|move_clean:50000:รอ:true|move_damage:แอร์เสียหาย:300000:รอ:true']);
+  const mtr = readRows_(SHEETS.BILL_METERS);
+  check('มิเตอร์: เลขย้ายออกห้อง 311 = 1050 (ชนิด ย้ายออก ผูกการเข้าพักเดิม) · เลขตั้งต้นห้อง 312 = 2000 เดือนที่ย้าย',
+    [mtr.filter(m => m.room === '311' && m.type === 'ย้ายออก').map(m => m.value + '@' + m.note), mtr.filter(m => m.room === '312' && m.type === 'ตั้งต้น').map(m => m.value + '@' + m.month + '@' + m.readAt)], [['1050@' + TA], ['2000@' + TODAY.slice(0, 7) + '@' + TODAY]]);
+  check('สภาพห้อง: ออกของการเข้าพักเดิม · เข้าของการเข้าพักใหม่',
+    [!!roomCondFind_(TA, 'out'), !!roomCondFind_(NA, 'in'), !!roomCondFind_(NA, 'out'), trA.meta.cond.outCreated, trA.meta.cond.inCreated], [true, true, false, true, true]);
+  const rdN = readRows_(SHEETS.MOVEIN_RECEIPTS).filter(r => r.kind === 'RD' && r.tenancyId === NA)[0];
+  check('เงินประกัน: ออก RD ส่วนต่าง 200000 ให้การเข้าพักใหม่ (ออกแล้ว มีเลข) · เงินประกันรวมของห้องใหม่ 500000 · ไม่ลง Finance', [rdN && rdN.status, rdN && rdN.amountSatang, !!(rdN && rdN.docNo), moveOutDeposit_(nn, issuedRc()).satang, tnRow(NA).depositSatang, readRows_(SHEETS.FINANCE).length],
+    ['ออกแล้ว', 200000, true, 500000, 500000, 0]);
+  check('ไม่ต้องสรุปเงินประกันของห้องเดิม (depositPending=false) · การย้ายห้อง เสร็จ ชี้ทั้งสองการเข้าพัก · meta เก็บ RD',
+    [tenancyDepositPending_(tnRow(TA), TODAY), trA.status, trA.fromTenancyId === TA, trA.toTenancyId === NA, trA.meta.deposit.rd.docNo === rdN.docNo, trA.meta.deposit.heldSatang], [false, 'เสร็จ', true, true, true, 300000]);
+  check('ยืนยันซ้ำของการเข้าพักที่จบแล้วไม่ได้ · ใบย้ายออก/หักบิลของการเข้าพักเดิมไม่ได้',
+    [as('transfer.confirm', base).ok, as('moveout.draft.save', { tenancyId: TA, mode: 'normal', moveOutDate: TODAY, lines: [] }).ok, as('moveout.deduct', { tenancyId: TA, invoiceId: 'x', satang: 1 }).ok], [false, false, false]);
+  const gN = as('transfer.get', { tenancyId: NA });
+  check('transfer.get ของการเข้าพักใหม่: เห็นประวัติการย้าย 1 รายการ + รายการยกยอด 3 รายการ · ย้ายต่อได้ (canTransfer) · เงินประกัน 500000', [gN.data.chain.length, gN.data.carry.length, gN.data.canTransfer, gN.data.depositPlan.availSatang], [1, 3, true, 500000]);
+  check('moveout.get ของการเข้าพักใหม่: เงินประกันที่ตามมา + RD = 500000', as('moveout.get', { tenancyId: NA }).data.deposit.satang, 500000);
+
+  // ---- รายการยกยอด: แก้/ลบ/เพิ่ม ----
+  const cl = carryOf(trA.id);
+  const cMan = as('transfer.carry.save', { tenancyId: NA, label: 'ส่วนต่างค่าเช่า', amountSatang: -20000 });
+  check('เพิ่มรายการยกยอดเอง (manual) ติดลบได้ · แก้ยอดรายการค่าไฟเป็นติดลบไม่ได้ · แก้ชื่อ/ยอดบวกได้ · ลบ (ยกเลิก) ได้',
+    [cMan.ok, cMan.data && cMan.data.carry.key, as('transfer.carry.save', { id: cl[0].id, amountSatang: -100 }).ok, as('transfer.carry.save', { id: cl[0].id, amountSatang: 45000, label: 'ค่าไฟ (แก้)' }).data.carry.amountSatang, as('transfer.carry.save', { id: cMan.data.carry.id, delete: true }).data.carry.status],
+    [true, 'manual', false, 45000, 'ยกเลิก']);
+  check('ผู้แก้ไข/ผู้ดูแก้รายการยกยอดไม่ได้ · เพิ่มให้การเข้าพักที่ไม่ได้ย้ายมาไม่ได้', [ed('transfer.carry.save', { id: cl[0].id, amountSatang: 1 }).ok, as('transfer.carry.save', { tenancyId: TB, label: 'x', amountSatang: 100 }).ok], [false, false]);
+  as('transfer.carry.save', { id: cl[0].id, amountSatang: 40000, label: cl[0].label });
+
+  // ================= B: ย้ายต่อ 312 → 112 (เงินประกันตามไป) =================
+  billRoom('112');
+  const cfB = as('transfer.confirm', { tenancyId: NA, toRoom: '112', moveDate: TODAY, noElec: true, lines: [] });
+  const NB = cfB.ok ? cfB.data.tenancy.id : '';
+  check('ย้ายต่อ 312 → 112: สำเร็จ · เงินประกันสะสม 500000 ตามไปห้องที่สาม · การเข้าพักที่สองจบ ย้ายห้อง · ห้อง 312 ว่าง · รายการยกยอดที่ค้างส่งต่อให้การเข้าพักที่สาม',
+    [cfB.ok, NB && moveOutDeposit_(tnRow(NB), issuedRc()).satang, tnRow(NA).endReason, roomRow('312').status, roomRow('112').status, readRows_(SHEETS.BILL_CARRY_LINES).filter(c => c.tenancyId === NB && c.status === 'รอ').length], [true, 500000, 'ย้ายห้อง', 'ว่าง', 'มีผู้เช่า', 3]);
+  check('การเข้าพักที่สามถือเงินประกันที่ตามมา (source transfer) 500000', NB ? [moveOutDeposit_(tnRow(NB), []).source, moveOutDeposit_(tnRow(NB), []).satang] : ['ไม่มีการเข้าพักที่สาม', 0], ['transfer', 500000]);
+
+  // ================= C: เงินประกันลดลง — คืนเงิน · ลดในบิลถัดไป =================
+  const TX = mk('411', 'ผู้เช่า เอฟห้า'), TY = mk('111', 'ผู้เช่า เอฟหก');
+  mkRd(TX, 300000); mkRd(TY, 300000);
+  const cfX = as('transfer.confirm', { tenancyId: TX, toRoom: '412', moveDate: TODAY, noElec: true, lines: [], deposit: { newSatang: 100000 } });
+  const NX = cfX.ok ? cfX.data.tenancy.id : '';
+  check('เงินประกันลดลง (ค่าเริ่มต้น = คืนเงิน): คืน 200000 · ห้องใหม่ถือ 100000 · ยังไม่ได้บันทึกว่าคืนแล้ว · ไม่มี RD · ไม่มีรายการยกยอดติดลบ',
+    [cfX.ok, cfX.data.transfer.meta.deposit.mode, cfX.data.transfer.meta.deposit.refundSatang, cfX.data.transfer.meta.deposit.refund, NX && moveOutDeposit_(tnRow(NX), []).satang, readRows_(SHEETS.MOVEIN_RECEIPTS).filter(r => r.kind === 'RD' && r.tenancyId === NX).length, readRows_(SHEETS.BILL_CARRY_LINES).filter(c => c.tenancyId === NX).length],
+    [true, 'refund', 200000, null, 100000, 0, 0]);
+  const rf = as('transfer.refund', { id: cfX.data.transfer.id, date: TODAY, channel: 'โอน', note: 'ทดสอบ' });
+  check('บันทึกคืนเงินประกัน: ok · เก็บวันที่/ช่องทาง · ไม่ลง Finance · วันอนาคต/ช่องทางผิดไม่ได้ · ล้างได้',
+    [rf.ok, rf.data.transfer.meta.deposit.refund.channel, readRows_(SHEETS.FINANCE).length, as('transfer.refund', { id: cfX.data.transfer.id, date: addD(2), channel: 'โอน' }).ok, as('transfer.refund', { id: cfX.data.transfer.id, date: TODAY, channel: 'xx' }).ok, as('transfer.refund', { id: cfX.data.transfer.id, clear: true }).data.transfer.meta.deposit.refund],
+    [true, 'โอน', 0, false, false, null]);
+  const cfY = as('transfer.confirm', { tenancyId: TY, toRoom: '114', moveDate: TODAY, noElec: true, lines: [], newMeterElec: 500, deposit: { newSatang: 200000, diffMode: 'carry' } });
+  const NY = cfY.ok ? cfY.data.tenancy.id : '';
+  check('เงินประกันลดลง เลือกลดในบิลถัดไป: ไม่มีรายการยกยอดติดลบ · ห้องใหม่ถือเงินประกันเต็ม 300000 · ส่วนต่างรอหักบิล 100000 · ไม่มีการคืนเงิน',
+    [cfY.ok, carryOf(cfY.data.transfer.id).length, NY && moveOutDeposit_(tnRow(NY), []).satang, cfY.data.transfer.meta.deposit.refundSatang, cfY.data.transfer.meta.deposit.offsetSatang, cfY.data.transfer.offsetPending], [true, 0, 300000, 0, 100000, 100000]);
+  const mcY = as('transfer.carry.save', { tenancyId: NY, label: 'ทดสอบยกยอดเอง', amountSatang: 50000 });
+  const mcNeg = as('transfer.carry.save', { tenancyId: NY, label: 'ส่วนลดเอง', amountSatang: -20000 });
+  const cY = cfY.ok ? carryOf(cfY.data.transfer.id).concat(readRows_(SHEETS.BILL_CARRY_LINES).filter(c => c.tenancyId === NY && c.key === 'manual')) : [];
+  check('รายการยกยอด manual เพิ่มเองได้ · ติดลบ (ส่วนลด) ได้', [mcY.ok, mcNeg.ok, mcNeg.ok && mcNeg.data.carry.amountSatang], [true, true, -20000]);
+  as('transfer.carry.save', { id: mcNeg.data.carry.id, delete: true });
+  check('เงินประกันห้องใหม่: ใส่ติดลบไม่ได้ · โหมดไม่ตรงกับส่วนต่างไม่ได้',
+    [as('transfer.get', { tenancyId: NY, deposit: { newSatang: -1 } }).data.depositError ? 1 : 0, as('transfer.confirm', { tenancyId: NY, toRoom: '115', moveDate: TODAY, noElec: true, deposit: { newSatang: 400000, diffMode: 'refund' } }).ok], [1, false]);
+
+  // ---- ยกเลิกการย้ายที่เสร็จแล้ว ----
+  const tidY = cfY.data.transfer.id;
+  insertRow_(SHEETS.BILL_INVOICES, { id: 'BI-2fY', month: TODAY.slice(0, 7), room: '114', tenant: 'x', tenancyId: NY, status: 'ออกแล้ว', docNo: 'INV' + TMK + '900001', issueDate: TODAY, dueDate: TODAY, lines: JSON.stringify([{ key: 'carry', carryId: cY[0].id, satang: 50000 }]), extras: '[]', subtotal: 50000, roundAdjust: 0, total: 50000, issuedBy: 'a', issuedAt: TODAY + 'T00:00:00Z' });
+  check('รายการยกยอดที่ถูกบิลอ้าง: แก้ไม่ได้ · มีสถานะใช้แล้วใน transfer.get · ยกเลิกการย้ายไม่ได้ (ปฏิเสธ ไม่เปลี่ยนอะไร)',
+    [as('transfer.carry.save', { id: cY[0].id, amountSatang: -5 }).ok, as('transfer.get', { tenancyId: NY }).data.carry.filter(c => c.used).length, as('transfer.cancel', { id: tidY, reason: 'ทดสอบยกเลิก' }).ok, tnRow(NY).status, tnRow(TY).status], [false, 1, false, 'active', 'ended']);
+  check('ยกเลิกการย้ายที่เสร็จแล้วต้องมีเหตุผลอย่างน้อย 3 ตัวอักษร', as('transfer.cancel', { id: tidY, reason: 'ก' }).ok, false);
+  deleteRow_(SHEETS.BILL_INVOICES, findRow_(SHEETS.BILL_INVOICES, 'BI-2fY')._row, findRow_(SHEETS.BILL_INVOICES, 'BI-2fY'));
+  insertRow_(SHEETS.BILL_PAYMENTS, { id: 'BP-2fY', status: 'ยืนยันแล้ว', docNo: 'RC' + TMK + '900001', room: '114', payer: 'x', payerTenancyId: NY, payDate: TODAY, amount: 100, channel: 'เงินสด', allocations: '[]', creditAdded: 100, history: '[]', updatedAt: TODAY + 'T00:00:00Z' });
+  check('มีใบเสร็จรับเงินของการเข้าพักใหม่ → ยกเลิกการย้ายไม่ได้', as('transfer.cancel', { id: tidY, reason: 'ทดสอบยกเลิก' }).ok, false);
+  deleteRow_(SHEETS.BILL_PAYMENTS, findRow_(SHEETS.BILL_PAYMENTS, 'BP-2fY')._row, findRow_(SHEETS.BILL_PAYMENTS, 'BP-2fY'));
+  const cnY = as('transfer.cancel', { id: tidY, reason: 'ย้ายผิดห้อง' });
+  check('ยกเลิกการย้ายที่เสร็จแล้ว (ไม่มีบิล/ใบเสร็จ/RD): ย้อนทั้งชุด — การเข้าพักเดิมกลับมา active · การเข้าพักใหม่ถูกลบ · ห้องกลับสภาพเดิม',
+    [cnY.ok, cnY.data && cnY.data.reversed, tnRow(TY).status, tnRow(TY).moveOutDate, tnRow(TY).endReason, tnRow(TY).movedToTenancyId, tnRow(NY).status + ':' + tnRow(NY).endReason + ':' + (tnRow(NY).movedFromTenancyId || '-'), roomRow('111').status, roomRow('114').status, roomRow('111').tenant === findRow_(SHEETS.TENANTS, tnRow(TY).tenantId).name],
+    [true, true, 'active', '', '', '', 'ended:ยกเลิกการย้ายห้อง:-', 'มีผู้เช่า', 'ว่าง', true]);
+  check('ย้อนการย้ายห้อง: การเข้าพักห้องใหม่ไม่ถูกลบแต่ไม่อยู่ในประวัติห้อง/ผู้เช่า/สายย้ายห้อง', [as('tenancy.listRoom', { room: '114' }).data.tenancies.length, as('tenant.get', { id: tnRow(TY).tenantId }).data.tenancies.some(t => t.id === NY), transferChainHasDescendant_(TY)], [0, false, false]);
+  check('ย้อนแล้ว: รายการยกยอดถูกยกเลิก · เลขมิเตอร์ตั้งต้นห้องใหม่ถูกลบ · การย้ายสถานะ ยกเลิก · ย้ายใหม่ได้อีก',
+    [carryOf(tidY).map(c => c.status).join(), readRows_(SHEETS.BILL_METERS).filter(m => m.room === '114').length, findRow_(SHEETS.ROOM_TRANSFERS, tidY).status, as('transfer.get', { tenancyId: TY }).data.canTransfer], ['ยกเลิก,ยกเลิก', 0, 'ยกเลิก', true]);
+
+  // ================= D: พังกลางทาง → ย้อนทุกอย่าง =================
+  const TZ = mk('115', 'ผู้เช่า เอฟเจ็ด');
+  mkRd(TZ, 300000);
+  mt('MT-f2', '115', 'ตั้งต้น', '2026-10', 1000, '2026-10-01'); billRoom('115');
+  const snap = () => JSON.stringify([readRows_(SHEETS.TENANCIES).map(t => t.id + t.status + t.room).sort(), readRows_(SHEETS.BILL_METERS).map(m => m.id).sort(), readRows_(SHEETS.BILL_CARRY_LINES).length, readRows_(SHEETS.ROOM_TRANSFERS).length, readRows_(SHEETS.ROOM_CONDITIONS).length, issuedRc().length, roomRow('115').status, roomRow('216').status]);
+  const before = snap();
+  const _mm = moveInMeters_; moveInMeters_ = function () { throw new Error('จำลองมิเตอร์พัง'); };
+  const bad = as('transfer.confirm', { tenancyId: TZ, toRoom: '216', moveDate: TODAY, meterElecAfter: 1010, lines: [{ key: 'clean_0', label: 'ทำความสะอาด', satang: 1000 }], newMeterElec: 5, assetOut: [{ label: 'แอร์', present: true, ok: true, note: '', photos: [] }], deposit: { newSatang: 400000, diffMode: 'rd', rd: { channel: 'เงินสด' } } });
+  moveInMeters_ = _mm;
+  check('พังกลางทาง (เลขมิเตอร์ห้องใหม่) → ปฏิเสธ · ไม่เหลืออะไรค้าง (การเข้าพัก/มิเตอร์/รายการยกยอด/การย้าย/สภาพห้อง/ใบ/ห้อง เหมือนก่อน)', [bad.ok, /จำลองมิเตอร์พัง/.test(bad.error || ''), snap() === before], [false, true, true]);
+  const _sync = tenancySyncRoomRow_; let nth = 0;
+  tenancySyncRoomRow_ = function (r) { nth++; if (nth === 1) throw new Error('จำลองห้องพัง'); return _sync(r); };
+  const bad2 = as('transfer.confirm', { tenancyId: TZ, toRoom: '216', moveDate: TODAY, meterElecAfter: 1010, lines: [] });
+  tenancySyncRoomRow_ = _sync;
+  check('พังตอนเขียนทะเบียนห้อง → ย้อนครบ (รวมเลขมิเตอร์ย้ายออก)', [bad2.ok, snap() === before], [false, true]);
+  const ok2 = as('transfer.confirm', { tenancyId: TZ, toRoom: '216', moveDate: TODAY, meterElecAfter: 1010, lines: [], contract: { mode: 'new', templateId: 'ไม่มีจริง' } });
+  check('ทำสัญญาใหม่โดยเลือกแม่แบบที่ไม่มี → ปฏิเสธ ไม่เปลี่ยนอะไร', [ok2.ok, snap() === before], [false, true]);
+  clearSheet_(SHEETS.CONTRACT_TEMPLATES);
+  as('contractTpl.save', { name: 'แม่แบบทดสอบ 2f', html: '<p>ข้อตกลงทดสอบ</p>' });
+  const tpl = readRows_(SHEETS.CONTRACT_TEMPLATES)[0];
+  check('มีแม่แบบสัญญาให้เลือก (เพื่อทดสอบทำสัญญาใหม่)', !!tpl, true);
+  const okC = tpl ? as('transfer.confirm', { tenancyId: TZ, toRoom: '216', moveDate: TODAY, meterElecAfter: 1010, lines: [], contract: { mode: 'new', templateId: tpl.id, contractStart: TODAY, contractMonths: 6 } }) : { ok: true, data: { tenancy: { id: '' } } };
+  const nz = tpl ? tnRow(okC.data.tenancy.id) : {};
+  check('ทำสัญญาใหม่จากแม่แบบ: สัญญาเริ่มวันย้าย 6 เดือน · ข้อความเฉพาะห้องไม่ถูกคัดลอก', tpl ? [okC.ok, nz.contractStart, nz.contractMonths, nz.contractEnd === tenContractEnd_(TODAY, 6), nz.templateId === tpl.id, nz.contractHtml] : [true, TODAY, 6, true, true, ''], [true, TODAY, 6, true, true, '']);
+
+  // ---- ไฟล์สำรอง ----
+  const dump = billBackupDump_();
+  check('ไฟล์สำรองมี RoomTransfers และ BillCarryLines · ไม่มีชื่อผู้เช่าในตารางย้ายห้อง',
+    [!!dump.sheets.RoomTransfers && dump.sheets.RoomTransfers.length > 0, !!dump.sheets.BillCarryLines && dump.sheets.BillCarryLines.length > 0, JSON.stringify(dump.sheets.RoomTransfers).indexOf(nameA) < 0], [true, true, true]);
+  wipe();
+}
+console.log('\n── 2f-2. ย้ายห้อง (ขั้น 3): บิลเดือนที่ย้าย · รายการยกยอดเข้าบิล · ห้องเดิมเป็นฝ่ายเดียวกัน (ยอดค้าง/เครดิต/ค่าปรับ) ──');
+onCloudflare_ = () => true;
+{
+  const as = (action, p) => api(action, Object.assign({ _key: adminKey }, p || {}));
+  const TODAY = todayIso_(), M2 = TODAY.slice(0, 7), M1 = billMonthAdd_(M2, -1), M0 = billMonthAdd_(M1, -1), M3 = billMonthAdd_(M2, 1);
+  const lastD = billInvDate_(M1, 31).iso;
+  const wipe = () => [SHEETS.MOVEIN_RECEIPTS, SHEETS.TENANCIES, SHEETS.TENANTS, SHEETS.BILL_INVOICES, SHEETS.BILL_PAYMENTS, SHEETS.FINANCE, SHEETS.BILL_METERS, SHEETS.BILL_ROOMS, SHEETS.ROOM_CONDITIONS,
+    SHEETS.BOOKINGS, SHEETS.ROOM_TRANSFERS, SHEETS.BILL_CARRY_LINES, SHEETS.HORGA_RECEIPTS].forEach(clearSheet_);
+  wipe();
+  ['INV', 'RC', 'RD', 'RI'].forEach(pf => [M0, M1, M2, M3].forEach(m => PropertiesService.getScriptProperties().deleteProperty('BILL_' + pf + '_HW_' + m.replace('-', ''))));
+  horgaSeqReset_();
+  transferChainReset_();
+  const freeRoom = r => { const x = readRows_(SHEETS.ROOMS).filter(q => q.room === r)[0]; updateRow_(SHEETS.ROOMS, x._row, Object.assign({}, x, { status: 'ว่าง', tenant: '', phone: '', moveIn: '' })); };
+  ['511', '512', '514', '515', '411', '412', '414', '415'].forEach(freeRoom);
+  const mk = (room, name, mi) => { const r = as('tenancy.save', { record: { room: room, tenant: { name: name, phone: '0812345678' }, moveInDate: mi, contractStart: mi, contractMonths: 12 } }); if (!r.ok) throw new Error(room + ' ' + r.error); return r.data.tenancy.id; };
+  const billRoom = (room, rent, late) => insertRow_(SHEETS.BILL_ROOMS, { room: room, rentRoom: rent, rentFurniture: 0, elecMethod: 'ไม่เก็บ', elecRate: '', elecParams: '{}', waterMethod: 'ไม่เก็บ', waterRate: '', lateFeeMode: late === false ? '' : 'ปิด' });
+  const tnRow = id => findRow_(SHEETS.TENANCIES, id);
+  const g = m => as('billInv.get', { month: m }).data;
+  const rowOf = (d, k) => d.rooms.filter(r => r.key === k)[0] || {};
+  const issue = (m, key, total) => as('billInv.issue', { month: m, rooms: [key], expect: { [key]: total } });
+  const carryRows = tid => readRows_(SHEETS.BILL_CARRY_LINES).filter(c => c.tenancyId === tid);
+  const carryLines = r => (r.lines || []).filter(l => l.carryId);
+  const move = (tid, to, date, lines) => as('transfer.confirm', { tenancyId: tid, toRoom: to, moveDate: date, noElec: true, lines: lines || [] });
+  ['511', '514', '414'].forEach(r => billRoom(r, 3000));
+  ['512', '515', '415'].forEach(r => billRoom(r, 4000));
+  billRoom('411', 3000, false); billRoom('412', 4000, false);      // ห้อง 411/412 ใช้โหมดค่าปรับของตึก (ทดสอบค่าปรับข้ามห้อง) · ที่เหลือปิดค่าปรับเพื่อให้ยอดตรงเป๊ะ
+
+  // ---- (ก) เดือนที่ย้าย: ผู้เช่าใหม่ไม่มี INV · ผู้เช่าเดิมแถว ended ออกได้เต็มเดือน ----
+  const T1 = mk('511', 'ผู้เช่า จีหนึ่ง', M0 + '-01');
+  const c1 = move(T1, '512', M1 + '-01');
+  check('ย้ายห้อง 511 → 512 วันที่ 1 ของเดือนก่อน (เดือน ' + M1 + ') สำเร็จ', [c1.ok, c1.error], [true, undefined]);
+  const N1 = c1.ok ? c1.data.tenancy.id : '';
+  const d1 = g(M1), r512 = rowOf(d1, '512'), r511e = rowOf(d1, '511|' + T1);
+  check('ก-1 (ย้ายวันที่ 1): ผู้เช่าใหม่ห้อง 512 ไม่มี INV เดือนที่ย้าย — ไม่สมบูรณ์ + coveredByTransfer + ข้อความ "ย้ายห้องเดือนนี้ — ค่าห้องคิดที่ห้องเดิม"',
+    [r512.status === BILL_INV_INCOMPLETE, r512.coveredByTransfer, (r512.reasons || []).join('|'), (r512.lines || []).length], [true, true, 'ย้ายห้องเดือนนี้ — ค่าห้องคิดที่ห้องเดิม', 0]);
+  check('ก-1: แถวผู้เช่าเดิม (ended) ของห้อง 511 เดือนที่ย้าย = พร้อมออก ค่าเช่าเต็มเดือน 3,000',
+    [r511e.status === BILL_INV_READY, r511e.ended, r511e.total], [true, true, 300000]);
+  const rf1 = as('billInv.issue', { month: M1, rooms: ['512'], expect: { '512': 0 } });
+  check('ก-1: ออก INV ของ 512 เดือนที่ย้าย → ปฏิเสธ (ย้ายห้อง) ไม่ออกเลข', [rf1.ok && rf1.data.results[0].ok, /ย้ายห้อง/.test(String(rf1.ok ? rf1.data.results[0].error : rf1.error)), readRows_(SHEETS.BILL_INVOICES).filter(r => r.room === '512').length], [false, true, 0]);
+  const i1 = issue(M1, '511|' + T1, 300000);
+  check('ก-1: ออก INV แถวผู้เช่าเดิมของเดือนที่ย้ายได้ (ค่าเช่าเต็ม)', [i1.ok, i1.ok && i1.data.results[0].ok, i1.ok && i1.data.results[0].total], [true, true, 300000]);
+  const r512m2 = rowOf(g(M2), '512');
+  check('ก-1: เดือนถัดไป (' + M2 + ') ผู้เช่าใหม่ 512 พร้อมออก ค่าเช่า 4,000', [r512m2.status === BILL_INV_READY, r512m2.total, r512m2.coveredByTransfer || false], [true, 400000, false]);
+
+  const T2 = mk('514', 'ผู้เช่า จีสอง', M0 + '-01');
+  const c2 = move(T2, '515', lastD, [{ key: 'clean_0', label: 'ค่าทำความสะอาด', satang: 50000 }]);
+  check('ย้ายห้อง 514 → 515 วันสุดท้ายของเดือนก่อน (' + lastD + ') สำเร็จ', [c2.ok, c2.error], [true, undefined]);
+  const N2 = c2.ok ? c2.data.tenancy.id : '';
+  const d1b = g(M1);
+  check('ก-2 (ย้ายวันสุดท้าย): ผู้เช่าใหม่ 515 ไม่มี INV เดือนที่ย้าย · แถวผู้เช่าเดิม 514 ออกได้เต็มเดือน · สรุปนับ coveredTransfer',
+    [rowOf(d1b, '515').coveredByTransfer, rowOf(d1b, '515').status === BILL_INV_INCOMPLETE, rowOf(d1b, '514|' + T2).status === BILL_INV_READY, rowOf(d1b, '514|' + T2).total, d1b.summary.coveredTransfer], [true, true, true, 300000, 2]);
+
+  // ---- (ข) รายการยกยอดเข้าบิลถัดไป ----
+  const cl = carryRows(N2)[0] || {};
+  const m2a = rowOf(g(M2), '515');
+  check('ข-1: ร่างบิลเดือนถัดไปของ 515: ค่าเช่า 4,000 + ยกยอดทำความสะอาด 500 (บรรทัดมี carryId) = 4,500 · ยกยอดมาก่อนรายการที่เจ้าของเพิ่ม',
+    [m2a.status === BILL_INV_READY, carryLines(m2a).map(l => l.carryId === cl.id && l.satang), m2a.total], [true, [50000], 450000]);
+  const sv = as('billInv.saveDraft', { month: M2, room: '515', extras: [{ kind: 'extra', label: 'ค่าซ่อม', amount: 10 }] });
+  const m2b = sv.ok ? rowOf(sv.data, '515') : {};
+  check('ข-2: บันทึกร่าง (เพิ่มรายการเอง) ไม่ทำให้รายการยกยอดหาย · ยกยอดอยู่ก่อนรายการเพิ่มเอง · ยอด 4,510',
+    [sv.ok, carryLines(m2b).length, (m2b.lines || []).map(l => l.carryId ? 'carry' : l.key).join(','), m2b.total], [true, 1, 'rent,carry,extra-0', 451000]);
+  const iss2 = issue(M2, '515', 451000);
+  check('ข-3: ออกบิลแล้ว → รายการยกยอดถูกใช้ (ใช้แล้ว) · บิลเก็บบรรทัดที่ตรึงไว้พร้อม carryId', [iss2.ok && iss2.data.results[0].ok, transferCarryUsedMap_('')[cl.id] && transferCarryUsedMap_('')[cl.id].status, transferCarryView_(findRow_(SHEETS.BILL_CARRY_LINES, cl.id), transferCarryUsedMap_('')).used],
+    [true, 'ออกแล้ว', true]);
+  const inv515 = readRows_(SHEETS.BILL_INVOICES).filter(r => r.room === '515' && r.month === M2 && r.status === 'ออกแล้ว')[0] || {};
+  const cx = as('billInv.cancel', { id: inv515.id, reason: 'ทดสอบยกเลิกบิล' });
+  const m2c = rowOf(g(M2), '515');
+  check('ข-4: ยกเลิก INV → รายการยกยอดกลับเป็นรอ (ร่างใหม่ดึงเข้าบิลอีกครั้ง 1 บรรทัด) · ไม่มีบิลที่ไม่ยกเลิกอ้างอยู่',
+    [cx.ok, Object.keys(transferCarryUsedMap_('')).length, carryLines(m2c).length, m2c.status === BILL_INV_READY], [true, 0, 1, true]);
+  const iss2b = issue(M2, '515', rowOf(g(M2), '515').total);
+  const refs = readRows_(SHEETS.BILL_INVOICES).filter(r => r.status !== 'ยกเลิก' && String(r.lines).indexOf(cl.id) >= 0).length;
+  check('ข-5: ออกใหม่ได้ · รายการยกยอดเดียวกันอยู่ในบิลที่ไม่ยกเลิกเพียงใบเดียว', [iss2b.ok && iss2b.data.results[0].ok, refs], [true, 1]);
+  const addC = as('transfer.carry.save', { tenancyId: N2, label: 'ค่าอื่น ๆ', amountSatang: 20000 });
+  const r515m2 = rowOf(g(M2), '515'), r515m3 = rowOf(g(M3), '515');
+  check('ข-6: เดือนแรกออกบิลไปแล้ว → รายการยกยอดที่เพิ่มทีหลังไปอยู่ร่างบิลเดือนถัดไป (ไม่เข้าเดือนที่ออกแล้ว · ไม่เข้าทั้งสองเดือน)',
+    [addC.ok, carryLines(r515m2).map(l => l.satang), carryLines(r515m3).map(l => l.satang), r515m3.total], [true, [50000], [20000], 420000]);
+
+  // ---- (ค) ฝ่ายเดียวกัน: บิลห้องเดิมจ่ายจากห้องใหม่ ----
+  const T3 = mk('411', 'ผู้เช่า จีสาม', M0 + '-01');
+  const i30 = issue(M0, '411', 300000);
+  const c3 = move(T3, '412', M1 + '-15');
+  const N3 = c3.ok ? c3.data.tenancy.id : '';
+  const i31 = issue(M1, '411|' + T3, rowOf(g(M1), '411|' + T3).total);      // รวมค่าปรับจากบิลเดือนก่อนของผู้เช่าคนเดียวกัน
+  check('เตรียมข้อมูล: บิลเก่าห้อง 411 เดือน ' + M0 + ' + ' + M1 + ' (แถวผู้เช่าเดิม) ออกแล้ว ยังไม่จ่าย', [i30.ok && i30.data.results[0].ok, c3.ok, i31.ok ? i31.data.results[0].ok || i31.data.results[0].error : i31.error], [true, true, true]);
+  const invs3 = readRows_(SHEETS.BILL_INVOICES).filter(r => r.room === '411' && r.status === 'ออกแล้ว').sort((a, b) => String(a.month).localeCompare(String(b.month)));
+  const dn = invs3.map(r => r.docNo), sum3 = invs3.reduce((t, r) => t + Math.round(Number(r.total)), 0), tot1 = Math.round(Number(invs3[1] ? invs3[1].total : 0));
+  const r412 = rowOf(g(M2), '412');
+  check('ค-1 ค่าปรับ: INV แรกของห้องใหม่ใช้บิลเดือนก่อน (บิลสุดท้ายของห้องเดิม) เป็นต้นทาง · มีบรรทัดค่าปรับไม่เกิน 1 · ยอดค้างเดิมแสดงทั้งสองใบ',
+    [r412.late && r412.late.srcDocNo, (r412.lines || []).filter(l => l.key === 'late').length <= 1, r412.prevDue.map(x => x.docNo)], [dn[1], true, dn]);
+  const out = as('billPay.outstanding', {}).data.rooms, o412 = out.filter(r => r.room === '412')[0], o411 = out.filter(r => r.room === '411')[0];
+  check('ค-2 ยอดค้าง: ห้องใหม่ 412 แสดงบิลค้างของห้องเดิม 2 ใบ รวม 6,000 · ห้องเดิม 411 ไม่แสดงซ้ำ (กันนับสองรอบ)',
+    [o412.invoices.map(i => i.docNo), o412.outstanding === sum3, o411.invoices.length, o411.outstanding], [dn, true, 0, 0]);
+  const partyN3 = { name: findRow_(SHEETS.TENANTS, tnRow(N3).tenantId).name, tenancyId: N3 };
+  const invA = readRows_(SHEETS.BILL_INVOICES), payA = readRows_(SHEETS.BILL_PAYMENTS);
+  check('ค-3 ตัวเลือกผู้จ่าย: ผู้เช่าเดิมในห้องใหม่ = ฝ่ายเดียวกัน ไม่แยกเป็นตัวเลือก · เลือกผู้เช่าเดิมโดยรหัส → ได้ฝ่ายปัจจุบัน',
+    [billPayerChoices_('412', partyN3, invA, payA).length, billPayResolvePayer_('412', partyN3, '', T3, invA, payA).payerTenancyId === N3], [1, true]);
+  const mt = as('billPay.match', { amount: tot1, payDate: TODAY }).data.matches.filter(x => x.docNo === dn[1])[0];
+  check('ค-4 จับคู่สลิป: บิลห้องเดิมที่ค้างเสนอให้จับคู่ได้ ในนามห้องปัจจุบัน 412', [!!mt, mt && mt.room, mt && mt.invId === invs3[1].id], [true, '412', true]);
+  const tb = tenancyBills_(tnRow(N3), tenantMap_());
+  check('ค-5 แท็บผู้เช่า: บิลของการเข้าพักใหม่รวมบิลห้องเดิม · ยอดค้างครบทั้งสองใบ', [tb.invoices.map(i => i.docNo), tb.outstanding === sum3], [dn, true]);
+  // ผู้เช่าคนใหม่ในห้องเดิม (ไม่ใช่สายย้ายห้อง) ต้องไม่เห็นบิลของผู้เช่าเดิม
+  const T3x = mk('411', 'ผู้เช่า จีสามใหม่', M1 + '-20');
+  const partyX = { name: findRow_(SHEETS.TENANTS, tnRow(T3x).tenantId).name, tenancyId: T3x };
+  check('ค-6 ไม่ใช่สายย้ายห้อง: คนใหม่ในห้อง 411 ไม่มียอดค้าง/เครดิตของผู้เช่าเดิม · ผู้เช่าเดิมกับผู้เช่าห้องใหม่เป็นคนละฝ่ายกับคนใหม่',
+    [billPayOpenInvoices_('411', invA, payA, partyX).length, billSameParty_(partyX, partyN3), billSameParty_({ name: 'x', tenancyId: T3 }, partyN3)], [0, false, true]);
+  const rec = as('billPay.record', { room: '412', payDate: TODAY, amount: sum3 + 50000, channel: 'เงินสด', confirm: true });
+  const pay = readRows_(SHEETS.BILL_PAYMENTS).filter(r => r.room === '412')[0] || {};
+  check('ค-7 จ่ายจากห้องใหม่: ตัดบิลห้องเดิมครบ 2 ใบ (เก่าสุดก่อน) · เหลือเครดิต 500', [rec.ok, JSON.parse(pay.allocations || '[]').map(a => a.docNo), Number(pay.creditAdded)], [true, dn, 50000]);
+  const o412b = as('billPay.outstanding', {}).data.rooms.filter(r => r.room === '412')[0];
+  const m2n3 = rowOf(g(M2), '412');
+  check('ค-8: หลังจ่าย ห้อง 412 ไม่มียอดค้าง · เครดิต 500 · ร่างบิลเดือนถัดไปหักเครดิต 500', [o412b.invoices.length, o412b.credit, m2n3.creditApplied], [0, 50000, 50000]);
+
+  // ---- (ง) เครดิตที่จ่ายเกินไว้ที่ห้องเดิม ตามไปห้องใหม่ ----
+  const T4 = mk('414', 'ผู้เช่า จีสี่', M0 + '-01');
+  const p4 = as('billPay.record', { room: '414', payDate: TODAY, amount: 70000, channel: 'เงินสด', confirm: true });
+  const c4 = move(T4, '415', M1 + '-10');
+  const o4 = as('billPay.outstanding', {}).data.rooms, o415 = o4.filter(r => r.room === '415')[0], o414 = o4.filter(r => r.room === '414')[0];
+  const r415 = rowOf(g(M2), '415');
+  check('ง: เครดิต 700 ที่ผู้เช่าเดิมจ่ายเกินที่ห้อง 414 → ห้อง 415 เห็นเครดิต 700 · ห้อง 414 ไม่แสดงซ้ำ · ร่างบิลหักเครดิต 700',
+    [p4.ok, c4.ok, o415.credit, o414.credit, r415.creditApplied, (r415.lines || []).filter(l => l.key === 'credit').map(l => l.satang)], [true, true, 70000, 0, 70000, [-70000]]);
+
+
+  // ================= 2f-3: เคสเพิ่มจากผู้ตรวจ (เครดิตสองห้อง · สายที่ปลายทางจบแล้ว · ยกยอด→RO · A→B→C · A→B→A · ยอดติดลบ · ไม่มีบิลเดือนแรก · 2e ห้องว่าง) ----
+  ['111', '112', '114', '115', '211', '212', '214', '215', '216', '311', '312', '314', '315', '316', '416'].forEach(freeRoom);
+  [['111', 3000], ['114', 3000], ['211', 3000], ['214', 3000], ['311', 3000], ['314', 3000], ['315', 3000], ['416', 3000], ['112', 4000], ['115', 4000], ['212', 4000], ['215', 4000], ['216', 4000], ['312', 4000], ['316', 4000]].forEach(x => billRoom(x[0], x[1]));
+  const stateOf = r => readRows_(SHEETS.BILL_CARRY_LINES).filter(c => c.tenancyId === r);
+  const outRoom = r => as('billPay.outstanding', {}).data.rooms.filter(x => x.room === r)[0];
+
+  // เครดิตที่จ่ายเกินไว้ที่ห้องเดิม ใช้ได้ครั้งเดียวทั้งสาย (ใช้ที่ห้องใหม่แล้ว ห้องเดิมต้องหักออก)
+  const TA3 = mk('111', 'ผู้เช่า จีห้า', M0 + '-01');
+  as('billPay.record', { room: '111', payDate: TODAY, amount: 70000, channel: 'เงินสด', confirm: true });
+  const cA3 = move(TA3, '112', M1 + '-10'), NA3 = cA3.ok ? cA3.data.tenancy.id : '';
+  const dA = g(M2), nA = rowOf(dA, '112'), oA = rowOf(g(M1), '111|' + TA3);
+  check('เครดิตสองห้อง: ก่อนใช้ ทั้งแถวผู้เช่าเดิมและร่างห้องใหม่เห็นเครดิต 700', [cA3.ok, nA.creditApplied, oA.creditApplied], [true, 70000, 70000]);
+  const iA = issue(M2, '112', nA.total);
+  const invA3 = readRows_(SHEETS.BILL_INVOICES), payA3 = readRows_(SHEETS.BILL_PAYMENTS);
+  const pOld = { name: 'x', tenancyId: TA3 }, pNew = { name: 'x', tenancyId: NA3 };
+  check('เครดิตสองห้อง: ออกบิลห้องใหม่ใช้เครดิตแล้ว → แถวผู้เช่าเดิมของห้อง 111 เครดิตเหลือ 0 (กันใช้ซ้ำ) · เครดิตคำนวณตรงกันทั้งสองทิศ',
+    [iA.ok && iA.data.results[0].ok, rowOf(g(M1), '111|' + TA3).creditApplied || 0, billPayCredit_('111', invA3, payA3, '', pOld), billPayCredit_('112', invA3, payA3, '', pNew)], [true, 0, 0, 0]);
+
+  // สายที่การเข้าพักสุดท้ายจบแล้ว: ยอดค้างของห้องแรกยังจ่ายได้ที่ห้องสุดท้าย (ห้องแรกไม่แสดงซ้ำ)
+  const TB3 = mk('114', 'ผู้เช่า จีหก', M0 + '-01');
+  const cB3 = move(TB3, '115', M1 + '-10'), NB3 = cB3.ok ? cB3.data.tenancy.id : '';
+  const iB3 = issue(M1, '114|' + TB3, rowOf(g(M1), '114|' + TB3).total);
+  as('tenancy.end', { id: NB3, moveOutDate: M2 + '-01', reason: 'ทดสอบ' });
+  tenancyAutoEnd_();
+  const oB114 = outRoom('114'), oB115 = outRoom('115');
+  check('สายที่ปลายทางจบแล้ว: บิลห้อง 114 แสดงที่ห้อง 115 ห้องเดียว', [iB3.ok && iB3.data.results[0].ok, tnRow(NB3).status, oB115.invoices.length, oB114.invoices.length], [true, 'ended', 1, 0]);
+
+  // การเข้าพักใหม่จบในเดือนที่ย้าย: รายการยกยอดเข้าใบย้ายออก (RO) · ยกเลิก RO แล้วกลับเป็นรอ
+  const TC3 = mk('211', 'ผู้เช่า จีเจ็ด', M0 + '-01');
+  const cC3 = move(TC3, '212', M1 + '-05', [{ key: 'clean_0', label: 'ค่าทำความสะอาด', satang: 50000 }]), NC3 = cC3.ok ? cC3.data.tenancy.id : '';
+  const dro = as('moveout.draft.save', { tenancyId: NC3, mode: 'normal', moveOutDate: M1 + '-20', lines: [] });
+  const roLines = dro.ok ? dro.data.receipt.lines : [];
+  const cfo = dro.ok ? as('moveout.confirm', { id: dro.data.receipt.id, payDate: TODAY, channel: 'เงินสด' }) : { ok: false };
+  const carC = stateOf(NC3)[0] || {};
+  check('ยกยอด→ใบย้ายออก: ร่าง RO มีบรรทัดรายการยกยอด 500 · ยืนยันแล้วรายการเป็น "ใช้ในใบย้ายออก" ผูกใบ · ยอดใบ 500',
+    [dro.ok, roLines.map(l => l.key.indexOf('carry_') === 0 && l.satang), cfo.ok, carC.status, carC.note === (dro.ok ? dro.data.receipt.id : ''), cfo.ok && cfo.data.receipt.amountSatang], [true, [50000], true, 'ใช้ในใบย้ายออก', true, 50000]);
+  const cxo = cfo.ok ? as('moveout.cancel', { id: dro.data.receipt.id, reason: 'ทดสอบยกเลิกใบ' }) : { ok: false };
+  check('ยกเลิกใบ RO → รายการยกยอดกลับเป็นรอ', [cxo.ok, (stateOf(NC3)[0] || {}).status], [true, 'รอ']);
+
+  // A → B → C ในเดือนเดียว: รายการยกยอดค้างส่งต่อ · ย้อนการย้ายครั้งสองแล้วคืนกลับ
+  const TE = mk('214', 'ผู้เช่า จีแปด', M0 + '-01');
+  const cE1 = move(TE, '215', M1 + '-05', [{ key: 'clean_0', label: 'ทำความสะอาด', satang: 20000 }]), NE2 = cE1.ok ? cE1.data.tenancy.id : '';
+  const cE2 = move(NE2, '216', M1 + '-20', [{ key: 'clean_0', label: 'ทำความสะอาด', satang: 30000 }]), NE3 = cE2.ok ? cE2.data.tenancy.id : '';
+  const dE1 = g(M1), dE2 = g(M2);
+  check('A→B→C เดือนเดียว: ห้อง 215 และ 216 ไม่มี INV เดือนที่ย้าย · ห้อง 214 ออกได้เต็มเดือน · ห้อง 215 แถวผู้เช่าเดิมก็ไม่มี INV',
+    [cE1.ok, cE2.ok, rowOf(dE1, '216').coveredByTransfer, rowOf(dE1, '215|' + NE2).coveredByTransfer, rowOf(dE1, '214|' + TE).status === BILL_INV_READY], [true, true, true, true, true]);
+  check('A→B→C: รายการยกยอดของห้องแรก (200) ส่งต่อมาห้องที่สาม + ของการย้ายครั้งที่สอง (300) · ร่างบิลห้อง 216 = 4,000 + 500',
+    [stateOf(NE3).map(c => c.amountSatang + c.status).sort(), rowOf(dE2, '216').total], [['20000รอ', '30000รอ'], 450000]);
+  as('transfer.cancel', { id: cE2.data.transfer.id, reason: 'ย้ายผิดห้อง' });
+  check('ย้อนการย้ายครั้งสอง: รายการ 200 กลับไปการเข้าพักห้อง 215 (ยังรอ) · ของครั้งสองถูกยกเลิก', [stateOf(NE2).map(c => c.amountSatang + c.status), stateOf(NE3).map(c => c.status)], [['20000รอ'], ['ยกเลิก']]);
+
+  // A → B → A: ห้องเดิมกลับมาเป็นห้องปลายทาง — สายเดียวกัน ไม่แยกตัวเลือกผู้จ่าย ไม่นับยอดซ้ำ
+  const TF = mk('311', 'ผู้เช่า จีเก้า', M0 + '-01');
+  const cF1 = move(TF, '312', M1 + '-05'), NF2 = cF1.ok ? cF1.data.tenancy.id : '';
+  const iF = issue(M1, '311|' + TF, rowOf(g(M1), '311|' + TF).total);
+  const cF2 = move(NF2, '311', M1 + '-20'), NF3 = cF2.ok ? cF2.data.tenancy.id : '';
+  const invF = readRows_(SHEETS.BILL_INVOICES), payF = readRows_(SHEETS.BILL_PAYMENTS), pF3 = { name: 'x', tenancyId: NF3 };
+  check('A→B→A: ย้ายกลับห้อง 311 ได้ · ฝ่ายผู้เช่าเดิมและรอบใหม่เป็นฝ่ายเดียวกัน · ตัวเลือกผู้จ่ายห้อง 311 มี 1 · ยอดค้างบิลเดิมของ 311 แสดงที่ 311 ใบเดียว · ห้อง 312 ไม่แสดงซ้ำ',
+    [iF.ok && iF.data.results[0].ok, cF1.ok && cF2.ok, billSameParty_({ name: 'x', tenancyId: TF }, pF3), billPayerChoices_('311', pF3, invF, payF).length, outRoom('311').invoices.length, outRoom('312').invoices.length], [true, true, true, 1, 1, 0]);
+
+  // รายการยกยอดติดลบทำให้ยอดบิลติดลบ: บอกชื่อรายการ + ไปแก้ที่หน้าย้ายห้อง · ไม่ออกบิลเดือนแรก (ไม่ต้องออกเรียงเดือน) รายการไปเดือนถัดไป
+  const TG = mk('315', 'ผู้เช่า จีสิบ', M0 + '-01');
+  const cG = move(TG, '316', M1 + '-10', [{ key: 'clean_0', label: 'ค่าทำความสะอาด', satang: 50000 }]), NG = cG.ok ? cG.data.tenancy.id : '';
+  const m3 = rowOf(g(M3), '316'), m2g = rowOf(g(M2), '316');
+  check('ไม่ออกบิลเดือนแรก (' + M2 + '): ร่างเดือนถัดไป (' + M3 + ') ก็ดึงรายการยกยอดเข้าบิล · ออกเดือน ' + M3 + ' แล้วร่างเดือน ' + M2 + ' ไม่มีรายการนี้อีก',
+    (() => { const a = [carryLines(m2g).length, carryLines(m3).length]; const i = issue(M3, '316', m3.total); a.push(i.ok && i.data.results[0].ok, carryLines(rowOf(g(M2), '316')).length); return a; })(), [1, 1, true, 0]);
+  const neg = as('transfer.carry.save', { tenancyId: NG, label: 'ส่วนลดพิเศษ', amountSatang: -999999 });
+  const nm = rowOf(g(M2), '316');
+  check('ยอดติดลบจากรายการยกยอด: ไม่สมบูรณ์ · เหตุผลระบุชื่อรายการและให้แก้ที่หน้าย้ายห้อง', [neg.ok, nm.status === BILL_INV_INCOMPLETE, /ส่วนลดพิเศษ/.test((nm.reasons || []).join('|')), /ย้ายห้อง/.test((nm.reasons || []).join('|'))], [true, true, true, true]);
+  as('transfer.carry.save', { id: neg.ok ? neg.data.carry.id : '', delete: true });
+  check('ลบรายการติดลบ → บิลกลับมาพร้อมออก', rowOf(g(M2), '316').status === BILL_INV_READY, true);
+
+  // ผู้เช่าชื่อซ้ำที่ไม่เกี่ยวกัน (คนละการเข้าพัก ไม่ใช่สายย้ายห้อง) ไม่เห็นบิลของกันและกัน
+  const TP = mk('314', 'ผู้เช่า ชื่อซ้ำ', M0 + '-01');
+  as('tenancy.end', { id: TP, moveOutDate: M1 + '-10', reason: 'ทดสอบ' }); tenancyAutoEnd_();
+  const TQ = mk('314', 'ผู้เช่า ชื่อซ้ำ', M1 + '-20');
+  const iP = issue(M1, '314|' + TP, rowOf(g(M1), '314|' + TP).total);
+  const invP = readRows_(SHEETS.BILL_INVOICES), payP = readRows_(SHEETS.BILL_PAYMENTS);
+  check('ชื่อซ้ำไม่ใช่สายเดียวกัน: บิลค้างของผู้เช่าเก่าไม่ติดผู้เช่าใหม่ · ไม่ใช่ฝ่ายเดียวกัน',
+    [iP.ok && iP.data.results[0].ok, billPayOpenInvoices_('314', invP, payP, { name: 'ผู้เช่า ชื่อซ้ำ', tenancyId: TQ }).length, billSameParty_({ name: 'ผู้เช่า ชื่อซ้ำ', tenancyId: TP }, { name: 'ผู้เช่า ชื่อซ้ำ', tenancyId: TQ })], [true, 0, false]);
+
+  // 2e ย้ายออกในห้องว่าง: ทำงานเหมือนเดิม (ไม่มีแถวผู้เช่าเดิมแยก — เฉพาะที่จบด้วยการย้ายห้องเท่านั้นที่เปลี่ยน)
+  const TR = mk('416', 'ผู้เช่า จีสิบเอ็ด', M0 + '-01');
+  as('tenancy.end', { id: TR, moveOutDate: M1 + '-10', reason: 'ทดสอบ' }); tenancyAutoEnd_();
+  const dR = g(M1);
+  check('2e ห้องว่างหลังย้ายออก (ไม่ใช่ย้ายห้อง): พฤติกรรมเดิม — แถวห้องเดียวเป็นห้องว่าง ไม่มีแถว ended แยก', [!!rowOf(dR, '416|' + TR).room, rowOf(dR, '416').occupied], [false, false]);
+
+  const dump = billBackupDump_();
+  check('ไฟล์สำรองมีรายการยกยอดที่ใช้ในบิล (carryId ในบรรทัดบิลไปกับตาราง BillInvoices)', JSON.stringify(dump.sheets.BillInvoices).indexOf(cl.id) >= 0, true);
+  wipe();
+  transferChainReset_();
+}
+console.log('\n── 2f-4. ย้ายห้อง: รายงานเงินประกัน (ถือครั้งเดียว) · ย้อนการย้าย (ใบ/ลิงก์เซ็น/จอง/มิเตอร์ตั้งต้น/ร่าง) · เงินประกัน · ค่าไฟบังคับกรอก ──');
+onCloudflare_ = () => true;
+{
+  const as = (action, p) => api(action, Object.assign({ _key: adminKey }, p || {}));
+  const TODAY = todayIso_(), addD = n => tenAddDays_(TODAY, n), M2 = TODAY.slice(0, 7);
+  const wipe = () => [SHEETS.MOVEIN_RECEIPTS, SHEETS.TENANCIES, SHEETS.TENANTS, SHEETS.BILL_INVOICES, SHEETS.BILL_PAYMENTS, SHEETS.FINANCE, SHEETS.BILL_METERS, SHEETS.BILL_ROOMS, SHEETS.ROOM_CONDITIONS,
+    SHEETS.BOOKINGS, SHEETS.ROOM_TRANSFERS, SHEETS.BILL_CARRY_LINES, SHEETS.HORGA_RECEIPTS, SHEETS.SIGN_LINKS].forEach(clearSheet_);
+  wipe();
+  ['RD', 'RC', 'RI'].forEach(pf => PropertiesService.getScriptProperties().deleteProperty('BILL_' + pf + '_HW_' + M2.replace('-', '')));
+  const freeRoom = r => { const x = readRows_(SHEETS.ROOMS).filter(q => q.room === r)[0]; updateRow_(SHEETS.ROOMS, x._row, Object.assign({}, x, { status: 'ว่าง', tenant: '', phone: '', moveIn: '' })); };
+  ['111', '112', '114', '115', '211', '212', '215', '216', '411', '412', '414', '415', '511', '512', '514', '515', '516'].forEach(freeRoom);
+  const mk = (room, name) => { const r = as('tenancy.save', { record: { room: room, tenant: { name: name, phone: '0812345678' }, moveInDate: addD(-40), contractStart: addD(-40), contractMonths: 12 } }); if (!r.ok) throw new Error(room + ' ' + r.error); return r.data.tenancy.id; };
+  const mkRd = (tn, satang) => { const d = as('movein.draft.save', { record: { tenancyId: tn, kind: 'RD', lines: [{ key: 'deposit', label: 'เงินประกัน', satang: satang }] } }); return as('movein.confirm', { id: d.data.receipt.id, payDate: TODAY, channel: 'เงินสด', expectUpdatedAt: d.data.receipt.updatedAt }); };
+  const tnRow = id => findRow_(SHEETS.TENANCIES, id);
+  const held = () => billReportCash_({ month: M2 }).depositSummary.stillHeld;
+  const mv = (tid, to, extra) => as('transfer.confirm', Object.assign({ tenancyId: tid, toRoom: to, moveDate: TODAY, noElec: true, lines: [] }, extra || {}));
+  ['511', '514', '411', '111', '211'].forEach(r => insertRow_(SHEETS.BILL_ROOMS, { room: r, rentRoom: 3000, rentFurniture: 0, elecMethod: 'ไม่เก็บ', elecRate: '', elecParams: '{}', waterMethod: 'ไม่เก็บ', waterRate: '' }));
+
+  // ---- เงินประกันที่ถืออยู่ (รายงาน): นับครั้งเดียวทั้งสาย ----
+  const T1 = mk('511', 'ผู้เช่า เอชหนึ่ง'); mkRd(T1, 300000);
+  const T2 = mk('514', 'ผู้เช่า เอชสอง'); mkRd(T2, 300000);
+  const T3 = mk('411', 'ผู้เช่า เอชสาม'); mkRd(T3, 300000);
+  const c1 = mv(T1, '512', { deposit: { newSatang: 500000, diffMode: 'rd', rd: { channel: 'เงินสด' } } });
+  check('รายงานเงินประกัน: สาย RD เพิ่มส่วนต่าง (เดิม 3,000 + 2,000) ถือ 5,000 ครั้งเดียว + อีกสองสายที่ยังไม่ย้าย 3,000 + 3,000 = 11,000', [c1.ok, held()], [true, 1100000]);
+  const c2 = mv(T2, '515', { deposit: { newSatang: 100000, diffMode: 'refund' } });
+  const c3 = mv(T3, '412', { deposit: { newSatang: 100000, diffMode: 'carry' } });
+  const N2 = c2.ok ? c2.data.tenancy.id : '', N3 = c3.ok ? c3.data.tenancy.id : '';
+  check('เงินประกันรวม 3 สาย: สาย 1 = 5,000 · สาย 2 (คืนส่วนต่าง ยังไม่บันทึกคืน) = 3,000 · สาย 3 (ลดในบิลถัดไป ยังไม่หัก) = 3,000 → 11,000', [c2.ok, c3.ok, held()], [true, true, 1100000]);
+  const rf = as('transfer.refund', { id: c2.data.transfer.id, date: TODAY, channel: 'เงินสด' });
+  check('บันทึกคืนเงินประกันส่วนต่าง 2,000 แล้ว → ถือลดเหลือ 9,000', [rf.ok, held()], [true, 900000]);
+  insertRow_(SHEETS.BILL_INVOICES, { id: 'BI-2fN3', month: TODAY.slice(0, 7), room: '412', tenant: 'x', tenancyId: N3, status: 'ออกแล้ว', docNo: 'INV' + TODAY.slice(0, 4) + TODAY.slice(5, 7) + '900003', issueDate: TODAY, dueDate: TODAY, lines: JSON.stringify([{ key: 'rent', label: 'ค่าเช่า', satang: 150000 }]), extras: '[]', subtotal: 300000, roundAdjust: 0, total: 300000, issuedBy: 'a', issuedAt: TODAY + 'T00:00:00Z' });
+  check('สาย 3: ส่วนต่าง 2,000 รอหักบิล (offsetPending) · เงินประกันห้องใหม่ยังเต็ม 3,000', [as('transfer.get', { tenancyId: N3 }).data.chain[0].offsetPending, as('transfer.get', { tenancyId: N3 }).data.depositPlan.availSatang], [200000, 300000]);
+  const of1 = as('transfer.offset', { id: c3.data.transfer.id, invoiceId: 'BI-2fN3', satang: 200001 }), of2 = as('transfer.offset', { id: c3.data.transfer.id, invoiceId: 'BI-2fN3', satang: 100000 });
+  const rcOf = readRows_(SHEETS.BILL_PAYMENTS).filter(r => r.payerTenancyId === N3 && r.channel === 'หักเงินประกัน')[0] || {};
+  check('หักส่วนต่างจากบิล: หักเกินไม่ได้ · หัก 1,000 ได้ → RC ช่องทาง หักเงินประกัน · ส่วนต่างรอหักเหลือ 1,000 · เงินประกันห้องใหม่ 2,000 · รายงานถือ 8,000',
+    [of1.ok, of2.ok, rcOf.status, Number(rcOf.amount), of2.ok && of2.data.transfer.offsetPending, as('transfer.get', { tenancyId: N3 }).data.depositPlan.availSatang, held()], [false, true, 'ยืนยันแล้ว', 100000, 100000, 200000, 800000]);
+  const of3 = as('transfer.offset', { id: c3.data.transfer.id, invoiceId: 'BI-2fN3', satang: 100000 });
+  check('หักส่วนที่เหลือ → ส่วนต่างรอหัก 0 · เงินประกันห้องใหม่ 1,000 (ตามเป้า) · รายงานถือ 7,000', [of3.ok, of3.ok && of3.data.transfer.offsetPending, as('transfer.get', { tenancyId: N3 }).data.depositPlan.availSatang, held()], [true, 0, 100000, 700000]);
+  check('หักส่วนต่างซ้ำไม่ได้เมื่อไม่เหลือ · ย้อนการย้ายห้องไม่ได้เมื่อมี RC ของการเข้าพักใหม่', [as('transfer.offset', { id: c3.data.transfer.id, invoiceId: 'BI-2fN3', satang: 100 }).ok, as('transfer.cancel', { id: c3.data.transfer.id, reason: 'ทดสอบย้อน' }).ok], [false, false]);
+
+  // ---- เงินประกันของการเข้าพักใหม่หลังยกเลิกใบ RD (ที่ออกจากการย้าย) ----
+  const rdN = readRows_(SHEETS.MOVEIN_RECEIPTS).filter(r => r.kind === 'RD' && r.tenancyId === (c1.ok ? c1.data.tenancy.id : ''))[0] || {};
+  check('การเข้าพักห้อง 512: เงินประกันที่สัญญา = 3,000 ที่ตามมา + RD 2,000 = 5,000', Number(tnRow(c1.data.tenancy.id).depositSatang), 500000);
+  as('movein.cancel', { id: rdN.id, reason: 'ทดสอบยกเลิก RD' });
+  check('ยกเลิก RD ของห้องใหม่ → เงินประกันที่สัญญากลับเป็น 3,000 (ที่ตามมา)', Number(tnRow(c1.data.tenancy.id).depositSatang), 300000);
+
+  // ---- ค่าไฟ/ค่าน้ำต้องกรอกหรือยืนยัน "ไม่คิด" ----
+  const T4 = mk('211', 'ผู้เช่า เอชสี่');
+  const b4 = as('transfer.confirm', { tenancyId: T4, toRoom: '212', moveDate: TODAY, lines: [] });
+  check('ไม่กรอกมิเตอร์ไฟ/ยอดไฟ/ไม่ติ๊ก "ไม่คิดค่าไฟ" → ปฏิเสธ ไม่ย้าย', [b4.ok, /ค่าไฟ/.test(String(b4.error)), tnRow(T4).status], [false, true, 'active']);
+  const br211 = readRows_(SHEETS.BILL_ROOMS).filter(r => r.room === '211')[0];
+  updateRow_(SHEETS.BILL_ROOMS, br211._row, Object.assign({}, br211, { waterMethod: 'คิดตามจริง', waterRate: 20 }));
+  const b5 = as('transfer.confirm', { tenancyId: T4, toRoom: '212', moveDate: TODAY, noElec: true, lines: [] });
+  check('ห้องที่คิดค่าน้ำตามมิเตอร์ ไม่กรอกน้ำ/ไม่ติ๊ก "ไม่คิดค่าน้ำ" → ปฏิเสธ (ค่าน้ำ)', [b5.ok, /ค่าน้ำ/.test(String(b5.error)), tnRow(T4).status], [false, true, 'active']);
+  const rr516 = readRows_(SHEETS.ROOMS).filter(r => r.room === '516')[0];
+  updateRow_(SHEETS.ROOMS, rr516._row, Object.assign({}, rr516, { status: 'ปิดปรับปรุง' }));
+  const g4 = as('transfer.get', { tenancyId: T4 }).data.rooms.filter(r => r.room === '516')[0];
+  check('ห้องปิดปรับปรุงเลือกเป็นห้องใหม่ไม่ได้ (ป้าย ปิดปรับปรุง)', [g4.label, g4.selectable, as('transfer.save', { tenancyId: T4, toRoom: '516', moveDate: addD(2) }).ok], ['ปิดปรับปรุง', false, false]);
+  freeRoom('516');
+
+  // ---- ย้อนการย้ายห้อง: มิเตอร์ตั้งต้นเดิม · ร่างใบของห้องเดิม · ใบ/ลิงก์เซ็น · จอง/การย้ายเข้าห้องเดิม ----
+  const T5 = mk('111', 'ผู้เช่า เอชห้า'), dr5 = as('movein.draft.save', { record: { tenancyId: T5, kind: 'RD', lines: [{ key: 'deposit', label: 'เงินประกัน', satang: 100000 }] } });
+  insertRow_(SHEETS.BILL_METERS, { id: 'MT-pre', room: '112', kind: 'ไฟ', month: M2, type: 'ตั้งต้น', value: 100, readAt: TODAY, status: 'มีผู้เช่า', photo: '', note: '', history: '', updatedBy: 'a', updatedAt: '2026-10-01T00:00:00.000Z' });
+  const draftSt = () => (readRows_(SHEETS.MOVEIN_RECEIPTS).filter(r => r.id === (dr5.ok ? dr5.data.receipt.id : ''))[0] || {}).status;
+  const _mm = moveInMeters_; moveInMeters_ = function () { throw new Error('จำลองพัง'); };
+  const bad = as('transfer.confirm', { tenancyId: T5, toRoom: '112', moveDate: TODAY, noElec: true, lines: [], newMeterElec: 777 });
+  moveInMeters_ = _mm;
+  check('ย้ายไม่สำเร็จ: ร่างใบของห้องเดิมยังเป็นร่าง · เลขตั้งต้นเดิมของห้องใหม่ไม่เปลี่ยน · การเข้าพักเดิมยังอยู่', [bad.ok, draftSt(), readRows_(SHEETS.BILL_METERS).filter(m => m.id === 'MT-pre')[0].value, tnRow(T5).status], [false, 'รอชำระ', 100, 'active']);
+  const ok5 = as('transfer.confirm', { tenancyId: T5, toRoom: '112', moveDate: TODAY, noElec: true, lines: [], newMeterElec: 777 }), N5 = ok5.ok ? ok5.data.tenancy.id : '';
+  const preAfter = readRows_(SHEETS.BILL_METERS).filter(m => m.room === '112' && m.type === 'ตั้งต้น');
+  check('ย้ายสำเร็จ: ร่างใบของห้องเดิมถูกยกเลิกอัตโนมัติ · เลขตั้งต้นห้องใหม่ = 777', [ok5.ok, draftSt(), preAfter.map(m => m.value).sort().join()], [true, 'ยกเลิก', '777']);
+  // การกันห้องเดิม
+  const T6 = mk('215', 'ผู้เช่า เอชหก');
+  const sch = as('transfer.save', { tenancyId: T6, toRoom: '111', moveDate: addD(3) });
+  check('ย้อนการย้ายไม่ได้ ถ้ามีการย้ายห้องที่กำหนดไว้จะย้ายเข้าห้องเดิม', [sch.ok, as('transfer.cancel', { id: ok5.data.transfer.id, reason: 'ทดสอบย้อน' }).ok], [true, false]);
+  as('transfer.cancel', { id: sch.data.transfer.id });
+  const bt = as('tenant.save', { record: { name: 'ผู้จอง เอชเจ็ด' } }).data.tenant.id;
+  const bk = as('booking.save', { record: { room: '111', tenantId: bt, channel: 'โทร', expectedMoveIn: addD(5), feeSatang: 0 } });
+  check('ย้อนการย้ายไม่ได้ ถ้าห้องเดิมมีการจอง', [bk.ok, as('transfer.cancel', { id: ok5.data.transfer.id, reason: 'ทดสอบย้อน' }).ok], [true, false]);
+  const bkRow = readRows_(SHEETS.BOOKINGS)[0]; updateRow_(SHEETS.BOOKINGS, bkRow._row, Object.assign({}, bkRow, { status: 'ยกเลิก' }));
+  // ใบ/ลิงก์เซ็นของการเข้าพักใหม่
+  const sl = insertRow_(SHEETS.SIGN_LINKS, { id: 'SL-x', tenancyId: N5, tokenHash: 'h', createdAt: TODAY, createdBy: 'a', expiresAt: addD(3) });
+  const rc = as('movein.draft.save', { record: { tenancyId: N5, kind: 'RD', lines: [{ key: 'deposit', label: 'เงินประกัน', satang: 100 }] } });
+  check('ย้อนการย้ายไม่ได้ ถ้าการเข้าพักใหม่มีลิงก์เซ็นสัญญา หรือมีใบ (แม้เป็นร่าง/ยกเลิก)', [rc.ok, as('transfer.cancel', { id: ok5.data.transfer.id, reason: 'ทดสอบย้อน' }).ok], [true, false]);
+  deleteRow_(SHEETS.SIGN_LINKS, sl._row, sl);
+  as('transfer.cancel', { id: ok5.data.transfer.id, reason: 'ทดสอบย้อน' });
+  check('ยังมีร่างใบอยู่ → ยังย้อนไม่ได้ (ไม่ลบใบที่อ้างอิง)', tnRow(N5) ? tnRow(N5).status : 'หาย', 'active');
+  const rcRow = readRows_(SHEETS.MOVEIN_RECEIPTS).filter(r => r.tenancyId === N5)[0]; const cnRc = as('movein.cancel', { id: rcRow.id, reason: 'ทดสอบยกเลิกร่าง' });
+  const cn5 = as('transfer.cancel', { id: ok5.data.transfer.id, reason: 'ย้ายผิดห้อง' });
+  check('ย้อนการย้ายสำเร็จเมื่อเคลียร์แล้ว: ร่างใบของห้องเดิมกลับเป็นร่าง · เลขตั้งต้นห้อง 112 กลับเป็น 100 (แถวเดิม) · การเข้าพักเดิม active',
+    [cn5.ok, draftSt(), readRows_(SHEETS.BILL_METERS).filter(m => m.room === '112' && m.type === 'ตั้งต้น').map(m => m.id + ':' + m.value).join(), tnRow(T5).status], [true, 'รอชำระ', 'MT-pre:100', 'active']);
+
+  // ---- การเข้าพักโมฆะ (ย้อนการย้ายห้อง) ไม่โผล่ในผู้เช่าปัจจุบัน/อดีต/ปฏิทิน/รอสรุปเงินประกัน ----
+  const voidTn = tnRow(N5);
+  check('การเข้าพักโมฆะ (ยกเลิกการย้ายห้อง): ไม่เป็นผู้เช่าห้อง 112 · ไม่ขึ้นรายชื่ออดีต/ทั้งหมด · ไม่รอสรุปเงินประกัน · ไม่มีช่วงในปฏิทิน',
+    [voidTn.endReason, !!billCurrentParties_()['112'], tenantList_({ scope: 'all' }, ROLE.ADMIN).rows.some(r => r.id === N5), tenantList_({ scope: 'former' }, ROLE.ADMIN).counts.former >= 0 && tenantList_({ scope: 'former' }, ROLE.ADMIN).rows.some(r => r.id === N5), tenancyDepositPending_(voidTn, TODAY),
+     as('booking.calendar', { from: addD(-60), to: addD(20) }).data.rooms.filter(x => x.room === '112')[0].segments.length], ['ยกเลิกการย้ายห้อง', false, false, false, false, 0]);
+
+  // ================= รอบแก้หลังตรวจภาพรวม =================
+  const invMk = (id, room, tenant, tid, total) => insertRow_(SHEETS.BILL_INVOICES, { id: id, month: M2, room: room, tenant: tenant, tenancyId: tid, status: 'ออกแล้ว', docNo: 'INV' + M2.replace('-', '') + '9' + id.slice(-5).replace(/\D/g, '0'), issueDate: TODAY, dueDate: TODAY, lines: JSON.stringify([{ key: 'rent', label: 'ค่าเช่า', satang: total }]), extras: '[]', subtotal: total, roundAdjust: 0, total: total, issuedBy: 'a', issuedAt: TODAY + 'T00:00:00Z' });
+  const M1 = tenAddDays_(M2 + '-01', -1).slice(0, 7);
+  const heldM = m => billReportCash_({ month: m }).depositSummary.stillHeld;
+
+  // 1) บิลเก่าไม่มี tenancyId อยู่ที่ห้องเดิมต่อ (ไม่ roll-over) · บิลที่มี tenancyId ไปห้องใหม่
+  const TL = mk('216', 'ผู้เช่า เอชแปด'); mkRd(TL, 300000);
+  invMk('BI-legA1', '216', 'ผู้เช่า เอชแปด', '', 100000); invMk('BI-chnB1', '216', 'ผู้เช่า เอชแปด', TL, 70000);
+  const cL = mv(TL, '414'), NL = cL.ok ? cL.data.tenancy.id : '';
+  const ob = as('billPay.outstanding').data.rooms, roomOb = r => ob.filter(x => x.room === r)[0] || { invoices: [] };
+  check('ย้ายห้อง: บิลเก่าไม่มี tenancyId ยังอยู่ · จ่ายได้ที่ห้องเดิม (216) · บิลของสายอยู่ที่ห้องใหม่ (414) ไม่ซ้ำสองห้อง',
+    [cL.ok, roomOb('216').invoices.map(i => i.id).join(), roomOb('414').invoices.map(i => i.id).join()], [true, 'BI-legA1', 'BI-chnB1']);
+
+  // 2) ล็อกวันเข้าพักของการเข้าพักที่ย้ายห้องมา
+  const lk = as('tenancy.save', { record: { id: NL, moveInDate: addD(-3) } }), lk2 = as('tenancy.save', { record: { id: NL, note: 'ทดสอบ' } });
+  check('การเข้าพักที่ย้ายห้องมา: แก้วันเข้าพักไม่ได้ (บอกให้ยกเลิกการย้ายห้อง) · แก้ช่องอื่นได้', [lk.ok, /ยกเลิกการย้ายห้อง/.test(String(lk.error)), lk2.ok], [false, true, true]);
+
+  // 3) ย้ายออก (2e) จากห้องใหม่: หักบิลค้างของห้องเดิมจากเงินประกันของสาย
+  const TM = mk('415', 'ผู้เช่า เอชเก้า'); mkRd(TM, 300000);
+  invMk('BI-chnM1', '415', 'ผู้เช่า เอชเก้า', TM, 100000);
+  const cM = mv(TM, '516'), NM = cM.ok ? cM.data.tenancy.id : '';
+  const dd = as('moveout.deduct', { tenancyId: NM, invoiceId: 'BI-chnM1', satang: 40000 });
+  const mg = as('moveout.get', { tenancyId: NM }).data || { deposit: {}, deducted: {}, openInvoices: [] };
+  check('ย้ายออกจากห้องใหม่: หักบิลค้างของห้องเดิมจากเงินประกันของสาย 400 → เงินประกัน 3,000 · หักแล้ว 400 · คงเหลือ 2,600 · บิลค้างเหลือ 600',
+    [cM.ok, dd.ok, mg.deposit.satang, mg.deducted.total, mg.availSatang, (mg.openInvoices.filter(i => i.id === 'BI-chnM1')[0] || {}).remaining], [true, true, 300000, 40000, 260000, 60000]);
+  const dr = as('moveout.draft.save', { tenancyId: NM, mode: 'normal', moveOutDate: TODAY, noElec: true, lines: [{ key: 'clean_1', label: 'ทำความสะอาด', satang: 30000 }] });
+  check('ใบย้ายออก (RO) ของห้องใหม่: ยอด 300 · หักจากเงินประกัน 300 · คืนผู้เช่า = 3,000 − 400 − 300 = 2,300', [dr.ok, dr.ok && dr.data.receipt.amountSatang, dr.ok && dr.data.receipt.meta.fromDepositSatang, dr.ok && dr.data.receipt.meta.refundSatang], [true, 30000, 30000, 230000]);
+
+  // 4) เงินประกันที่ถือ: ย้ายห้องแบบไม่ปรับส่วนต่าง ไม่เปลี่ยนยอดที่ถือ ทั้งเดือนก่อนและเดือนที่ย้าย
+  const t0 = as('tenancy.save', { record: { room: '114', tenant: { name: 'ผู้เช่า เอชสิบ', phone: '0812345679' }, moveInDate: addD(-40), contractStart: addD(-40), contractMonths: 12, depositSatang: 200000 } });
+  const hM1a = heldM(M1), hM2a = heldM(M2);
+  const c0 = mv(t0.data.tenancy.id, '115');
+  check('เงินประกันที่ถือ: ย้ายห้อง (ไม่ปรับ) ไม่เปลี่ยนยอดทั้งเดือนก่อนย้ายและเดือนที่ย้าย · ยอดเดือนก่อนรวม 2,000 ของสายนี้',
+    [c0.ok, heldM(M1) - hM1a, heldM(M2) - hM2a, hM1a >= 200000], [true, 0, 0, true]);
+
+  // 5) ไฟล์สำรอง/กู้คืน RoomTransfers + BillCarryLines
+  const dumpB = billBackupDump_(), nT = readRows_(SHEETS.ROOM_TRANSFERS).length, nC = readRows_(SHEETS.BILL_CARRY_LINES).length;
+  const beforeIds = readRows_(SHEETS.ROOM_TRANSFERS).map(r => r.id + ':' + r.status).sort().join();
+  clearSheet_(SHEETS.ROOM_TRANSFERS); clearSheet_(SHEETS.BILL_CARRY_LINES);
+  const impB = importAll_({ data: { sheets: { RoomTransfers: dumpB.sheets.RoomTransfers, BillCarryLines: dumpB.sheets.BillCarryLines }, billSettings: [] }, mode: 'replace' });
+  check('ไฟล์สำรองมี RoomTransfers/BillCarryLines · กู้คืนแล้วจำนวน/สถานะเท่าเดิม',
+    [nT > 0, dumpB.sheets.RoomTransfers.length, readRows_(SHEETS.ROOM_TRANSFERS).length, readRows_(SHEETS.BILL_CARRY_LINES).length, readRows_(SHEETS.ROOM_TRANSFERS).map(r => r.id + ':' + r.status).sort().join() === beforeIds], [true, nT, nT, nC, true]);
+
+  // 6) ส่วนต่างเงินประกันคำนวณจาก RC ที่ยืนยันอยู่จริง: ยกเลิก RC → ส่วนต่างกลับมารอหัก · หักใหม่ได้
+  const rcOf3 = readRows_(SHEETS.BILL_PAYMENTS).filter(r => r.payerTenancyId === N3 && r.channel === 'หักเงินประกัน' && r.status === 'ยืนยันแล้ว');
+  const pend = () => as('transfer.get', { tenancyId: N3 }).data.chain[0].offsetPending;
+  check('ส่วนต่างเงินประกัน: มี RC 2 ใบที่ยืนยัน · รอหัก 0 · ไม่มี offsetDeducted ใน meta', [rcOf3.length, pend(), 'offsetDeducted' in (c3.data.transfer.meta.deposit || {})], [2, 0, false]);
+  const cnRcO = as('billPay.cancel', { id: rcOf3[0].id, reason: 'ทดสอบยกเลิก RC' });
+  check('ยกเลิก RC ที่หักส่วนต่าง → ส่วนต่างกลับมารอหัก (ยอด RC ที่ยกเลิก) · รายงานถือเพิ่มกลับ · หักใหม่ได้', [cnRcO.ok, pend(), as('transfer.offset', { id: c3.data.transfer.id, invoiceId: 'BI-2fN3', satang: Number(rcOf3[0].amount) }).ok, pend()], [true, Number(rcOf3[0].amount), true, 0]);
+
+  // 7) พังหลังออก RD แล้ว: ใบ RD ที่มีเลขไม่ถูกลบ · การเข้าพักใหม่จบแบบโมฆะ (ไม่ลบ) · การเข้าพักเดิมกลับมา
+  ['311', '312'].forEach(freeRoom);
+  insertRow_(SHEETS.BILL_ROOMS, { room: '311', rentRoom: 3000, rentFurniture: 0, elecMethod: 'ไม่เก็บ', elecRate: '', elecParams: '{}', waterMethod: 'ไม่เก็บ', waterRate: '' });
+  const TF = mk('311', 'ผู้เช่า เอชสิบเอ็ด'); mkRd(TF, 300000);
+  const _upd = updateRow_;
+  updateRow_ = function (name, rowNo, obj) { if (name === SHEETS.ROOM_TRANSFERS && obj && String(obj.meta).indexOf('"docNo"') >= 0) throw new Error('จำลองพังหลังออก RD'); return _upd.apply(this, arguments); };
+  let bf; try { bf = mv(TF, '312', { deposit: { newSatang: 400000, diffMode: 'rd', rd: { channel: 'เงินสด' } } }); } finally { updateRow_ = _upd; }
+  const tnF = readRows_(SHEETS.TENANCIES).filter(t => t.room === '312');
+  const rdF = readRows_(SHEETS.MOVEIN_RECEIPTS).filter(r => r.kind === 'RD' && tnF.some(t => t.id === r.tenancyId));
+  check('พังหลังออก RD ของการย้าย: ปฏิเสธ · การเข้าพักเดิมกลับมา active · ใบ RD ที่มีเลขยังอยู่ (ยกเลิก ไม่ถูกลบ) · การเข้าพักห้องใหม่จบแบบโมฆะ ไม่ลบ · ไม่มีแถวการย้าย "เสร็จ"',
+    [bf.ok, tnRow(TF).status, rdF.length, rdF.length && !!rdF[0].docNo && rdF[0].status, tnF.length, tnF.length && tnF[0].endReason, readRows_(SHEETS.ROOM_TRANSFERS).filter(r => r.fromTenancyId === TF && r.status === 'เสร็จ').length],
+    [false, 'active', 1, 'ยกเลิก', 1, 'ยกเลิกการย้ายห้อง', 0]);
+  wipe();
+}
 onCloudflare_ = _cfHost;
 
 console.log('\n════════════════════════════');

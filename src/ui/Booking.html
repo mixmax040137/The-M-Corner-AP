@@ -90,7 +90,7 @@ function bkSummaryHtml(s){
 
 /* ---------------- ปฏิทิน ---------------- */
 function bkSegAt(segs, iso){
-  var hit = null, rank = { moving_out: 4, ending: 3, occupied: 2, booked: 1 };
+  var hit = null, rank = { transfer_in: 5, moving_out: 4, ending: 3, occupied: 2, booked: 1 };
   segs.forEach(function(s){
     if (s.from <= iso && (!s.to || s.to >= iso) && (!hit || rank[s.type] > rank[hit.type])) hit = s;
   });
@@ -102,7 +102,7 @@ function bkCalHtml(){
     '<b class="bk-mon" id="bkMonLabel">' + esc(bkMonthLabel(BK.month)) + '</b>' +
     '<button type="button" class="btn sm" id="bkNext" onclick="bkMonth(1)" aria-label="เดือนถัดไป">▶</button>' +
     '<button type="button" class="btn sm" id="bkNow" onclick="bkToday()">วันนี้</button></div>';
-  var legend = '<div class="bk-legend"><span><i class="bk-k bk-v"></i>ว่าง</span><span><i class="bk-k bk-b"></i>จอง</span><span><i class="bk-k bk-o"></i>มีผู้เช่า</span><span><i class="bk-k bk-e"></i>ใกล้หมดสัญญา</span><span><i class="bk-k bk-m"></i>กำลังจะย้ายออก</span></div>';
+  var legend = '<div class="bk-legend"><span><i class="bk-k bk-v"></i>ว่าง</span><span><i class="bk-k bk-b"></i>จอง</span><span><i class="bk-k bk-o"></i>มีผู้เช่า</span><span><i class="bk-k bk-e"></i>ใกล้หมดสัญญา</span><span><i class="bk-k bk-m"></i>กำลังจะย้ายออก</span><span><i class="bk-k bk-x"></i>กันไว้ย้ายห้อง</span></div>';
   var head = '<th class="bk-room">ห้อง</th>', i;
   for (i = 1; i <= r.days; i++) {
     var iso = BK.month + '-' + bkPad(i);
@@ -112,8 +112,8 @@ function bkCalHtml(){
     var tds = '';
     for (var d = 1; d <= r.days; d++) {
       var day = BK.month + '-' + bkPad(d), seg = bkSegAt(rm.segments, day);
-      var cls = !seg ? 'bk-v' : seg.type === 'booked' ? 'bk-b' : seg.type === 'ending' ? 'bk-e' : seg.type === 'moving_out' ? 'bk-m' : 'bk-o';
-      var tip = (seg ? (seg.type === 'booked' ? 'จอง' : seg.type === 'ending' ? 'ใกล้หมดสัญญา' : seg.type === 'moving_out' ? 'กำลังจะย้ายออก' : 'มีผู้เช่า') + (seg.label ? ' · ' + seg.label : '') : 'ว่าง') + ' · ห้อง ' + rm.room + ' · ' + bkD(day);
+      var cls = !seg ? 'bk-v' : seg.type === 'booked' ? 'bk-b' : seg.type === 'transfer_in' ? 'bk-x' : seg.type === 'ending' ? 'bk-e' : seg.type === 'moving_out' ? 'bk-m' : 'bk-o';
+      var tip = (seg ? (seg.type === 'transfer_in' ? 'กันไว้ย้ายห้อง (จากห้อง ' + seg.fromRoom + ')' : seg.type === 'moving_out' && seg.transfer ? 'ย้ายห้องออก (ไปห้อง ' + seg.toRoom + ')' : seg.type === 'booked' ? 'จอง' : seg.type === 'ending' ? 'ใกล้หมดสัญญา' : seg.type === 'moving_out' ? 'กำลังจะย้ายออก' : 'มีผู้เช่า') + (seg.label ? ' · ' + seg.label : '') : 'ว่าง') + ' · ห้อง ' + rm.room + ' · ' + bkD(day);
       tds += '<td class="bk-c ' + cls + (day === today ? ' bk-today' : '') + '" title="' + esc(tip) + '" onclick="bkCell(' + jsq(rm.room) + ',' + jsq(day) + ',' + jsq(seg ? seg.type : '') + ',' + jsq(seg ? seg.refId : '') + ')"></td>';
     }
     return '<tr><th class="bk-room" scope="row">' + esc(rm.room) + '</th>' + tds + '</tr>';

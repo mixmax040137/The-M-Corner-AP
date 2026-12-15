@@ -115,8 +115,20 @@ function billPartyPay_(r) { return billPartyOf_({ name: r.payer, tenancyId: r.pa
  */
 function billSameParty_(a, b) {
   a = billPartyOf_(a); b = billPartyOf_(b);
-  if (a.tenancyId && b.tenancyId) return a.tenancyId === b.tenancyId;
+  if (a.tenancyId && b.tenancyId) return a.tenancyId === b.tenancyId || transferChainSame_(a.tenancyId, b.tenancyId);     // ย้ายห้องต่อกัน (เฟส 2f) = ฝ่ายเดียวกัน
   return billTenantSame_(a.name, b.name);
+}
+
+/**
+ * แถวบิล/ใบเสร็จนับเป็นของ "ห้อง room" หรือไม่ — ห้องเดียวกัน หรือ (เมื่อระบุฝ่าย tenant) เป็นของการเข้าพักก่อนหน้าในสายย้ายห้องเดียวกันของฝ่ายนั้น
+ * (ย้ายห้องแล้วบิล/เครดิตห้องเดิมจ่ายจากห้องใหม่ได้ · ห้องเดิมไม่เห็นของห้องใหม่)
+ */
+function billPayRoomOk_(rowRoom, room, rowParty, tenant, both) {
+  if (String(rowRoom) === String(room)) return true;
+  if (tenant === undefined) return false;
+  var t = billPartyOf_(tenant);
+  if (!(t.tenancyId && rowParty && rowParty.tenancyId)) return false;
+  return both ? transferChainSame_(rowParty.tenancyId, t.tenancyId) : transferChainAncestor_(rowParty.tenancyId, t.tenancyId);       // both = เครดิต (ใช้ไปแล้วที่ห้องไหนก็หักออกทั้งสายกันใช้ซ้ำ)
 }
 
 /**
@@ -126,7 +138,7 @@ function billSameParty_(a, b) {
 function billPayOpenInvoices_(room, invRows, payRows, tenant, otherOnly) {
   var paid = billPayPaidMap_(payRows), out = [];
   invRows.forEach(function (r) {
-    if (r.status !== 'ออกแล้ว' || String(r.room) !== String(room)) return;
+    if (r.status !== 'ออกแล้ว' || !billPayRoomOk_(r.room, room, billPartyInv_(r), tenant)) return;
     if (tenant !== undefined && billSameParty_(billPartyInv_(r), tenant) === !!otherOnly) return;
     var p = paid[r.id] || 0, remaining = Math.round(billNum_(r.total)) - p;
     if (remaining > 0) out.push({ inv: r, paid: p, remaining: remaining });
@@ -146,10 +158,10 @@ function billPayCredit_(room, invRows, payRows, exceptPayId, tenant, otherOnly) 
   var added = 0, used = 0;
   var pick = function (who) { return tenant === undefined || billSameParty_(who, tenant) !== !!otherOnly; };
   payRows.forEach(function (r) {
-    if (r.status === 'ยืนยันแล้ว' && String(r.room) === String(room) && r.id !== exceptPayId && pick(billPartyPay_(r))) added += Math.round(billNum_(r.creditAdded));
+    if (r.status === 'ยืนยันแล้ว' && billPayRoomOk_(r.room, room, billPartyPay_(r), tenant, true) && r.id !== exceptPayId && pick(billPartyPay_(r))) added += Math.round(billNum_(r.creditAdded));
   });
   invRows.forEach(function (r) {
-    if (r.status !== 'ออกแล้ว' || String(r.room) !== String(room) || !pick(billPartyInv_(r))) return;
+    if (r.status !== 'ออกแล้ว' || !billPayRoomOk_(r.room, room, billPartyInv_(r), tenant, true) || !pick(billPartyInv_(r))) return;
     var lines = billInvParse_(r.lines, []);
     if (!Array.isArray(lines)) return;
     lines.forEach(function (l) { if (l && l.key === BILL_CREDIT_LINE_KEY) used += -Math.round(billNum_(l.satang)); });
@@ -174,12 +186,14 @@ function billPayerChoices_(room, current, invRows, payRows) {
     out.push({ name: k, tenancyId: party.tenancyId });
   };
   add(current);
-  billPayOpenInvoices_(room, invRows, payRows).forEach(function (o) { add(billPartyInv_(o.inv)); });
+  var curId = billPartyOf_(current).tenancyId;
+  var inChain = function (party) { return !!(curId && party.tenancyId && transferChainSame_(curId, party.tenancyId)); };      // การเข้าพักก่อน/หลังในสายย้ายห้องเดียวกัน = ฝ่ายปัจจุบัน ไม่แยกตัวเลือก
+  billPayOpenInvoices_(room, invRows, payRows).forEach(function (o) { var pi = billPartyInv_(o.inv); if (!inChain(pi) && !(pi.tenancyId && transferChainHasDescendant_(pi.tenancyId))) add(pi); });      // การเข้าพักที่ย้ายห้องต่อไปแล้วจ่ายที่ห้องปลายทาง ไม่แยกเป็นตัวเลือกที่ห้องเดิม
   var cands = [];
   payRows.forEach(function (r) { if (r.status === 'ยืนยันแล้ว' && String(r.room) === String(room) && Math.round(billNum_(r.creditAdded)) > 0) cands.push(billPartyPay_(r)); });
   cands.forEach(function (party) {
     var k = billTenantNorm_(party.name);
-    if (!k || (party.tenancyId ? seenId[party.tenancyId] : seenName[k])) return;
+    if (!k || (party.tenancyId ? seenId[party.tenancyId] : seenName[k]) || inChain(party) || (party.tenancyId && transferChainHasDescendant_(party.tenancyId))) return;
     if (billPayCredit_(room, invRows, payRows, '', party) > 0) add(party);
   });
   return out;
@@ -202,7 +216,7 @@ function billPayResolvePayer_(room, current, requestedName, requestedTenancyId, 
   if (!req && !reqId) return { payer: current.name, payerTenancyId: current.tenancyId };
   var fail = 'ชำระในนามผู้เช่า: ต้องเป็นผู้เช่าปัจจุบันของห้อง ' + room + ' หรือผู้เช่าที่ยังมีบิลค้าง/เครดิตในห้องนี้';
   if (reqId) {
-    if (reqId === current.tenancyId) return { payer: current.name, payerTenancyId: current.tenancyId };
+    if (reqId === current.tenancyId || transferChainAncestor_(reqId, current.tenancyId)) return { payer: current.name, payerTenancyId: current.tenancyId };      // ชื่อของการเข้าพักก่อนหน้าในสายย้ายห้อง = ผู้เช่าปัจจุบัน
     var byId = billPayerChoices_(room, current, invRows, payRows).filter(function (c) { return c.tenancyId === reqId; })[0];
     if (!byId) throw new Error(fail);
     return { payer: byId.name, payerTenancyId: byId.tenancyId };
@@ -557,18 +571,23 @@ function billPayOutstanding_(p) {
     var room = String(rr.room), outTotal = 0, lateTotal = 0;
     var lateMode = billInvLateMode_(billRooms[room], vals), tenantNow = billPartyCurrent_(room, rr, parties);
     var tch = billPayTenantChange_(room, tenantNow, invRows, payRows);
-    var invoices = billPayOpenInvoices_(room, invRows, payRows, tenantNow).map(function (o) {
+    // ย้ายห้องไปห้องอื่นแล้ว (เฟส 2f): ยอดค้าง/เครดิตของฝ่ายนี้ไปแสดงที่ห้องใหม่แทน — ไม่แสดงซ้ำสองห้อง (กันนับสองรอบ)
+    var rolled = tenantNow.tenancyId ? transferChainActiveRoom_(tenantNow.tenancyId) : '';
+    // บิล/ใบเสร็จเก่าที่ไม่มี tenancyId (ก่อนเฟส 2a) ไม่ตามไปห้องใหม่ → ยังแสดง/จ่ายได้ที่ห้องเดิม
+    var legInv = rolled ? invRows.filter(function (r) { return !r.tenancyId; }) : invRows, legPay = rolled ? payRows.filter(function (r) { return !r.payerTenancyId; }) : payRows;
+    var invoices = billPayOpenInvoices_(room, legInv, legPay, tenantNow).map(function (o) {
       var days = 0, d = String(o.inv.dueDate || '').split('-');
       if (d.length === 3) days = Math.max(0, todayNum - billInvDayNum_(Number(d[0]), Number(d[1]), Number(d[2])));
       outTotal += o.remaining;
       var lf = billInvLateFor_(o.inv, lateMode, lateCfg, payRows, today), est = lf ? lf.satang : 0;
       lateTotal += est;
-      return { lateFee: est, id: o.inv.id, docNo: o.inv.docNo, month: o.inv.month, total: Math.round(billNum_(o.inv.total)), paid: o.paid,
-               remaining: o.remaining, dueDate: o.inv.dueDate || '', daysOverdue: days };
+      var fromRoom = String(o.inv.room) !== room ? { fromRoom: String(o.inv.room) } : {};      // บิลของห้องเดิมที่จ่ายจากห้องนี้ (ย้ายห้อง)
+      return Object.assign(fromRoom, { lateFee: est, id: o.inv.id, docNo: o.inv.docNo, month: o.inv.month, total: Math.round(billNum_(o.inv.total)), paid: o.paid,
+               remaining: o.remaining, dueDate: o.inv.dueDate || '', daysOverdue: days });
     });
     return {
       room: room, floor: rr.floor, roomStatus: rr.status, tenant: rr.tenant || '', invoices: invoices, outstanding: outTotal, lateFeeEst: lateTotal,
-      credit: Math.max(0, billPayCredit_(room, invRows, payRows, '', tenantNow)), pending: pending[room] || 0,
+      credit: Math.max(0, billPayCredit_(room, legInv, legPay, '', tenantNow)), pending: pending[room] || 0, movedTo: rolled,
       tenancyId: tenantNow.tenancyId, tenancyTenant: tenantNow.tenancyId ? tenantNow.name : '',
       payerOptions: billPayerOptions_(room, tenantNow, invRows, payRows), payerChoices: billPayerChoices_(room, tenantNow, invRows, payRows), tenantChanged: tch.changed, tenantWarning: tch.changed ? BILL_TENANT_CHANGED_WARN : '',
       otherTenant: tch.otherInvoices.map(function (o) { return { docNo: o.inv.docNo, month: o.inv.month, remaining: o.remaining }; }), otherCredit: tch.otherCredit,
@@ -613,12 +632,16 @@ function billPayMatch_(p) {
     var from = billPayDayNum_(inv.issueDate), to = billPayDayNum_(inv.dueDate);
     if (from === null || to === null || pay < from - 7 || pay > to + 60) return;
     var room = String(inv.room);
-    if (!billSameParty_(billPartyInv_(inv), tenants[room])) return;       // บิลของผู้เช่าเดิม — ใบเสร็จของผู้เช่าปัจจุบันจะไม่ตัดบิลนี้ จึงไม่เสนอให้จับคู่
-    var acc = billDocPickAccount_(accounts, cfg[room] ? cfg[room].accountId : '');
+    var payRoom = room, payParty = tenants[room];
+    // ผู้เช่าที่ย้ายห้อง (เฟส 2f): บิลห้องเดิมจ่ายจากห้องปัจจุบันของสายนั้น → เสนอในนามห้องนั้น
+    var movedRoom = inv.tenancyId ? transferChainActiveRoom_(inv.tenancyId) : '';
+    if (movedRoom && tenants[movedRoom] && billSameParty_(billPartyInv_(inv), tenants[movedRoom])) { payRoom = movedRoom; payParty = tenants[movedRoom]; }
+    else if (!billSameParty_(billPartyInv_(inv), payParty)) return;       // บิลของผู้เช่าเดิม — ใบเสร็จของผู้เช่าปัจจุบันจะไม่ตัดบิลนี้ จึงไม่เสนอให้จับคู่
+    var acc = billDocPickAccount_(accounts, cfg[payRoom] ? cfg[payRoom].accountId : '');
     var accId = acc ? String(acc.id) : '';
     if (accountId && accId !== accountId) return;
     out.push({
-      room: room, tenant: (tenants[room] && tenants[room].name) || '', invId: inv.id, docNo: inv.docNo, month: inv.month, remaining: remaining,
+      room: payRoom, invRoom: room, tenant: (payParty && payParty.name) || '', invId: inv.id, docNo: inv.docNo, month: inv.month, remaining: remaining,
       issueDate: inv.issueDate, dueDate: inv.dueDate, roomAccountId: accId, accountMatch: accountId ? true : null,
       gap: Math.abs(pay - to)
     });

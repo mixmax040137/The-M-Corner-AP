@@ -145,6 +145,11 @@ function rpCashHtml(d){
       dd.items.map(function(x){ return '<div class="fs12">' + esc(rpDayLabel(x.date)) + ' · ' + esc(x.desc) + ' · ' + rpMoney(x.satang) + ' บาท</div>'; }).join('') +
       '<div><b>รวม ' + rpMoney(dd.total) + ' บาท</b></div></div></div>';
   }
+  var tf = d.transfers;
+  if (tf && tf.items && tf.items.length) {
+    bkHtml += '<div class="card mt12" id="rpTransfers"><div class="card-b"><b>ย้ายห้อง (' + tf.count + ' ราย)</b> <span class="muted fs12">— ' + esc(tf.note) + '</span><div class="rp-scroll"><table class="rp-t"><thead><tr><th>วันที่</th><th>ผู้เช่า</th><th>ห้องเดิม</th><th>ห้องใหม่</th><th>ค่าใช้จ่ายยกยอดเข้าบิล</th><th>ส่วนต่างเงินประกัน</th><th>คืนผู้เช่า</th></tr></thead><tbody>' +
+      tf.items.map(function(x){ return '<tr><td>' + esc(rpDayLabel(x.date)) + '</td><td>' + esc(x.tenant) + '</td><td>' + esc(x.fromRoom) + '</td><td>' + esc(x.toRoom) + '</td><td class="r">' + rpMoney(x.charges) + '</td><td class="r">' + rpMoney(x.depositDiff) + '</td><td class="r">' + rpMoney(x.refund) + '</td></tr>'; }).join('') + '</tbody></table></div></div></div>';
+  }
   var mo = d.moveOuts;
   if (mo && mo.items && mo.items.length) {
     bkHtml += '<div class="card mt12" id="rpMoveOuts"><div class="card-b"><b>ย้ายออก</b> <span class="muted fs12">— ' + esc(mo.note) + '</span><div class="rp-scroll"><table class="rp-t"><thead><tr><th>วันที่</th><th>เลขที่</th><th>ห้อง</th><th>ผู้เช่า</th><th>ค่าใช้จ่าย</th><th>หักจากเงินประกัน</th><th>เรียกเก็บเพิ่ม</th><th>ยึด</th><th>คืนผู้เช่า</th><th>คืนแล้ว</th></tr></thead><tbody>' +

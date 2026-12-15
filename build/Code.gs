@@ -1,10 +1,10 @@
 /**
  * The M Corner AP — ระบบบริหารหอพัก
- * ไฟล์นี้สร้างอัตโนมัติจากโฟลเดอร์ src/ เมื่อ 2026-12-15 04:33 UTC
+ * ไฟล์นี้สร้างอัตโนมัติจากโฟลเดอร์ src/ เมื่อ 2026-12-15 14:44 UTC
  *
  * ⚠️ อย่าแก้ไฟล์นี้โดยตรง — แก้ที่ src/ แล้วรัน  node build/bundle.js
  *
- * ประกอบด้วย: Config.gs, Util.gs, Setup.gs, Users.gs, Auth.gs, Settings.gs, Drive.gs, Ocr.gs, Seed.gs, Finance.gs, Migrate.gs, Backup.gs, Debt.gs, Purchase.gs, Maintenance.gs, Building.gs, Dashboard.gs, BillCalc.gs, BillSettings.gs, BillMeterCalc.gs, BillMeters.gs, BillInvoices.gs, BillPayments.gs, BillReport.gs, BillPromptPay.gs, BillDoc.gs, HorgaImport.gs, Tenancy.gs, Contract.gs, Booking.gs, BookingCalendar.gs, MoveIn.gs, MoveOut.gs, MoveInWizard.gs, RoomCondition.gs, TenantDocs.gs, Sign.gs, Api.gs, Sync.gs, Notify.gs, Web.gs
+ * ประกอบด้วย: Config.gs, Util.gs, Setup.gs, Users.gs, Auth.gs, Settings.gs, Drive.gs, Ocr.gs, Seed.gs, Finance.gs, Migrate.gs, Backup.gs, Debt.gs, Purchase.gs, Maintenance.gs, Building.gs, Dashboard.gs, BillCalc.gs, BillSettings.gs, BillMeterCalc.gs, BillMeters.gs, BillInvoices.gs, BillPayments.gs, BillReport.gs, BillPromptPay.gs, BillDoc.gs, HorgaImport.gs, Tenancy.gs, Contract.gs, Booking.gs, BookingCalendar.gs, MoveIn.gs, MoveOut.gs, Transfer.gs, MoveInWizard.gs, RoomCondition.gs, TenantDocs.gs, Sign.gs, Api.gs, Sync.gs, Notify.gs, Web.gs
  */
 
 
@@ -22,7 +22,7 @@
 var APP = {
   NAME: 'The M Corner AP',
   SUBTITLE: 'ระบบบริหารหอพัก',
-  VERSION: '1.22.0',
+  VERSION: '1.23.0',
   TIMEZONE: 'Asia/Bangkok',
   CURRENCY: 'THB'
 };
@@ -83,6 +83,8 @@ var SHEETS = {
   ROOM_CONDITIONS: 'RoomConditions',  // บันทึกสภาพห้อง แนบท้ายสัญญา (เฟส 2c)
   SIGN_LINKS: 'SignLinks',            // ลิงก์เซ็นสัญญาออนไลน์ (เฟส 2c ส่วน G) — เก็บเฉพาะค่าแฮชของกุญแจ
   BOOKINGS: 'Bookings',               // การจองห้อง (เฟส 2d) — Cloudflare อย่างเดียว · เก็บแค่รหัสผู้เช่า
+  ROOM_TRANSFERS: 'RoomTransfers',    // การย้ายห้อง (เฟส 2f) — Cloudflare อย่างเดียว · ไม่มีข้อมูลส่วนบุคคล
+  BILL_CARRY_LINES: 'BillCarryLines', // รายการยกยอดไปบิลถัดไปของการเข้าพักใหม่ (เฟส 2f)
   TENANT_DOCS: 'TenantDocs'           // รูปบัตรประชาชนผู้เช่า (เฟส 2c ส่วน F) — ผู้ดูแลเท่านั้น · ไม่ส่งลง Drive
 };
 
@@ -90,7 +92,7 @@ var SHEETS = {
 var BILL_SHEETS = [
   SHEETS.BILL_ROOMS, SHEETS.BILL_SERVICES, SHEETS.BILL_ROOM_SERVICES,
   SHEETS.BILL_ACCOUNTS, SHEETS.BILL_UTILITIES, SHEETS.BILL_FILES, SHEETS.BILL_METERS, SHEETS.BILL_INVOICES, SHEETS.BILL_PAYMENTS,
-  SHEETS.HORGA_INVOICES, SHEETS.HORGA_RECEIPTS, SHEETS.HORGA_TENANTS, SHEETS.TENANTS, SHEETS.TENANCIES, SHEETS.CONTRACT_TEMPLATES, SHEETS.MOVEIN_RECEIPTS, SHEETS.ROOM_CONDITIONS, SHEETS.SIGN_LINKS, SHEETS.TENANT_DOCS, SHEETS.BOOKINGS
+  SHEETS.HORGA_INVOICES, SHEETS.HORGA_RECEIPTS, SHEETS.HORGA_TENANTS, SHEETS.TENANTS, SHEETS.TENANCIES, SHEETS.CONTRACT_TEMPLATES, SHEETS.MOVEIN_RECEIPTS, SHEETS.ROOM_CONDITIONS, SHEETS.SIGN_LINKS, SHEETS.TENANT_DOCS, SHEETS.BOOKINGS, SHEETS.ROOM_TRANSFERS, SHEETS.BILL_CARRY_LINES
 ];
 
 /** มิเตอร์ที่จด · ชนิดจุดอ่าน (ลำดับ = ลำดับจุดในเดือนเดียวกัน) */
@@ -106,6 +108,9 @@ var MOVEIN_KINDS = ['RI', 'RD', 'RB', 'RO'];
 var MOVEIN_STATUSES = ['รอชำระ', 'ออกแล้ว', 'ยกเลิก'];
 /** การจองห้อง (เฟส 2d): RB = ใบเสร็จค่าจองห้อง (เก็บใน MoveInReceipts) */
 var BOOKING_STATUSES = ['จอง', 'เข้าพักแล้ว', 'ยกเลิก'];
+/** ย้ายห้อง (เฟส 2f) · รายการยกยอด (ใช้แล้ว = คำนวณจากบิล ไม่เก็บ) */
+var TRANSFER_STATUSES = ['กำหนดไว้', 'เสร็จ', 'ยกเลิก'];
+var CARRY_STATUSES = ['รอ', 'ยกเลิก', 'ใช้ในใบย้ายออก'];
 
 /**
  * โครงสร้างคอลัมน์ของแต่ละชีต
@@ -595,7 +600,9 @@ SCHEMA[SHEETS.TENANCIES] = [
   { key: 'contractHtml',  label: 'ข้อความสัญญาเฉพาะห้อง (HTML)', type: 'multiline' },
   { key: 'contractHtmlAt', label: 'แก้ข้อความสัญญาเมื่อ',   type: 'text' },
   { key: 'contractHtmlBy', label: 'แก้ข้อความสัญญาโดย',    type: 'text' },
-  { key: 'roId',          label: 'รหัสใบย้ายออก (RO)',     type: 'text' }
+  { key: 'roId',          label: 'รหัสใบย้ายออก (RO)',     type: 'text' },
+  { key: 'movedFromTenancyId', label: 'ย้ายห้องมาจากการเข้าพัก', type: 'text' },
+  { key: 'movedToTenancyId',   label: 'ย้ายห้องไปการเข้าพัก',    type: 'text' }
 ];
 SCHEMA[SHEETS.MOVEIN_RECEIPTS] = [
   { key: 'id',            label: 'รหัส',                 type: 'text' },
@@ -656,6 +663,40 @@ SCHEMA[SHEETS.BOOKINGS] = [
   { key: 'createdAt',      label: 'สร้างเมื่อ',              type: 'text' },
   { key: 'createdBy',      label: 'สร้างโดย',               type: 'text' },
   { key: 'updatedAt',      label: 'แก้ไขล่าสุด',             type: 'text' }
+];
+SCHEMA[SHEETS.ROOM_TRANSFERS] = [
+  { key: 'id',             label: 'รหัส',                  type: 'text' },
+  { key: 'fromTenancyId',  label: 'การเข้าพักห้องเดิม',      type: 'text' },
+  { key: 'toTenancyId',    label: 'การเข้าพักห้องใหม่',      type: 'text' },
+  { key: 'fromRoom',       label: 'ห้องเดิม',               type: 'text' },
+  { key: 'toRoom',         label: 'ห้องใหม่',               type: 'text' },
+  { key: 'moveDate',       label: 'วันที่ย้ายห้อง',          type: 'text' },
+  { key: 'status',         label: 'สถานะ',                 type: 'select', options: TRANSFER_STATUSES },
+  { key: 'meta',           label: 'ข้อมูลเพิ่มเติม (JSON)',   type: 'text' },
+  { key: 'note',           label: 'หมายเหตุ',               type: 'multiline' },
+  { key: 'history',        label: 'ประวัติ (JSON)',          type: 'multiline' },
+  { key: 'createdAt',      label: 'สร้างเมื่อ',              type: 'text' },
+  { key: 'createdBy',      label: 'สร้างโดย',               type: 'text' },
+  { key: 'doneAt',         label: 'ย้ายเสร็จเมื่อ',           type: 'text' },
+  { key: 'doneBy',         label: 'ย้ายเสร็จโดย',            type: 'text' },
+  { key: 'cancelledAt',    label: 'ยกเลิกเมื่อ',             type: 'text' },
+  { key: 'cancelledBy',    label: 'ยกเลิกโดย',              type: 'text' },
+  { key: 'cancelReason',   label: 'เหตุผลที่ยกเลิก',         type: 'text' },
+  { key: 'updatedAt',      label: 'แก้ไขล่าสุด',             type: 'text' }
+];
+SCHEMA[SHEETS.BILL_CARRY_LINES] = [
+  { key: 'id',             label: 'รหัส',                  type: 'text' },
+  { key: 'tenancyId',      label: 'รหัสการเข้าพัก (ที่จะเก็บเงิน)', type: 'text' },
+  { key: 'transferId',     label: 'รหัสการย้ายห้อง',         type: 'text' },
+  { key: 'key',            label: 'ชนิดรายการ',             type: 'text' },
+  { key: 'label',          label: 'ชื่อรายการ',             type: 'text' },
+  { key: 'amountSatang',   label: 'ยอด (สตางค์)',           type: 'number' },
+  { key: 'status',         label: 'สถานะ',                 type: 'select', options: CARRY_STATUSES },
+  { key: 'note',           label: 'หมายเหตุ',               type: 'text' },
+  { key: 'createdAt',      label: 'สร้างเมื่อ',              type: 'text' },
+  { key: 'createdBy',      label: 'สร้างโดย',               type: 'text' },
+  { key: 'updatedAt',      label: 'แก้ไขล่าสุด',             type: 'text' },
+  { key: 'updatedBy',      label: 'แก้ไขโดย',              type: 'text' }
 ];
 SCHEMA[SHEETS.ROOM_CONDITIONS] = [
   { key: 'id',         label: 'รหัส',                type: 'text' },
@@ -1079,6 +1120,7 @@ function serializeValue_(v, type) {
 
 /** เพิ่มแถวใหม่ คืน object ที่บันทึกแล้ว */
 function insertRow_(name, obj) {
+  if (name === SHEETS.TENANCIES) transferChainReset_();      // สายย้ายห้องจำไว้ — แก้ตารางการเข้าพักแล้วต้องอ่านใหม่
   var sh = ensureSheet_(name);
   var cols = SCHEMA[name];
   var row = cols.map(function (c) { return serializeValue_(obj[c.key], c.type); });
@@ -1092,6 +1134,7 @@ function insertRow_(name, obj) {
 
 /** เขียนทับแถวเดิมทั้งแถว */
 function updateRow_(name, rowNumber, obj) {
+  if (name === SHEETS.TENANCIES) transferChainReset_();      // สายย้ายห้องจำไว้ — แก้ตารางการเข้าพักแล้วต้องอ่านใหม่
   var sh = ensureSheet_(name);
   rowNumber = verifyRow_(sh, name, rowNumber, obj);
   var cols = SCHEMA[name];
@@ -1106,6 +1149,7 @@ function updateRow_(name, rowNumber, obj) {
 
 /** @param {Object=} expect แถวที่อ่านมา (ใส่ไว้เพื่อตรวจว่ายังเป็นรายการเดิมก่อนลบ) */
 function deleteRow_(name, rowNumber, expect) {
+  if (name === SHEETS.TENANCIES) transferChainReset_();      // สายย้ายห้องจำไว้ — แก้ตารางการเข้าพักแล้วต้องอ่านใหม่
   var sh = ensureSheet_(name);
   var at = verifyRow_(sh, name, rowNumber, expect);
   var key = sh.getRange(at, 1).getValue();       // รหัสของแถวที่ลบจริง (ส่งให้อีกฝั่งลบตาม)
@@ -2236,7 +2280,7 @@ var MUTATING_ACTIONS = /^ocr\.read$|\.(save|delete|savePayment|deletePayment|bul
  * คำสั่งที่เฉพาะผู้ดูแลเท่านั้น
  * backup.* ทั้งหมดอยู่ในนี้เพราะไฟล์สำรองมีข้อมูลบัญชีผู้ใช้ติดไปด้วย
  */
-var ADMIN_ONLY_ACTIONS = /^(user\.|share\.|billInv\.cancel|billPay\.cancel|movein\.(confirm|cancel)|moveout\.|booking\.(cancel|settle)|billReport\.|horga\.|tenancy\.(end|remove|migrate|syncRoom)|contractTpl\.(save|remove|setDefault)|tenantDoc\.|signLink\.|contract\.(saveRoomText|resetRoomText|setTemplate)|settings\.save|backup\.|sync\.|auth\.forgetAllDevices)/;
+var ADMIN_ONLY_ACTIONS = /^(user\.|share\.|billInv\.cancel|billPay\.cancel|movein\.(confirm|cancel)|moveout\.|transfer\.|booking\.(cancel|settle)|billReport\.|horga\.|tenancy\.(end|remove|migrate|syncRoom)|contractTpl\.(save|remove|setDefault)|tenantDoc\.|signLink\.|contract\.(saveRoomText|resetRoomText|setTemplate)|settings\.save|backup\.|sync\.|auth\.forgetAllDevices)/;
 
 /** ระดับสิทธิ์ ยิ่งมากยิ่งทำได้เยอะ */
 function roleRank_(role) {
@@ -4596,6 +4640,7 @@ function importAll_(payload) {
 }
 
 function clearSheet_(name) {
+  if (name === SHEETS.TENANCIES) transferChainReset_();      // สายย้ายห้องจำไว้ — แก้ตารางการเข้าพักแล้วต้องอ่านใหม่
   var sh = ensureSheet_(name);
   var last = sh.getLastRow();
   if (last > 1) sh.getRange(2, 1, last - 1, SCHEMA[name].length).clearContent();
@@ -5719,6 +5764,12 @@ function listRooms_() {
   var map = {};
   rows.forEach(function (r) { map[String(r.room)] = r; });
   var fans = fanRooms_();
+  var xfTag = {};      // ป้ายย้ายห้องที่กำหนดไว้ (เฟส 2f) — ไม่ใช่คอลัมน์ในชีต
+  (typeof transferRows_ === 'function' ? transferRows_() : []).forEach(function (x) {      // เว็บแอปหน้าเดียว (artifact) ไม่มี Transfer.gs
+    if (x.status !== 'กำหนดไว้') return;
+    xfTag[String(x.fromRoom)] = { kind: 'out', date: String(x.moveDate), other: String(x.toRoom) };
+    xfTag[String(x.toRoom)] = { kind: 'in', date: String(x.moveDate), other: String(x.fromRoom) };
+  });
 
   // เติมห้องที่ยังไม่มีในชีตให้ครบ 24 ห้องเสมอ
   return FLOORS.map(function (f) {
@@ -5727,6 +5778,7 @@ function listRooms_() {
       rooms: f.rooms.map(function (room) {
         var r = map[room] || { room: room, floor: f.floor, status: 'มีผู้เช่า', tenant: '', phone: '', rent: null, moveIn: '', note: '' };
         r.cooling = coolingOf_(room, fans);
+        r.transferTag = xfTag[String(room)] || null;
         return r;
       })
     };
@@ -8887,7 +8939,7 @@ function billInvRowKey_(room, endedTenancyId) { return endedTenancyId ? String(r
 function billInvEndedTenancies_(month, room, exceptTid, tenancyRows) {
   var first = month + '-01', last = billInvDate_(month, 31).iso;
   return (tenancyRows || readRows_(SHEETS.TENANCIES)).filter(function (t) {
-    if (t.status !== TENANCY_ENDED || String(t.room) !== String(room) || String(t.id) === String(exceptTid || '')) return false;
+    if (t.status !== TENANCY_ENDED || tenancyVoid_(t) || String(t.room) !== String(room) || String(t.id) === String(exceptTid || '')) return false;
     var mo = tenText_(t.moveOutDate), mi = tenText_(t.moveInDate || t.contractStart);
     return tenIsDate_(mo) && mo >= first && (!tenIsDate_(mi) || mi <= last);
   });
@@ -9051,7 +9103,8 @@ function billInvLateMode_(br, vals) {
 function billInvLate_(room, month, br, vals, invRows, payRows, endIso, tenant) {
   var prevMonth = billMonthAdd_(month, -1), src = null;
   invRows.forEach(function (r) {
-    if (r.status === 'ออกแล้ว' && String(r.room) === room && String(r.month) === prevMonth && (tenant === undefined || billSameParty_(billPartyInv_(r), tenant))) src = r;   // บิลของผู้เช่าเดิมไม่คิดค่าปรับให้ผู้เช่าใหม่
+    // บิลของผู้เช่าเดิมไม่คิดค่าปรับให้ผู้เช่าใหม่ · ย้ายห้อง (เฟส 2f): บิลสุดท้ายของห้องเดิมในสายเดียวกันนับเป็นบิลเดือนก่อนของห้องใหม่
+    if (r.status === 'ออกแล้ว' && String(r.month) === prevMonth && billPayRoomOk_(r.room, room, billPartyInv_(r), tenant) && (tenant === undefined || billSameParty_(billPartyInv_(r), tenant))) src = r;
   });
   return src ? billInvLateFor_(src, billInvLateMode_(br, vals), billInvLateCfg_(vals), payRows, endIso) : null;
 }
@@ -9063,6 +9116,44 @@ function billInvPrevDue_(room, month, invRows, payRows, tenant) {
   var sum = 0;
   list.forEach(function (x) { sum += x.remaining; });
   return { list: list, satang: sum, text: list.length ? 'มียอดค้างเดิม ' + billMoneyText_(sum) + ' บาท (' + list.map(function (x) { return x.docNo; }).join(', ') + ')' : '' };
+}
+
+/* ------------------------------------------------------------------ */
+/*  ย้ายห้อง (เฟส 2f): เดือนที่ย้าย + รายการยกยอด                              */
+/* ------------------------------------------------------------------ */
+
+/** การเข้าพัก tn ย้ายห้องมา และเดือนเข้าพัก = เดือนบิล month → ค่าห้องเดือนนี้คิดที่ห้องเดิมแล้ว (ไม่มี INV ของเดือนนี้) */
+function billInvTransferCover_(tn, month) {
+  if (!tn || !String(tn.movedFromTenancyId || '')) return false;
+  var mi = tenText_(tn.moveInDate || tn.contractStart);
+  return tenIsDate_(mi) && mi.slice(0, 7) === month;
+}
+
+/**
+ * รายการยกยอดที่รออยู่ของการเข้าพัก ที่ร่างบิลเดือน month ต้องดึงเข้า — เฉพาะ "เดือนแรกที่ยังไม่ออกบิล" นับจากเดือนถัดจากเดือนที่ย้ายเข้า
+ * (เดือนแรกออกบิลไปแล้วก็ไปเดือนถัดไป) · ไม่มี/ไม่ใช่เดือนนั้น → []
+ */
+function billInvCarryFor_(tn, month, invRows, carryPending) {
+  if (!tn || !carryPending || !carryPending[String(tn.id)] || !carryPending[String(tn.id)].length) return [];
+  var mi = tenText_(tn.moveInDate || tn.contractStart);
+  var first = tenIsDate_(mi) ? billMonthAdd_(mi.slice(0, 7), 1) : month;
+  // ทุกเดือนตั้งแต่เดือนถัดจากเดือนที่ย้ายเข้า (ไม่ต้องรอให้เดือนก่อนหน้าออกบิลครบ) · ใบที่ออกแล้วใบแรกเก็บรายการไป ที่เหลือเห็นว่าใช้แล้ว
+  if (month < first) return [];
+  return carryPending[String(tn.id)];
+}
+
+/** รายการยกยอดที่รอทั้งหมด → { tenancyId: [แถว...] } (ไม่มีตาราง/ไม่มีรายการ = {}) */
+function billInvCarryPendingMap_() {
+  var out = {};
+  if (hostSheets_().indexOf(SHEETS.BILL_CARRY_LINES) < 0) return out;
+  var pend = transferCarryRows_();
+  if (!pend.length) return out;
+  var used = transferCarryUsedMap_('');
+  pend.forEach(function (c) {
+    if (c.status !== 'รอ' || used[String(c.id)]) return;
+    (out[String(c.tenancyId)] = out[String(c.tenancyId)] || []).push(c);
+  });
+  return out;
 }
 
 /* ------------------------------------------------------------------ */
@@ -9115,6 +9206,7 @@ function billInvDraft_(month, role) {
   var summary = { ready: 0, incomplete: 0, vacant: 0, issued: 0, totalSatang: 0, ended: { ready: 0, incomplete: 0, issued: 0, totalSatang: 0 } };      // ended = แถวของผู้เช่าเดิม (ออกจากห้องแล้ว) นับแยก ไม่รวมใน ready/ยอดรวมของห้องปัจจุบัน
 
   var tnRows = readRows_(SHEETS.TENANCIES), tenantsMap = tenantMap_();
+  var carryPend = billInvCarryPendingMap_();
   // endedTn = การเข้าพักที่จบแล้วแต่ทับเดือนบิลนี้ (ผู้เช่าเก่าย้ายออกกลางเดือน) → แถวเพิ่มของห้องเดียวกัน (เฟส 2e)
   var buildRow = function (rr, party, endedTn) {
     var room = String(rr.room), sm = endedTn ? summary.ended : summary;
@@ -9157,6 +9249,12 @@ function billInvDraft_(month, role) {
       summary.coveredRi = (summary.coveredRi || 0) + 1;
       return out;
     }
+    var tnSelf = endedTn || (out.tenancyId ? tnRows.filter(function (t) { return String(t.id) === String(out.tenancyId); })[0] : null);
+    if (billInvTransferCover_(tnSelf, month)) {   // ย้ายห้องมาในเดือนนี้: ค่าห้องเดือนนี้คิดที่ห้องเดิมแล้ว (แถวผู้เช่าเดิมของห้องเดิมออกได้เต็มเดือน)
+      out.status = BILL_INV_INCOMPLETE; out.reasons.push('ย้ายห้องเดือนนี้ — ค่าห้องคิดที่ห้องเดิม'); out.coveredByTransfer = true;
+      summary.coveredTransfer = (summary.coveredTransfer || 0) + 1;
+      return out;
+    }
     if (out.tenancyId && riDraftBy[String(out.tenancyId)]) out.warnings.push('ห้อง ' + room + ': มีร่าง RI ยังไม่ชำระ (เดือน ' + month + ') — ห้องนี้ยังออกบิลได้ ถ้าเก็บค่าเช่าเดือนนี้ในบิลนี้ ให้ยกเลิกร่าง RI');
     if (out.prevDue.length && out.extras.some(function (x) { return x && x.kind === 'carry'; })) {
       out.warnings.push('ห้อง ' + room + ': มีรายการ "ยอดค้างยกมา" ที่กรอกเอง แต่ระบบพบบิลเดิมที่ยังค้างอยู่ (' + out.prevDueText + ') — ระวังเก็บเงินซ้ำ');
@@ -9186,6 +9284,11 @@ function billInvDraft_(month, role) {
       }
     }
     billInvServiceLines_(room, services, allServices, roomServices, lines, reasons);
+    billInvCarryFor_(tnSelf, month, invRows, carryPend).forEach(function (c) {       // รายการยกยอดจากการย้ายห้อง (ก่อนรายการที่เจ้าของเพิ่มเอง)
+      var cl = billInvLine_('carry-' + c.id, 'extra', String(c.label), 'ยกยอดจากการย้ายห้อง', Math.round(billNum_(c.amountSatang)));
+      cl.carryId = String(c.id);
+      lines.push(cl);
+    });
     billInvExtraLines_(out.extras, lines);
     // ค่าปรับชำระล่าช้าจากบิลเดือนก่อน (คำนวณสด · เจ้าของลด/ยกเว้นได้ด้วย billInv.setLate)
     var late = billInvLate_(room, month, br, vals, invRows, payRows, dates.effIssueDate, tenantNow);
@@ -9222,14 +9325,17 @@ function billInvDraft_(month, role) {
     }
     out.subtotal = t.subtotal; out.roundAdjust = t.roundAdjust; out.total = t.total;
     if (t.total === 0 && !reasons.length && !out.creditApplied) { out.warnings.push('ยอดรวมเป็น 0 บาท'); warnings.push('ห้อง ' + room + ': ยอดรวมเป็น 0 บาท'); }
-    if (t.total < 0) reasons.push('ยอดรวมติดลบ (ส่วนลดมากกว่ายอดบิล)');
+    if (t.total < 0) {
+      var negCarry = lines.filter(function (l) { return l.carryId && l.satang < 0; })[0];
+      reasons.push(negCarry ? 'ยอดรวมติดลบ เพราะรายการยกยอดจากการย้ายห้อง "' + negCarry.label + '" — แก้ยอดรายการนี้ที่หน้าการย้ายห้อง (ย้ายห้อง → รายการยกยอด) หรือลบรายการ' : 'ยอดรวมติดลบ (ส่วนลดมากกว่ายอดบิล)');
+    }
     if (reasons.length) { out.status = BILL_INV_INCOMPLETE; sm.incomplete++; }
     else { out.status = BILL_INV_READY; sm.ready++; sm.totalSatang += out.total; }
     return out;
   };
   var rooms = [];
   roomRows.forEach(function (rr) {
-    var room = String(rr.room), party = billPartyCurrent_(room, rr, parties);
+    var room = String(rr.room), party = billVacantParty_(rr, billPartyCurrent_(room, rr, parties));
     rooms.push(buildRow(rr, party, null));
     billInvEndedTenancies_(month, room, party.tenancyId, tnRows).sort(function (a, b) { return String(a.moveOutDate) < String(b.moveOutDate) ? -1 : String(a.moveOutDate) > String(b.moveOutDate) ? 1 : 0; })
       .forEach(function (t) { rooms.push(buildRow(rr, tenancyParty_(t, tenantsMap), t)); });
@@ -9247,6 +9353,16 @@ function billInvDraft_(month, role) {
     issueDateIfToday: dates.effIssueDate, dueGapIfToday: dates.effGapDays, lateWarning: dates.lateWarning,
     roundMode: mode, warnings: warnings, waterCheck: waterCheck, summary: summary, rooms: rooms
   };
+}
+
+/**
+ * ห้องว่างที่ผู้เช่าล่าสุดจบการเข้าพักแล้ว (ย้ายออก/ย้ายห้อง): แถวหลักของห้องไม่ใช่ของผู้เช่าคนนั้นอีก — บิลเดือนสุดท้ายของเขาไปอยู่แถวผู้เช่าเดิม (ended)
+ * (ถ้าไม่ตัด แถวหลักจะแย่งรหัสการเข้าพักนั้นไว้ แล้วแถวผู้เช่าเดิมไม่โผล่)
+ */
+function billVacantParty_(roomRow, party) {
+  // เฉพาะการเข้าพักที่จบด้วยการย้ายห้อง (มีการเข้าพักถัดไปในสาย) — ย้ายออกแบบ 2e และบิลเดิมทำงานเหมือนเดิมทุกอย่าง
+  if (party && party.ended && party.tenancyId && transferChainHasDescendant_(party.tenancyId) && roomRow && roomRow.status !== BILL_OCCUPIED) return { name: '', tenancyId: '' };
+  return party;
 }
 
 /** แถวที่ยกเลิกล่าสุดของห้อง/เดือน (ไม่มี → null) */
@@ -9342,7 +9458,7 @@ function billInvSaveDraft_(p) {
  * → { party, ended, key } · รหัสที่ไม่ใช่สองแบบนี้ → error
  */
 function billInvResolveParty_(month, room, roomRow, tenancyId) {
-  var cur = billPartyCurrent_(room, roomRow, billCurrentParties_());
+  var cur = billVacantParty_(roomRow, billPartyCurrent_(room, roomRow, billCurrentParties_()));
   var tid = String(tenancyId === undefined || tenancyId === null ? '' : tenancyId).trim();
   if (!tid || tid === String(cur.tenancyId || '')) return { party: cur, ended: false, key: String(room) };
   var t = billInvEndedTenancies_(month, room, cur.tenancyId).filter(function (x) { return String(x.id) === tid; })[0];
@@ -9432,6 +9548,7 @@ function billInvIssue_(p) {
     var d = byRoom[rkey], room = d.room;
     try {
       if (d.status === 'ออกแล้ว') return { room: room, key: rkey, ok: false, error: 'ห้อง ' + room + ': ออกบิลไปแล้ว (เลขที่ ' + d.invoice.docNo + ')' };
+      if (d.coveredByTransfer) return { room: room, key: rkey, ok: false, error: 'ห้อง ' + room + ': ย้ายห้องเดือน ' + month + ' — ค่าห้องเดือนนี้คิดที่ห้องเดิมแล้ว ออกบิล INV ของห้องนี้ไม่ได้' };
       if (d.coveredByRi) return { room: room, key: rkey, ok: false, error: 'ห้อง ' + room + ': เก็บในใบ RI แล้ว (' + d.coveredByRi + ') เดือน ' + month + ' — ออกบิล INV ซ้ำไม่ได้ · ยกเลิกใบ RI ก่อนถ้าจะออกบิลแทน' };
       if (d.status !== BILL_INV_READY) return { room: room, key: rkey, ok: false, error: 'ห้อง ' + room + ': ออกบิลไม่ได้ — ' + (d.reasons.join(' · ') || d.status), reasons: d.reasons };
       // ยืนยันยอดที่เจ้าของเห็นบนจอ: ยอดคำนวณใหม่ต้องตรงเป๊ะ ไม่งั้นไม่ออกเลข
@@ -9647,8 +9764,20 @@ function billPartyPay_(r) { return billPartyOf_({ name: r.payer, tenancyId: r.pa
  */
 function billSameParty_(a, b) {
   a = billPartyOf_(a); b = billPartyOf_(b);
-  if (a.tenancyId && b.tenancyId) return a.tenancyId === b.tenancyId;
+  if (a.tenancyId && b.tenancyId) return a.tenancyId === b.tenancyId || transferChainSame_(a.tenancyId, b.tenancyId);     // ย้ายห้องต่อกัน (เฟส 2f) = ฝ่ายเดียวกัน
   return billTenantSame_(a.name, b.name);
+}
+
+/**
+ * แถวบิล/ใบเสร็จนับเป็นของ "ห้อง room" หรือไม่ — ห้องเดียวกัน หรือ (เมื่อระบุฝ่าย tenant) เป็นของการเข้าพักก่อนหน้าในสายย้ายห้องเดียวกันของฝ่ายนั้น
+ * (ย้ายห้องแล้วบิล/เครดิตห้องเดิมจ่ายจากห้องใหม่ได้ · ห้องเดิมไม่เห็นของห้องใหม่)
+ */
+function billPayRoomOk_(rowRoom, room, rowParty, tenant, both) {
+  if (String(rowRoom) === String(room)) return true;
+  if (tenant === undefined) return false;
+  var t = billPartyOf_(tenant);
+  if (!(t.tenancyId && rowParty && rowParty.tenancyId)) return false;
+  return both ? transferChainSame_(rowParty.tenancyId, t.tenancyId) : transferChainAncestor_(rowParty.tenancyId, t.tenancyId);       // both = เครดิต (ใช้ไปแล้วที่ห้องไหนก็หักออกทั้งสายกันใช้ซ้ำ)
 }
 
 /**
@@ -9658,7 +9787,7 @@ function billSameParty_(a, b) {
 function billPayOpenInvoices_(room, invRows, payRows, tenant, otherOnly) {
   var paid = billPayPaidMap_(payRows), out = [];
   invRows.forEach(function (r) {
-    if (r.status !== 'ออกแล้ว' || String(r.room) !== String(room)) return;
+    if (r.status !== 'ออกแล้ว' || !billPayRoomOk_(r.room, room, billPartyInv_(r), tenant)) return;
     if (tenant !== undefined && billSameParty_(billPartyInv_(r), tenant) === !!otherOnly) return;
     var p = paid[r.id] || 0, remaining = Math.round(billNum_(r.total)) - p;
     if (remaining > 0) out.push({ inv: r, paid: p, remaining: remaining });
@@ -9678,10 +9807,10 @@ function billPayCredit_(room, invRows, payRows, exceptPayId, tenant, otherOnly) 
   var added = 0, used = 0;
   var pick = function (who) { return tenant === undefined || billSameParty_(who, tenant) !== !!otherOnly; };
   payRows.forEach(function (r) {
-    if (r.status === 'ยืนยันแล้ว' && String(r.room) === String(room) && r.id !== exceptPayId && pick(billPartyPay_(r))) added += Math.round(billNum_(r.creditAdded));
+    if (r.status === 'ยืนยันแล้ว' && billPayRoomOk_(r.room, room, billPartyPay_(r), tenant, true) && r.id !== exceptPayId && pick(billPartyPay_(r))) added += Math.round(billNum_(r.creditAdded));
   });
   invRows.forEach(function (r) {
-    if (r.status !== 'ออกแล้ว' || String(r.room) !== String(room) || !pick(billPartyInv_(r))) return;
+    if (r.status !== 'ออกแล้ว' || !billPayRoomOk_(r.room, room, billPartyInv_(r), tenant, true) || !pick(billPartyInv_(r))) return;
     var lines = billInvParse_(r.lines, []);
     if (!Array.isArray(lines)) return;
     lines.forEach(function (l) { if (l && l.key === BILL_CREDIT_LINE_KEY) used += -Math.round(billNum_(l.satang)); });
@@ -9706,12 +9835,14 @@ function billPayerChoices_(room, current, invRows, payRows) {
     out.push({ name: k, tenancyId: party.tenancyId });
   };
   add(current);
-  billPayOpenInvoices_(room, invRows, payRows).forEach(function (o) { add(billPartyInv_(o.inv)); });
+  var curId = billPartyOf_(current).tenancyId;
+  var inChain = function (party) { return !!(curId && party.tenancyId && transferChainSame_(curId, party.tenancyId)); };      // การเข้าพักก่อน/หลังในสายย้ายห้องเดียวกัน = ฝ่ายปัจจุบัน ไม่แยกตัวเลือก
+  billPayOpenInvoices_(room, invRows, payRows).forEach(function (o) { var pi = billPartyInv_(o.inv); if (!inChain(pi) && !(pi.tenancyId && transferChainHasDescendant_(pi.tenancyId))) add(pi); });      // การเข้าพักที่ย้ายห้องต่อไปแล้วจ่ายที่ห้องปลายทาง ไม่แยกเป็นตัวเลือกที่ห้องเดิม
   var cands = [];
   payRows.forEach(function (r) { if (r.status === 'ยืนยันแล้ว' && String(r.room) === String(room) && Math.round(billNum_(r.creditAdded)) > 0) cands.push(billPartyPay_(r)); });
   cands.forEach(function (party) {
     var k = billTenantNorm_(party.name);
-    if (!k || (party.tenancyId ? seenId[party.tenancyId] : seenName[k])) return;
+    if (!k || (party.tenancyId ? seenId[party.tenancyId] : seenName[k]) || inChain(party) || (party.tenancyId && transferChainHasDescendant_(party.tenancyId))) return;
     if (billPayCredit_(room, invRows, payRows, '', party) > 0) add(party);
   });
   return out;
@@ -9734,7 +9865,7 @@ function billPayResolvePayer_(room, current, requestedName, requestedTenancyId, 
   if (!req && !reqId) return { payer: current.name, payerTenancyId: current.tenancyId };
   var fail = 'ชำระในนามผู้เช่า: ต้องเป็นผู้เช่าปัจจุบันของห้อง ' + room + ' หรือผู้เช่าที่ยังมีบิลค้าง/เครดิตในห้องนี้';
   if (reqId) {
-    if (reqId === current.tenancyId) return { payer: current.name, payerTenancyId: current.tenancyId };
+    if (reqId === current.tenancyId || transferChainAncestor_(reqId, current.tenancyId)) return { payer: current.name, payerTenancyId: current.tenancyId };      // ชื่อของการเข้าพักก่อนหน้าในสายย้ายห้อง = ผู้เช่าปัจจุบัน
     var byId = billPayerChoices_(room, current, invRows, payRows).filter(function (c) { return c.tenancyId === reqId; })[0];
     if (!byId) throw new Error(fail);
     return { payer: byId.name, payerTenancyId: byId.tenancyId };
@@ -10089,18 +10220,23 @@ function billPayOutstanding_(p) {
     var room = String(rr.room), outTotal = 0, lateTotal = 0;
     var lateMode = billInvLateMode_(billRooms[room], vals), tenantNow = billPartyCurrent_(room, rr, parties);
     var tch = billPayTenantChange_(room, tenantNow, invRows, payRows);
-    var invoices = billPayOpenInvoices_(room, invRows, payRows, tenantNow).map(function (o) {
+    // ย้ายห้องไปห้องอื่นแล้ว (เฟส 2f): ยอดค้าง/เครดิตของฝ่ายนี้ไปแสดงที่ห้องใหม่แทน — ไม่แสดงซ้ำสองห้อง (กันนับสองรอบ)
+    var rolled = tenantNow.tenancyId ? transferChainActiveRoom_(tenantNow.tenancyId) : '';
+    // บิล/ใบเสร็จเก่าที่ไม่มี tenancyId (ก่อนเฟส 2a) ไม่ตามไปห้องใหม่ → ยังแสดง/จ่ายได้ที่ห้องเดิม
+    var legInv = rolled ? invRows.filter(function (r) { return !r.tenancyId; }) : invRows, legPay = rolled ? payRows.filter(function (r) { return !r.payerTenancyId; }) : payRows;
+    var invoices = billPayOpenInvoices_(room, legInv, legPay, tenantNow).map(function (o) {
       var days = 0, d = String(o.inv.dueDate || '').split('-');
       if (d.length === 3) days = Math.max(0, todayNum - billInvDayNum_(Number(d[0]), Number(d[1]), Number(d[2])));
       outTotal += o.remaining;
       var lf = billInvLateFor_(o.inv, lateMode, lateCfg, payRows, today), est = lf ? lf.satang : 0;
       lateTotal += est;
-      return { lateFee: est, id: o.inv.id, docNo: o.inv.docNo, month: o.inv.month, total: Math.round(billNum_(o.inv.total)), paid: o.paid,
-               remaining: o.remaining, dueDate: o.inv.dueDate || '', daysOverdue: days };
+      var fromRoom = String(o.inv.room) !== room ? { fromRoom: String(o.inv.room) } : {};      // บิลของห้องเดิมที่จ่ายจากห้องนี้ (ย้ายห้อง)
+      return Object.assign(fromRoom, { lateFee: est, id: o.inv.id, docNo: o.inv.docNo, month: o.inv.month, total: Math.round(billNum_(o.inv.total)), paid: o.paid,
+               remaining: o.remaining, dueDate: o.inv.dueDate || '', daysOverdue: days });
     });
     return {
       room: room, floor: rr.floor, roomStatus: rr.status, tenant: rr.tenant || '', invoices: invoices, outstanding: outTotal, lateFeeEst: lateTotal,
-      credit: Math.max(0, billPayCredit_(room, invRows, payRows, '', tenantNow)), pending: pending[room] || 0,
+      credit: Math.max(0, billPayCredit_(room, legInv, legPay, '', tenantNow)), pending: pending[room] || 0, movedTo: rolled,
       tenancyId: tenantNow.tenancyId, tenancyTenant: tenantNow.tenancyId ? tenantNow.name : '',
       payerOptions: billPayerOptions_(room, tenantNow, invRows, payRows), payerChoices: billPayerChoices_(room, tenantNow, invRows, payRows), tenantChanged: tch.changed, tenantWarning: tch.changed ? BILL_TENANT_CHANGED_WARN : '',
       otherTenant: tch.otherInvoices.map(function (o) { return { docNo: o.inv.docNo, month: o.inv.month, remaining: o.remaining }; }), otherCredit: tch.otherCredit,
@@ -10145,12 +10281,16 @@ function billPayMatch_(p) {
     var from = billPayDayNum_(inv.issueDate), to = billPayDayNum_(inv.dueDate);
     if (from === null || to === null || pay < from - 7 || pay > to + 60) return;
     var room = String(inv.room);
-    if (!billSameParty_(billPartyInv_(inv), tenants[room])) return;       // บิลของผู้เช่าเดิม — ใบเสร็จของผู้เช่าปัจจุบันจะไม่ตัดบิลนี้ จึงไม่เสนอให้จับคู่
-    var acc = billDocPickAccount_(accounts, cfg[room] ? cfg[room].accountId : '');
+    var payRoom = room, payParty = tenants[room];
+    // ผู้เช่าที่ย้ายห้อง (เฟส 2f): บิลห้องเดิมจ่ายจากห้องปัจจุบันของสายนั้น → เสนอในนามห้องนั้น
+    var movedRoom = inv.tenancyId ? transferChainActiveRoom_(inv.tenancyId) : '';
+    if (movedRoom && tenants[movedRoom] && billSameParty_(billPartyInv_(inv), tenants[movedRoom])) { payRoom = movedRoom; payParty = tenants[movedRoom]; }
+    else if (!billSameParty_(billPartyInv_(inv), payParty)) return;       // บิลของผู้เช่าเดิม — ใบเสร็จของผู้เช่าปัจจุบันจะไม่ตัดบิลนี้ จึงไม่เสนอให้จับคู่
+    var acc = billDocPickAccount_(accounts, cfg[payRoom] ? cfg[payRoom].accountId : '');
     var accId = acc ? String(acc.id) : '';
     if (accountId && accId !== accountId) return;
     out.push({
-      room: room, tenant: (tenants[room] && tenants[room].name) || '', invId: inv.id, docNo: inv.docNo, month: inv.month, remaining: remaining,
+      room: payRoom, invRoom: room, tenant: (payParty && payParty.name) || '', invId: inv.id, docNo: inv.docNo, month: inv.month, remaining: remaining,
       issueDate: inv.issueDate, dueDate: inv.dueDate, roomAccountId: accId, accountMatch: accountId ? true : null,
       gap: Math.abs(pay - to)
     });
@@ -10303,7 +10443,7 @@ function billReportSources_() {
     horgaReceipts: readRows_(SHEETS.HORGA_RECEIPTS),
     moveIns: readRows_(SHEETS.MOVEIN_RECEIPTS),
     bookings: readRows_(SHEETS.BOOKINGS),
-    tenancies: readRows_(SHEETS.TENANCIES),
+    tenancies: readRows_(SHEETS.TENANCIES).filter(function (t) { return !tenancyVoid_(t); }),
     rooms: readRows_(SHEETS.ROOMS),
     building: billBuildingValues_()
   };
@@ -10575,10 +10715,18 @@ function billReportCashCalc_(month, finRows, payRows, moveIns, bookings, tenanci
   var hasRo = {};
   (moveIns || []).forEach(function (r) { if (r.kind === 'RD' && r.status === 'ออกแล้ว') hasRd[String(r.tenancyId)] = true; if (r.kind === 'RO' && r.status === 'ออกแล้ว') hasRo[String(r.tenancyId)] = true; });
   (tenancies || []).forEach(function (t) {
-    if (hasRd[String(t.id)] || (t.status !== TENANCY_ACTIVE && !hasRo[String(t.id)])) return;      // ที่จบการเข้าพักโดยไม่มีใบย้ายออก = ไม่ทราบว่าคืนแล้วหรือยัง → ไม่นับ
+    if (String(t.movedFromTenancyId || '')) return;      // ย้ายห้องมา (เฟส 2f): เงินประกันที่ตามมาคือก้อนเดียวกับของห้องเดิม (นับที่ห้องเดิมแล้ว) · ใบ RD ของห้องนี้เองนับข้างบน
+    var byTransfer = String(t.movedToTenancyId || '') !== '' && t.status !== TENANCY_ACTIVE;      // จบด้วยการย้ายห้อง: ถือเงินประกันต่อที่ห้องใหม่ จึงนับก้อนนี้ที่นี่ครั้งเดียว
+    if (hasRd[String(t.id)] || (t.status !== TENANCY_ACTIVE && !hasRo[String(t.id)] && !byTransfer)) return;      // ที่จบการเข้าพักโดยไม่มีใบย้ายออก = ไม่ทราบว่าคืนแล้วหรือยัง → ไม่นับ
     var from = String(t.moveInDate || t.contractStart || '').slice(0, 10);
     if (from && from > monthEnd) return;
     heldIn += Math.max(0, Math.round(billNum_(t.depositSatang)));
+  });
+  // ย้ายห้อง: คืนเงินส่วนต่างที่บันทึกแล้ว (นับตั้งแต่วันที่คืน) · ส่วนต่างที่หักบิลเป็น RC หักเงินประกัน นับในบรรทัดข้างล่างตามวันที่ RC
+  transferRows_().forEach(function (tr) {
+    if (tr.status !== 'เสร็จ' || String(tr.moveDate || '') > monthEnd) return;
+    var dp = transferMeta_(tr).deposit || {};
+    if (dp.refund && dp.refund.date && String(dp.refund.date) <= monthEnd) heldOut += Math.round(billNum_(dp.refundSatang));
   });
   (payRows || []).forEach(function (p) {
     if (p.status !== 'ยืนยันแล้ว' || String(p.channel || '') !== MOVEOUT_DEDUCT_CHANNEL || String(p.payDate || '') > monthEnd) return;
@@ -10590,7 +10738,15 @@ function billReportCashCalc_(month, finRows, payRows, moveIns, bookings, tenanci
     var q = billInvParse_(r.meta, {}) || {};
     if (q.refund && monthOf(q.refund.date)) depositSummary.refunded += Math.round(billNum_(q.refundSatang));
   });
-  return { month: month, moveOuts: { items: mo, sum: moSum, note: 'ใบย้ายออก (RO) ที่ออกแล้วในเดือนนี้ — ข้อมูลประกอบ ยอดเงินจริงอยู่ในรายงานเงินสดแล้ว' }, depositSummary: depositSummary, days: days, totalIn: tin, totalOut: tout, balance: bal, skippedCancelled: skipped, empty: items.length === 0, deposits: { items: dep, total: depTotal, note: 'เงินประกันรับ (ไม่นับเป็นรายรับ — ไม่รวมในยอดข้างบน)' },
+  var trItems = [], tnMap = {}, tenants = tenantMap_();
+  (tenancies || []).forEach(function (t) { tnMap[String(t.id)] = t; });
+  transferRows_().forEach(function (tr) {
+    if (tr.status !== 'เสร็จ' || String(tr.moveDate || '').slice(0, 7) !== month) return;
+    var m = transferMeta_(tr), t0 = tnMap[String(tr.fromTenancyId)], tt = t0 ? tenants[String(t0.tenantId)] : null, dp = m.deposit || {};
+    trItems.push({ date: String(tr.moveDate), fromRoom: String(tr.fromRoom), toRoom: String(tr.toRoom), tenant: tt ? String(tt.name || '') : '', charges: Math.round(billNum_((m.charges || {}).amountSatang)), depositDiff: Math.round(billNum_(dp.diffSatang)), depositMode: String(dp.mode || ''), refund: Math.round(billNum_(dp.refundSatang)) });
+  });
+  trItems.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
+  return { month: month, transfers: { items: trItems, count: trItems.length, note: 'การย้ายห้องที่ทำเสร็จในเดือนนี้ — ข้อมูลประกอบ (ไม่ใช่ย้ายเข้า/ย้ายออก ไม่มีรายรับในตัวเอง ค่าใช้จ่ายห้องเดิมไปอยู่ในบิลถัดไป)' }, moveOuts: { items: mo, sum: moSum, note: 'ใบย้ายออก (RO) ที่ออกแล้วในเดือนนี้ — ข้อมูลประกอบ ยอดเงินจริงอยู่ในรายงานเงินสดแล้ว' }, depositSummary: depositSummary, days: days, totalIn: tin, totalOut: tout, balance: bal, skippedCancelled: skipped, empty: items.length === 0, deposits: { items: dep, total: depTotal, note: 'เงินประกันรับ (ไม่นับเป็นรายรับ — ไม่รวมในยอดข้างบน)' },
     depositDeducted: { items: nc.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; }), total: ncTotal, note: 'หักจากเงินประกัน (เป็นรายรับ แต่ไม่ใช่เงินสดเข้า — ไม่รวมในยอดเงินสดข้างบน)' },
     bookingFees: { items: bkf, total: bkfTotal, note: 'ค่าจองรับ (ไม่นับเป็นรายรับ — ไม่รวมในยอดข้างบน)' },
     bookingRefunds: { items: bkr, total: bkrTotal, note: 'คืนค่าจอง (ไม่นับเป็นรายจ่าย — ไม่รวมในยอดข้างบน) · ค่าจองที่ยึดลงรายรับอื่น ๆ แล้ว นับอยู่ในยอดข้างบน' } };
@@ -12124,6 +12280,8 @@ function horgaReportInvoices_(newInvoices) {
 
 var TENANCY_ACTIVE = 'active';
 var TENANCY_ENDED = 'ended';
+var TENANCY_VOID_REASON = 'ยกเลิกการย้ายห้อง';      // การเข้าพักห้องใหม่ที่ถูกย้อนการย้ายห้อง — จบแบบ "ว่างเปล่า" ไม่ลบแถว (ไม่แสดงในประวัติ/บิล/รายงาน)
+function tenancyVoid_(t) { return !!t && t.status === 'ended' && String(t.endReason || '') === TENANCY_VOID_REASON; }
 var TENANCY_ST_OK = 'ยังไม่หมดสัญญา';
 var TENANCY_ST_NEAR = 'ใกล้หมดสัญญา';
 var TENANCY_ST_EXPIRED = 'หมดสัญญาแล้ว';
@@ -12236,7 +12394,7 @@ function tenText_(v) { return String(v === null || v === undefined ? '' : v); }
 
 function tenancyRoomRows_(room, rows) {
   var r = String(room);
-  return (rows || readRows_(SHEETS.TENANCIES)).filter(function (t) { return String(t.room) === r; });
+  return (rows || readRows_(SHEETS.TENANCIES)).filter(function (t) { return String(t.room) === r && !tenancyVoid_(t); });
 }
 
 /** การเข้าพัก active ของห้อง (ไม่มี → null) */
@@ -12301,7 +12459,7 @@ function tenancyParty_(t, tenants) {
 
 /** ห้อง → ฝ่ายของผู้เช่าปัจจุบัน (เฉพาะห้องที่มีการเข้าพัก active) · ตารางว่าง = {} (ระบบเงินใช้วิธีเดิม เทียบชื่อ) */
 function billCurrentParties_() {
-  var out = {}, rows = readRows_(SHEETS.TENANCIES);
+  var out = {}, rows = readRows_(SHEETS.TENANCIES).filter(function (t) { return !tenancyVoid_(t); });
   if (!rows.length) return out;
   var tenants = tenantMap_();
   rows.forEach(function (t) {
@@ -12339,6 +12497,10 @@ function tenancyView_(t, tenants, role, today, warnDays) {
     id: t.id, room: t.room, tenantId: t.tenantId, coTenantIds: coIds, status: t.status,
     moveInDate: t.moveInDate || '', contractStart: t.contractStart || '', contractMonths: t.contractMonths === '' ? null : t.contractMonths, contractEnd: t.contractEnd || '',
     depositSatang: t.depositSatang === '' ? null : t.depositSatang, depositDocNo: t.depositDocNo || '', meterElecIn: t.meterElecIn || '', meterWaterIn: t.meterWaterIn || '',
+    movedFromTenancyId: t.movedFromTenancyId || '', movedToTenancyId: t.movedToTenancyId || '',
+    roomHistory: transferChainHistory_(t),
+    scheduledTransfer: t.status === TENANCY_ACTIVE ? (function () { var x = transferScheduledFor_(t.id); return x ? { id: String(x.id), toRoom: String(x.toRoom), moveDate: String(x.moveDate) } : null; })() : null,
+    carryPending: t.status === TENANCY_ENDED && hostSheets_().indexOf(SHEETS.BILL_CARRY_LINES) >= 0 ? transferCarryPending_(t.id, '').length : 0,
     moveOutDate: t.moveOutDate || '', movingOut: t.status === TENANCY_ACTIVE && tenIsDate_(t.moveOutDate), endReason: t.endReason || '', note: canEdit ? (t.note || '') : '', source: t.source || '', horgaTenantId: t.horgaTenantId || '',
     templateId: t.templateId || '', hasRoomText: !contractIsBlank_(t.contractHtml), contractHtmlAt: t.contractHtmlAt || '',
     terms: billInvParse_(t.terms, []), createdAt: t.createdAt || '', updatedAt: t.updatedAt || '',
@@ -12355,7 +12517,9 @@ function tenancyView_(t, tenants, role, today, warnDays) {
 /** จบการเข้าพักแล้วแต่ยังไม่มีใบย้ายออกที่ออก (roId ว่าง) และวันย้ายออกอยู่ในช่วง 90 วันที่ผ่านมา → ยังไม่สรุปเงินประกัน (ข้อความเตือนเท่านั้น) */
 var TENANCY_DEPOSIT_PENDING_DAYS = 90;
 function tenancyDepositPending_(t, today) {
+  if (tenancyVoid_(t)) return false;
   if (t.status !== TENANCY_ENDED || String(t.roId || '') !== '' || !tenIsDate_(t.moveOutDate)) return false;
+  if (String(t.movedToTenancyId || '') !== '') return false;          // ย้ายห้อง (เฟส 2f): เงินประกันตามไปห้องใหม่ ไม่ต้องสรุป
   var ago = tenDayNum_(today) - tenDayNum_(t.moveOutDate);
   return ago >= 0 && ago <= TENANCY_DEPOSIT_PENDING_DAYS;
 }
@@ -12518,6 +12682,7 @@ function tenantGet_(p, role) {
   var row = findRow_(SHEETS.TENANTS, p && p.id);
   if (!row) throw new Error('ไม่พบผู้เช่านี้');
   var stays = readRows_(SHEETS.TENANCIES).filter(function (t) {
+    if (tenancyVoid_(t)) return false;
     return String(t.tenantId) === String(row.id) || (billInvParse_(t.coTenantIds, []) || []).indexOf(row.id) >= 0;
   });
   var tenants = tenantMap_(), today = todayIso_(), warn = tenancyWarnDays_();
@@ -12561,6 +12726,7 @@ function tenancySave_(p, role, by) {
     var room = cleanRoom_(rec.room, true);
     if (ROOMS.indexOf(room) < 0 && !findRow_(SHEETS.ROOMS, room, 'room')) throw new Error('ห้อง ' + room + ': ไม่พบห้องนี้ในทะเบียนห้อง');
     if (tenancyActive_(room)) throw new Error('ห้อง ' + room + ' มีผู้เข้าพักอยู่แล้ว — จบการเข้าพักเดิมก่อนจึงจะบันทึกผู้เข้าพักใหม่ได้');
+    transferCheckRoomFree_(room, '');                                       // ห้องที่กันไว้ย้ายห้อง (เฟส 2f) เข้าพักทางอื่นไม่ได้
     var fromBooking = null;                     // เข้าพักจากการจอง (เฟส 2d): ผู้เช่า = ผู้จอง · ห้องตรงกับการจอง · การจองต้องยังเป็น "จอง"
     if (rec.bookingId) {
       if (rec.tenant) throw new Error('เข้าพักจากการจอง: ผู้เช่าต้องเป็นผู้จอง');
@@ -12605,6 +12771,7 @@ function tenancySave_(p, role, by) {
       if (!findRow_(SHEETS.TENANTS, rec.tenantId)) throw new Error('ไม่พบผู้เช่าที่เลือก');
       patch.tenantId = String(rec.tenantId);
     }
+    if (patch.moveInDate !== undefined && String(row.movedFromTenancyId || '') && String(patch.moveInDate) !== String(row.moveInDate || '')) throw new Error('วันที่เข้าพักของการเข้าพักที่ย้ายห้องมาแก้ไม่ได้ (เท่ากับวันย้ายห้อง) — แก้ได้โดยยกเลิกการย้ายห้อง');
     var datePlan = patch.moveInDate !== undefined ? moveInDatePlan_(row, patch.moveInDate) : null;   // ตรวจใบ RI/มิเตอร์ตั้งต้นก่อนเขียน (เปลี่ยนเดือนของวันที่เข้าพัก)
     var merged = Object.assign({}, row, patch);
     if (tenancyOverlaps_(row.room, tenancyRange_(merged).start, tenancyRange_(merged).end, row.id).length) warnings.push('ช่วงวันที่ซ้อนกับการเข้าพักอื่นของห้อง ' + row.room + ' — ตรวจวันที่เข้าพัก/ย้ายออก');
@@ -12673,6 +12840,7 @@ function tenancyEnd_(p, role, by) {
   if (row.status !== TENANCY_ACTIVE) throw new Error('การเข้าพักนี้จบไปแล้ว');
   var roIssued = moveOutRows_().filter(function (r) { return r.kind === 'RO' && r.status === 'ออกแล้ว' && String(r.tenancyId) === String(row.id); })[0];
   if (roIssued) throw new Error('ออกใบย้ายออก ' + roIssued.docNo + ' แล้ว — ยกเลิกใบย้ายออกก่อนจึงจะแก้วันย้ายออกได้');
+  if (transferScheduledFor_(row.id)) throw new Error('มีการย้ายห้องที่กำหนดไว้ — ยกเลิกการย้ายห้องก่อนจึงจะตั้ง/แก้วันย้ายออกได้');
   if (p.clear === true || p.clear === 'true') return tenancyPlanMoveOut_(row, '', '', role, by);                 // ล้างแผนย้ายออกล่วงหน้า
   var moveOut = tenCleanDate_(p.moveOutDate, 'วันที่ย้ายออก');
   if (!moveOut) throw new Error('วันที่ย้ายออก: กรุณาระบุ');
@@ -12739,6 +12907,7 @@ function tenancyRemove_(p, role, by) {
   var reason = billCleanText_(p.reason, 'เหตุผลที่ลบ', 200, true);
   if (reason.length < TENANCY_REASON_MIN) throw new Error('เหตุผลที่ลบ: ต้องยาวอย่างน้อย ' + TENANCY_REASON_MIN + ' ตัวอักษร');
   var id = String(row.id);
+  if (transferTenancyLinked_(id)) throw new Error('ลบไม่ได้: การเข้าพักนี้เกี่ยวข้องกับการย้ายห้อง — ยกเลิกการย้ายห้องก่อน');
   var inv = readRows_(SHEETS.BILL_INVOICES).filter(function (r) { return String(r.tenancyId) === id; });
   var pay = readRows_(SHEETS.BILL_PAYMENTS).filter(function (r) { return String(r.payerTenancyId) === id; });
   if (inv.length || pay.length) throw new Error('ลบไม่ได้: มีบิล ' + inv.length + ' ใบ/ใบเสร็จ ' + pay.length + ' ใบผูกกับการเข้าพักนี้ — ใช้ "บันทึกวันย้ายออก" แทน');
@@ -12790,7 +12959,7 @@ function tenantList_(p, role) {
   var scope = p.scope === 'former' ? 'former' : p.scope === 'all' ? 'all' : 'current';
   var q = String(p.q || '').trim().toLowerCase(), want = String(p.contractStatus || '').trim();
   var admin = role === ROLE.ADMIN, today = todayIso_(), warn = tenancyWarnDays_(), migrated = tenancyMigrated_();
-  var tenants = tenantMap_(), all = readRows_(SHEETS.TENANCIES);
+  var tenants = tenantMap_(), all = readRows_(SHEETS.TENANCIES).filter(function (t) { return !tenancyVoid_(t); });
   var rooms = {};
   readRows_(SHEETS.ROOMS).forEach(function (r) { rooms[String(r.room)] = r; });
   var counts = { current: 0, former: 0, near: 0, expired: 0 };
@@ -12838,7 +13007,7 @@ function tenancyListRoom_(p, role) {
 function tenancyBills_(t, tenants) {
   var invRows = readRows_(SHEETS.BILL_INVOICES), payRows = readRows_(SHEETS.BILL_PAYMENTS), room = String(t.room);
   var party = tenancyParty_(t, tenants), paid = billPayPaidMap_(payRows);
-  var list = invRows.filter(function (r) { return String(r.room) === room && r.status === 'ออกแล้ว' && billSameParty_(billPartyInv_(r), party); })
+  var list = invRows.filter(function (r) { return billPayRoomOk_(r.room, room, billPartyInv_(r), party) && r.status === 'ออกแล้ว' && billSameParty_(billPartyInv_(r), party); })
     .sort(function (a, b) { return String(a.month).localeCompare(String(b.month)) || String(a.issuedAt).localeCompare(String(b.issuedAt)); })
     .map(function (r) {
       var total = Math.round(billNum_(r.total)), pd = paid[r.id] || 0;
@@ -14127,6 +14296,7 @@ function bookingSave_(p) {
       throw new Error('ห้อง ' + room + ' มีการจองที่ยังไม่เข้าพักอยู่แล้ว (เข้าพัก ' + (b.expectedMoveIn || '-') + ') — ยกเลิกหรือแก้การจองเดิมก่อน');
     }
   });
+  transferCheckRoomFree_(room, '');                          // ห้องที่กันไว้ย้ายห้อง (เฟส 2f) จองไม่ได้
   var rbs = row ? bookingRbRows_(row.id) : [];
   var active = rbs.filter(function (r) { return r.status !== 'ยกเลิก'; })[0] || null;
   if (active && active.status === 'ออกแล้ว') {
@@ -14371,6 +14541,7 @@ function bookingCheckConvert_(bookingId, room, tenantId) {
   if (room && String(b.room) !== String(room)) throw new Error('การจองนี้เป็นของห้อง ' + b.room + ' — เข้าพักห้อง ' + room + ' จากการจองนี้ไม่ได้');
   if (tenantId && String(tenantId) !== String(b.tenantId)) throw new Error('ผู้เช่าต้องเป็นผู้จอง — เปลี่ยนผู้เช่าไม่ได้เมื่อเข้าพักจากการจอง');
   if (bookingActiveTenancy_(b.room)) throw new Error('ห้อง ' + b.room + ' ยังมีผู้เช่าอยู่ — เข้าพักจากการจองได้เมื่อห้องว่าง');
+  transferCheckRoomFree_(b.room, '');
   return b;
 }
 
@@ -14478,7 +14649,7 @@ function bookingCheckDeductCap_(tn, lines, excludeId) {
 
 /**
  * BookingCalendar.gs — ข้อมูลปฏิทินห้องว่าง/จอง (เฟส 2d ขั้น 5) · อ่านอย่างเดียว
- * ต่อห้อง: ช่วงเวลา (segments) ชนิด occupied (มีผู้เช่า) · moving_out (วางแผนย้ายออก: วันนี้ถึงวันย้ายออก) · ending (30 วันก่อนสัญญาสิ้นสุด) · booked (จอง · ปลายเปิด) · ช่วงที่เหลือ = ว่าง (หน้าจอวาดเอง)
+ * ต่อห้อง: ช่วงเวลา (segments) ชนิด occupied (มีผู้เช่า) · transfer_in (ห้องปลายทางที่กันไว้ย้ายห้อง: จากวันย้ายห้อง · ปลายเปิด) · moving_out (วางแผนย้ายออก: วันนี้ถึงวันย้ายออก) · ending (30 วันก่อนสัญญาสิ้นสุด) · booked (จอง · ปลายเปิด) · ช่วงที่เหลือ = ว่าง (หน้าจอวาดเอง)
  * ชื่อผู้เช่า/ผู้จองมีเฉพาะผู้ดูแล (คนอื่นเห็นแค่ห้อง/สถานะ) · วันที่เป็นข้อความ YYYY-MM-DD
  */
 
@@ -14503,17 +14674,26 @@ function bookingCalendar_(p) {
   readRows_(SHEETS.ROOMS).forEach(function (r) { var k = String(r.room); if (roomList.indexOf(k) < 0) { roomList.push(k); floorOf[k] = r.floor || ''; } });
   roomList.forEach(function (r) { byRoom[r] = []; });
   var add = function (room, seg) { if (byRoom[room]) byRoom[room].push(seg); };
+  var sched = {};                          // การย้ายห้องที่กำหนดไว้ (เฟส 2f): ห้องเดิมว่างตั้งแต่วันย้าย · ห้องใหม่ถูกกันไว้ตั้งแต่วันย้าย
+  transferRows_().forEach(function (x) { if (x.status === 'กำหนดไว้' && tenIsDate_(x.moveDate)) sched[String(x.fromTenancyId)] = x; });
   readRows_(SHEETS.TENANCIES).forEach(function (t) {
+    if (tenancyVoid_(t)) return;
     var start = String(t.moveInDate || t.contractStart || '');
     if (!tenIsDate_(start)) return;
     var planned = t.status === TENANCY_ACTIVE && tenIsDate_(t.moveOutDate) ? String(t.moveOutDate) : '';     // วางแผนย้ายออกล่วงหน้า (เฟส 2e): ห้องยังมีผู้เช่าจนถึงวันนั้น
+    var xf = t.status === TENANCY_ACTIVE ? sched[String(t.id)] : null, byXf = false;
+    if (xf && !planned) {
+      byXf = true;
+      planned = String(xf.moveDate);
+      if (planned <= to) add(String(xf.toRoom), { type: 'transfer_in', from: planned, to: '', label: nameOf(t.tenantId), refId: String(xf.id), fromRoom: String(t.room) });
+    }
     var end = t.status === TENANCY_ACTIVE ? planned : String(t.moveOutDate || '');
     if (t.status !== TENANCY_ACTIVE && !tenIsDate_(end)) end = tenIsDate_(t.contractEnd) ? String(t.contractEnd) : start;
     var seg = { type: 'occupied', from: start, to: end, label: nameOf(t.tenantId), refId: String(t.id) };
     if ((!seg.to || seg.to >= from) && seg.from <= to) add(String(t.room), seg);
     if (planned) {
       var ms = today < start ? start : (today > planned ? planned : today);
-      if (planned >= from && ms <= to) add(String(t.room), { type: 'moving_out', from: ms, to: planned, label: nameOf(t.tenantId), refId: String(t.id) });
+      if (planned >= from && ms <= to) add(String(t.room), { type: 'moving_out', from: ms, to: planned, label: nameOf(t.tenantId), refId: String(t.id), transfer: byXf, toRoom: byXf ? String(xf.toRoom) : '' });
     } else if (t.status === TENANCY_ACTIVE && tenIsDate_(t.contractEnd)) {
       var es = tenAddDays_(t.contractEnd, -(BOOKING_ENDING_DAYS - 1));
       if (es < start) es = start;
@@ -14617,6 +14797,13 @@ function moveInDepositSatang_(lines) {
   var s = 0;
   (Array.isArray(lines) ? lines : billInvParse_(lines, [])).forEach(function (l) { if (l && l.key === 'deposit') s += Math.round(billNum_(l.satang)); });
   return s;
+}
+
+/** เงินประกันของการเข้าพักที่ย้ายห้องมา = ที่ตามมาจากห้องเดิม + Σ ใบ RD ของการเข้าพักนี้ที่ออกแล้วและไม่ยกเลิก */
+function moveInTransferDeposit_(tenancyId) {
+  var tn = findRow_(SHEETS.TENANCIES, tenancyId), sum = tn ? transferInheritedSatang_(tn) : 0;
+  readRows_(SHEETS.MOVEIN_RECEIPTS).forEach(function (r) { if (r.kind === 'RD' && r.status === 'ออกแล้ว' && String(r.tenancyId) === String(tenancyId)) sum += moveInRowDeposit_(r); });
+  return sum;
 }
 
 /** เงินประกันของแถว RD (ใช้ในรายงาน) · ไม่มีบรรทัดรายการ = ใช้ยอดรวมเดิม */
@@ -14833,7 +15020,7 @@ function moveInConfirm_(p) {
   }
   billDocHwCommit_(row.kind, { docNo: docNo, month: month });
   if (row.kind === 'RD') {                      // เลขที่ใบรับเงินประกัน + ยอดเงินประกันไปอยู่ที่สัญญา (หน้าสัญญา/แม่แบบสัญญาใช้ค่านี้)
-    try { tenancySave_({ record: { id: tnC.id, depositDocNo: docNo, depositSatang: moveInDepositSatang_(calc.lines) } }, ROLE.ADMIN, by); }
+    try { tenancySave_({ record: { id: tnC.id, depositDocNo: docNo, depositSatang: String(tnC.movedFromTenancyId || '') ? moveInTransferDeposit_(tnC.id) : moveInDepositSatang_(calc.lines) } }, ROLE.ADMIN, by); }
     catch (e) { console.error('moveIn deposit sync -> ' + e); }
   }
   try { logActivity_('ยืนยันใบ ' + row.kind, row.room, docNo + ' · ' + calc.amount); } catch (e) { console.error('moveIn log -> ' + e); }
@@ -14878,6 +15065,12 @@ function moveInCancel_(p) {
     if (tnX && String(tnX.depositDocNo || '') === String(row.docNo)) {
       try { updateRow_(SHEETS.TENANCIES, tnX._row, Object.assign({}, tnX, { depositDocNo: '', updatedAt: nowIso, updatedBy: by, history: tenPush_(tnX, { at: nowIso, by: by, action: 'ล้างเลขที่ใบเสร็จเงินประกัน (ยกเลิกใบ ' + row.docNo + ')' }) })); }
       catch (e3) { console.error('moveIn deposit clear -> ' + e3); }
+    }
+  }
+  if (row.kind === 'RD' && row.docNo) {        // การเข้าพักที่ย้ายห้องมา: ยอดเงินประกัน = ที่ตามมา + ใบ RD ที่ออกแล้วและยังไม่ยกเลิก (ตรงกับ moveOutDeposit_)
+    var tnY = findRow_(SHEETS.TENANCIES, row.tenancyId);
+    if (tnY && String(tnY.movedFromTenancyId || '')) {
+      try { updateRow_(SHEETS.TENANCIES, tnY._row, Object.assign({}, findRow_(SHEETS.TENANCIES, row.tenancyId), { depositSatang: moveInTransferDeposit_(tnY.id) })); } catch (e4) { console.error('moveIn deposit resync -> ' + e4); }
     }
   }
   logActivity_('ยกเลิกใบ ' + row.kind, row.room, (row.docNo || row.id) + ' · ' + reason);
@@ -15095,14 +15288,17 @@ function moveOutFinanceIds_(row) {
 
 /** เงินประกัน D (สตางค์) + ที่มา · RD ที่ออกแล้วมาก่อน ไม่มี = เงินประกันในสัญญา (Horga) */
 function moveOutDeposit_(tn, rows) {
+  if (!tn) return { satang: 0, source: 'none', docNo: '', inherited: 0 };
   var sum = 0, found = false, docs = [];
+  var inh = transferInheritedSatang_(tn), moved = String(tn.movedFromTenancyId || '') !== '';     // ย้ายห้องมา (เฟส 2f): เงินประกันคงเหลือของห้องเดิมตามมา + ใบ RD ของห้องนี้
   rows.forEach(function (r) {
     if (r.kind !== 'RD' || r.status !== 'ออกแล้ว' || String(r.tenancyId) !== String(tn.id)) return;
     found = true;
     sum += moveInRowDeposit_(r);
     docs.push(String(r.docNo));
   });
-  if (found) return { satang: sum, source: 'RD', docNo: docs.join(', ') };
+  if (found) return { satang: inh + sum, source: 'RD', docNo: docs.join(', '), inherited: inh };
+  if (moved) return { satang: inh, source: 'transfer', docNo: String(tn.depositDocNo || ''), inherited: inh };
   return { satang: Math.max(0, Math.round(billNum_(tn.depositSatang))), source: 'tenancy', docNo: String(tn.depositDocNo || '') };
 }
 
@@ -15188,7 +15384,7 @@ function moveOutCleanUserLines_(v) {
   var out = [];
   list.forEach(function (l, i) {
     l = l || {};
-    if (l.key === 'elec' || l.key === 'water') return;
+    if (l.key === 'elec' || l.key === 'water' || /^carry_/.test(String(l.key))) return;
     var n = 'รายการบรรทัดที่ ' + (i + 1);
     var key = String(l.key === undefined || l.key === null ? '' : l.key).trim();
     if (!MOVEOUT_LINE_KEY_RE.test(key)) throw new Error(n + ': รหัสรายการไม่ถูกต้อง');
@@ -15254,6 +15450,7 @@ function moveOutCalc_(tn, input, rows, payRows, invRows, meterRows) {
   if (el.line) lines.push(el.line);
   if (wa.line) lines.push(wa.line);
   lines = lines.concat(moveOutCleanUserLines_(input.lines));
+  if (!input.skipCarry) lines = lines.concat(transferCarryMoveOutLines_(tn));       // รายการยกยอดจากการย้ายห้องที่ยังรอ (เฟส 2f) เข้าใบย้ายออก
   if (lines.length > MOVEIN_LINES_MAX) throw new Error('รายการ: มีได้ไม่เกิน ' + MOVEIN_LINES_MAX + ' บรรทัด');
   var amount = 0;
   lines.forEach(function (l) { amount += l.satang; });
@@ -15275,7 +15472,7 @@ function moveOutCalc_(tn, input, rows, payRows, invRows, meterRows) {
 /** คำนวณใหม่จากร่างที่เก็บไว้ (บรรทัดของผู้ใช้ + ข้อมูลนำเข้าใน meta.input) ด้วยข้อมูลล่าสุด */
 function moveOutRecalc_(tn, row) {
   var meta = moveOutMeta_(row), inp = meta.input || {};
-  var user = billInvParse_(row.lines, []).filter(function (l) { return l && l.key !== 'elec' && l.key !== 'water'; });
+  var user = billInvParse_(row.lines, []).filter(function (l) { return l && l.key !== 'elec' && l.key !== 'water' && !/^carry_/.test(String(l.key)); });
   return moveOutCalc_(tn, {
     mode: meta.mode, moveOutDate: tn.status !== TENANCY_ACTIVE && tenIsDate_(tn.moveOutDate) ? String(tn.moveOutDate) : meta.moveOutDate, meterElecAfter: inp.meterElecAfter, meterWaterAfter: inp.meterWaterAfter,
     elecSatang: inp.elecSatang, waterSatang: inp.waterSatang, forfeitSatang: inp.forfeitSatang, lines: user
@@ -15355,6 +15552,7 @@ function moveOutDeduct_(p) {
   p = p || {};
   moveOutAdmin_(p.role);
   var tn = moveOutTenancy_(p.tenancyId);
+  transferCheckNoMoveOut_(tn);
   var rows = moveOutRows_();
   var live = moveOutLiveRo_(tn.id, rows);
   if (live && live.status === 'ออกแล้ว') throw new Error('ออกใบย้ายออก ' + live.docNo + ' แล้ว — ยกเลิกใบย้ายออกก่อนจึงจะหักบิลจากเงินประกันเพิ่มได้');
@@ -15371,7 +15569,7 @@ function moveOutDeduct_(p) {
   var row = {
     id: uid_('BP'), status: 'รอตรวจ', docNo: '', room: String(tn.room), payer: party.name, payerTenancyId: String(tn.id), payDate: todayIso_(), amount: satang,
     channel: MOVEOUT_DEDUCT_CHANNEL, accountId: '', slipRef: '', slips: [], allocations: '[]', creditAdded: 0,
-    replacesDocNo: '', financeId: '', note: 'หักจากเงินประกัน ห้อง ' + tn.room, confirmedBy: '', confirmedAt: '', cancelReason: '', cancelledBy: '', cancelledAt: '',
+    replacesDocNo: '', financeId: '', note: p.note ? String(p.note) : 'หักจากเงินประกัน ห้อง ' + tn.room, confirmedBy: '', confirmedAt: '', cancelReason: '', cancelledBy: '', cancelledAt: '',
     history: '[]', updatedAt: nowIso
   };
   var done = billPayConfirmObj_(row, payRows, invRows, nowIso, by, 'หักจากเงินประกัน', { onlyInvId: open.inv.id, finChannel: MOVEOUT_DEDUCT_CHANNEL });
@@ -15392,6 +15590,7 @@ function moveOutDraftSave_(p) {
   moveOutAdmin_(p.role);
   var input = p.input || {};
   var tn = moveOutTenancy_(input.tenancyId);
+  transferCheckNoMoveOut_(tn);
   if (tn.status !== TENANCY_ACTIVE) {                       // จบการเข้าพักแล้ว (ถึงวันย้ายออก/จบด้วย tenancy.end) แต่ยังไม่มีใบ → ออกใบได้ · วันย้ายออกล็อกตามการเข้าพัก
     if (!tenIsDate_(tn.moveOutDate)) throw new Error('การเข้าพักนี้จบไปแล้วแต่ไม่มีวันย้ายออก — ออกใบย้ายออกไม่ได้');
     if (input.moveOutDate !== undefined && input.moveOutDate !== null && String(input.moveOutDate) !== '' && String(input.moveOutDate).slice(0, 10) !== String(tn.moveOutDate)) throw new Error('จบการเข้าพักแล้ว — วันย้ายออกคือ ' + tn.moveOutDate + ' แก้ไม่ได้');
@@ -15490,6 +15689,7 @@ function moveOutConfirm_(p) {
   if (row.status !== 'รอชำระ') throw new Error('ยืนยันได้เฉพาะร่าง "รอชำระ" (ใบนี้' + row.status + 'แล้ว)');
   var tn = findRow_(SHEETS.TENANCIES, row.tenancyId);
   if (!tn) throw new Error('ไม่พบการเข้าพักของใบนี้');
+  transferCheckNoMoveOut_(tn);
   var wasEnded = tn.status !== TENANCY_ACTIVE;               // จบการเข้าพักไปก่อนออกใบ (ถึงวันย้ายออกแล้ว) → ไม่จบซ้ำ แค่ผูกใบ
   if (wasEnded && !tenIsDate_(tn.moveOutDate)) throw new Error('การเข้าพักนี้จบไปแล้วแต่ไม่มีวันย้ายออก — ยืนยันใบย้ายออกไม่ได้');
   var rows = moveOutRows_();
@@ -15542,6 +15742,7 @@ function moveOutConfirm_(p) {
     try { moveOutMeterRowsDelete_(tn, m); } catch (e4) { console.error('moveOut meter rollback -> ' + e4); }
     throw e2;
   }
+  try { transferCarryMarkUsed_(calc.lines, String(row.id), by); } catch (eC) { console.error('moveOut carry mark -> ' + eC); }      // รายการยกยอดในใบนี้ = ใช้แล้ว
   billDocHwCommit_('RO', { docNo: docNo, month: month });            // ขยับ high-water หลังทุกขั้นสำเร็จ
   try { logActivity_('ยืนยันใบ RO', row.room, docNo + ' · ' + calc.amount); } catch (e5) { console.error('moveOut log -> ' + e5); }
   return { receipt: moveOutView_(saved), ended: true, meterIds: meterIds };
@@ -15604,6 +15805,7 @@ function moveOutCancel_(p) {
       }
     }
   }
+  if (issued) { try { transferCarryRelease_(String(row.id), by); } catch (eC) { console.error('moveOut carry release -> ' + eC); } }       // รายการยกยอดกลับเป็นรอ
   try { logActivity_('ยกเลิกใบ RO', row.room, (row.docNo || row.id) + ' · ' + reason); } catch (e6) { console.error('moveOut log -> ' + e6); }
   return { receipt: moveOutView_(saved), reopened: reopen };
 }
@@ -15635,6 +15837,967 @@ function moveOutRefund_(p) {
   }));
   try { logActivity_(meta.refund ? 'บันทึกคืนเงินประกัน' : 'ล้างบันทึกคืนเงินประกัน', row.room, row.docNo); } catch (e) { console.error('moveOut log -> ' + e); }
   return { receipt: moveOutView_(saved) };
+}
+
+
+/* ══════════════════════════════════════════════════════════════
+   Transfer.gs
+   ══════════════════════════════════════════════════════════════ */
+
+/**
+ * Transfer.gs — ย้ายห้อง (เฟส 2f) · ผู้เช่าคนเดิมย้ายจากห้องหนึ่งไปอีกห้อง
+ * ตาราง RoomTransfers (การย้าย) + BillCarryLines (รายการยกยอดไปบิลถัดไปของการเข้าพักใหม่) อยู่บน Cloudflare อย่างเดียว (ไม่ซิงก์ · เข้าไฟล์สำรอง · ไม่มีข้อมูลส่วนบุคคล)
+ * ผู้ดูแลเท่านั้น (transfer.* อยู่ใน ADMIN_ONLY_ACTIONS และตรวจซ้ำที่นี่) · เงินเป็นสตางค์จำนวนเต็มตลอด · ไม่ออกใบ RO · เลขเอกสารใหม่มีแค่ RD (เงินประกันส่วนต่าง)
+ *
+ * หลักการ
+ *  - ห้องเดิม: เลขมิเตอร์ตอนย้าย (ชนิด "ย้ายออก" ใช้ moveOutMeterRowsSave_ ของ 2e) · ค่าไฟ/น้ำ/ทำความสะอาด/ทรัพย์สินเสียหายคิดด้วย moveOutCalc_ แล้ว "ยกยอด" เป็นรายการใน BillCarryLines
+ *    ของการเข้าพักใหม่ → ไปรวมในใบแจ้งหนี้ใบแรกของห้องใหม่ (ขั้นดึงเข้าบิลอยู่ใน BillInvoices.gs) · "ใช้แล้ว" คำนวณจากบิลที่อ้าง carryId ไม่เก็บซ้ำ
+ *  - การเข้าพักใหม่ = ผู้เช่าคนเดิม (tenantId เดิม) ห้องใหม่ วันเข้าพัก = วันย้าย · movedFromTenancyId / การเข้าพักเดิมจบด้วยเหตุผล "ย้ายห้อง" + movedToTenancyId
+ *  - เงินประกัน: ยอดคงเหลือของห้องเดิมตามไปห้องใหม่ (เก็บค่าที่ตามไปใน RoomTransfers.meta.deposit.heldSatang) · ส่วนต่าง: เก็บเพิ่ม (RD) / คืน (บันทึกคืน) / ลดในบิลถัดไป (ยกยอดติดลบ) / ไม่ปรับ
+ *  - ทำรายการเดียวกันทั้งชุด (ยืนยัน) · พังกลางทาง = ย้อนทุกขั้นที่ทำไปแล้ว (stack ของ undo)
+ */
+
+var TRANSFER_REASON = 'ย้ายห้อง';
+var TRANSFER_KEY_RE = /^(move_elec|move_water|move_clean|move_aircon|move_damage:.{1,40}|manual)$/;
+var TRANSFER_HISTORY_MAX = 30;
+var TRANSFER_LABEL_MAX = 80;
+var TRANSFER_DEPOSIT_MODES_UP = ['rd', 'none'];
+var TRANSFER_DEPOSIT_MODES_DOWN = ['refund', 'carry', 'none'];
+
+function transferAdmin_(role) {
+  if (role !== ROLE.ADMIN) throw new Error('เฉพาะผู้ดูแลเท่านั้นที่ทำรายการย้ายห้องได้');
+}
+
+/* ------------------------------------------------------------------ */
+/*  อ่านข้อมูล / ตัวช่วย                                                   */
+/* ------------------------------------------------------------------ */
+
+function transferRows_() {
+  return hostSheets_().indexOf(SHEETS.ROOM_TRANSFERS) >= 0 ? readRows_(SHEETS.ROOM_TRANSFERS) : [];
+}
+
+function transferCarryRows_() {
+  return hostSheets_().indexOf(SHEETS.BILL_CARRY_LINES) >= 0 ? readRows_(SHEETS.BILL_CARRY_LINES) : [];
+}
+
+function transferMeta_(row) {
+  var m = billInvParse_(row ? row.meta : '', {});
+  return m && typeof m === 'object' && !Array.isArray(m) ? m : {};
+}
+
+function transferPush_(row, entry) {
+  var hist = billInvParse_(row ? row.history : '', []);
+  if (!Array.isArray(hist)) hist = [];
+  hist.push(entry);
+  return JSON.stringify(hist.length > TRANSFER_HISTORY_MAX ? hist.slice(hist.length - TRANSFER_HISTORY_MAX) : hist);
+}
+
+function transferDateText_(iso) {
+  var p = tenParse_(iso);
+  return p ? billInvPad_(p.d) + '/' + billInvPad_(p.m) + '/' + p.y : String(iso || '');
+}
+
+/** การย้ายห้องที่ "กำหนดไว้" ของการเข้าพักนี้ · ไม่มี = null */
+function transferScheduledFor_(tenancyId, rows) {
+  return (rows || transferRows_()).filter(function (r) { return r.status === 'กำหนดไว้' && String(r.fromTenancyId) === String(tenancyId); })[0] || null;
+}
+
+/** การย้ายห้องที่ "กำหนดไว้" และกันห้องนี้ไว้ (ยกเว้นรายการ exceptId) · ไม่มี = null */
+function transferReserved_(room, exceptId, rows) {
+  return (rows || transferRows_()).filter(function (r) { return r.status === 'กำหนดไว้' && String(r.toRoom) === String(room) && String(r.id) !== String(exceptId || ''); })[0] || null;
+}
+
+/** ห้องถูกกันไว้ย้ายห้อง → error (ใช้ใน booking.save / เข้าพักใหม่ / ย้ายห้องรายการอื่น) */
+function transferCheckRoomFree_(room, exceptId) {
+  var r = transferReserved_(room, exceptId);
+  if (r) throw new Error('ห้อง ' + room + ' ถูกกันไว้สำหรับย้ายห้อง (ย้ายเข้าวันที่ ' + transferDateText_(r.moveDate) + ') — ยกเลิกการย้ายห้องนั้นก่อน');
+}
+
+/** การเข้าพักนี้เกี่ยวข้องกับการย้ายห้องที่ยังไม่ยกเลิกไหม (ต้นทาง/ปลายทาง) */
+function transferTenancyLinked_(tenancyId) {
+  var id = String(tenancyId);
+  return transferRows_().some(function (r) { return r.status !== 'ยกเลิก' && (String(r.fromTenancyId) === id || String(r.toTenancyId) === id); });
+}
+
+/** ย้ายออก/หักเงินประกัน/ออกใบ RO ของการเข้าพักที่ย้ายห้องไปแล้วหรือมีการย้ายห้องรออยู่ไม่ได้ */
+function transferCheckNoMoveOut_(tn) {
+  if (!tn) return;
+  if (String(tn.movedToTenancyId || '')) throw new Error('การเข้าพักนี้ย้ายห้องไปแล้ว — ไม่ออกใบย้ายออก (ทำเรื่องเงินประกันที่การเข้าพักห้องใหม่)');
+  if (transferScheduledFor_(tn.id)) throw new Error('มีการย้ายห้องที่กำหนดไว้ — ยกเลิกการย้ายห้องก่อนจึงจะทำเรื่องย้ายออกได้');
+}
+
+/** การย้ายห้องที่เสร็จแล้วที่สร้างการเข้าพักนี้ · ไม่มี = null */
+function transferDoneInto_(tenancyId, rows) {
+  return (rows || transferRows_()).filter(function (r) { return r.status === 'เสร็จ' && String(r.toTenancyId) === String(tenancyId); })[0] || null;
+}
+
+/** เงินประกันที่ตามมาจากห้องเดิม (สตางค์) ของการเข้าพักที่ย้ายห้องมา · ไม่ใช่การย้ายห้อง = 0 */
+function transferInheritedSatang_(tn) {
+  if (!tn || !String(tn.movedFromTenancyId || '')) return 0;
+  var row = transferDoneInto_(tn.id);
+  if (!row) return 0;
+  var dep = transferMeta_(row).deposit;
+  if (!dep) return 0;
+  // เงินประกันที่ตามมา = ฐาน (ยอดคงเหลือของห้องเดิมหลังคืนเงินแล้ว) · ส่วนต่างที่ "ลดในบิลถัดไป" ลดเมื่อหักบิลจริง (RC หักเงินประกัน) ไม่ลดล่วงหน้า
+  var base = dep.baseSatang === undefined || dep.baseSatang === null ? Math.round(billNum_(dep.heldSatang)) : Math.round(billNum_(dep.baseSatang));
+  return Math.max(0, base);
+}
+
+function transferView_(row) {
+  var o = {};
+  Object.keys(row).forEach(function (k) { if (k !== '_row') o[k] = row[k]; });
+  o.meta = transferMeta_(row);
+  o.history = billInvParse_(row.history, []);
+  o.offsetPending = row.status === 'เสร็จ' ? transferOffsetPending_(row) : 0;
+  o.offsetPayments = row.status === 'เสร็จ' ? transferOffsetPayments_(row).map(function (r) { return { id: String(r.id), docNo: String(r.docNo), satang: Math.round(billNum_(r.amount)), date: String(r.payDate).slice(0, 10) }; }) : [];
+  return o;
+}
+
+/* ------------------------------------------------------------------ */
+/*  รายการยกยอด (BillCarryLines)                                          */
+/* ------------------------------------------------------------------ */
+
+/** บิล (ร่าง/ออกแล้ว ไม่ยกเลิก) ที่อ้างรายการยกยอดแต่ละรายการ (line.carryId) → { carryId: {invoiceId, docNo, status} } · ไม่มีรายการยกยอด = {} */
+function transferCarryUsedMap_(excludeInvId) {
+  var carry = transferCarryRows_(), map = {};
+  if (!carry.length) return map;
+  var ids = {}, tids = {};
+  carry.forEach(function (c) { ids[String(c.id)] = true; tids[String(c.tenancyId)] = true; });
+  readRows_(SHEETS.BILL_INVOICES).forEach(function (inv) {
+    if (inv.status === 'ยกเลิก' || String(inv.id) === String(excludeInvId || '') || String(inv.lines).indexOf('carryId') < 0) return;
+    var lines = billInvParse_(inv.lines, []);
+    if (!Array.isArray(lines)) return;
+    lines.forEach(function (l) { if (l && l.carryId && ids[String(l.carryId)]) map[String(l.carryId)] = { invoiceId: String(inv.id), docNo: String(inv.docNo || ''), status: String(inv.status) }; });
+  });
+  return map;
+}
+
+function transferCarryView_(c, used) {
+  var u = used ? used[String(c.id)] : null;
+  return { id: String(c.id), tenancyId: String(c.tenancyId), transferId: String(c.transferId || ''), key: String(c.key), label: String(c.label), amountSatang: Math.round(billNum_(c.amountSatang)),
+    status: String(c.status), note: String(c.note || ''), used: !!(u && u.status === 'ออกแล้ว'), inInvoice: u || null, updatedAt: String(c.updatedAt || '') };
+}
+
+/** รายการยกยอดที่รอ (ยังไม่ถูกบิลอ้าง) ของการเข้าพัก — ให้ขั้นร่างบิลดึงเข้าบิล */
+function transferCarryPending_(tenancyId, excludeInvId) {
+  var used = transferCarryUsedMap_(excludeInvId);
+  return transferCarryRows_().filter(function (c) { return String(c.tenancyId) === String(tenancyId) && c.status === 'รอ' && !used[String(c.id)]; });
+}
+
+function transferCleanCarryKey_(key) {
+  var k = String(key === undefined || key === null ? '' : key).trim();
+  if (!TRANSFER_KEY_RE.test(k)) throw new Error('ชนิดรายการยกยอด: ไม่ถูกต้อง');
+  return k;
+}
+
+function transferCleanCarrySatang_(key, v) {
+  var n = moveInCleanSatang_(v, 'ยอดรายการยกยอด');             // ติดลบได้ ห้าม 0 · เกินเพดานไม่ได้
+  if (n < 0 && key !== 'manual') throw new Error('ยอดรายการยกยอดชนิดนี้ต้องเป็นจำนวนบวก');
+  return n;
+}
+
+/** calc ของใบย้ายออก (moveOutCalc_) → รายการยกยอด [{key,label,amountSatang}] */
+function transferCarryFromCalc_(calc) {
+  var out = [];
+  calc.lines.forEach(function (l) {
+    var sat = Math.round(billNum_(l.satang));
+    if (!sat) return;
+    var key = String(l.key), ck;
+    if (key === 'elec') ck = 'move_elec';
+    else if (key === 'water') ck = 'move_water';
+    else if (/^clean_/.test(key)) ck = 'move_clean';
+    else if (/^asset_/.test(key)) ck = 'move_damage:' + String(l.label).replace(/\s+/g, ' ').slice(0, 40);
+    else ck = 'manual';
+    out.push({ key: ck, label: String(l.label).slice(0, TRANSFER_LABEL_MAX), amountSatang: sat });
+  });
+  return out;
+}
+
+/* ------------------------------------------------------------------ */
+/*  ห้องปลายทาง                                                           */
+/* ------------------------------------------------------------------ */
+
+function transferRoomList_() {
+  var floorOf = {}, list = [];
+  FLOORS.forEach(function (f) { f.rooms.forEach(function (r) { floorOf[r] = f.floor; list.push(r); }); });
+  readRows_(SHEETS.ROOMS).forEach(function (r) { var k = String(r.room); if (list.indexOf(k) < 0) { list.push(k); floorOf[k] = r.floor || ''; } });
+  list.sort(function (a, b) { return String(a).localeCompare(String(b), 'th', { numeric: true }); });
+  return { list: list, floorOf: floorOf };
+}
+
+/**
+ * ห้องทั้งหมด + เลือกได้ไหมในวันย้าย moveDate · ป้ายตามสเปก: ว่าง · ว่างวันที่ dd/mm/yyyy · มีผู้เช่า · มีการจอง · กันไว้ย้ายห้อง
+ * เลือกได้ = ว่างในวันย้าย (ว่างอยู่แล้ว หรือผู้เช่าปัจจุบันออกก่อน/ในวันย้าย) และไม่มีการจอง "จอง" และไม่มีการย้ายห้องอื่นกันไว้
+ * fromTn = การเข้าพักต้นทาง (ห้องเดิมไม่อยู่ในรายการ) · exceptId = รหัสการย้ายห้องที่กำลังแก้ (ไม่นับว่ากันไว้)
+ */
+function transferRoomOptions_(fromTn, moveDate, exceptId) {
+  var rooms = transferRoomList_(), tenancies = readRows_(SHEETS.TENANCIES), xfers = transferRows_();
+  var books = hostSheets_().indexOf(SHEETS.BOOKINGS) >= 0 ? readRows_(SHEETS.BOOKINGS).filter(function (b) { return b.status === 'จอง'; }) : [];
+  var roomRows = {};
+  readRows_(SHEETS.ROOMS).forEach(function (r) { roomRows[String(r.room)] = r; });
+  var out = [];
+  rooms.list.forEach(function (room) {
+    if (fromTn && String(room) === String(fromTn.room)) return;
+    var o = { room: room, floor: rooms.floorOf[room] || '', selectable: false, label: '', availableFrom: '' };
+    var book = books.filter(function (b) { return String(b.room) === room; })[0];
+    var res = transferReserved_(room, exceptId, xfers);
+    var act = tenancyActive_(room, tenancies);
+    var endDate = '';
+    if (act) {
+      if (tenIsDate_(act.moveOutDate)) endDate = String(act.moveOutDate);
+      var sx = transferScheduledFor_(act.id, xfers);
+      if (sx && (!endDate || String(sx.moveDate) < endDate) && String(sx.id) !== String(exceptId || '')) endDate = String(sx.moveDate);
+    }
+    if (book) o.label = 'มีการจอง';
+    else if (res) { o.label = 'กันไว้ย้ายห้อง'; o.availableFrom = String(res.moveDate); }
+    else if (act && endDate) { o.label = 'ว่างวันที่ ' + transferDateText_(endDate); o.availableFrom = endDate; o.selectable = endDate <= moveDate; }
+    else if (act) o.label = 'มีผู้เช่า';
+    else if (roomRows[room] && roomRows[room].status === 'มีผู้เช่า') o.label = 'มีผู้เช่า';      // ผังห้องบอกว่ามีผู้เช่า (ยังไม่ผูกทะเบียน) — ไม่ให้ย้ายเข้าทับ
+    else { o.label = 'ว่าง'; o.selectable = true; }
+    if (roomRows[room] && roomRows[room].status === 'ปิดปรับปรุง') { o.label = 'ปิดปรับปรุง'; o.selectable = false; }
+    out.push(o);
+  });
+  return out;
+}
+
+function transferCheckDestination_(fromTn, toRoom, moveDate, exceptId) {
+  if (!toRoom) throw new Error('กรุณาเลือกห้องใหม่');
+  if (String(toRoom) === String(fromTn.room)) throw new Error('ห้องใหม่ต้องไม่ใช่ห้องเดิม');
+  if (ROOMS.indexOf(toRoom) < 0 && !findRow_(SHEETS.ROOMS, toRoom, 'room')) throw new Error('ห้อง ' + toRoom + ': ไม่พบห้องนี้ในทะเบียนห้อง');
+  var opt = transferRoomOptions_(fromTn, moveDate, exceptId).filter(function (x) { return String(x.room) === String(toRoom); })[0];
+  if (!opt || !opt.selectable) throw new Error('ห้อง ' + toRoom + ' ย้ายเข้าไม่ได้ในวันที่ ' + transferDateText_(moveDate) + ' (' + (opt ? opt.label : 'ไม่พบห้อง') + ')');
+  return opt;
+}
+
+/** ตรวจการเข้าพักต้นทางว่าย้ายห้องได้ */
+function transferCheckSource_(tn) {
+  if (!tn) throw new Error('ไม่พบการเข้าพักนี้');
+  if (tn.status !== TENANCY_ACTIVE) throw new Error('การเข้าพักนี้จบไปแล้ว — ย้ายห้องไม่ได้');
+  if (tenIsDate_(tn.moveOutDate)) throw new Error('มีกำหนดย้ายออกล่วงหน้า (' + tn.moveOutDate + ') อยู่ — ล้างวันย้ายออกก่อนจึงจะย้ายห้องได้');
+  var ro = moveOutLiveRo_(tn.id);
+  if (ro) throw new Error('การเข้าพักนี้มีใบย้ายออก (RO) ' + (ro.docNo || 'ร่าง') + ' อยู่ — ยกเลิกใบย้ายออกก่อนจึงจะย้ายห้องได้');
+}
+
+/* ------------------------------------------------------------------ */
+/*  คำนวณ: ห้องเดิม · เงินประกัน                                           */
+/* ------------------------------------------------------------------ */
+
+function transferCalcInput_(moveDate, inp) {
+  return {
+    mode: 'normal', skipCarry: true, moveOutDate: moveDate, meterElecAfter: inp.meterElecAfter, meterWaterAfter: inp.meterWaterAfter,
+    elecSatang: inp.elecSatang, waterSatang: inp.waterSatang, lines: inp.lines === undefined || inp.lines === null ? [] : inp.lines
+  };
+}
+
+/** เงินประกันของการเข้าพักต้นทาง + แผนส่วนต่าง · dinp = { newSatang?, diffMode? } */
+function transferDepositPlan_(tn, dinp) {
+  dinp = dinp || {};
+  var dep = moveOutDeposit_(tn, moveOutRows_()), ded = moveOutDeducted_(tn.id, readRows_(SHEETS.BILL_PAYMENTS), readRows_(SHEETS.BILL_INVOICES));
+  var avail = Math.max(0, dep.satang - ded.total);
+  var target = moveOutCleanSatangOpt_(dinp.newSatang, 'เงินประกันห้องใหม่');
+  if (target === null) target = avail;
+  var diff = target - avail;
+  var mode = String(dinp.diffMode === undefined || dinp.diffMode === null ? '' : dinp.diffMode).trim();
+  if (diff === 0) mode = 'none';
+  else if (diff > 0) {
+    if (!mode) mode = 'none';
+    if (TRANSFER_DEPOSIT_MODES_UP.indexOf(mode) < 0) throw new Error('เงินประกันห้องใหม่สูงกว่าเดิม: เลือก เก็บส่วนต่าง (rd) หรือ ไม่ปรับ (none)');
+  } else {
+    if (!mode) mode = 'refund';
+    if (TRANSFER_DEPOSIT_MODES_DOWN.indexOf(mode) < 0) throw new Error('เงินประกันห้องใหม่ต่ำกว่าเดิม: เลือก คืนเงิน (refund) · ลดในบิลถัดไป (carry) · หรือ ไม่ปรับ (none)');
+  }
+  var held = avail + (diff < 0 && mode === 'refund' ? diff : 0);      // carry = เงินประกันเต็มไว้ก่อน ลดเมื่อหักบิลจริง
+  return { depositSatang: dep.satang, source: dep.source, docNo: dep.docNo, deductedSatang: ded.total, availSatang: avail, targetSatang: target, diffSatang: diff, mode: mode,
+    heldSatang: held, newTotalSatang: held + (mode === 'rd' ? diff : 0), refundSatang: mode === 'refund' ? -diff : 0, offsetSatang: mode === 'carry' ? -diff : 0 };
+}
+
+/** ข้อมูลห้องเดิมสำหรับหน้าจอ (มิเตอร์เริ่มนับ · ทรัพย์สิน · บิลค้าง) — รูปแบบเดียวกับ moveOutGet_ */
+function transferOldRoomInfo_(tn, moveDate, today) {
+  var tenants = tenantMap_(), invRows = readRows_(SHEETS.BILL_INVOICES), payRows = readRows_(SHEETS.BILL_PAYMENTS), meterRows = readRows_(SHEETS.BILL_METERS);
+  var party = tenancyParty_(tn, tenants);
+  var open = billPayOpenInvoices_(tn.room, invRows, payRows, party).map(function (o) {
+    return { id: o.inv.id, docNo: String(o.inv.docNo), month: String(o.inv.month), room: String(o.inv.room), total: Math.round(billNum_(o.inv.total)), paid: o.paid, remaining: o.remaining, dueDate: String(o.inv.dueDate || '') };
+  });
+  var billRoom = readRows_(SHEETS.BILL_ROOMS).filter(function (r) { return String(r.room) === String(tn.room); })[0];
+  var meters = {
+    elec: moveOutMeterStartFrom_(meterRows, tn.room, 'ไฟ', moveDate), water: moveOutMeterStartFrom_(meterRows, tn.room, 'น้ำ', moveDate),
+    hasWater: !!(billRoom && billRoom.waterMethod && billMethodUsesUnits_(billRoom.waterMethod))
+  };
+  var prices = moveOutAssetPrices_(), cond = {};
+  ['in', 'out'].forEach(function (ph) {
+    var rec = roomCondFind_(tn.id, ph), items = rec ? billInvParse_(rec.items, []) : [];
+    cond[ph] = { saved: !!rec, updatedAt: rec ? String(rec.updatedAt || '') : '', items: Array.isArray(items) ? items : [] };
+  });
+  var damaged = cond.out.items.filter(function (it) { return it && (it.present === false || it.ok === false); }).map(function (it) {
+    return { label: String(it.label), baht: prices[it.label] === undefined ? 0 : prices[it.label], missing: it.present === false };
+  });
+  return { openInvoices: open, creditSatang: Math.max(0, billPayCredit_(tn.room, invRows, payRows, '', party)), meters: meters, presets: moveOutPresetItems_(), assetPrices: prices, roomCond: cond, damagedAssets: damaged };
+}
+
+function transferChain_(tenancyId) {
+  var id = String(tenancyId);
+  return transferRows_().filter(function (r) { return String(r.fromTenancyId) === id || String(r.toTenancyId) === id; })
+    .sort(function (a, b) { return String(a.createdAt).localeCompare(String(b.createdAt)); }).map(transferView_);
+}
+
+/* ------------------------------------------------------------------ */
+/*  คำสั่ง: อ่าน                                                          */
+/* ------------------------------------------------------------------ */
+
+/**
+ * p = { input: { tenancyId?, id?, moveDate?, toRoom?, meterElecAfter?, meterWaterAfter?, elecSatang?, waterSatang?, lines?, deposit?: { newSatang?, diffMode? } }, role }
+ * ใช้ id (การย้ายห้อง) หรือ tenancyId (การเข้าพักต้นทาง หรือการเข้าพักปลายทางของการย้ายที่เสร็จแล้ว — ดูประวัติ/รายการยกยอด)
+ */
+function transferGet_(p) {
+  requireBillHost_();
+  p = p || {};
+  transferAdmin_(p.role);
+  var inp = p.input || {};
+  tenancyAutoEnd_();
+  var today = todayIso_();
+  var row = inp.id ? findRow_(SHEETS.ROOM_TRANSFERS, String(inp.id)) : null;
+  if (inp.id && !row) throw new Error('ไม่พบการย้ายห้องนี้');
+  var tn = findRow_(SHEETS.TENANCIES, row ? String(row.fromTenancyId) : String(inp.tenancyId || ''));
+  if (!tn) throw new Error('ไม่พบการเข้าพักนี้');
+  var tenants = tenantMap_(), tenant = tenants[String(tn.tenantId)];
+  var used = transferCarryUsedMap_('');
+  var carry = transferCarryRows_().filter(function (c) { return String(c.tenancyId) === String(tn.id) || (row && String(c.transferId) === String(row.id)); }).map(function (c) { return transferCarryView_(c, used); });
+  var scheduled = transferScheduledFor_(tn.id);
+  var out = {
+    tenancy: { id: tn.id, room: String(tn.room), status: tn.status, tenantName: tenant ? tenText_(tenant.name) : '', moveInDate: tenText_(tn.moveInDate), moveOutDate: tenText_(tn.moveOutDate),
+      endReason: tenText_(tn.endReason), movedFromTenancyId: tenText_(tn.movedFromTenancyId), movedToTenancyId: tenText_(tn.movedToTenancyId) },
+    today: today, transfer: row ? transferView_(row) : null, scheduled: scheduled ? transferView_(scheduled) : null, chain: transferChain_(tn.id), carry: carry,
+    canTransfer: false, blockReason: '', rooms: [], warnings: []
+  };
+  var rowOpen = !row || row.status === 'กำหนดไว้';
+  if (!rowOpen) out.blockReason = 'การย้ายห้องนี้' + row.status + 'แล้ว';
+  else { try { transferCheckSource_(tn); out.canTransfer = true; } catch (e) { out.blockReason = e.message; } }
+  if (!out.canTransfer) return out;
+  var moveDate = inp.moveDate ? cleanDate_(inp.moveDate, 'วันที่ย้ายห้อง', true) : (row ? String(row.moveDate) : (scheduled ? String(scheduled.moveDate) : today));
+  var start = tenText_(tn.moveInDate || tn.contractStart);
+  if (start && moveDate < start) out.warnings.push('วันที่ย้ายห้องก่อนวันที่เข้าพัก (' + start + ')');
+  var toRoom = String(inp.toRoom || (row ? row.toRoom : '') || '').trim();
+  Object.assign(out, transferOldRoomInfo_(tn, moveDate, today));
+  out.moveDate = moveDate;
+  out.ready = moveDate <= today;
+  out.rooms = transferRoomOptions_(tn, moveDate, row ? row.id : (scheduled ? scheduled.id : ''));
+  out.assetItems = roomAssetItems_();
+  out.toRoom = toRoom;
+  out.contract = { contractStart: tenText_(tn.contractStart), contractEnd: tenText_(tn.contractEnd), contractMonths: tn.contractMonths === '' ? null : tn.contractMonths, templateId: tenText_(tn.templateId), hasRoomText: !contractIsBlank_(tn.contractHtml) };
+  if (toRoom) {
+    var cfg = moveInRiLines_(toRoom, moveDate.slice(0, 7));
+    out.newRoom = { room: toRoom, configured: cfg.configured, rentSatang: cfg.rentSatang, furnitureSatang: cfg.furnitureSatang, accountId: cfg.accountId, waterUnits: cfg.waterUnits, lines: cfg.lines };
+  } else out.newRoom = null;
+  out.calc = { ok: false, lines: [], amount: 0, carry: [], error: '' };
+  try {
+    var calc = moveOutCalc_(tn, transferCalcInput_(moveDate, inp), moveOutRows_(), readRows_(SHEETS.BILL_PAYMENTS), readRows_(SHEETS.BILL_INVOICES), readRows_(SHEETS.BILL_METERS));
+    out.calc = { ok: true, lines: calc.lines, amount: calc.amount, carry: transferCarryFromCalc_(calc), error: '', elec: calc.meta.elec, water: calc.meta.water };
+  } catch (e2) { out.calc.error = e2.message; }
+  try { out.depositPlan = transferDepositPlan_(tn, inp.deposit); } catch (e3) { out.depositPlan = null; out.depositError = e3.message; }
+  return out;
+}
+
+/* ------------------------------------------------------------------ */
+/*  คำสั่ง: กำหนดล่วงหน้า / ยกเลิกที่กำหนดไว้                                 */
+/* ------------------------------------------------------------------ */
+
+/**
+ * p = { input: { id?, tenancyId, toRoom, moveDate, note?, expectUpdatedAt? }, by, role }
+ * สร้าง/แก้การย้ายห้องที่ "กำหนดไว้" (วันย้ายตั้งแต่วันนี้ขึ้นไป) — กันห้องปลายทางไว้ · ไม่แตะการเข้าพัก/มิเตอร์/เงิน
+ * ย้ายวันนี้เลย = ใช้ transfer.confirm โดยตรง
+ */
+function transferSave_(p) {
+  requireBillHost_();
+  p = p || {};
+  transferAdmin_(p.role);
+  var inp = p.input || {}, by = String(p.by || ''), nowIso = new Date().toISOString(), today = todayIso_();
+  var row = inp.id ? findRow_(SHEETS.ROOM_TRANSFERS, String(inp.id)) : null;
+  if (inp.id && !row) throw new Error('ไม่พบการย้ายห้องนี้');
+  if (row && row.status !== 'กำหนดไว้') throw new Error('การย้ายห้องนี้' + row.status + 'แล้ว — แก้ไม่ได้');
+  if (row && inp.expectUpdatedAt !== undefined && inp.expectUpdatedAt !== null && String(inp.expectUpdatedAt) !== '' && String(inp.expectUpdatedAt) !== String(row.updatedAt || '')) throw new Error('การย้ายห้องนี้ถูกแก้ไขไปแล้วโดยผู้อื่น กรุณาโหลดใหม่ก่อนทำรายการ');
+  var tn = findRow_(SHEETS.TENANCIES, row ? String(row.fromTenancyId) : String(inp.tenancyId || ''));
+  if (!tn) throw new Error('ไม่พบการเข้าพักนี้');
+  transferCheckSource_(tn);
+  var other = transferScheduledFor_(tn.id);
+  if (other && (!row || other.id !== row.id)) throw new Error('การเข้าพักนี้มีการย้ายห้องที่กำหนดไว้แล้ว — แก้ของเดิมหรือยกเลิกก่อน');
+  var moveDate = cleanDate_(inp.moveDate === undefined || inp.moveDate === null || inp.moveDate === '' ? (row ? row.moveDate : '') : inp.moveDate, 'วันที่ย้ายห้อง', true);
+  if (moveDate < today) throw new Error('วันที่ย้ายห้อง: ย้อนหลังกำหนดไว้ไม่ได้ — ใช้ยืนยันย้ายห้องโดยตรง');
+  var start = tenText_(tn.moveInDate || tn.contractStart);
+  if (start && moveDate < start) throw new Error('วันที่ย้ายห้อง: ต้องไม่ก่อนวันที่เข้าพัก');
+  var toRoom = String(inp.toRoom === undefined || inp.toRoom === null || inp.toRoom === '' ? (row ? row.toRoom : '') : inp.toRoom).trim();
+  transferCheckDestination_(tn, toRoom, moveDate, row ? row.id : '');
+  var note = billCleanText_(inp.note === undefined || inp.note === null ? (row ? row.note : '') : inp.note, 'หมายเหตุ', BILL_INV_NOTE_MAX, false);
+  var saved;
+  if (row) {
+    saved = updateRow_(SHEETS.ROOM_TRANSFERS, row._row, Object.assign({}, row, {
+      toRoom: toRoom, moveDate: moveDate, note: note, updatedAt: nowIso, history: transferPush_(row, { at: nowIso, by: by, action: 'แก้การย้ายห้องที่กำหนดไว้', toRoom: toRoom, moveDate: moveDate })
+    }));
+    logActivity_('แก้การย้ายห้องที่กำหนดไว้', tn.room, row.id + ' → ' + toRoom + ' ' + moveDate);
+  } else {
+    saved = insertRow_(SHEETS.ROOM_TRANSFERS, {
+      id: uid_('RT'), fromTenancyId: String(tn.id), toTenancyId: '', fromRoom: String(tn.room), toRoom: toRoom, moveDate: moveDate, status: 'กำหนดไว้', meta: '{}', note: note,
+      history: transferPush_(null, { at: nowIso, by: by, action: 'กำหนดการย้ายห้อง', toRoom: toRoom, moveDate: moveDate }), createdAt: nowIso, createdBy: by,
+      doneAt: '', doneBy: '', cancelledAt: '', cancelledBy: '', cancelReason: '', updatedAt: nowIso
+    });
+    logActivity_('กำหนดการย้ายห้อง', tn.room, saved.id + ' → ' + toRoom + ' ' + moveDate);
+  }
+  return { transfer: transferView_(saved) };
+}
+
+/* ------------------------------------------------------------------ */
+/*  คำสั่ง: ยืนยัน (ย้ายจริง · ทำทั้งชุด)                                      */
+/* ------------------------------------------------------------------ */
+
+function transferUndoAll_(undo) {
+  for (var i = undo.length - 1; i >= 0; i--) {
+    try { undo[i](); } catch (e) { console.error('transfer undo -> ' + e); }
+  }
+}
+
+/** เก็บแถวของตารางตามเงื่อนไขไว้ก่อน → ฟังก์ชันย้อน: ลบแถวที่เพิ่มมาใหม่ · เขียนคืนแถวที่ถูกแก้ */
+function transferSnapshot_(name, filter, keepNumbered) {
+  var before = {};
+  readRows_(name).filter(filter).forEach(function (r) { before[String(r.id)] = r; });
+  return function () {
+    var seen = {};
+    readRows_(name).filter(filter).sort(function (a, b) { return b._row - a._row; }).forEach(function (r) {
+      var old = before[String(r.id)];
+      if (!old) { if (!(keepNumbered && r.docNo)) deleteRow_(name, r._row, r); return; }      // ใบที่ออกเลขแล้วไม่ลบ (เลขเอกสารห้ามหาย)
+      seen[String(r.id)] = true;
+      if (JSON.stringify(Object.assign({}, r, { _row: 0 })) !== JSON.stringify(Object.assign({}, old, { _row: 0 }))) updateRow_(name, r._row, old);
+    });
+    Object.keys(before).forEach(function (id) { if (!seen[id]) insertRow_(name, Object.assign({}, before[id])); });     // แถวที่ถูกลบไประหว่างทาง → ใส่คืน
+  };
+}
+
+function transferCleanCondItems_(v) {
+  if (v === undefined || v === null || (Array.isArray(v) && !v.length)) return null;
+  return v;
+}
+
+/** บันทึกสภาพห้อง (in/out) ของการเข้าพัก · ใส่ undo · คืน true ถ้าบันทึกจริง */
+function transferCondSave_(tenancyId, phase, items, by, role, undo) {
+  var list = transferCleanCondItems_(items);
+  if (!list) return false;
+  var old = roomCondFind_(tenancyId, phase);
+  roomCondSave_({ tenancyId: String(tenancyId), phase: phase, items: list, expectUpdatedAt: old ? String(old.updatedAt || '') : undefined, by: by, role: role });
+  var now = roomCondFind_(tenancyId, phase);
+  undo.push(function () {
+    var cur = roomCondFind_(tenancyId, phase);
+    if (!cur) return;
+    if (old) updateRow_(SHEETS.ROOM_CONDITIONS, cur._row, old); else deleteRow_(SHEETS.ROOM_CONDITIONS, cur._row, cur);
+  });
+  return !old && !!now;
+}
+
+/**
+ * p = { input: { id? | tenancyId, toRoom?, moveDate?, meterElecAfter?, meterWaterAfter?, elecSatang?, waterSatang?, lines?,
+ *                newMeterElec?, newMeterWater?, assetOut?, assetIn?,
+ *                contract?: { mode: 'keep'|'new', templateId?, contractStart?, contractMonths? },
+ *                deposit?: { newSatang?, diffMode?: 'rd'|'refund'|'carry'|'none', rd?: { payDate?, channel, accountId?, slips?, note? }, refund?: { date, channel, note? } },
+ *                note? }, by, role }
+ * วันย้าย ≤ วันนี้ · ไม่มี id = สร้างและย้ายเลย · มี id (กำหนดไว้) = ทำต่อจากที่กำหนดไว้ · คืน { transfer, tenancy (ใหม่), carry, rd }
+ */
+function transferConfirm_(p) {
+  requireBillHost_();
+  p = p || {};
+  transferAdmin_(p.role);
+  var inp = p.input || {}, by = String(p.by || ''), role = p.role;
+  tenancyAutoEnd_();                                                   // ผู้เช่าห้องปลายทางที่ถึงวันย้ายออกแล้วต้องจบก่อนตรวจห้อง
+  var today = todayIso_();
+  var row = inp.id ? findRow_(SHEETS.ROOM_TRANSFERS, String(inp.id)) : null;
+  if (inp.id && !row) throw new Error('ไม่พบการย้ายห้องนี้');
+  if (row && row.status !== 'กำหนดไว้') throw new Error('การย้ายห้องนี้' + row.status + 'แล้ว — ยืนยันซ้ำไม่ได้');
+  var tn = findRow_(SHEETS.TENANCIES, row ? String(row.fromTenancyId) : String(inp.tenancyId || ''));
+  if (!tn) throw new Error('ไม่พบการเข้าพักนี้');
+  transferCheckSource_(tn);
+  var sch = transferScheduledFor_(tn.id);
+  if (sch && (!row || sch.id !== row.id)) throw new Error('การเข้าพักนี้มีการย้ายห้องที่กำหนดไว้แล้ว — ทำต่อจากรายการนั้น');
+  var moveDate = cleanDate_(inp.moveDate === undefined || inp.moveDate === null || inp.moveDate === '' ? (row ? row.moveDate : today) : inp.moveDate, 'วันที่ย้ายห้อง', true);
+  if (moveDate > today) throw new Error('ย้ายห้องได้ตั้งแต่วันย้าย (' + moveDate + ') — กำหนดล่วงหน้าด้วยปุ่มบันทึกการย้ายห้อง');
+  var start = tenText_(tn.moveInDate || tn.contractStart);
+  if (start && moveDate < start) throw new Error('วันที่ย้ายห้อง: ต้องไม่ก่อนวันที่เข้าพัก');
+  var toRoom = String(inp.toRoom === undefined || inp.toRoom === null || inp.toRoom === '' ? (row ? row.toRoom : '') : inp.toRoom).trim();
+  transferCheckDestination_(tn, toRoom, moveDate, row ? row.id : '');
+  if (tenancyActive_(toRoom)) throw new Error('ห้อง ' + toRoom + ' ยังมีผู้เช่าอยู่');
+  var warnings = [];
+  if (tenancyOverlaps_(toRoom, moveDate, '', '').length) warnings.push('ช่วงวันที่ซ้อนกับการเข้าพักก่อนหน้าของห้อง ' + toRoom + ' — ตรวจวันที่ย้ายออกของผู้เช่าเก่า');
+  var rows = moveOutRows_(), payRows = readRows_(SHEETS.BILL_PAYMENTS), invRows = readRows_(SHEETS.BILL_INVOICES), meterRows = readRows_(SHEETS.BILL_METERS);
+  var has = function (v) { return v !== undefined && v !== null && String(v) !== ''; }, yes = function (v) { return v === true || v === 'true'; };
+  if (!has(inp.meterElecAfter) && !has(inp.elecSatang) && !yes(inp.noElec)) throw new Error('ค่าไฟห้องเดิม: กรอกเลขมิเตอร์ล่าสุด หรือยอดค่าไฟ หรือเลือก "ไม่คิดค่าไฟ" ก่อนย้ายห้อง');
+  var oldBr = readRows_(SHEETS.BILL_ROOMS).filter(function (r) { return String(r.room) === String(tn.room); })[0];
+  if (oldBr && oldBr.waterMethod && billMethodUsesUnits_(oldBr.waterMethod) && !has(inp.meterWaterAfter) && !has(inp.waterSatang) && !yes(inp.noWater)) throw new Error('ค่าน้ำห้องเดิม: กรอกเลขมิเตอร์ล่าสุด หรือยอดค่าน้ำ หรือเลือก "ไม่คิดค่าน้ำ" ก่อนย้ายห้อง');
+  var calc = moveOutCalc_(tn, transferCalcInput_(moveDate, inp), rows, payRows, invRows, meterRows);
+  var carryPlan = transferCarryFromCalc_(calc);
+  var dep = transferDepositPlan_(tn, inp.deposit);
+  var dIn = inp.deposit || {};
+  var rdIn = null;
+  if (dep.mode === 'rd') {
+    rdIn = dIn.rd || {};
+    var ch = String(rdIn.channel === undefined || rdIn.channel === null ? '' : rdIn.channel).trim();
+    if (BILL_PAY_CHANNELS.indexOf(ch) < 0) throw new Error('เก็บเงินประกันส่วนต่าง: เลือกช่องทางรับเงิน (เงินสด/โอน)');
+    var rdPayDate = cleanDate_(rdIn.payDate === undefined || rdIn.payDate === null || rdIn.payDate === '' ? today : rdIn.payDate, 'วันที่รับเงินประกัน', true);
+    if (rdPayDate > today) throw new Error('วันที่รับเงินประกัน: เป็นวันในอนาคตไม่ได้');
+    rdIn = { payDate: rdPayDate, channel: ch, accountId: rdIn.accountId, slips: rdIn.slips, note: rdIn.note };
+  }
+  var refundIn = null;
+  if (dep.mode === 'refund' && dIn.refund && dIn.refund.date) refundIn = transferCleanRefund_(dIn.refund, today, by);
+  var cin = inp.contract || {}, cmode = String(cin.mode || 'keep').trim();
+  if (cmode !== 'keep' && cmode !== 'new') throw new Error('สัญญา: เลือก ใช้สัญญาเดิม (keep) หรือ ทำสัญญาใหม่จากแม่แบบ (new)');
+  var cfields = { contractStart: tenText_(tn.contractStart), contractMonths: tn.contractMonths === '' ? null : tn.contractMonths, contractEnd: tenText_(tn.contractEnd), terms: tn.terms, templateId: tenText_(tn.templateId),
+    contractHtml: tn.contractHtml || '', contractHtmlAt: tn.contractHtmlAt || '', contractHtmlBy: tn.contractHtmlBy || '' };
+  if (cmode === 'new') {
+    var tid = String(cin.templateId || '').trim(), tpl = tid ? findRow_(SHEETS.CONTRACT_TEMPLATES, tid) : null;
+    if (!tpl) throw new Error('ทำสัญญาใหม่: เลือกแม่แบบสัญญา');
+    if (tpl.archived === true) throw new Error('แม่แบบนี้ถูกซ่อนไว้ — เลือกแม่แบบอื่น');
+    var cStart = cleanDate_(cin.contractStart === undefined || cin.contractStart === null || cin.contractStart === '' ? moveDate : cin.contractStart, 'วันที่ทำสัญญา', true);
+    var months = cin.contractMonths !== undefined && cin.contractMonths !== null && String(cin.contractMonths).trim() !== '' ? tenCleanMonths_(cin.contractMonths) : (tn.contractMonths ? Number(tn.contractMonths) : null);
+    cfields = { contractStart: cStart, contractMonths: months, contractEnd: months ? tenContractEnd_(cStart, months) : '', terms: '[]', templateId: tid, contractHtml: '', contractHtmlAt: '', contractHtmlBy: '' };
+  }
+  var newElec = inp.newMeterElec === undefined || inp.newMeterElec === null || String(inp.newMeterElec) === '' ? null : billMeterCleanInt_(inp.newMeterElec, 'เลขมิเตอร์ไฟฟ้าห้องใหม่');
+  var newWater = inp.newMeterWater === undefined || inp.newMeterWater === null || String(inp.newMeterWater) === '' ? null : billMeterCleanInt_(inp.newMeterWater, 'เลขมิเตอร์น้ำห้องใหม่');
+  var note = billCleanText_(inp.note === undefined || inp.note === null ? (row ? row.note : '') : inp.note, 'หมายเหตุ', BILL_INV_NOTE_MAX, false);
+  var nowIso = new Date().toISOString();
+  var transferId = row ? String(row.id) : uid_('RT'), newId = uid_('TC');
+  var openAtMove = billPayOpenInvoices_(tn.room, invRows, payRows, tenancyParty_(tn, tenantMap_())).map(function (o) { return { docNo: String(o.inv.docNo), remaining: o.remaining }; });
+  var undo = [], meta = {
+    moveDate: moveDate, fromRoom: String(tn.room), toRoom: toRoom, charges: { lines: calc.lines, amountSatang: calc.amount }, oldMeter: { elec: calc.meta.elec, water: calc.meta.water, ids: [] },
+    newMeter: { elec: newElec, water: newWater, ids: [] }, cond: { outCreated: false, inCreated: false }, carryIds: [], contract: { mode: cmode, templateId: cfields.templateId }, openInvoices: openAtMove,
+    deposit: { baseSatang: dep.availSatang - (dep.mode === 'refund' ? dep.refundSatang : 0), availSatang: dep.availSatang, targetSatang: dep.targetSatang, diffSatang: dep.diffSatang, mode: dep.mode, heldSatang: dep.heldSatang, newTotalSatang: dep.newTotalSatang, refundSatang: dep.refundSatang, offsetSatang: dep.offsetSatang, refund: refundIn, rd: null }
+  };
+  var newTn = null, doneRow = null, rdSaved = null;
+  try {
+    // 1) เลขมิเตอร์ห้องเดิม (ชนิด ย้ายออก) + สภาพห้องออก
+    meta.oldMeter.ids = moveOutMeterRowsSave_(tn, calc, by, role);
+    undo.push(function () { moveOutMeterRowsDelete_(tn, calc.meta); });
+    meta.cond.outCreated = transferCondSave_(tn.id, 'out', inp.assetOut, by, role, undo);
+    // 2) การเข้าพักใหม่ (ผู้เช่าคนเดิม)
+    var obj = {
+      id: newId, room: toRoom, tenantId: String(tn.tenantId), coTenantIds: tn.coTenantIds || '[]', status: TENANCY_ACTIVE, moveInDate: moveDate,
+      contractStart: cfields.contractStart, contractMonths: cfields.contractMonths, contractEnd: cfields.contractEnd,
+      depositSatang: dep.newTotalSatang, depositDocNo: tenText_(tn.depositDocNo), meterElecIn: '', meterWaterIn: '', moveOutDate: '', endReason: '',
+      terms: cfields.terms || '[]', note: '', source: 'transfer', horgaTenantId: '', createdAt: nowIso, createdBy: by, updatedAt: nowIso, updatedBy: by,
+      history: tenPush_(null, { at: nowIso, by: by, action: 'ย้ายห้องมาจากห้อง ' + tn.room, from: String(tn.id) }),
+      templateId: cfields.templateId, contractHtml: cfields.contractHtml, contractHtmlAt: cfields.contractHtmlAt, contractHtmlBy: cfields.contractHtmlBy, roId: '',
+      movedFromTenancyId: String(tn.id), movedToTenancyId: ''
+    };
+    newTn = insertRow_(SHEETS.TENANCIES, obj);
+    undo.push(function () { transferDropNew_(newId, false, by); });      // ไม่ลบการเข้าพักที่มีใบมีเลขอ้างอิงอยู่ (จบแบบว่างเปล่าแทน)
+    tenancySyncRoomRow_(toRoom);
+    // 3) จบการเข้าพักห้องเดิม (ห้องเดิมว่างทันที) — ใส่ undo ก่อนทำ (พังกลางการจบก็ย้อนได้) · เก็บร่าง RI/RD ที่จะถูกยกเลิกอัตโนมัติไว้กู้ตอนยกเลิกการย้าย
+    undo.push(transferSnapshot_(SHEETS.MOVEIN_RECEIPTS, function (r) { return String(r.tenancyId) === String(tn.id) || String(r.tenancyId) === newId; }, true));
+    undo.push(function () { var c = findRow_(SHEETS.TENANCIES, tn.id); if (c) updateRow_(SHEETS.TENANCIES, c._row, tn); tenancySyncRoomRow_(tn.room); });
+    meta.cancelledDrafts = moveOutRows_().filter(function (r) { return String(r.tenancyId) === String(tn.id) && r.status === 'รอชำระ' && r.kind !== 'RO'; }).map(function (r) { var o2 = Object.assign({}, r); delete o2._row; return o2; });
+    var ended = tenancyEndApply_(tn, moveDate, TRANSFER_REASON, by, { movedToTenancyId: newId });
+    // 4) รายการยกยอด (ค่าห้องเดิม + ส่วนลดเงินประกันถ้าเลือก)
+    var plan = carryPlan.slice();
+    var undoCarry = transferSnapshot_(SHEETS.BILL_CARRY_LINES, function (c) { return String(c.transferId) === transferId || String(c.tenancyId) === String(tn.id) || String(c.tenancyId) === newId; });
+    undo.push(undoCarry);
+    // รายการยกยอดที่ยังรอของการเข้าพักเดิม (จากการย้ายครั้งก่อน) → ส่งต่อให้การเข้าพักใหม่ · ย้อนได้ด้วย meta.forwardedCarry
+    meta.forwardedCarry = [];
+    transferCarryPending_(tn.id, '').forEach(function (c) {
+      updateRow_(SHEETS.BILL_CARRY_LINES, c._row, Object.assign({}, c, { tenancyId: newId, updatedAt: nowIso, updatedBy: by }));
+      meta.forwardedCarry.push(String(c.id));
+    });
+    plan.forEach(function (c) {
+      var saved = insertRow_(SHEETS.BILL_CARRY_LINES, { id: uid_('CL'), tenancyId: newId, transferId: transferId, key: c.key, label: c.label, amountSatang: c.amountSatang, status: 'รอ', note: '', createdAt: nowIso, createdBy: by, updatedAt: nowIso, updatedBy: by });
+      meta.carryIds.push(String(saved.id));
+    });
+    // 5) เลขมิเตอร์ตั้งต้นห้องใหม่ + สภาพห้องเข้า
+    if (newElec !== null || newWater !== null) {
+      var meterBefore = {}, meterRowsBefore = {};
+      readRows_(SHEETS.BILL_METERS).forEach(function (m) { meterBefore[String(m.id)] = true; if (String(m.room) === String(toRoom)) { var o3 = Object.assign({}, m); delete o3._row; meterRowsBefore[String(m.id)] = o3; } });
+      undo.push(transferSnapshot_(SHEETS.BILL_METERS, function (m) { return String(m.room) === String(toRoom); }));
+      moveInMeters_({ tenancyId: newId, elec: newElec === null ? '' : newElec, water: newWater === null ? '' : newWater, by: by, role: role });
+      meta.newMeter.ids = readRows_(SHEETS.BILL_METERS).filter(function (m) { return !meterBefore[String(m.id)]; }).map(function (m) { return String(m.id); });
+      meta.newMeter.prior = [];       // แถวมิเตอร์ตั้งต้นเดิมของห้องใหม่ที่ถูกแก้ทับ → เก็บฉบับก่อนแก้ไว้คืนตอนยกเลิกการย้าย
+      readRows_(SHEETS.BILL_METERS).forEach(function (m) {
+        var b = meterRowsBefore[String(m.id)];
+        if (b) { var o4 = Object.assign({}, m); delete o4._row; if (JSON.stringify(o4) !== JSON.stringify(b)) meta.newMeter.prior.push(b); }
+      });
+    }
+    meta.cond.inCreated = transferCondSave_(newId, 'in', inp.assetIn, by, role, undo);
+    // 6) บันทึกการย้ายห้อง "เสร็จ" ก่อนออก RD (เงินประกันที่ตามมาอ่านจากแถวนี้)
+    var undoRow = row ? (function (r0) { return function () { var c = findRow_(SHEETS.ROOM_TRANSFERS, r0.id); if (c) updateRow_(SHEETS.ROOM_TRANSFERS, c._row, r0); }; })(row)
+      : function () { var c = findRow_(SHEETS.ROOM_TRANSFERS, transferId); if (c) deleteRow_(SHEETS.ROOM_TRANSFERS, c._row, c); };
+    var rowObj = {
+      id: transferId, fromTenancyId: String(tn.id), toTenancyId: newId, fromRoom: String(tn.room), toRoom: toRoom, moveDate: moveDate, status: 'เสร็จ', meta: JSON.stringify(meta), note: note,
+      history: transferPush_(row, { at: nowIso, by: by, action: 'ย้ายห้อง', from: String(tn.room), to: toRoom, moveDate: moveDate }),
+      createdAt: row ? row.createdAt : nowIso, createdBy: row ? row.createdBy : by, doneAt: nowIso, doneBy: by, cancelledAt: '', cancelledBy: '', cancelReason: '', updatedAt: nowIso
+    };
+    doneRow = row ? updateRow_(SHEETS.ROOM_TRANSFERS, row._row, rowObj) : insertRow_(SHEETS.ROOM_TRANSFERS, rowObj);
+    undo.push(undoRow);
+    // 7) เก็บเงินประกันส่วนต่าง (RD ใบเดียว ร่าง → ยืนยัน)
+    if (dep.mode === 'rd') {
+      var d = moveInDraftSave_({ record: { tenancyId: newId, kind: 'RD', lines: [{ key: 'deposit', label: 'เงินประกันส่วนต่าง (ย้ายห้อง)', satang: dep.diffSatang }], payDate: rdIn.payDate, channel: rdIn.channel, accountId: rdIn.accountId, slips: rdIn.slips, note: rdIn.note }, by: by, role: role });
+      var cf;
+      try {
+        cf = moveInConfirm_({ id: d.receipt.id, payDate: rdIn.payDate, channel: rdIn.channel, accountId: rdIn.accountId, slips: rdIn.slips, note: rdIn.note, expectUpdatedAt: d.receipt.updatedAt, by: by, role: role });
+      } catch (eRd) {
+        try { moveInCancel_({ id: d.receipt.id, reason: 'ย้ายห้องไม่สำเร็จ — ยกเลิกร่างอัตโนมัติ', by: by, role: role }); } catch (eRd2) { console.error('transfer rd draft cancel -> ' + eRd2); }
+        throw eRd;
+      }
+      rdSaved = cf.receipt;
+      undo.push(function () { moveInCancel_({ id: rdSaved.id, reason: 'ย้ายห้องไม่สำเร็จ — ยกเลิกอัตโนมัติ', by: by, role: role }); });
+      meta.deposit.rd = { id: String(rdSaved.id), docNo: String(rdSaved.docNo) };
+      doneRow = updateRow_(SHEETS.ROOM_TRANSFERS, doneRow._row, Object.assign({}, doneRow, { meta: JSON.stringify(meta) }));
+    }
+  } catch (e) {
+    transferUndoAll_(undo);
+    throw e;
+  }
+  try { logActivity_('ย้ายห้อง', tn.room, transferId + ' → ' + toRoom + ' · ' + calc.amount); } catch (eL) { console.error('transfer log -> ' + eL); }
+  var used = transferCarryUsedMap_('');
+  return {
+    transfer: transferView_(doneRow), tenancy: tenancyView_(findRow_(SHEETS.TENANCIES, newId), tenantMap_(), p.role, todayIso_(), tenancyWarnDays_()),
+    carry: transferCarryRows_().filter(function (c) { return String(c.transferId) === transferId; }).map(function (c) { return transferCarryView_(c, used); }), rd: rdSaved, warnings: warnings
+  };
+}
+
+function transferCleanRefund_(r, today, by) {
+  var date = cleanDate_(r.date, 'วันที่คืนเงิน', true);
+  if (date > today) throw new Error('วันที่คืนเงิน: เป็นวันในอนาคตไม่ได้');
+  var channel = String(r.channel === undefined || r.channel === null ? '' : r.channel).trim();
+  if (BILL_PAY_CHANNELS.indexOf(channel) < 0) throw new Error('ช่องทางคืนเงิน: ต้องเป็น เงินสด หรือ โอน');
+  return { date: date, channel: channel, note: billCleanText_(r.note, 'หมายเหตุ', 200, false), by: by, at: new Date().toISOString() };
+}
+
+/* ------------------------------------------------------------------ */
+/*  คำสั่ง: ยกเลิก (ที่กำหนดไว้ / ที่เสร็จแล้ว)                               */
+/* ------------------------------------------------------------------ */
+
+/** p = { id, reason?, by, role } — กำหนดไว้ → ยกเลิก (ไม่ต้องมีเหตุผล) · เสร็จแล้ว → ย้อนทั้งชุดถ้าไม่มีบิล/ใบเสร็จ/รายการยกยอดที่ใช้แล้ว (ต้องมีเหตุผล) */
+function transferCancel_(p) {
+  requireBillHost_();
+  p = p || {};
+  transferAdmin_(p.role);
+  var row = findRow_(SHEETS.ROOM_TRANSFERS, String(p.id || ''));
+  if (!row) throw new Error('ไม่พบการย้ายห้องนี้');
+  if (row.status === 'ยกเลิก') throw new Error('การย้ายห้องนี้ยกเลิกไปแล้ว');
+  var done = row.status === 'เสร็จ';
+  var reason = billCleanText_(p.reason, 'เหตุผลที่ยกเลิก', 200, done);
+  if (done && reason.length < 3) throw new Error('เหตุผลที่ยกเลิก: ต้องยาวอย่างน้อย 3 ตัวอักษร');
+  if (!reason) reason = 'ยกเลิกการย้ายห้องที่กำหนดไว้';
+  var by = String(p.by || ''), nowIso = new Date().toISOString();
+  if (!done) {
+    var saved0 = updateRow_(SHEETS.ROOM_TRANSFERS, row._row, Object.assign({}, row, {
+      status: 'ยกเลิก', cancelReason: reason, cancelledBy: by, cancelledAt: nowIso, updatedAt: nowIso,
+      history: transferPush_(row, { at: nowIso, by: by, action: 'ยกเลิกการย้ายห้องที่กำหนดไว้', reason: reason })
+    }));
+    logActivity_('ยกเลิกการย้ายห้องที่กำหนดไว้', row.fromRoom, row.id);
+    return { transfer: transferView_(saved0), reversed: false };
+  }
+  // ---- ย้อนการย้ายที่เสร็จแล้ว ----
+  var meta = transferMeta_(row);
+  var newTn = findRow_(SHEETS.TENANCIES, String(row.toTenancyId)), oldTn = findRow_(SHEETS.TENANCIES, String(row.fromTenancyId));
+  if (!newTn || !oldTn) throw new Error('ไม่พบการเข้าพักของการย้ายห้องนี้ — ย้อนไม่ได้');
+  if (newTn.status !== TENANCY_ACTIVE) throw new Error('การเข้าพักห้องใหม่ (' + newTn.room + ') จบไปแล้ว — ย้อนการย้ายห้องไม่ได้');
+  if (String(oldTn.movedToTenancyId) !== String(newTn.id)) throw new Error('ข้อมูลการย้ายห้องไม่ตรงกัน — ย้อนไม่ได้');
+  var used = transferCarryUsedMap_('');
+  var fwd = Array.isArray(meta.forwardedCarry) ? meta.forwardedCarry.map(String) : [];
+  var carryRows = transferCarryRows_().filter(function (c) { return String(c.transferId) === String(row.id) || String(c.tenancyId) === String(newTn.id); });
+  var usedCarry = carryRows.filter(function (c) { return used[String(c.id)]; })[0];
+  if (usedCarry) throw new Error('รายการยกยอด "' + usedCarry.label + '" ถูกใช้ในบิล ' + (used[String(usedCarry.id)].docNo || 'ร่าง') + ' แล้ว — ยกเลิกบิลนั้นก่อนจึงจะย้อนการย้ายห้องได้');
+  var inv = readRows_(SHEETS.BILL_INVOICES).filter(function (r) { return String(r.tenancyId) === String(newTn.id) && r.status !== 'ยกเลิก'; })[0];
+  if (inv) throw new Error('การเข้าพักห้องใหม่มีบิล ' + (inv.docNo || 'ร่าง') + ' แล้ว — ยกเลิก/ลบบิลก่อนจึงจะย้อนการย้ายห้องได้');
+  var pay = readRows_(SHEETS.BILL_PAYMENTS).filter(function (r) { return String(r.payerTenancyId) === String(newTn.id) && r.status !== 'ยกเลิก' && r.status !== 'ปฏิเสธ'; })[0];
+  if (pay) throw new Error('การเข้าพักห้องใหม่มีใบเสร็จ/รายการรับเงิน ' + (pay.docNo || 'รอตรวจ') + ' แล้ว — ยกเลิกก่อนจึงจะย้อนการย้ายห้องได้');
+  var anyRc = moveOutRows_().filter(function (r) { return String(r.tenancyId) === String(newTn.id) && r.status !== 'ยกเลิก'; })[0];
+  if (anyRc) throw new Error('การเข้าพักห้องใหม่มีใบ ' + anyRc.kind + ' ' + (anyRc.docNo || '(ร่าง)') + ' อยู่ในระบบแล้ว — ย้อนการย้ายห้องไม่ได้ (ใบที่มีเลข/ร่างอ้างอิงการเข้าพักนี้ ไม่ลบ)');
+  if (hostSheets_().indexOf(SHEETS.SIGN_LINKS) >= 0 && readRows_(SHEETS.SIGN_LINKS).some(function (s) { return String(s.tenancyId) === String(newTn.id); })) throw new Error('การเข้าพักห้องใหม่มีลิงก์เซ็นสัญญาออนไลน์แล้ว — ย้อนการย้ายห้องไม่ได้');
+  if (transferScheduledFor_(newTn.id)) throw new Error('การเข้าพักห้องใหม่มีการย้ายห้องต่อที่กำหนดไว้ — ยกเลิกก่อน');
+  if (meta.deposit && meta.deposit.refund) throw new Error('บันทึกการคืนเงินประกันของการย้ายนี้ไว้แล้ว — ล้างการบันทึกคืนเงินก่อนจึงจะย้อนได้');
+  var clash = tenancyActive_(oldTn.room);
+  if (clash) throw new Error('ห้องเดิม (' + oldTn.room + ') มีผู้เช่าคนใหม่เข้าพักแล้ว — ย้อนการย้ายห้องไม่ได้');
+  if (hostSheets_().indexOf(SHEETS.BOOKINGS) >= 0 && readRows_(SHEETS.BOOKINGS).some(function (b) { return b.status === 'จอง' && String(b.room) === String(oldTn.room); })) throw new Error('ห้องเดิม (' + oldTn.room + ') มีการจองห้องแล้ว — ย้อนการย้ายห้องไม่ได้ (ยกเลิกการจองก่อน)');
+  transferCheckRoomFree_(oldTn.room, '');
+  var undo = [];
+  try {
+    // ลบเลขมิเตอร์ที่การย้ายสร้าง
+    undo.push(transferSnapshot_(SHEETS.BILL_METERS, function (m) { return String(m.room) === String(oldTn.room) || String(m.room) === String(newTn.room); }));
+    moveOutMeterRowsDelete_(oldTn, meta);
+    readRows_(SHEETS.BILL_METERS).filter(function (m) { return (meta.newMeter && Array.isArray(meta.newMeter.ids) ? meta.newMeter.ids : []).indexOf(String(m.id)) >= 0; })
+      .sort(function (a, b) { return b._row - a._row; }).forEach(function (m) { deleteRow_(SHEETS.BILL_METERS, m._row, m); });
+    (meta.newMeter && Array.isArray(meta.newMeter.prior) ? meta.newMeter.prior : []).forEach(function (pm) {       // คืนเลขตั้งต้นเดิมของห้องใหม่ที่ถูกแก้ทับตอนย้าย
+      var cur = findRow_(SHEETS.BILL_METERS, String(pm.id));
+      if (cur) updateRow_(SHEETS.BILL_METERS, cur._row, pm); else insertRow_(SHEETS.BILL_METERS, Object.assign({}, pm));
+    });
+    // สภาพห้อง
+    undo.push(transferSnapshot_(SHEETS.ROOM_CONDITIONS, function (c) { return String(c.tenancyId) === String(newTn.id) || (meta.cond && meta.cond.outCreated && String(c.tenancyId) === String(oldTn.id) && c.phase === 'out'); }));
+    readRows_(SHEETS.ROOM_CONDITIONS).filter(function (c) { return String(c.tenancyId) === String(newTn.id) || (meta.cond && meta.cond.outCreated && String(c.tenancyId) === String(oldTn.id) && c.phase === 'out'); })
+      .sort(function (a, b) { return b._row - a._row; }).forEach(function (c) { deleteRow_(SHEETS.ROOM_CONDITIONS, c._row, c); });
+    // รายการยกยอด → ยกเลิก
+    undo.push(transferSnapshot_(SHEETS.BILL_CARRY_LINES, function (c) { return String(c.transferId) === String(row.id) || String(c.tenancyId) === String(newTn.id) || fwd.indexOf(String(c.id)) >= 0; }));
+    carryRows.forEach(function (c) {          // รายการที่ส่งต่อมาจากการเข้าพักเดิม → คืนให้การเข้าพักเดิม (ไม่ยกเลิก)
+      if (fwd.indexOf(String(c.id)) >= 0) updateRow_(SHEETS.BILL_CARRY_LINES, c._row, Object.assign({}, c, { tenancyId: String(oldTn.id), updatedAt: nowIso, updatedBy: by }));
+    });
+    carryRows.forEach(function (c) { if (fwd.indexOf(String(c.id)) < 0 && c.status !== 'ยกเลิก') updateRow_(SHEETS.BILL_CARRY_LINES, c._row, Object.assign({}, c, { status: 'ยกเลิก', updatedAt: nowIso, updatedBy: by, note: 'ยกเลิกการย้ายห้อง' })); });
+    // ร่างใบ RI/RD ของการเข้าพักเดิมที่ถูกยกเลิกอัตโนมัติตอนย้าย → กู้คืนเป็นร่าง · การเข้าพักห้องใหม่ → ลบ
+    undo.push(transferSnapshot_(SHEETS.MOVEIN_RECEIPTS, function (r) { return String(r.tenancyId) === String(oldTn.id); }, true));
+    (Array.isArray(meta.cancelledDrafts) ? meta.cancelledDrafts : []).forEach(function (d0) {
+      var cur = findRow_(SHEETS.MOVEIN_RECEIPTS, String(d0.id));
+      if (cur && cur.status === 'ยกเลิก' && !cur.docNo) updateRow_(SHEETS.MOVEIN_RECEIPTS, cur._row, d0);
+    });
+    var newBefore = newTn;
+    transferDropNew_(newTn.id, true, by);      // จบแบบว่างเปล่า (ไม่ลบแถว) — ออกจากสายย้ายห้อง/ประวัติ/บิล/รายงาน
+    undo.push(function () { var c = findRow_(SHEETS.TENANCIES, newBefore.id); if (c) updateRow_(SHEETS.TENANCIES, c._row, newBefore); tenancySyncRoomRow_(newBefore.room); });
+    // การเข้าพักห้องเดิมกลับมา active
+    var oldBefore = oldTn;
+    var restored = updateRow_(SHEETS.TENANCIES, oldTn._row, Object.assign({}, oldTn, {
+      status: TENANCY_ACTIVE, moveOutDate: '', endReason: '', movedToTenancyId: '', updatedAt: nowIso, updatedBy: by,
+      history: tenPush_(oldTn, { at: nowIso, by: by, action: 'ยกเลิกการย้ายห้อง — เปิดการเข้าพักกลับมา', reason: reason })
+    }));
+    undo.push(function () { var c = findRow_(SHEETS.TENANCIES, oldBefore.id); if (c) updateRow_(SHEETS.TENANCIES, c._row, oldBefore); tenancySyncRoomRow_(oldBefore.room); });
+    tenancySyncRoomRow_(restored.room);
+    tenancySyncRoomRow_(newBefore.room);
+  } catch (e) {
+    transferUndoAll_(undo);
+    throw e;
+  }
+  var saved = updateRow_(SHEETS.ROOM_TRANSFERS, row._row, Object.assign({}, row, {
+    status: 'ยกเลิก', cancelReason: reason, cancelledBy: by, cancelledAt: nowIso, updatedAt: nowIso,
+    history: transferPush_(row, { at: nowIso, by: by, action: 'ยกเลิกการย้ายห้อง (ย้อนทั้งชุด)', reason: reason })
+  }));
+  try { logActivity_('ยกเลิกการย้ายห้อง', row.fromRoom, row.id + ' · ' + reason); } catch (eL) { console.error('transfer log -> ' + eL); }
+  return { transfer: transferView_(saved), reversed: true, tenancy: tenancyView_(findRow_(SHEETS.TENANCIES, oldTn.id), tenantMap_(), p.role, todayIso_(), tenancyWarnDays_()) };
+}
+
+/* ------------------------------------------------------------------ */
+/*  คำสั่ง: บันทึกคืนเงินประกัน · แก้รายการยกยอด                              */
+/* ------------------------------------------------------------------ */
+
+/** p = { id, date, channel, note, clear?, by, role } — บันทึกว่าคืนเงินประกันส่วนต่างให้ผู้เช่าแล้ว (ไม่ลง Finance · ไม่มีเลขเอกสาร) · clear = ล้างการบันทึก */
+function transferRefund_(p) {
+  requireBillHost_();
+  p = p || {};
+  transferAdmin_(p.role);
+  var row = findRow_(SHEETS.ROOM_TRANSFERS, String(p.id || ''));
+  if (!row) throw new Error('ไม่พบการย้ายห้องนี้');
+  if (row.status !== 'เสร็จ') throw new Error('บันทึกการคืนเงินได้เฉพาะการย้ายห้องที่เสร็จแล้ว');
+  var meta = transferMeta_(row), dep = meta.deposit || {};
+  var nowIso = new Date().toISOString(), by = String(p.by || '');
+  if (p.clear === true || p.clear === 'true') {
+    if (!dep.refund) throw new Error('ยังไม่มีการบันทึกคืนเงินให้ล้าง');
+    dep.refund = null;
+  } else {
+    if (!(Math.round(billNum_(dep.refundSatang)) > 0)) throw new Error('การย้ายห้องนี้ไม่มียอดเงินประกันที่ต้องคืนผู้เช่า');
+    dep.refund = transferCleanRefund_({ date: p.date, channel: p.channel, note: p.note }, todayIso_(), by);
+  }
+  meta.deposit = dep;
+  var saved = updateRow_(SHEETS.ROOM_TRANSFERS, row._row, Object.assign({}, row, {
+    meta: JSON.stringify(meta), updatedAt: nowIso,
+    history: transferPush_(row, { at: nowIso, by: by, action: dep.refund ? 'บันทึกคืนเงินประกัน' : 'ล้างการบันทึกคืนเงินประกัน' })
+  }));
+  try { logActivity_(dep.refund ? 'บันทึกคืนเงินประกัน (ย้ายห้อง)' : 'ล้างบันทึกคืนเงินประกัน (ย้ายห้อง)', row.fromRoom, row.id); } catch (e) { console.error('transfer log -> ' + e); }
+  return { transfer: transferView_(saved) };
+}
+
+/**
+ * p = { input: { id? | (tenancyId, label, amountSatang), label?, amountSatang?, delete? }, by, role }
+ * แก้/ลบ (ยกเลิก) รายการยกยอดที่ยังรอ · เพิ่มรายการเอง (ชนิด manual) ให้การเข้าพักที่ย้ายห้องมา · รายการที่บิลอ้างแล้ว (ร่าง/ออกแล้ว) แก้ในบิลแทน
+ */
+function transferCarrySave_(p) {
+  requireBillHost_();
+  p = p || {};
+  transferAdmin_(p.role);
+  var inp = p.input || {}, by = String(p.by || ''), nowIso = new Date().toISOString();
+  var row = inp.id ? findRow_(SHEETS.BILL_CARRY_LINES, String(inp.id)) : null;
+  if (inp.id && !row) throw new Error('ไม่พบรายการยกยอดนี้');
+  var used = transferCarryUsedMap_('');
+  if (row) {
+    if (row.status !== 'รอ') throw new Error('รายการยกยอดนี้ยกเลิกแล้ว — แก้ไม่ได้');
+    if (used[String(row.id)]) throw new Error('รายการนี้ถูกใช้ในบิล ' + (used[String(row.id)].docNo || 'ร่าง') + ' แล้ว — แก้ในบิลแทน (หรือยกเลิกบิลก่อน)');
+    var saved;
+    if (inp.delete === true || inp.delete === 'true') {
+      saved = updateRow_(SHEETS.BILL_CARRY_LINES, row._row, Object.assign({}, row, { status: 'ยกเลิก', updatedAt: nowIso, updatedBy: by }));
+      logActivity_('ลบรายการยกยอด', String(row.tenancyId), row.id + ' · ' + row.label);
+    } else {
+      var label = inp.label === undefined || inp.label === null ? String(row.label) : billCleanText_(inp.label, 'ชื่อรายการ', TRANSFER_LABEL_MAX, true);
+      var amount = inp.amountSatang === undefined || inp.amountSatang === null || inp.amountSatang === '' ? Math.round(billNum_(row.amountSatang)) : transferCleanCarrySatang_(String(row.key), inp.amountSatang);
+      saved = updateRow_(SHEETS.BILL_CARRY_LINES, row._row, Object.assign({}, row, { label: label, amountSatang: amount, updatedAt: nowIso, updatedBy: by }));
+      logActivity_('แก้รายการยกยอด', String(row.tenancyId), row.id + ' · ' + amount);
+    }
+    return { carry: transferCarryView_(saved, used) };
+  }
+  var tn = findRow_(SHEETS.TENANCIES, String(inp.tenancyId || ''));
+  if (!tn) throw new Error('ไม่พบการเข้าพัก');
+  if (tn.status !== TENANCY_ACTIVE || !String(tn.movedFromTenancyId || '')) throw new Error('เพิ่มรายการยกยอดได้เฉพาะการเข้าพักที่ยังอยู่และย้ายห้องมา');
+  var done = transferDoneInto_(tn.id);
+  var key = 'manual', amt = transferCleanCarrySatang_(key, inp.amountSatang);
+  var ins = insertRow_(SHEETS.BILL_CARRY_LINES, {
+    id: uid_('CL'), tenancyId: String(tn.id), transferId: done ? String(done.id) : '', key: key, label: billCleanText_(inp.label, 'ชื่อรายการ', TRANSFER_LABEL_MAX, true), amountSatang: amt, status: 'รอ', note: '',
+    createdAt: nowIso, createdBy: by, updatedAt: nowIso, updatedBy: by
+  });
+  logActivity_('เพิ่มรายการยกยอด', String(tn.room), ins.id + ' · ' + amt);
+  return { carry: transferCarryView_(ins, used) };
+}
+
+/* ------------------------------------------------------------------ */
+/*  สายการย้ายห้อง (เฟส 2f ขั้น 3): การเข้าพักในสายเดียวกัน = ฝ่ายเดียวกัน       */
+/* ------------------------------------------------------------------ */
+
+var TRANSFER_CHAIN_CACHE_ = null;
+function transferChainReset_() { TRANSFER_CHAIN_CACHE_ = null; }
+
+/**
+ * ดัชนีสาย: { from: {id: การเข้าพักก่อนหน้า}, to: {id: การเข้าพักถัดไป}, info: {id: {room, status}} } เฉพาะแถวที่มีลิงก์ย้ายห้อง
+ * จำไว้สั้น ๆ (จำนวนแถว + 2 วินาที) เพราะถูกเรียกต่อบิลหลายครั้ง · ผู้ย้าย/ยกเลิกย้ายเรียก transferChainReset_
+ */
+function transferChainIndex_() {
+  var empty = { from: {}, to: {}, info: {}, any: false };
+  if (hostSheets_().indexOf(SHEETS.TENANCIES) < 0) return empty;
+  var n = ensureSheet_(SHEETS.TENANCIES).getLastRow(), now = Date.now(), c = TRANSFER_CHAIN_CACHE_;
+  if (c && c.n === n && now - c.at < 2000) return c.idx;
+  var idx = { from: {}, to: {}, info: {}, any: false };
+  readRows_(SHEETS.TENANCIES).forEach(function (t) {
+    var f = String(t.movedFromTenancyId || ''), to = String(t.movedToTenancyId || '');
+    if (!f && !to) return;
+    idx.any = true;
+    var id = String(t.id);
+    idx.info[id] = { room: String(t.room), status: String(t.status) };
+    if (f) { idx.from[id] = f; if (!idx.to[f]) idx.to[f] = id; }
+    if (to) { idx.to[id] = to; if (!idx.from[to]) idx.from[to] = id; }
+  });
+  TRANSFER_CHAIN_CACHE_ = { n: n, at: now, idx: idx };
+  return idx;
+}
+
+/** anc เป็นการเข้าพักก่อนหน้า (ย้ายห้องต่อกันมา) ของ id หรือไม่ */
+function transferChainAncestor_(anc, id) {
+  anc = String(anc || ''); id = String(id || '');
+  if (!anc || !id || anc === id) return false;
+  var idx = transferChainIndex_();
+  if (!idx.any) return false;
+  var cur = id, guard = 0;
+  while (idx.from[cur] && guard++ < 50) { cur = idx.from[cur]; if (cur === anc) return true; }
+  return false;
+}
+
+/** การเข้าพักสองรหัส (ต่างกัน) อยู่ในสายย้ายห้องเดียวกันหรือไม่ */
+function transferChainSame_(a, b) {
+  return transferChainAncestor_(a, b) || transferChainAncestor_(b, a);
+}
+
+/** การเข้าพักนี้มีการเข้าพักถัดไปในสาย (ย้ายห้องต่อไปแล้ว) หรือไม่ */
+function transferChainHasDescendant_(tenancyId) {
+  var idx = transferChainIndex_(), id = String(tenancyId || '');
+  return !!(id && idx.any && idx.to[id]);
+}
+
+/**
+ * ห้องของการเข้าพักสุดท้ายในสาย (ไม่ว่ายัง active หรือจบแล้ว) เมื่ออยู่คนละห้องกับของ tenancyId · ไม่มีการเข้าพักถัดไป/ห้องเดียวกัน → ''
+ * ใช้ตัดสินว่ายอดค้าง/เครดิตของฝ่ายนี้ไปแสดงที่ห้องไหน
+ */
+function transferChainActiveRoom_(tenancyId) {
+  var idx = transferChainIndex_(), id = String(tenancyId || '');
+  if (!id || !idx.any || !idx.to[id]) return '';
+  var cur = id, guard = 0;
+  while (idx.to[cur] && guard++ < 50) cur = idx.to[cur];
+  var last = idx.info[cur], own = idx.info[id];
+  return last && cur !== id && (!own || own.room !== last.room) ? last.room : '';
+}
+
+/* ------------------------------------------------------------------ */
+/*  รายการยกยอดที่ค้างเมื่อการเข้าพักจบด้วยการย้ายออก (2e)                       */
+/* ------------------------------------------------------------------ */
+
+/** รายการยกยอดที่รอของการเข้าพัก → บรรทัดใบ RO (key carry_<id> · ติดลบได้เฉพาะลดเงินประกัน/รายการเอง) */
+function transferCarryMoveOutLines_(tn) {
+  if (!tn || hostSheets_().indexOf(SHEETS.BILL_CARRY_LINES) < 0) return [];
+  return transferCarryPending_(tn.id, '').map(function (c) { return { key: 'carry_' + c.id, label: String(c.label), satang: Math.round(billNum_(c.amountSatang)) }; });
+}
+
+/** บรรทัด carry_ ในใบ RO ที่ยืนยัน → รายการยกยอดเป็น "ใช้ในใบย้ายออก" (note = รหัสใบ) */
+function transferCarryMarkUsed_(lines, roId, by) {
+  var nowIso = new Date().toISOString();
+  (Array.isArray(lines) ? lines : []).forEach(function (l) {
+    var m = /^carry_(.+)$/.exec(String(l && l.key));
+    if (!m) return;
+    var c = findRow_(SHEETS.BILL_CARRY_LINES, m[1]);
+    if (c && c.status === 'รอ') updateRow_(SHEETS.BILL_CARRY_LINES, c._row, Object.assign({}, c, { status: 'ใช้ในใบย้ายออก', note: String(roId), updatedAt: nowIso, updatedBy: String(by || '') }));
+  });
+}
+
+/** ยกเลิกใบ RO → รายการยกยอดที่ใบนี้ใช้กลับเป็นรอ */
+function transferCarryRelease_(roId, by) {
+  if (hostSheets_().indexOf(SHEETS.BILL_CARRY_LINES) < 0) return;
+  var nowIso = new Date().toISOString();
+  transferCarryRows_().forEach(function (c) {
+    if (c.status === 'ใช้ในใบย้ายออก' && String(c.note) === String(roId)) updateRow_(SHEETS.BILL_CARRY_LINES, c._row, Object.assign({}, c, { status: 'รอ', note: '', updatedAt: nowIso, updatedBy: String(by || '') }));
+  });
+}
+
+/** ประวัติห้องของสายย้ายห้อง (เก่า → ใหม่) ของการเข้าพัก · ไม่มีลิงก์ย้ายห้อง = [] */
+function transferChainHistory_(tn) {
+  var idx = transferChainIndex_(), id = String(tn.id);
+  if (!idx.any || (!idx.from[id] && !idx.to[id])) return [];
+  var first = id, guard = 0;
+  while (idx.from[first] && guard++ < 50) first = idx.from[first];
+  var out = [], cur = first;
+  guard = 0;
+  while (cur && guard++ < 50) {
+    var t = findRow_(SHEETS.TENANCIES, cur);
+    if (!t) break;
+    out.push({ id: String(t.id), room: String(t.room), moveInDate: tenText_(t.moveInDate), moveOutDate: tenText_(t.moveOutDate), status: String(t.status), current: String(t.id) === id });
+    cur = idx.to[cur] || '';
+  }
+  return out.length > 1 ? out : [];
+}
+
+/** การเข้าพักห้องใหม่ที่ถูกย้อน/พังกลางทาง: ไม่มีใบมีเลข (และไม่บังคับ) = ลบแถว · ไม่งั้นจบแบบว่างเปล่า (endReason ยกเลิกการย้ายห้อง · ตัดจากสายย้ายห้อง) */
+function transferDropNew_(newId, forceEnd, by) {
+  var c = findRow_(SHEETS.TENANCIES, String(newId));
+  if (!c) return;
+  var numbered = moveOutRows_().some(function (r) { return String(r.tenancyId) === String(newId) && r.docNo; });
+  if (!forceEnd && !numbered) deleteRow_(SHEETS.TENANCIES, c._row, c);
+  else {
+    var nowIso = new Date().toISOString();
+    updateRow_(SHEETS.TENANCIES, c._row, Object.assign({}, c, {
+      status: TENANCY_ENDED, moveOutDate: tenText_(c.moveInDate), endReason: TENANCY_VOID_REASON, movedFromTenancyId: '', movedToTenancyId: '', updatedAt: nowIso, updatedBy: String(by || ''),
+      history: tenPush_(c, { at: nowIso, by: String(by || ''), action: 'ยกเลิกการย้ายห้อง — การเข้าพักนี้เป็นโมฆะ' })
+    }));
+  }
+  tenancySyncRoomRow_(c.room);
+}
+
+/** ส่วนต่างเงินประกัน (เลือก "ลดในบิลถัดไป") ที่ยังรอหักบิล · สตางค์ */
+function transferOffsetPayments_(row) {
+  var marker = transferOffsetMarker_(row);
+  return readRows_(SHEETS.BILL_PAYMENTS).filter(function (r) {
+    return r.status === 'ยืนยันแล้ว' && r.channel === MOVEOUT_DEDUCT_CHANNEL && String(r.payerTenancyId) === String(row.toTenancyId) && String(r.note || '').indexOf(marker) >= 0;
+  });
+}
+function transferOffsetMarker_(row) { return '[ส่วนต่างเงินประกัน ' + row.id + ']'; }
+/** คำนวณจากใบ RC ที่ยืนยันอยู่จริง (ยกเลิก RC แล้วส่วนต่างกลับมารอหัก) — ไม่เก็บยอดที่หักไว้ซ้ำ */
+function transferOffsetPending_(row) {
+  var dep = transferMeta_(row).deposit || {}, left = Math.round(billNum_(dep.offsetSatang));
+  if (left <= 0) return 0;
+  transferOffsetPayments_(row).forEach(function (r) { left -= Math.round(billNum_(r.amount)); });
+  return Math.max(0, left);
+}
+
+/**
+ * p = { id (การย้ายห้อง), invoiceId, satang, by, role } — หักส่วนต่างเงินประกันจากบิลค้างของสายนี้: ออก RC ช่องทาง หักเงินประกัน (ใช้ moveOutDeduct_ ของ 2e เป๊ะ — นับเป็นรายรับค่าเช่าวันที่ออก RC · เงินประกันที่ถือลดลงตามนั้น)
+ */
+function transferOffset_(p) {
+  requireBillHost_();
+  p = p || {};
+  transferAdmin_(p.role);
+  var row = findRow_(SHEETS.ROOM_TRANSFERS, String(p.id || ''));
+  if (!row) throw new Error('ไม่พบการย้ายห้องนี้');
+  if (row.status !== 'เสร็จ') throw new Error('หักส่วนต่างเงินประกันได้เฉพาะการย้ายห้องที่เสร็จแล้ว');
+  var pending = transferOffsetPending_(row);
+  if (pending <= 0) throw new Error('การย้ายห้องนี้ไม่มีส่วนต่างเงินประกันรอหักบิล');
+  var newTn = findRow_(SHEETS.TENANCIES, String(row.toTenancyId));
+  if (!newTn || newTn.status !== TENANCY_ACTIVE) throw new Error('การเข้าพักห้องใหม่จบไปแล้ว — หักบิลจากเงินประกันไม่ได้');
+  var satang = billPayCleanAmount_(p.satang);
+  if (satang > pending) throw new Error('หักเกินส่วนต่างที่รอหัก (เหลือ ' + billMoneyText_(pending) + ' บาท)');
+  var res = moveOutDeduct_({ tenancyId: newTn.id, invoiceId: p.invoiceId, satang: satang, by: p.by, role: p.role, note: 'หักส่วนต่างเงินประกัน ห้อง ' + newTn.room + ' ' + transferOffsetMarker_(row) });      // ยอดที่หักอ่านจาก RC นี้โดยตรง (ไม่เก็บใน meta)
+  var nowIso = new Date().toISOString();
+  var saved = updateRow_(SHEETS.ROOM_TRANSFERS, row._row, Object.assign({}, row, {
+    updatedAt: nowIso, history: transferPush_(row, { at: nowIso, by: String(p.by || ''), action: 'หักส่วนต่างเงินประกันจากบิล', satang: satang, docNo: String(res.payment.docNo || '') })
+  }));
+  return { transfer: transferView_(saved), payment: res.payment };
 }
 
 
@@ -16342,7 +17505,7 @@ function signSubmit_(body, row, t, view, ipHash, ctx) {
  * และการล้างรายการหมดอายุตอนล็อกอินก็ลบแถวเหมือนกัน — ให้รอคิวกันทีละคน
  * (คำสั่งอ่านไม่ต้องรอ หน้าเว็บจึงไม่ช้าลง)
  */
-var WRITE_ACTIONS = /\.(save|delete|savePayment|deletePayment|reconcile|setStatus|bulkBook|toggle|import|backupNow|rotateToken|send|login|unlock|logout|setPin|forgetDevice|forgetAllDevices|changePassword|resetPin|signOutAll|saveDraft|issue|cancel|markSent|record|confirm|reject|edit|setLate|applyDocSeeds|applyRoom|renew|addCo|end|remove|migrateApply|syncRoom|setDefault|saveRoomText|resetRoomText|setTemplate|openLogged|deduct|refund)$/;
+var WRITE_ACTIONS = /\.(save|delete|savePayment|deletePayment|reconcile|setStatus|bulkBook|toggle|import|backupNow|rotateToken|send|login|unlock|logout|setPin|forgetDevice|forgetAllDevices|changePassword|resetPin|signOutAll|saveDraft|issue|cancel|markSent|record|confirm|reject|edit|setLate|applyDocSeeds|applyRoom|renew|addCo|end|remove|migrateApply|syncRoom|setDefault|saveRoomText|resetRoomText|setTemplate|openLogged|deduct|refund|offset)$/;
 
 function api(action, payload) {
   payload = payload || {};
@@ -16648,6 +17811,14 @@ var API_ROUTES = {
   'moveout.confirm': function (p, role) { return moveOutConfirm_({ id: p.id, channel: p.channel, accountId: p.accountId, payDate: p.payDate, slips: p.slips, note: p.note, by: actorUsername_(p), role: role }); },
   'moveout.cancel': function (p, role) { return moveOutCancel_({ id: p.id, reason: p.reason, by: actorUsername_(p), role: role }); },
   'moveout.refund': function (p, role) { return moveOutRefund_({ id: p.id, date: p.date, channel: p.channel, note: p.note, clear: p.clear, by: actorUsername_(p), role: role }); },
+  /* ---------- ย้ายห้อง (เฟส 2f · ผู้ดูแลเท่านั้น · Cloudflare อย่างเดียว) ---------- */
+  'transfer.get': function (p, role) { return transferGet_({ input: p, role: role }); },
+  'transfer.save': function (p, role) { return transferSave_({ input: p, by: actorUsername_(p), role: role }); },
+  'transfer.confirm': function (p, role) { transferChainReset_(); try { return transferConfirm_({ input: p, by: actorUsername_(p), role: role }); } finally { transferChainReset_(); } },
+  'transfer.cancel': function (p, role) { transferChainReset_(); try { return transferCancel_({ id: p.id, reason: p.reason, by: actorUsername_(p), role: role }); } finally { transferChainReset_(); } },
+  'transfer.offset': function (p, role) { return transferOffset_({ id: p.id, invoiceId: p.invoiceId, satang: p.satang, by: actorUsername_(p), role: role }); },
+  'transfer.refund': function (p, role) { return transferRefund_({ id: p.id, date: p.date, channel: p.channel, note: p.note, clear: p.clear, by: actorUsername_(p), role: role }); },
+  'transfer.carry.save': function (p, role) { return transferCarrySave_({ input: p, by: actorUsername_(p), role: role }); },
 
   /* ---------- ผู้เช่า/การเข้าพัก (เฟส 2a · Cloudflare อย่างเดียว) ---------- */
   'tenant.list': function (p, role) { return tenantList_({ scope: p.scope, q: p.q, contractStatus: p.contractStatus }, role); },

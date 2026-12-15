@@ -2897,7 +2897,7 @@ function makeCtx(db) {
         await mp.evaluate(() => { go('rooms'); }); await mp.waitForSelector('#tnBanner', { timeout: 15000 }).catch(() => {});
         await mp.evaluate(() => openRoom('515'));
         await mp.waitForSelector('#tnrTabs', { timeout: 15000 }).catch(() => {});
-        check(name + ': 2a — หน้าต่างห้อง: แท็บ ห้อง · ผู้เช่า · สัญญาเช่า · ชำระเงิน · ย้ายออก (ผู้ดูแล · มีผู้เช่า) · จองห้อง', await mp.$$eval('#tnrTabs .bs-tab', e => e.map(x => x.innerText.trim())), ['ห้อง', 'ผู้เช่า', 'สัญญาเช่า', 'ชำระเงิน', 'ย้ายออก', 'จองห้อง']);
+        check(name + ': 2a — หน้าต่างห้อง: แท็บ ห้อง · ผู้เช่า · สัญญาเช่า · ชำระเงิน · ย้ายออก (ผู้ดูแล · มีผู้เช่า) · จองห้อง', await mp.$$eval('#tnrTabs .bs-tab', e => e.map(x => x.innerText.trim())), ['ห้อง', 'ผู้เช่า', 'สัญญาเช่า', 'ชำระเงิน', 'ย้ายออก', 'ย้ายห้อง', 'จองห้อง']);
         await mp.click('#tnrTab-tenant');
         const tp = await mp.innerText('#tnrPane-tenant');
         check(name + ': 2a — แท็บผู้เช่า: ผู้ดูแลเห็นข้อมูลเต็มตามป้าย Horga + ปุ่มแก้ไข/เพิ่มผู้พักร่วม', [tp.indexOf(FULL) >= 0, /เลขบัตรประชาชน/.test(tp), tp.indexOf('1111111111119') < 0 && /1119/.test(tp), /ที่อยู่/.test(tp), await mp.$$eval('#tnrEditTenant, #tnrAddCo', e => e.length)], [true, true, true, true, 2]);
@@ -3193,6 +3193,53 @@ function makeCtx(db) {
             check(name + ' 360px: 2e — จบการเข้าพักแล้วไม่มี RO: แท็บยังขึ้น · ป้ายยังไม่สรุปเงินประกัน · ช่องวันที่ล็อก · ปุ่มออกใบใช้ได้ · ไม่ล้นจอ',
               [(await mp.$$eval('#tnrTabs .bs-tab', e => e.map(x => x.innerText.trim()))).includes('ย้ายออก'), (await mp.$$('#tnmoPending')).length, await mp.$eval('#tnmoDate', e => e.disabled), await mp.$eval('#tnmoConfirm', e => e.disabled), await noOverflow(mp)], [true, 1, true, false, 0]);
             await mp.evaluate(() => closeModal());
+          }
+          /* ---- 2f: แท็บ "ย้ายห้อง" — เลือกห้อง · กรอกมิเตอร์ · ยืนยัน · ประวัติ · ยกเลิก ที่จอ 360px/1920px ---- */
+          {
+            const trs = () => cf.app.readRows('RoomTransfers');
+            for (const t0 of cf.app.readRows('Tenancies').filter(r => r.room === MR && r.status !== 'active')) await capi('tenancy.remove', { _session: ses2, id: t0.id, reason: 'เก็บกวาดก่อนเทสต์ 2f' }).catch(() => {});
+            const Xtn = (await capi('tenancy.save', { _session: ses2, record: { room: MR, tenant: { name: 'ผู้ย้ายห้องหน้าจอ ' + name, phone: '0866660518' }, moveInDate: dIso(-20), contractStart: dIso(-20), contractMonths: 12, depositSatang: 300000 } })).data.tenancy;
+            {   // ป้ายผังห้อง + ปฏิทิน ของการย้ายห้องที่กำหนดไว้
+              const dst = (await capi('transfer.get', { _session: ses2, tenancyId: Xtn.id })).data.rooms.filter(r => r.selectable)[0].room;
+              const sv = await capi('transfer.save', { _session: ses2, tenancyId: Xtn.id, toRoom: dst, moveDate: dIso(3) });
+              await mp.evaluate(() => go('rooms')); await mp.waitForSelector('.xf-tag', { timeout: 20000 }).catch(() => {}); await settle();
+              const tags = await mp.$$eval('.xf-tag', e => e.map(x => x.innerText.trim()));
+              const dd = dIso(3).slice(8, 10) + '/' + dIso(3).slice(5, 7);
+              check(name + ' 360px: 2f — ผังห้อง: ป้าย "ย้ายห้อง dd/mm" ที่ห้องเดิม · "กันไว้ย้ายห้อง dd/mm" ที่ห้องปลายทาง · ไม่ล้นจอ', [tags.includes('ย้ายห้อง ' + dd), tags.includes('กันไว้ย้ายห้อง ' + dd), await noOverflow(mp)], [true, true, 0]);
+              await mp.evaluate(() => { BK.month = ''; go('booking'); }); await mp.waitForSelector('#bkCal', { timeout: 30000 }).catch(() => {}); await settle();
+              const titles = await mp.$$eval('#bkCal td', e => e.map(x => x.title));
+              check(name + ' 360px: 2f — ปฏิทิน: ช่อง "กันไว้ย้ายห้อง (จากห้อง ' + MR + ')" · ช่อง "ย้ายห้องออก" · คำอธิบายสี · ไม่ล้นจอ',
+                [titles.some(t => t.includes('กันไว้ย้ายห้อง (จากห้อง ' + MR + ')')), titles.some(t => t.includes('ย้ายห้องออก (ไปห้อง ' + dst + ')')), (await mp.$$('.bk-legend .bk-x')).length, await noOverflow(mp)], [true, true, 1, 0]);
+              await capi('transfer.cancel', { _session: ses2, id: sv.data.transfer.id });
+            }
+            await mp.evaluate(r => openRoom(r, 'transfer'), MR); await mp.waitForSelector('#tnxHost .tn-h', { timeout: 20000 }).catch(() => {});
+            check(name + ' 360px: 2f — แท็บ "ย้ายห้อง" (ผู้ดูแล): มีแท็บ · หัวขั้นตอน · ปุ่มเลือกห้องใหม่ · ไม่ล้นจอ',
+              [(await mp.$$eval('#tnrTabs .bs-tab', e => e.map(x => x.innerText.trim()))).includes('ย้ายห้อง'), /ขั้นตอนการย้ายห้อง 4 ขั้นตอน/.test(await mp.innerText('#tnxHost')), (await mp.$$('#tnxRooms .tnx-room')).length > 0, await noOverflow(mp)], [true, true, true, 0]);
+            const dest = await mp.$eval('#tnxRooms .tnx-room:not([disabled])', e => e.getAttribute('data-room')).catch(() => '');
+            await mp.evaluate(r => tnxPickRoom(r), dest); await mp.waitForSelector('#tnxConfirm', { timeout: 20000 }).catch(() => {}); await settle();
+            check(name + ' 360px: 2f — เลือกห้องใหม่แล้วเห็นขั้น 2-4: ตารางค่าใช้จ่าย · ช่องมิเตอร์ห้องใหม่ · สรุป · ปุ่มยืนยัน · ไม่ล้นจอ',
+              [!!dest, (await mp.$$('#tnxLines, #tnxSummary, #tnxConfirm, #tnxAssetsOut')).length, await noOverflow(mp)], [true, 4, 0]);
+            await mp.setViewportSize({ width: 1920, height: 1000 }); await settle();
+            check(name + ' 1920px: 2f — แท็บย้ายห้องไม่ล้นจอ', [await noOverflow(mp)], [0]);
+            await mp.setViewportSize(wvp || vp2); await settle();
+            await mp.click('#tnxConfirm'); await settle();
+            check(name + ' 360px: 2f — กดยืนยันโดยไม่กรอกค่าไฟ/ไม่ติ๊ก "ไม่คิดค่าไฟ": ไม่ย้าย (ยังไม่มีแถวย้ายห้อง)', [trs().filter(r => r.fromTenancyId === Xtn.id && r.status === 'เสร็จ').length], [0]);
+            await mp.check('#tnx-noElec').catch(() => {});
+            if (await mp.$('#tnx-noWater')) await mp.check('#tnx-noWater');
+            await mp.fill('#tnxDepNew', '').catch(() => {});
+            await mp.click('#tnxConfirm'); await mp.waitForSelector('#cfmBtn', { timeout: 15000 }).catch(() => {});
+            await mp.click('#cfmBtn'); await mp.waitForFunction(() => !document.getElementById('cfmBtn'), null, { timeout: 20000 }).catch(() => {});
+            await mp.waitForTimeout(1500); await settle();
+            const done = trs().filter(r => r.fromTenancyId === Xtn.id && r.status === 'เสร็จ')[0] || {};
+            check(name + ' 360px: 2f — ยืนยันย้ายห้องจากหน้าจอ: แถวย้ายห้องเสร็จ · ห้องเดิมว่าง · ห้องใหม่มีผู้เช่า', [done.status, done.toRoom, cf.app.readRows('Tenancies').filter(r => r.room === MR && r.status === 'active').length, cf.app.readRows('Tenancies').filter(r => r.room === dest && r.status === 'active').length], ['เสร็จ', dest, 0, 1]);
+            await mp.evaluate(r => openRoom(r, 'transfer'), dest); await mp.waitForSelector('#tnxHost .tn-h', { timeout: 20000 }).catch(() => {}); await settle();
+            check(name + ' 360px: 2f — หลังย้าย: ห้องใหม่แสดงประวัติการย้ายห้อง · ปุ่มยกเลิกการย้ายห้อง · ไม่ล้นจอ',
+              [/ประวัติการย้ายห้อง/.test(await mp.innerText('#tnxHost')), (await mp.$$('#tnxHost button.dgr')).length, await noOverflow(mp)], [true, 1, 0]);
+            await mp.evaluate(r => openRoom(r, 'tenant'), dest); await mp.waitForSelector('#tnrRoomHist', { timeout: 15000 }).catch(() => {}); await settle();
+            check(name + ' 360px: 2f — แท็บผู้เช่า: การ์ดประวัติห้อง (ย้ายห้อง) แสดงห้องเดิม → ห้องปัจจุบัน', [await mp.$$eval('#tnrRoomHist li', e => e.length)], [2]);
+            await mp.evaluate(() => closeModal());
+            await capi('transfer.cancel', { _session: ses2, id: done.id, reason: 'เก็บกวาดเทสต์ 2f' });
+            for (const t1 of cf.app.readRows('Tenancies').filter(r => r.room === MR || r.room === dest)) await capi('tenancy.remove', { _session: ses2, id: t1.id, reason: 'เก็บกวาดหลังเทสต์ 2f' }).catch(() => {});
           }
           await mp.setViewportSize(wvp || vp2);
         }

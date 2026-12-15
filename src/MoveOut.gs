@@ -118,14 +118,17 @@ function moveOutFinanceIds_(row) {
 
 /** เงินประกัน D (สตางค์) + ที่มา · RD ที่ออกแล้วมาก่อน ไม่มี = เงินประกันในสัญญา (Horga) */
 function moveOutDeposit_(tn, rows) {
+  if (!tn) return { satang: 0, source: 'none', docNo: '', inherited: 0 };
   var sum = 0, found = false, docs = [];
+  var inh = transferInheritedSatang_(tn), moved = String(tn.movedFromTenancyId || '') !== '';     // ย้ายห้องมา (เฟส 2f): เงินประกันคงเหลือของห้องเดิมตามมา + ใบ RD ของห้องนี้
   rows.forEach(function (r) {
     if (r.kind !== 'RD' || r.status !== 'ออกแล้ว' || String(r.tenancyId) !== String(tn.id)) return;
     found = true;
     sum += moveInRowDeposit_(r);
     docs.push(String(r.docNo));
   });
-  if (found) return { satang: sum, source: 'RD', docNo: docs.join(', ') };
+  if (found) return { satang: inh + sum, source: 'RD', docNo: docs.join(', '), inherited: inh };
+  if (moved) return { satang: inh, source: 'transfer', docNo: String(tn.depositDocNo || ''), inherited: inh };
   return { satang: Math.max(0, Math.round(billNum_(tn.depositSatang))), source: 'tenancy', docNo: String(tn.depositDocNo || '') };
 }
 
@@ -211,7 +214,7 @@ function moveOutCleanUserLines_(v) {
   var out = [];
   list.forEach(function (l, i) {
     l = l || {};
-    if (l.key === 'elec' || l.key === 'water') return;
+    if (l.key === 'elec' || l.key === 'water' || /^carry_/.test(String(l.key))) return;
     var n = 'รายการบรรทัดที่ ' + (i + 1);
     var key = String(l.key === undefined || l.key === null ? '' : l.key).trim();
     if (!MOVEOUT_LINE_KEY_RE.test(key)) throw new Error(n + ': รหัสรายการไม่ถูกต้อง');
@@ -277,6 +280,7 @@ function moveOutCalc_(tn, input, rows, payRows, invRows, meterRows) {
   if (el.line) lines.push(el.line);
   if (wa.line) lines.push(wa.line);
   lines = lines.concat(moveOutCleanUserLines_(input.lines));
+  if (!input.skipCarry) lines = lines.concat(transferCarryMoveOutLines_(tn));       // รายการยกยอดจากการย้ายห้องที่ยังรอ (เฟส 2f) เข้าใบย้ายออก
   if (lines.length > MOVEIN_LINES_MAX) throw new Error('รายการ: มีได้ไม่เกิน ' + MOVEIN_LINES_MAX + ' บรรทัด');
   var amount = 0;
   lines.forEach(function (l) { amount += l.satang; });
@@ -298,7 +302,7 @@ function moveOutCalc_(tn, input, rows, payRows, invRows, meterRows) {
 /** คำนวณใหม่จากร่างที่เก็บไว้ (บรรทัดของผู้ใช้ + ข้อมูลนำเข้าใน meta.input) ด้วยข้อมูลล่าสุด */
 function moveOutRecalc_(tn, row) {
   var meta = moveOutMeta_(row), inp = meta.input || {};
-  var user = billInvParse_(row.lines, []).filter(function (l) { return l && l.key !== 'elec' && l.key !== 'water'; });
+  var user = billInvParse_(row.lines, []).filter(function (l) { return l && l.key !== 'elec' && l.key !== 'water' && !/^carry_/.test(String(l.key)); });
   return moveOutCalc_(tn, {
     mode: meta.mode, moveOutDate: tn.status !== TENANCY_ACTIVE && tenIsDate_(tn.moveOutDate) ? String(tn.moveOutDate) : meta.moveOutDate, meterElecAfter: inp.meterElecAfter, meterWaterAfter: inp.meterWaterAfter,
     elecSatang: inp.elecSatang, waterSatang: inp.waterSatang, forfeitSatang: inp.forfeitSatang, lines: user
@@ -378,6 +382,7 @@ function moveOutDeduct_(p) {
   p = p || {};
   moveOutAdmin_(p.role);
   var tn = moveOutTenancy_(p.tenancyId);
+  transferCheckNoMoveOut_(tn);
   var rows = moveOutRows_();
   var live = moveOutLiveRo_(tn.id, rows);
   if (live && live.status === 'ออกแล้ว') throw new Error('ออกใบย้ายออก ' + live.docNo + ' แล้ว — ยกเลิกใบย้ายออกก่อนจึงจะหักบิลจากเงินประกันเพิ่มได้');
@@ -394,7 +399,7 @@ function moveOutDeduct_(p) {
   var row = {
     id: uid_('BP'), status: 'รอตรวจ', docNo: '', room: String(tn.room), payer: party.name, payerTenancyId: String(tn.id), payDate: todayIso_(), amount: satang,
     channel: MOVEOUT_DEDUCT_CHANNEL, accountId: '', slipRef: '', slips: [], allocations: '[]', creditAdded: 0,
-    replacesDocNo: '', financeId: '', note: 'หักจากเงินประกัน ห้อง ' + tn.room, confirmedBy: '', confirmedAt: '', cancelReason: '', cancelledBy: '', cancelledAt: '',
+    replacesDocNo: '', financeId: '', note: p.note ? String(p.note) : 'หักจากเงินประกัน ห้อง ' + tn.room, confirmedBy: '', confirmedAt: '', cancelReason: '', cancelledBy: '', cancelledAt: '',
     history: '[]', updatedAt: nowIso
   };
   var done = billPayConfirmObj_(row, payRows, invRows, nowIso, by, 'หักจากเงินประกัน', { onlyInvId: open.inv.id, finChannel: MOVEOUT_DEDUCT_CHANNEL });
@@ -415,6 +420,7 @@ function moveOutDraftSave_(p) {
   moveOutAdmin_(p.role);
   var input = p.input || {};
   var tn = moveOutTenancy_(input.tenancyId);
+  transferCheckNoMoveOut_(tn);
   if (tn.status !== TENANCY_ACTIVE) {                       // จบการเข้าพักแล้ว (ถึงวันย้ายออก/จบด้วย tenancy.end) แต่ยังไม่มีใบ → ออกใบได้ · วันย้ายออกล็อกตามการเข้าพัก
     if (!tenIsDate_(tn.moveOutDate)) throw new Error('การเข้าพักนี้จบไปแล้วแต่ไม่มีวันย้ายออก — ออกใบย้ายออกไม่ได้');
     if (input.moveOutDate !== undefined && input.moveOutDate !== null && String(input.moveOutDate) !== '' && String(input.moveOutDate).slice(0, 10) !== String(tn.moveOutDate)) throw new Error('จบการเข้าพักแล้ว — วันย้ายออกคือ ' + tn.moveOutDate + ' แก้ไม่ได้');
@@ -513,6 +519,7 @@ function moveOutConfirm_(p) {
   if (row.status !== 'รอชำระ') throw new Error('ยืนยันได้เฉพาะร่าง "รอชำระ" (ใบนี้' + row.status + 'แล้ว)');
   var tn = findRow_(SHEETS.TENANCIES, row.tenancyId);
   if (!tn) throw new Error('ไม่พบการเข้าพักของใบนี้');
+  transferCheckNoMoveOut_(tn);
   var wasEnded = tn.status !== TENANCY_ACTIVE;               // จบการเข้าพักไปก่อนออกใบ (ถึงวันย้ายออกแล้ว) → ไม่จบซ้ำ แค่ผูกใบ
   if (wasEnded && !tenIsDate_(tn.moveOutDate)) throw new Error('การเข้าพักนี้จบไปแล้วแต่ไม่มีวันย้ายออก — ยืนยันใบย้ายออกไม่ได้');
   var rows = moveOutRows_();
@@ -565,6 +572,7 @@ function moveOutConfirm_(p) {
     try { moveOutMeterRowsDelete_(tn, m); } catch (e4) { console.error('moveOut meter rollback -> ' + e4); }
     throw e2;
   }
+  try { transferCarryMarkUsed_(calc.lines, String(row.id), by); } catch (eC) { console.error('moveOut carry mark -> ' + eC); }      // รายการยกยอดในใบนี้ = ใช้แล้ว
   billDocHwCommit_('RO', { docNo: docNo, month: month });            // ขยับ high-water หลังทุกขั้นสำเร็จ
   try { logActivity_('ยืนยันใบ RO', row.room, docNo + ' · ' + calc.amount); } catch (e5) { console.error('moveOut log -> ' + e5); }
   return { receipt: moveOutView_(saved), ended: true, meterIds: meterIds };
@@ -627,6 +635,7 @@ function moveOutCancel_(p) {
       }
     }
   }
+  if (issued) { try { transferCarryRelease_(String(row.id), by); } catch (eC) { console.error('moveOut carry release -> ' + eC); } }       // รายการยกยอดกลับเป็นรอ
   try { logActivity_('ยกเลิกใบ RO', row.room, (row.docNo || row.id) + ' · ' + reason); } catch (e6) { console.error('moveOut log -> ' + e6); }
   return { receipt: moveOutView_(saved), reopened: reopen };
 }

@@ -100,10 +100,13 @@ function ivStep(n){ ivSetMonth(ivMonthAdd(IV.month, n)); }
 
 /* ---------------- ตัวช่วย ---------------- */
 
+/** รหัสแถว: ผู้เช่าปัจจุบัน = เลขห้อง · ผู้เช่าที่ย้ายออกแล้ว (บิลเดือนเดียวกัน) = ห้อง|การเข้าพัก */
+function ivKey(r){ return String(r.key || r.room); }
 function ivRoom(room){
   var rows = (IV.data && IV.data.rooms) || [];
-  return rows.filter(function(r){ return String(r.room) === String(room); })[0] || null;
+  return rows.filter(function(r){ return ivKey(r) === String(room); })[0] || null;
 }
+function ivSaveArgs(r){ return r && r.ended ? { room: r.room, tenancyId: r.tenancyId } : { room: r ? r.room : '' }; }
 function ivCanEdit(){ return !!(IV.data && IV.data.canEdit); }
 function ivIsAdmin(){ return !!(S.boot && S.boot.isAdmin); }
 /** สตางค์ → ข้อความบาท (แสดงผลอย่างเดียว) */
@@ -117,7 +120,7 @@ function ivBadge(r){
   var cls = { 'พร้อมออก': 'ok', 'ไม่สมบูรณ์': 'warn', 'ออกแล้ว': 'info', 'ห้องว่าง': 'mute' }[r.status] || 'mute';
   return '<span class="b ' + cls + '">' + esc(r.status) + '</span>';
 }
-function ivReady(d){ return d.rooms.filter(function(r){ return r.status === 'พร้อมออก'; }); }
+function ivReady(d){ return d.rooms.filter(function(r){ return r.status === 'พร้อมออก' && !r.ended; }); }      // แถวผู้เช่าที่ย้ายออกแล้ว: ไม่ติ๊กให้เอง ต้องกดออกเป็นรายใบ
 function ivRerender(){
   if (S.page !== 'invoices' || !IV.data) return;
   var view = document.getElementById('view'), y = window.scrollY || 0;
@@ -196,7 +199,7 @@ function ivRowMatch(r){
 function ivApplyFilter(){
   if (!IV.data) return;
   var n = 0, byRoom = {};
-  IV.data.rooms.forEach(function(r){ byRoom[String(r.room)] = ivRowMatch(r); });
+  IV.data.rooms.forEach(function(r){ byRoom[ivKey(r)] = ivRowMatch(r); });
   Array.prototype.forEach.call(document.querySelectorAll('#view .iv-row'), function(el){
     var ok = !!byRoom[el.getAttribute('data-room')];
     el.hidden = !ok;
@@ -249,10 +252,10 @@ function ivRowNote(r){
 }
 
 function ivRow(r){
-  var room = String(r.room), vac = r.status === 'ห้องว่าง';
+  var room = ivKey(r), vac = r.status === 'ห้องว่าง';
   var total = vac ? '–' : ivSign(r.total);
   return '<div class="iv-row' + (vac ? ' vac' : '') + ' st-' + (r.status === 'พร้อมออก' ? 'ready' : r.status === 'ไม่สมบูรณ์' ? 'bad' : r.status === 'ออกแล้ว' ? 'done' : 'vac') + '" data-room="' + esc(room) + '">' +
-    '<div class="iv-c iv-no"><b>' + esc(room) + '</b></div>' +
+    '<div class="iv-c iv-no"><b>' + esc(r.room) + '</b>' + (r.ended ? '<div class="faint fs12">ผู้เช่าเดิม</div>' : '') + '</div>' +
     '<div class="iv-c iv-tn">' + (r.tenant ? esc(r.tenant) : '<span class="muted">–</span>') + '</div>' +
     '<div class="iv-c iv-dn" data-l="เลขที่เอกสาร">' + (r.status === 'ออกแล้ว' && r.invoice && r.invoice.docNo ? '<b>' + esc(r.invoice.docNo) + '</b>' : '<span class="muted">–</span>') + '</div>' +
     '<div class="iv-c iv-tt r" data-l="ยอดรวม (บาท)"><b>' + total + '</b></div>' +
@@ -281,6 +284,7 @@ function ivPrintHtml(d){
         '<td class="r">' + (vac ? '' : ivSign(r.total)) + '</td><td>' + esc(r.status) + '</td><td>' + (r.status === 'ออกแล้ว' && r.invoice ? (r.invoice.sentAt ? 'ส่งแล้ว ' + esc(ivSentLabel(r.invoice.sentAt)) : 'ยังไม่ส่ง') : '') + '</td></tr>';
     }).join('') +
     '</tbody><tfoot><tr><td colspan="3"><b>รวม (พร้อมออก + ออกแล้ว)</b></td><td class="r"><b>' + ivMoney(d.summary.totalSatang) + '</b></td><td></td><td></td></tr></tfoot></table>' +
+    (d.summary.ended && (d.summary.ended.ready || d.summary.ended.issued || d.summary.ended.incomplete) ? '<div class="iv-hint">แถว "ผู้เช่าเดิม" (ออกจากห้องแล้ว) แยกนับ: พร้อมออก ' + d.summary.ended.ready + ' · ออกแล้ว ' + d.summary.ended.issued + ' · ไม่สมบูรณ์ ' + d.summary.ended.incomplete + ' (ยอด ' + ivMoney(d.summary.ended.totalSatang) + ' บาท — ไม่รวมในยอดข้างบน)</div>' : '') +
   '</div>';
 }
 function ivPrint(){
@@ -357,9 +361,9 @@ function ivLateHtml(r){
   if (!l || !(l.computedSatang > 0) || !ivEditable(r)) return '';
   return '<div class="bs-note mt8 iv-late" id="ivLate"><div>ค่าปรับชำระล่าช้า บิล ' + esc(l.srcDocNo) + ' · เลยกำหนด ' + l.days + ' วัน · คิดได้ <b>' + ivMoney(l.computedSatang) + '</b> บาท' + (l.paidOn ? ' (จ่ายครบเมื่อ ' + esc(l.paidOn) + ')' : ' (ยังไม่จ่ายครบ คิดถึงวันทำบิล)') + '</div>' +
     '<div class="iv-late-r"><label for="ivLateAmt">เรียกเก็บ (บาท)</label><input type="text" inputmode="decimal" class="inp" id="ivLateAmt" value="' + esc(ivAmtText(l.appliedSatang)) + '">' +
-    '<button type="button" class="btn sm" id="ivLateSave" onclick="ivLateSave(' + jsq(r.room) + ')">ใช้ยอดนี้</button>' +
-    '<button type="button" class="btn sm" id="ivLateWaive" onclick="ivLateSet(' + jsq(r.room) + ',0)">ยกเว้นทั้งหมด</button>' +
-    (l.reduced ? '<button type="button" class="btn sm" id="ivLateFull" onclick="ivLateSet(' + jsq(r.room) + ',' + l.computedSatang + ')">เรียกเต็มจำนวน</button>' : '') + '</div></div>';
+    '<button type="button" class="btn sm" id="ivLateSave" onclick="ivLateSave(' + jsq(ivKey(r)) + ')">ใช้ยอดนี้</button>' +
+    '<button type="button" class="btn sm" id="ivLateWaive" onclick="ivLateSet(' + jsq(ivKey(r)) + ',0)">ยกเว้นทั้งหมด</button>' +
+    (l.reduced ? '<button type="button" class="btn sm" id="ivLateFull" onclick="ivLateSet(' + jsq(ivKey(r)) + ',' + l.computedSatang + ')">เรียกเต็มจำนวน</button>' : '') + '</div></div>';
 }
 function ivLateSave(room){
   var t = String((document.getElementById('ivLateAmt') || {}).value || '').replace(/,/g, '').trim();
@@ -369,7 +373,7 @@ function ivLateSave(room){
 function ivLateSet(room, satang){
   if (ivDirty()) { toast('มีการแก้ที่ยังไม่ได้บันทึก — กด "บันทึกร่าง" ก่อนปรับค่าปรับ', 'err'); return; }
   var r = ivRoom(room);
-  callApi('billInv.setLate', { month: IV.month, room: room, satang: satang, base: r && r.invoice ? (r.invoice.updatedAt || '') : '' }).then(function(d){
+  callApi('billInv.setLate', Object.assign({ month: IV.month }, ivSaveArgs(r), { satang: satang, base: r && r.invoice ? (r.invoice.updatedAt || '') : '' })).then(function(d){
     if (d && d.conflict) { toast('มีคนแก้ร่างไปก่อนแล้ว — โหลดหน้าใหม่', 'err'); return load(); }
     IV.data = d; ivRerender(); ivOpen(room); toast('ปรับค่าปรับแล้ว', 'ok');
   }).catch(function(e){ toast(e.message || e, 'err'); });
@@ -401,7 +405,7 @@ function ivShowModal(){
   var foot = '<button type="button" class="btn" onclick="requestCloseModal()">ปิด</button>';
   if (edit) {
     foot += '<button type="button" class="btn" id="ivSave" onclick="ivSaveDraft()">บันทึกร่าง</button>';
-    foot += '<button type="button" class="btn pri" id="ivIssueOne" onclick="ivIssueOne(' + jsq(r.room) + ')"' + (r.status === 'พร้อมออก' || ivDirty() ? '' : ' disabled') + '>ออกบิลห้องนี้</button>';
+    foot += '<button type="button" class="btn pri" id="ivIssueOne" onclick="ivIssueOne(' + jsq(ivKey(r)) + ')"' + (r.status === 'พร้อมออก' || ivDirty() ? '' : ' disabled') + '>ออกบิลห้องนี้</button>';
   }
   if (r.status === 'ออกแล้ว' && inv && ivIsAdmin()) foot += '<button type="button" class="btn dgr" id="ivCancel" onclick="ivFormCancel(' + jsq(inv.id) + ')">ยกเลิกบิล</button>';
   openModal('ห้อง ' + r.room + ' · บิล ' + ivMonthLabel(r.month || IV.month), body, foot, true, ivBeforeClose);
@@ -435,7 +439,7 @@ function ivExtrasPayload(e){
 function ivPersist(){
   var e = IV.edit;
   if (!e || !ivDirty()) return Promise.resolve(true);
-  return callApi('billInv.saveDraft', { month: IV.month, room: e.room, extras: ivExtrasPayload(e), note: e.note, base: e.base }).then(function(res){
+  return callApi('billInv.saveDraft', Object.assign({ month: IV.month }, ivSaveArgs(ivRoom(e.room)), { extras: ivExtrasPayload(e), note: e.note, base: e.base })).then(function(res){
     if (res && res.conflict) { ivShowConflict(res); return false; }
     IV.data = res;
     var r = ivRoom(e.room);
@@ -465,7 +469,7 @@ function ivShowConflict(res){
     (cur.note ? '<div class="iv-note"><b>หมายเหตุตอนนี้:</b> ' + esc(cur.note).replace(/\n/g, '<br>') + '</div>' : '') +
     '<p class="muted">กด "โหลดข้อมูลล่าสุด" เพื่อดูของจริงแล้วแก้ใหม่ (ที่พิมพ์ไว้จะหายไป)</p>';
   IV.data = res.draft || IV.data;
-  var room = cur.room || (IV.edit && IV.edit.room);
+  var room = cur.key || cur.room || (IV.edit && IV.edit.room);
   IV.edit = null;
   openModal('มีคนแก้ไปก่อนแล้ว', body,
     '<button type="button" class="btn" onclick="closeModal();ivRerender()">ปิด</button>' +
@@ -482,7 +486,7 @@ function ivReloadRoom(room){
 /** ยอด (สตางค์) ที่เจ้าของเห็นบนจอ ส่งให้เซิร์ฟเวอร์ตรวจซ้ำก่อนออกเลข */
 function ivExpect(rooms){
   var m = {};
-  rooms.forEach(function(r){ m[r.room] = r.total; });
+  rooms.forEach(function(r){ m[ivKey(r)] = r.total; });
   return m;
 }
 function ivLateText(){
@@ -491,7 +495,7 @@ function ivLateText(){
 }
 function ivBases(rooms){
   var m = {};
-  rooms.forEach(function(r){ m[r.room] = r.invoice ? (r.invoice.updatedAt || '') : ''; });
+  rooms.forEach(function(r){ m[ivKey(r)] = r.invoice ? (r.invoice.updatedAt || '') : ''; });
   return m;
 }
 
@@ -506,7 +510,7 @@ function ivIssueOne(room){
     }
     confirmAction('ออกบิลห้อง ' + r.room + ' ยอด ' + ivMoney(r.total) + ' บาท? ออกแล้วแก้ไม่ได้ (ยกเลิกได้เฉพาะผู้ดูแล)' + ivLateText(), function(){
       IV.edit = null;
-      callApi('billInv.issue', { month: IV.month, rooms: [r.room], expect: ivExpect([r]), base: ivBases([r]) }).then(function(res){
+      callApi('billInv.issue', { month: IV.month, rooms: [ivKey(r)], expect: ivExpect([r]), base: ivBases([r]) }).then(function(res){
         ivAfterIssue(res);
       }, function(err){ toast(err.message || String(err), 'err'); });
     });
@@ -519,7 +523,7 @@ function ivIssueAll(){
   if (!ready.length) { toast('ไม่มีห้องที่พร้อมออก', 'err'); return; }
   var total = 0; ready.forEach(function(r){ total += r.total; });
   confirmAction('ออกบิล ' + ready.length + ' ห้อง ยอดรวม ' + ivMoney(total) + ' บาท? ออกแล้วแก้ไม่ได้ (ยกเลิกได้เฉพาะผู้ดูแล) · ห้องที่ไม่สมบูรณ์จะไม่ถูกออก' + ivLateText(), function(){
-    callApi('billInv.issue', { month: IV.month, rooms: ready.map(function(r){ return r.room; }), expect: ivExpect(ready), base: ivBases(ready) }).then(ivAfterIssue, function(err){ toast(err.message || String(err), 'err'); });
+    callApi('billInv.issue', { month: IV.month, rooms: ready.map(function(r){ return ivKey(r); }), expect: ivExpect(ready), base: ivBases(ready) }).then(ivAfterIssue, function(err){ toast(err.message || String(err), 'err'); });
   });
 }
 

@@ -287,7 +287,9 @@ function bsInfoGroups(d){
       { key:'bill_rd_horga_last', label:'เลขใบรับเงินประกัน (RD) ล่าสุดจาก Horga', full:true,
         hint:'กรอกเฉพาะตอนย้ายมารับเงินประกันกลางเดือน เช่น RD202612000005 (ใช้กับเดือนที่รับเงินเดือนนั้นเท่านั้น) · ไม่เคยออกที่ Horga เว้นว่างไว้' },
       { key:'bill_rb_horga_last', label:'เลขใบเสร็จค่าจองห้อง (RB) ล่าสุดจาก Horga', full:true,
-        hint:'กรอกเฉพาะตอนย้ายมารับค่าจองกลางเดือน เช่น RB202612000005 (ใช้กับเดือนที่รับเงินเดือนนั้นเท่านั้น) · ไม่เคยออกที่ Horga เว้นว่างไว้' }
+        hint:'กรอกเฉพาะตอนย้ายมารับค่าจองกลางเดือน เช่น RB202612000005 (ใช้กับเดือนที่รับเงินเดือนนั้นเท่านั้น) · ไม่เคยออกที่ Horga เว้นว่างไว้' },
+      { key:'bill_ro_horga_last', label:'เลขใบย้ายออก (RO) ล่าสุดจาก Horga', full:true,
+        hint:'กรอกเฉพาะตอนย้ายมาออกใบย้ายออกกลางเดือน เช่น RO202612000005 (ใช้กับเดือนที่ออกใบเดือนนั้นเท่านั้น) · ไม่เคยออกที่ Horga เว้นว่างไว้' }
     ] },
     { id:'text', title:'📝 ข้อความบนบิล', fields:[
       { key:'bill_copy_mode',      label:'รูปแบบต้นฉบับ/สำเนา', type:'select', options: (d && d.copyModes) || [], blank:false, full:true },
@@ -303,7 +305,15 @@ function bsInfoGroups(d){
     { id:'assets', title:'🛏️ รายการทรัพย์สินในห้อง', fields:[
       { key:'room_asset_items', label:'รายการทรัพย์สิน (หนึ่งรายการต่อหนึ่งบรรทัด)', type:'textarea', full:true,
         hint:'ใช้ในบันทึกสภาพห้องแนบท้ายสัญญา · เพิ่ม/ลบ/แก้ชื่อได้เอง · ใบที่บันทึกไปแล้วไม่เปลี่ยนตาม',
-        show: function(v){ return rmcItemsToLines(v).split('\n').filter(Boolean).length + ' รายการ: ' + rmcItemsToLines(v).split('\n').filter(Boolean).join(' · '); } }
+        show: function(v){ return rmcItemsToLines(v).split('\n').filter(Boolean).length + ' รายการ: ' + rmcItemsToLines(v).split('\n').filter(Boolean).join(' · '); } },
+      { key:'room_asset_prices', label:'ค่าปรับทรัพย์สินเสียหาย (หนึ่งรายการต่อหนึ่งบรรทัด: ชื่อทรัพย์สิน | ราคา บาท)', type:'textarea', full:true,
+        hint:'ใช้เติมราคาในใบย้ายออกเมื่อทรัพย์สินเสียหาย/หาย · ชื่อต้องตรงกับรายการด้านบน · ไม่ใส่ = 0 บาท · แก้ราคาในใบย้ายออกแต่ละใบได้อีก',
+        show: function(v){ var n = bsPriceLinesOf(v).split('\n').filter(Boolean).length; return n ? n + ' รายการ' : 'ยังไม่ตั้งราคา'; } }
+    ] },
+    { id:'moveout', title:'🚪 ใบย้ายออก', fields:[
+      { key:'bill_moveout_items', label:'รายการค่าใช้จ่ายตอนย้ายออก (หนึ่งรายการต่อหนึ่งบรรทัด: ชื่อ | ราคา บาท)', type:'textarea', full:true,
+        hint:'เช่น ค่าทำความสะอาด | 500 · ใช้เป็นปุ่มเติมรายการในใบย้ายออก · เพิ่ม/ลบ/แก้ชื่อและราคาได้เอง · แก้ราคาในใบย้ายออกแต่ละใบได้อีก',
+        show: function(v){ return bsPriceLinesOf(v).split('\n').filter(Boolean).join(' · '); } }
     ] },
     { id:'booking', title:'📅 การจองห้อง', fields:[
       { key:'bill_booking_fee_default', label:'ค่าจองห้องเริ่มต้น (บาท)', type:'number', full:true,
@@ -314,6 +324,16 @@ function bsInfoGroups(d){
         show: function(v){ return rmcItemsToLines(v).split('\n').filter(Boolean).join(' · '); } }
     ] }
   ];
+}
+
+/** ค่าตั้งแบบ "ชื่อ | ราคา": JSON (อาร์เรย์ {label,baht} หรืออ็อบเจ็กต์ {ชื่อ: บาท}) → หนึ่งบรรทัดต่อรายการ (เซิร์ฟเวอร์รับได้ทั้งสองแบบ) */
+function bsPriceLinesOf(v){
+  var s = String(v == null ? '' : v), data = null;
+  var c = s.replace(/^\s+/, '').charAt(0);
+  if (c === '[' || c === '{') { try { data = JSON.parse(s); } catch (e) { data = null; } }
+  if (!data) return s;
+  var list = Array.isArray(data) ? data : Object.keys(data).map(function(k){ return { label: k, baht: data[k] }; });
+  return list.map(function(x){ return String(x.label) + ' | ' + (x.baht == null ? 0 : x.baht); }).join('\n');
 }
 
 BS_VIEWS.info = function(d){
@@ -380,6 +400,8 @@ function bsFormInfo(id){
   });
   var formVals = Object.assign({}, d.building || {});
   if (formVals.bill_booking_channels != null) formVals.bill_booking_channels = rmcItemsToLines(formVals.bill_booking_channels);
+  if (formVals.bill_moveout_items != null) formVals.bill_moveout_items = bsPriceLinesOf(formVals.bill_moveout_items);
+  if (formVals.room_asset_prices != null) formVals.room_asset_prices = bsPriceLinesOf(formVals.room_asset_prices);
   if (formVals.room_asset_items != null) formVals.room_asset_items = rmcItemsToLines(formVals.room_asset_items);     // JSON → หนึ่งบรรทัดต่อรายการ (เซิร์ฟเวอร์รับได้ทั้งสองแบบ)
   openModal(g.title, fieldsHtml(specs, formVals), bsFormFoot('บันทึก'));
   document.getElementById('bsSave').onclick = function(){

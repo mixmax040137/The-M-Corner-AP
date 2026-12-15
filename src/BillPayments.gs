@@ -296,17 +296,19 @@ function billPayPush_(row, entry) { return billInvPushHist_(row, entry); }
  * ทำให้แถวเป็น "ยืนยันแล้ว" — คืน obj ใหม่ (ยังไม่เขียนแถวชำระ) และเขียนแถว Finance แล้ว
  * ผู้เรียกต้องลบ Finance (obj.financeId) ถ้าเขียนแถวชำระไม่สำเร็จ
  */
-function billPayConfirmObj_(row, payRows, invRows, nowIso, by, action) {
+function billPayConfirmObj_(row, payRows, invRows, nowIso, by, action, opts) {
+  opts = opts || {};                  // opts.onlyInvId = ตัดเฉพาะบิลนี้ · opts.finChannel = ช่องทางในชีต Finance (หักเงินประกัน เฟส 2e)
   var month = String(row.payDate).slice(0, 7);
   var remainingAmt = Math.round(billNum_(row.amount)), allocs = [];
   billPayOpenInvoices_(row.room, invRows, payRows.filter(function (r) { return r.id !== row.id; }), billPartyPay_(row)).forEach(function (o) {   // ตัดเฉพาะบิลของผู้เช่าคนที่จ่าย
     if (remainingAmt <= 0) return;
+    if (opts.onlyInvId && String(o.inv.id) !== String(opts.onlyInvId)) return;
     var take = Math.min(remainingAmt, o.remaining);
     allocs.push({ invId: o.inv.id, docNo: String(o.inv.docNo), month: String(o.inv.month), satang: take });
     remainingAmt -= take;
   });
   var docNo = billRcNextNo_(month, payRows);        // ยังไม่ขยับระดับเลขสูงสุด — ผู้เรียกเรียก billRcHwCommit_ หลังเขียนแถวสำเร็จ (พลาดแล้วเลขไม่ขาด)
-  var channelFin = row.channel === 'เงินสด' ? 'เงินสด' : 'โอน QR';
+  var channelFin = opts.finChannel || (row.channel === 'เงินสด' ? 'เงินสด' : 'โอน QR');
   var fin = saveFinance_({
     date: row.payDate, flow: 'รายรับ', kind: 'รายรับค่าเช่า', amount: Math.round(billNum_(row.amount)) / 100,
     billMonth: allocs.length ? allocs[0].month : '', channel: channelFin, slips: Array.isArray(row.slips) ? row.slips : splitList_(row.slips),
@@ -498,6 +500,10 @@ function billPayCancel_(p) {
   if (row.status === 'ยกเลิก' || row.status === 'ปฏิเสธ') throw new Error('รายการนี้' + row.status + 'ไปแล้ว');
   if (row.status !== 'ยืนยันแล้ว') throw new Error('ยกเลิกได้เฉพาะใบเสร็จที่ยืนยันแล้ว (รายการรอตรวจให้ใช้ ปฏิเสธ)');
   var payRows = readRows_(SHEETS.BILL_PAYMENTS), invRows = readRows_(SHEETS.BILL_INVOICES);
+  if (row.channel === MOVEOUT_DEDUCT_CHANNEL) {      // หักจากเงินประกัน (เฟส 2e): ถ้าออกใบย้ายออกแล้ว ยอดคืน/ยึดคิดจากยอดนี้ — ต้องยกเลิกใบย้ายออกก่อน
+    var roHit = moveOutIssuedFor_(row.payerTenancyId);
+    if (roHit) throw new Error('ยกเลิกไม่ได้: ใบย้ายออก ' + roHit.docNo + ' คิดยอดคืนเงินประกันจากรายการนี้แล้ว — ยกเลิกใบย้ายออกก่อน');
+  }
   if (Math.round(billNum_(row.creditAdded)) > 0 && billPayCredit_(row.room, invRows, payRows, row.id, billPartyPay_(row)) < 0) {
     throw new Error('ยกเลิกไม่ได้: เครดิตจากใบเสร็จนี้ถูกนำไปหักในบิลของห้อง ' + row.room + ' แล้ว — ยกเลิกบิลที่ใช้เครดิตก่อน');
   }
@@ -632,6 +638,9 @@ function billPayFinanceGuard_(financeId) {
     if (r.status !== 'ยกเลิก' && String(r.financeId) === String(financeId) && r.docNo) hit = r;
   });
   if (hit) throw new Error('รายการนี้ผูกกับใบเสร็จ ' + hit.docNo + ' — ยกเลิกที่หน้าจ่ายบิล');
+  billMoveInRows_().forEach(function (r) {
+    if (r.kind === 'RO' && r.status !== 'ยกเลิก' && r.docNo && moveOutFinanceIds_(r).indexOf(String(financeId)) >= 0) throw new Error('รายการนี้ผูกกับใบย้ายออก ' + r.docNo + ' — ยกเลิกที่หน้าย้ายออก');
+  });
   billBookingForfeitRows_().forEach(function (b) {
     if (String(b.forfeitFinanceId) === String(financeId)) throw new Error('รายการนี้คือค่าจองที่ยึดจากการยกเลิกการจองห้อง ' + b.room + ' — แก้/ลบที่หน้าจองห้องไม่ได้ (บันทึกตามการยกเลิกการจอง)');
   });
@@ -651,6 +660,21 @@ function billPayFinanceDriftCalc_(payRows, finRows, moveIns, bookings) {
   // ค่าจองที่ยึด (เฟส 2d): แถวรายรับต้องมีและตรงยอด/วันที่ยกเลิก · ใช้เลขที่ใบ RB ที่ยึดเป็นป้ายเตือน
   var rbNo = {};
   (moveIns || []).forEach(function (m) { if (m.kind === 'RB' && m.docNo) rbNo[String(m.bookingId)] = String(m.docNo); });
+  (moveIns || []).forEach(function (m) {             // ใบย้ายออก RO (เฟส 2e): แถวรายรับทุกแถวใน meta.financeIds ต้องยังอยู่
+    if (m.kind !== 'RO' || m.status !== 'ออกแล้ว' || !m.docNo) return;
+    var ids = [], mm = {};
+    try { mm = billInvParse_(m.meta, {}) || {}; ids = mm.financeIds || []; } catch (e) { ids = []; }
+    var pd = String(m.payDate).slice(0, 10);
+    if (ids.some(function (id) { return !fin[String(id)]; })) { out.push({ docNo: String(m.docNo), payDate: pd, issue: 'missing' }); return; }
+    // ยอด/วันที่ของแถวรายรับต้องตรงกับ meta ของใบ (เรียงตามที่เขียน: หักเงินประกัน · ส่วนที่เกิน (ถ้าได้รับแล้ว) · ยึด)
+    var want = [];
+    if (Math.round(billNum_(mm.fromDepositSatang)) > 0) want.push(Math.round(billNum_(mm.fromDepositSatang)));
+    if (Math.round(billNum_(mm.extraDueSatang)) > 0 && mm.extraPaid) want.push(Math.round(billNum_(mm.extraDueSatang)));
+    if (Math.round(billNum_(mm.forfeitSatang)) > 0) want.push(Math.round(billNum_(mm.forfeitSatang)));
+    var bad = want.length !== ids.length;
+    ids.forEach(function (id, i) { var f = fin[String(id)]; if (!bad && (bahtToSatang_(f.amount) !== want[i] || String(f.date || '').slice(0, 10) !== pd)) bad = true; });
+    if (bad) out.push({ docNo: String(m.docNo), payDate: pd, issue: 'changed' });
+  });
   var forfeits = (bookings || []).filter(function (b) { return b.forfeitFinanceId; }).map(function (b) {
     return { status: 'ยืนยันแล้ว', docNo: rbNo[String(b.id)] || ('ยึดค่าจองห้อง ' + b.room), financeId: b.forfeitFinanceId, payDate: fin[String(b.forfeitFinanceId)] ? String(fin[String(b.forfeitFinanceId)].date || '').slice(0, 10) : String(b.cancelledAt || '').slice(0, 10), amount: b.forfeitSatang };
   });
@@ -682,6 +706,7 @@ function billPayFinanceLinks_() {
   if (!onCloudflare_()) return out;
   readRows_(SHEETS.BILL_PAYMENTS).concat(billMoveInRows_()).forEach(function (r) { if (r.status !== 'ยกเลิก' && r.financeId && r.docNo) out[String(r.financeId)] = String(r.docNo); });
   billBookingForfeitRows_().forEach(function (b) { out[String(b.forfeitFinanceId)] = 'ยึดค่าจอง'; });
+  billMoveInRows_().forEach(function (r) { if (r.kind === 'RO' && r.status !== 'ยกเลิก' && r.docNo) moveOutFinanceIds_(r).forEach(function (id) { out[id] = String(r.docNo); }); });
   return out;
 }
 

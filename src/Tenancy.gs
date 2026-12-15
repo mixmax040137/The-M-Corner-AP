@@ -222,7 +222,7 @@ function tenancyView_(t, tenants, role, today, warnDays) {
     id: t.id, room: t.room, tenantId: t.tenantId, coTenantIds: coIds, status: t.status,
     moveInDate: t.moveInDate || '', contractStart: t.contractStart || '', contractMonths: t.contractMonths === '' ? null : t.contractMonths, contractEnd: t.contractEnd || '',
     depositSatang: t.depositSatang === '' ? null : t.depositSatang, depositDocNo: t.depositDocNo || '', meterElecIn: t.meterElecIn || '', meterWaterIn: t.meterWaterIn || '',
-    moveOutDate: t.moveOutDate || '', endReason: t.endReason || '', note: canEdit ? (t.note || '') : '', source: t.source || '', horgaTenantId: t.horgaTenantId || '',
+    moveOutDate: t.moveOutDate || '', movingOut: t.status === TENANCY_ACTIVE && tenIsDate_(t.moveOutDate), endReason: t.endReason || '', note: canEdit ? (t.note || '') : '', source: t.source || '', horgaTenantId: t.horgaTenantId || '',
     templateId: t.templateId || '', hasRoomText: !contractIsBlank_(t.contractHtml), contractHtmlAt: t.contractHtmlAt || '',
     terms: billInvParse_(t.terms, []), createdAt: t.createdAt || '', updatedAt: t.updatedAt || '',
     tenant: tenantView_(tenants[String(t.tenantId)], admin),
@@ -230,8 +230,17 @@ function tenancyView_(t, tenants, role, today, warnDays) {
     contractStatus: tenancyContractStatus_(t, today, warnDays),
     daysToEnd: t.status === TENANCY_ACTIVE && tenIsDate_(t.contractEnd) ? tenDayNum_(t.contractEnd) - tenDayNum_(today) : null
   };
-  if (admin) o.history = billInvParse_(t.history, []);
+  if (admin) o.depositPending = tenancyDepositPending_(t, today);
+  if (admin) { o.history = billInvParse_(t.history, []); o.roId = t.roId || ''; }
   return o;
+}
+
+/** จบการเข้าพักแล้วแต่ยังไม่มีใบย้ายออกที่ออก (roId ว่าง) และวันย้ายออกอยู่ในช่วง 90 วันที่ผ่านมา → ยังไม่สรุปเงินประกัน (ข้อความเตือนเท่านั้น) */
+var TENANCY_DEPOSIT_PENDING_DAYS = 90;
+function tenancyDepositPending_(t, today) {
+  if (t.status !== TENANCY_ENDED || String(t.roId || '') !== '' || !tenIsDate_(t.moveOutDate)) return false;
+  var ago = tenDayNum_(today) - tenDayNum_(t.moveOutDate);
+  return ago >= 0 && ago <= TENANCY_DEPOSIT_PENDING_DAYS;
 }
 
 /** ชื่อใน Rooms ไม่ตรงกับผู้เช่าปัจจุบัน → { kind, roomTenant, tenancyTenant } · ตรง/ไม่เกี่ยว → null */
@@ -428,6 +437,7 @@ function tenancyBuildContract_(rec, base) {
  */
 function tenancySave_(p, role, by) {
   requireBillHost_();
+  if (!(p && p.record && p.record.id)) tenancyAutoEnd_();             // สร้างการเข้าพักใหม่: ผู้เช่าเดิมที่ถึงวันย้ายออกแล้วต้องจบก่อน
   var rec = (p && p.record) || {};
   var nowIso = new Date().toISOString(), warnings = [], saved, row;
   if (!rec.id) {
@@ -544,21 +554,64 @@ function tenancyEnd_(p, role, by) {
   var row = findRow_(SHEETS.TENANCIES, p && p.id);
   if (!row) throw new Error('ไม่พบการเข้าพักนี้');
   if (row.status !== TENANCY_ACTIVE) throw new Error('การเข้าพักนี้จบไปแล้ว');
+  var roIssued = moveOutRows_().filter(function (r) { return r.kind === 'RO' && r.status === 'ออกแล้ว' && String(r.tenancyId) === String(row.id); })[0];
+  if (roIssued) throw new Error('ออกใบย้ายออก ' + roIssued.docNo + ' แล้ว — ยกเลิกใบย้ายออกก่อนจึงจะแก้วันย้ายออกได้');
+  if (p.clear === true || p.clear === 'true') return tenancyPlanMoveOut_(row, '', '', role, by);                 // ล้างแผนย้ายออกล่วงหน้า
   var moveOut = tenCleanDate_(p.moveOutDate, 'วันที่ย้ายออก');
   if (!moveOut) throw new Error('วันที่ย้ายออก: กรุณาระบุ');
   var start = tenText_(row.moveInDate || row.contractStart);
   if (start && moveOut < start) throw new Error('วันที่ย้ายออก: ต้องไม่ก่อนวันที่เข้าพัก');
-  if (moveOut > todayIso_()) throw new Error('วันที่ย้ายออก: ใส่ได้ไม่เกินวันนี้ (การบันทึกวันย้ายออกล่วงหน้าจะมีในเฟส 2e)');
+  if (moveOut > todayIso_()) return tenancyPlanMoveOut_(row, moveOut, billCleanText_(p.reason, 'เหตุผล', 200, false), role, by);   // วางแผนล่วงหน้า (เฟส 2e): ยังอยู่จนถึงวันนั้น
   var reason = billCleanText_(p.reason, 'เหตุผล', 200, false);
+  var done = tenancyEndApply_(row, moveOut, reason, by, null);
+  return { tenancy: tenancyView_(done.saved, tenantMap_(), role, todayIso_(), tenancyWarnDays_()), cancelledDrafts: done.cancelledDrafts };
+}
+
+/** วางแผนวันย้ายออกล่วงหน้า (ไม่จบการเข้าพัก · ห้องยังมีผู้เช่า) · moveOut ว่าง = ล้างแผน · มีใบย้ายออก (RO) ที่ออกแล้วต้องยกเลิกใบก่อน */
+function tenancyPlanMoveOut_(row, moveOut, reason, role, by) {
+  var ro = typeof moveOutIssuedFor_ === 'function' ? moveOutIssuedFor_(row.id) : null;
+  if (ro) throw new Error('มีใบย้ายออก ' + ro.docNo + ' แล้ว — ยกเลิกใบย้ายออกก่อนจึงจะเปลี่ยน/ล้างวันย้ายออกได้');
+  if (!moveOut && !tenIsDate_(row.moveOutDate)) throw new Error('ยังไม่มีวันย้ายออกล่วงหน้าให้ล้าง');
   var nowIso = new Date().toISOString();
   var saved = updateRow_(SHEETS.TENANCIES, row._row, Object.assign({}, row, {
+    moveOutDate: moveOut, endReason: moveOut ? reason : '', updatedAt: nowIso, updatedBy: by,
+    history: tenPush_(row, { at: nowIso, by: by, action: moveOut ? 'กำหนดวันย้ายออกล่วงหน้า' : 'ล้างวันย้ายออกล่วงหน้า', moveOutDate: moveOut, reason: reason })
+  }));
+  logActivity_(moveOut ? 'กำหนดวันย้ายออกล่วงหน้า' : 'ล้างวันย้ายออกล่วงหน้า', saved.room, saved.id + (moveOut ? ' · ' + moveOut : ''));
+  return { tenancy: tenancyView_(saved, tenantMap_(), role, todayIso_(), tenancyWarnDays_()), planned: !!moveOut, cancelledDrafts: 0 };
+}
+
+/**
+ * จบการเข้าพักที่ถึงวันย้ายออกแล้ว (active + moveOutDate ≤ วันนี้) — เรียกแบบขี้เกียจตอนเปิดรายการผู้เช่า/ปฏิทิน/ร่างบิล/บันทึกผู้เช่าใหม่ และจากรอบ alarm รายวันของ Cloudflare
+ * ทำซ้ำได้ไม่เสียหาย (จบแล้วไม่ถูกเลือกอีก) · ไม่ใช่ Cloudflare/ยังไม่มีตาราง = ไม่ทำอะไร → จำนวนที่จบ
+ */
+function tenancyAutoEnd_() {
+  if (!onCloudflare_() || hostSheets_().indexOf(SHEETS.TENANCIES) < 0) return 0;
+  var today = todayIso_(), n = 0;
+  readRows_(SHEETS.TENANCIES).forEach(function (t) {
+    if (t.status !== TENANCY_ACTIVE || !tenIsDate_(t.moveOutDate) || String(t.moveOutDate) > today) return;
+    try {
+      tenancyEndApply_(t, String(t.moveOutDate), String(t.endReason || '') || 'ย้ายออก', 'auto', null);
+      n++;
+    } catch (e) { console.error('tenancyAutoEnd -> ' + e); }
+  });
+  return n;
+}
+
+/**
+ * จบการเข้าพักจริง (ตัวกลางที่ใช้ร่วมกัน: tenancy.end และใบย้ายออก RO เฟส 2e) — ไม่ตรวจวันที่ ผู้เรียกตรวจเอง · patch = ช่องเพิ่มเติม (เช่น roId)
+ * @return {{saved:Object, cancelledDrafts:number}}
+ */
+function tenancyEndApply_(row, moveOut, reason, by, patch) {
+  var nowIso = new Date().toISOString();
+  var saved = updateRow_(SHEETS.TENANCIES, row._row, Object.assign({}, row, patch || {}, {
     status: TENANCY_ENDED, moveOutDate: moveOut, endReason: reason, updatedAt: nowIso, updatedBy: by,
     history: tenPush_(row, { at: nowIso, by: by, action: 'จบการเข้าพัก', moveOutDate: moveOut, reason: reason })
   }));
   tenancySyncRoomRow_(saved.room);
   var cancelledDrafts = moveInCancelDrafts_(saved.id, by);
   logActivity_('บันทึกวันย้ายออก', saved.room, saved.id + ' · ' + moveOut);
-  return { tenancy: tenancyView_(saved, tenantMap_(), role, todayIso_(), tenancyWarnDays_()), cancelledDrafts: cancelledDrafts };
+  return { saved: saved, cancelledDrafts: cancelledDrafts };
 }
 
 /** ลบการเข้าพักที่ไม่มีบิล/ใบเสร็จผูกอยู่ (ผู้ดูแล ต้องใส่เหตุผล) — ที่มีบิลผูกแล้วต้องใช้ tenancy.end */
@@ -615,6 +668,7 @@ function tenRoomCmp_(a, b) {
 /** p = { scope: 'current'|'former'|'all', q?, contractStatus? } */
 function tenantList_(p, role) {
   requireBillHost_();
+  tenancyAutoEnd_();
   p = p || {};
   var scope = p.scope === 'former' ? 'former' : p.scope === 'all' ? 'all' : 'current';
   var q = String(p.q || '').trim().toLowerCase(), want = String(p.contractStatus || '').trim();
@@ -635,7 +689,7 @@ function tenantList_(p, role) {
     rows.push({
       tenancyId: t.id, tenantId: t.tenantId, room: String(t.room), name: tn.tenant ? tn.tenant.name : '', nickname: tn.tenant ? tn.tenant.nickname : '', phone: tn.tenant ? tn.tenant.phone : '',
       status: t.status, moveInDate: tn.moveInDate, contractStart: tn.contractStart, contractMonths: tn.contractMonths, contractEnd: tn.contractEnd, contractStatus: cs, daysToEnd: tn.daysToEnd,
-      moveOutDate: tn.moveOutDate, source: tn.source,
+      moveOutDate: tn.moveOutDate, movingOut: tn.movingOut, depositPending: tn.depositPending === true, source: tn.source,
       mismatch: active ? tenancyMismatch_(rooms[String(t.room)], t, tenants, migrated, admin) : null
     });
   });
@@ -646,6 +700,7 @@ function tenantList_(p, role) {
 /** หน้าต่างห้อง: การเข้าพักปัจจุบัน + ประวัติ + ป้ายชื่อไม่ตรง + บิลของการเข้าพักที่เลือก (ค่าเริ่ม = ปัจจุบัน) · p = { room, tenancyId? } */
 function tenancyListRoom_(p, role) {
   requireBillHost_();
+  tenancyAutoEnd_();
   var room = cleanRoom_(p && p.room, true);
   var admin = role === ROLE.ADMIN, today = todayIso_(), warn = tenancyWarnDays_(), tenants = tenantMap_();
   var roomRow = findRow_(SHEETS.ROOMS, room, 'room');

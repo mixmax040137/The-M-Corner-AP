@@ -208,7 +208,7 @@ function billSettingMap_() {
 /** ค่าตั้งระดับหอพักที่แก้ในหน้าตั้งค่าหอพัก: ขึ้นต้น bill_ + ค่าเตือนสัญญาใกล้หมด (เฟส 2a) */
 function billBuildingKey_(key) {
   key = String(key);
-  return key.indexOf('bill_') === 0 || key === 'tenancy_expiry_warn_days' || key === 'room_asset_items';
+  return key.indexOf('bill_') === 0 || key === 'tenancy_expiry_warn_days' || key === 'room_asset_items' || key === 'room_asset_prices';
 }
 
 /** ค่าทั้งตึก: ค่าในตารางตั้งค่าถ้ามี ไม่งั้นค่าเริ่มต้นจาก DEFAULT_SETTINGS */
@@ -347,6 +347,13 @@ function billCleanBuildingValue_(key, raw) {
     case 'bill_ri_horga_last':
       if (v && !/^RI\d{4}(0[1-9]|1[0-2])\d{6}$/.test(v)) throw new Error(label + ': ต้องเป็นรูปแบบ RI + ปี 4 หลัก + เดือน 01–12 + ลำดับ 6 หลัก เช่น RI202612000005');
       return v;
+    case 'bill_ro_horga_last':
+      if (v && !/^RO\d{4}(0[1-9]|1[0-2])\d{6}$/.test(v)) throw new Error(label + ': ต้องเป็นรูปแบบ RO + ปี 4 หลัก + เดือน 01–12 + ลำดับ 6 หลัก เช่น RO202612000005');
+      return v;
+    case 'bill_moveout_items':
+      return JSON.stringify(moveOutCleanItems_(v, label));
+    case 'room_asset_prices':
+      return JSON.stringify(moveOutCleanPrices_(v, label));
     case 'bill_rb_horga_last':
       if (v && !/^RB\d{4}(0[1-9]|1[0-2])\d{6}$/.test(v)) throw new Error(label + ': ต้องเป็นรูปแบบ RB + ปี 4 หลัก + เดือน 01–12 + ลำดับ 6 หลัก เช่น RB202612000005');
       return v;

@@ -128,7 +128,8 @@ function billInvDoc_(p) {
   var paidMap = billPayPaidMap_(readRows_(SHEETS.BILL_PAYMENTS));
   var bills = [], skipped = [], warnings = [];
   draft.rooms.forEach(function (r) {
-    if (want && !want[r.room]) return;
+    if (want && !want[r.key]) return;
+    if (r.ended && r.status !== 'ออกแล้ว' && !want) return;                       // ร่างของผู้เช่าที่ย้ายออกแล้ว: เปิดดูเมื่อเลือกเองเท่านั้น
     if (r.status === 'ห้องว่าง') return;
     var issued = r.status === 'ออกแล้ว';
     if (!issued && r.status !== BILL_INV_READY) { skipped.push({ room: r.room, reason: r.reasons.join(' · ') || r.status }); return; }
@@ -140,7 +141,7 @@ function billInvDoc_(p) {
     var pay = billDocPay_(acc, remaining, r.room, !issued, issued && r.total > 0 && remaining <= 0);
     if (pay.warning) warnings.push(pay.warning);
     bills.push({
-      room: r.room, floor: r.floor, tenant: r.tenant, month: draft.month, usageMonth: draft.usageMonth,
+      room: r.room, key: r.key, ended: !!r.ended, floor: r.floor, tenant: r.tenant, month: draft.month, usageMonth: draft.usageMonth,
       isDraft: !issued, status: issued ? 'ออกแล้ว' : 'ร่าง', invoiceId: inv.id || '',
       docNo: issued ? inv.docNo : '', issueDate: issued ? inv.issueDate : draft.issueDateIfToday, dueDate: issued ? inv.dueDate : draft.dueDate,
       lines: r.lines, subtotal: r.subtotal, roundAdjust: r.roundAdjust, total: r.total, totalText: billBahtText_(r.total),
@@ -216,27 +217,42 @@ function moveInDoc_(p) {
     var r = findRow_(SHEETS.MOVEIN_RECEIPTS, String(id));
     if (!r) { skipped.push({ id: String(id), reason: 'ไม่พบใบนี้' }); return; }
     if (r.status === 'ยกเลิก' && !r.docNo) { skipped.push({ id: r.id, reason: 'ร่างที่ยกเลิกแล้ว ไม่มีเลขที่' }); return; }
+    if (r.kind === 'RO' && p.role !== ROLE.ADMIN) { skipped.push({ id: r.id, reason: 'ใบย้ายออก: ดูได้เฉพาะผู้ดูแล' }); return; }   // RO มีรายละเอียดการเงิน/ข้อมูลส่วนตัว — ผู้ดูแลเท่านั้น
     var notice = r.status === 'รอชำระ';
     var amount = Math.round(billNum_(r.amountSatang));
+    var roExtra = 0, roInfo = null;
+    if (r.kind === 'RO') {
+      var roMeta = billInvParse_(r.meta, {}) || {};
+      roExtra = Math.max(0, Math.round(billNum_(roMeta.extraDueSatang)));
+      var mt = function (x) { return x ? { before: x.before === undefined ? null : x.before, after: x.after === undefined ? null : x.after, units: x.units === undefined ? null : x.units } : null; };
+      roInfo = {                                    // ใบย้ายออก: เลขมิเตอร์ + สรุปเงินประกัน (ผู้ดูแลเท่านั้นถึงตรงนี้)
+        mode: String(roMeta.mode || ''), moveOutDate: String(roMeta.moveOutDate || ''), elec: mt(roMeta.elec), water: mt(roMeta.water),
+        depositSatang: Math.round(billNum_(roMeta.depositSatang)), deductedSatang: Math.round(billNum_(roMeta.deductedSatang)), fromDepositSatang: Math.round(billNum_(roMeta.fromDepositSatang)),
+        extraDueSatang: roExtra, extraPaid: roMeta.extraPaid === true, forfeitSatang: Math.round(billNum_(roMeta.forfeitSatang)), refundSatang: Math.round(billNum_(roMeta.refundSatang)),
+        deductedRc: Array.isArray(roMeta.deductedRc) ? roMeta.deductedRc.map(function (x) { return { docNo: String(x.docNo || ''), satang: Math.round(billNum_(x.satang)) }; }) : []
+      };
+    }
     var lines = billInvParse_(r.lines, []).map(function (l) { return { key: String(l.key || ''), label: String(l.label || ''), satang: Math.round(billNum_(l.satang)) }; });
     var acc = null;
     accounts.forEach(function (a) { if (r.accountId && String(a.id) === String(r.accountId)) acc = a; });
     var pay = null;
     if (notice) {
-      pay = billDocPay_(billDocPickAccount_(accounts, billRooms[String(r.room)] ? billRooms[String(r.room)].accountId : ''), amount, String(r.room), false, false);
-      if (pay.warning) warnings.push(pay.warning);
+      if (r.kind !== 'RO' || roExtra > 0) {                   // RO ร่าง: QR ตามยอดเรียกเก็บเพิ่มเท่านั้น (ไม่มียอด = ไม่มี QR)
+        pay = billDocPay_(billDocPickAccount_(accounts, billRooms[String(r.room)] ? billRooms[String(r.room)].accountId : ''), r.kind === 'RO' ? roExtra : amount, String(r.room), false, false);
+        if (pay.warning) warnings.push(pay.warning);
+      }
     }
     var room = findRow_(SHEETS.ROOMS, String(r.room), 'room');
     receipts.push({
       id: r.id, kind: r.kind, docNo: String(r.docNo || ''), status: r.status, cancelled: r.status === 'ยกเลิก', notice: notice,
-      title: r.kind === 'RB' ? (notice ? 'ใบแจ้งยอดค่าจอง' : 'ใบเสร็จรับเงิน (ค่าจองห้อง)') : (notice ? 'ใบแจ้งยอดแรกเข้า' : (r.kind === 'RD' ? 'ใบรับเงินประกัน' : 'ใบเสร็จรับเงิน (แรกเข้า)')),
-      room: String(r.room), tenant: r.kind === 'RB' ? (p.role === ROLE.ADMIN ? String(r.payer || '') : horgaMaskName_(r.payer)) : (room ? String(room.tenant || room.name || '') : ''), bookingId: String(r.bookingId || ''), payer: r.kind === 'RB' && p.role !== ROLE.ADMIN ? horgaMaskName_(r.payer) : String(r.payer || ''),
+      title: r.kind === 'RO' ? (notice ? 'ใบแจ้งยอดย้ายออก' : 'ใบเสร็จรับเงิน (ย้ายออก)') : r.kind === 'RB' ? (notice ? 'ใบแจ้งยอดค่าจอง' : 'ใบเสร็จรับเงิน (ค่าจองห้อง)') : (notice ? 'ใบแจ้งยอดแรกเข้า' : (r.kind === 'RD' ? 'ใบรับเงินประกัน' : 'ใบเสร็จรับเงิน (แรกเข้า)')),
+      room: String(r.room), tenant: r.kind === 'RO' ? String(r.payer || '') : r.kind === 'RB' ? (p.role === ROLE.ADMIN ? String(r.payer || '') : horgaMaskName_(r.payer)) : (room ? String(room.tenant || room.name || '') : ''), bookingId: String(r.bookingId || ''), payer: r.kind === 'RB' && p.role !== ROLE.ADMIN ? horgaMaskName_(r.payer) : String(r.payer || ''),
       payDate: String(r.payDate || ''), forMonth: String(r.forMonth || ''), lines: lines, amount: amount, amountText: billBahtText_(amount),
       remainingSatang: amount, paidSatang: 0, pay: pay,
       channel: String(r.channel || ''), accountName: acc ? String(acc.accountName || '') : '', bank: acc ? String(acc.bank || '') : '',
       replacesDocNo: String(r.replacesDocNo || ''),
       cancelReason: r.status === 'ยกเลิก' ? String(r.cancelReason || '') : '', cancelledAt: r.status === 'ยกเลิก' ? String(r.cancelledAt || '') : '',
-      note: String(r.note || ''), receiver: String(vals.bill_signer || '')
+      note: String(r.note || ''), receiver: String(vals.bill_signer || ''), roInfo: roInfo
     });
   });
   var header = billDocHeader_(vals);

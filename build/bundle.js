@@ -13,7 +13,7 @@ const SRC = path.join(ROOT, 'src');
 const GS_ORDER = ['Config.gs','Util.gs','Setup.gs','Users.gs','Auth.gs','Settings.gs','Drive.gs','Ocr.gs',
                   'Seed.gs','Finance.gs','Migrate.gs',
                   'Backup.gs','Debt.gs','Purchase.gs','Maintenance.gs','Building.gs',
-                  'Dashboard.gs','BillCalc.gs','BillSettings.gs','BillMeterCalc.gs','BillMeters.gs','BillInvoices.gs','BillPayments.gs','BillReport.gs','BillPromptPay.gs','BillDoc.gs','HorgaImport.gs','Tenancy.gs','Contract.gs','Booking.gs','BookingCalendar.gs','MoveIn.gs','MoveInWizard.gs','RoomCondition.gs','TenantDocs.gs','Sign.gs','Api.gs','Sync.gs','Notify.gs','Web.gs'];
+                  'Dashboard.gs','BillCalc.gs','BillSettings.gs','BillMeterCalc.gs','BillMeters.gs','BillInvoices.gs','BillPayments.gs','BillReport.gs','BillPromptPay.gs','BillDoc.gs','HorgaImport.gs','Tenancy.gs','Contract.gs','Booking.gs','BookingCalendar.gs','MoveIn.gs','MoveOut.gs','MoveInWizard.gs','RoomCondition.gs','TenantDocs.gs','Sign.gs','Api.gs','Sync.gs','Notify.gs','Web.gs'];
 
 const read = p => fs.readFileSync(p, 'utf8');
 const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ');

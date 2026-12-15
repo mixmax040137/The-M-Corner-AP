@@ -365,6 +365,7 @@ export class MCornerAP {
         if (next && Date.now() >= next) await this.billBackupRun({});
       }
     } catch (e) { console.error('billBackup:', e && e.stack || e); }
+    try { if (this.paired() && this.app.tenancyAutoEnd() > 0) this.commit(); } catch (e) { console.error('tenancyAutoEnd:', e && e.stack || e); }   // ผู้เช่าที่ถึงวันย้ายออกแล้ว → จบการเข้าพัก (idempotent)
     try { if (this.paired()) this.cleanupPrivateBlobs(); } catch (e) { console.error('cleanupPrivateBlobs:', e && e.stack || e); }   // รูปบัตรกำพร้า: ล้างทุกรอบ alarm ไม่ต้องรอสำรอง Drive สำเร็จ
     try { await this.armBackup(true); } catch (e) { /* ตอนทดสอบไม่มี alarm */ }
   }

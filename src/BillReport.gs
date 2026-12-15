@@ -30,6 +30,7 @@ function billReportSources_() {
     horgaReceipts: readRows_(SHEETS.HORGA_RECEIPTS),
     moveIns: readRows_(SHEETS.MOVEIN_RECEIPTS),
     bookings: readRows_(SHEETS.BOOKINGS),
+    tenancies: readRows_(SHEETS.TENANCIES),
     rooms: readRows_(SHEETS.ROOMS),
     building: billBuildingValues_()
   };
@@ -224,7 +225,7 @@ function billReportUtility_(p) {
  * ยกเลิกใบเสร็จ = ลบแถว Finance (billPayCancel_) · กันตกค้างอีกชั้น: ข้ามแถวที่รหัสตรงกับ financeId ของใบที่ยกเลิก
  * (ใบที่ไม่มี financeId ใช้เลข RC ต้นหมายเหตุ + ต้องเป็นรายรับค่าเช่า) · รายรับที่พิมพ์เองและหมายเหตุขึ้นต้นเลข RC ไม่ถูกข้าม
  */
-function billReportCashCalc_(month, finRows, payRows, moveIns, bookings) {
+function billReportCashCalc_(month, finRows, payRows, moveIns, bookings, tenancies) {
   var cancelledFin = {}, cancelledNoFin = {};
   // RI (เฟส 2c) ลงชีต Finance เหมือน RC → ใช้กฎเดียวกัน (ใบ RI ที่ยกเลิก = ข้ามแถวรายรับของมัน) · ไม่อ่าน MoveInReceipts มานับเป็นรายรับซ้ำ
   payRows.concat((moveIns || []).filter(function (m) { return m.kind === 'RI'; })).forEach(function (r) {
@@ -232,13 +233,16 @@ function billReportCashCalc_(month, finRows, payRows, moveIns, bookings) {
     if (r.financeId) cancelledFin[String(r.financeId)] = true;       // รู้รหัสรายรับ → ข้ามเฉพาะแถวนั้น
     else cancelledNoFin[String(r.docNo)] = true;                     // ไม่มีรหัส → ใช้เลข RC ในหมายเหตุ + ต้องเป็นรายรับค่าเช่า
   });
-  var items = [], skipped = 0;
+  var items = [], skipped = 0, nc = [], ncTotal = 0;
   finRows.forEach(function (f) {
     var d = String(f.date || '').slice(0, 10);
     if (d.slice(0, 7) !== month) return;
     var m = /^(R[CI]\d{12})\b/.exec(String(f.note || ''));
     if (cancelledFin[String(f.id)] || (m && cancelledNoFin[m[1]] && f.flow === 'รายรับ' && f.kind === 'รายรับค่าเช่า')) { skipped++; return; }
     var amt = bahtToSatang_(f.amount), isIn = f.flow === 'รายรับ';
+    if (isIn && String(f.channel || '') === MOVEOUT_DEDUCT_CHANNEL) {      // หักจากเงินประกัน (เฟส 2e): เป็นรายรับแต่ไม่ใช่เงินสดเข้า → แยกบรรทัด ไม่รวมยอดเงินสด/ยอดคงเหลือ
+      nc.push({ id: f.id, date: d, desc: String(f.kind || '') + (f.note ? ' · ' + String(f.note) : ''), satang: amt }); ncTotal += amt; return;
+    }
     items.push({ id: f.id, date: d, desc: String(f.kind || '') + (f.note ? ' · ' + String(f.note) : ''), flow: isIn ? 'in' : 'out', inSatang: isIn ? amt : 0, outSatang: isIn ? 0 : amt });
   });
   items.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });      // วันเดียวกันคงลำดับที่บันทึก (sort เสถียร)
@@ -274,14 +278,54 @@ function billReportCashCalc_(month, finRows, payRows, moveIns, bookings) {
     bkrTotal += a;
   });
   bkr.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
-  return { month: month, days: days, totalIn: tin, totalOut: tout, balance: bal, skippedCancelled: skipped, empty: items.length === 0, deposits: { items: dep, total: depTotal, note: 'เงินประกันรับ (ไม่นับเป็นรายรับ — ไม่รวมในยอดข้างบน)' },
+  // ย้ายออก (เฟส 2e): ใบ RO ที่ออกแล้วในเดือนนี้ (ข้อมูลประกอบ — ตัวเงินจริงอยู่ใน Finance ข้างบนแล้ว)
+  var mo = [], moSum = { amount: 0, fromDeposit: 0, extraDue: 0, forfeit: 0, refund: 0, refundPaid: 0 };
+  (moveIns || []).forEach(function (r) {
+    if (r.kind !== 'RO' || r.status !== 'ออกแล้ว' || String(r.payDate || '').slice(0, 7) !== month) return;
+    var mt = billInvParse_(r.meta, {}) || {}, rf = mt.refund && mt.refund.date ? Math.round(billNum_(mt.refundSatang)) : 0;
+    var it = { date: String(r.payDate).slice(0, 10), docNo: String(r.docNo), room: String(r.room), tenant: String(r.payer || ''), mode: String(mt.mode || ''), amount: Math.round(billNum_(r.amountSatang)),
+      fromDeposit: Math.round(billNum_(mt.fromDepositSatang)), extraDue: Math.round(billNum_(mt.extraDueSatang)), extraPaid: mt.extraPaid === true, forfeit: Math.round(billNum_(mt.forfeitSatang)), refund: Math.round(billNum_(mt.refundSatang)), refundPaid: rf, refundDate: mt.refund ? String(mt.refund.date || '') : '' };
+    mo.push(it);
+    ['amount', 'fromDeposit', 'extraDue', 'forfeit', 'refund', 'refundPaid'].forEach(function (k) { moSum[k] += it[k]; });
+  });
+  mo.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : (a.docNo < b.docNo ? -1 : 1); });
+  // เงินประกัน: รับ (RD) / หัก (RC หักเงินประกัน + RO) / ยึด / คืน ในเดือนนี้ + ยอดที่ยังถืออยู่ถึงสิ้นเดือน (ทั้งหมดสะสม)
+  var monthEnd = month + '-31', monthOf = function (d) { return String(d || '').slice(0, 7) === month; };
+  var heldIn = 0, heldOut = 0, dedRc = 0, dedRcM = 0;
+  (moveIns || []).forEach(function (r) {
+    if (r.status !== 'ออกแล้ว' || String(r.payDate || '') > monthEnd) return;
+    if (r.kind === 'RD') heldIn += moveInRowDeposit_(r);
+    if (r.kind === 'RO') { var q = billInvParse_(r.meta, {}) || {}; heldOut += Math.round(billNum_(q.fromDepositSatang)) + Math.round(billNum_(q.forfeitSatang)) + (q.refund && q.refund.date && String(q.refund.date) <= monthEnd ? Math.round(billNum_(q.refundSatang)) : 0); }
+  });
+  // การเข้าพักที่ไม่มี RD ออกแล้ว: เงินประกันตามข้อมูลการเข้าพัก (กฎเดียวกับ moveOutDeposit_ → ตัวเลขตรงกับหน้าย้ายออก)
+  var hasRd = {};
+  var hasRo = {};
+  (moveIns || []).forEach(function (r) { if (r.kind === 'RD' && r.status === 'ออกแล้ว') hasRd[String(r.tenancyId)] = true; if (r.kind === 'RO' && r.status === 'ออกแล้ว') hasRo[String(r.tenancyId)] = true; });
+  (tenancies || []).forEach(function (t) {
+    if (hasRd[String(t.id)] || (t.status !== TENANCY_ACTIVE && !hasRo[String(t.id)])) return;      // ที่จบการเข้าพักโดยไม่มีใบย้ายออก = ไม่ทราบว่าคืนแล้วหรือยัง → ไม่นับ
+    var from = String(t.moveInDate || t.contractStart || '').slice(0, 10);
+    if (from && from > monthEnd) return;
+    heldIn += Math.max(0, Math.round(billNum_(t.depositSatang)));
+  });
+  (payRows || []).forEach(function (p) {
+    if (p.status !== 'ยืนยันแล้ว' || String(p.channel || '') !== MOVEOUT_DEDUCT_CHANNEL || String(p.payDate || '') > monthEnd) return;
+    var a = Math.round(billNum_(p.amountSatang !== undefined ? p.amountSatang : p.amount)); dedRc += a; if (monthOf(p.payDate)) dedRcM += a;
+  });
+  var depositSummary = { received: depTotal, deducted: dedRcM + moSum.fromDeposit, deductedBills: dedRcM, deductedRo: moSum.fromDeposit, forfeited: moSum.forfeit, refunded: 0, stillHeld: Math.max(0, heldIn - heldOut - dedRc) };
+  (moveIns || []).forEach(function (r) {
+    if (r.kind !== 'RO' || r.status !== 'ออกแล้ว') return;
+    var q = billInvParse_(r.meta, {}) || {};
+    if (q.refund && monthOf(q.refund.date)) depositSummary.refunded += Math.round(billNum_(q.refundSatang));
+  });
+  return { month: month, moveOuts: { items: mo, sum: moSum, note: 'ใบย้ายออก (RO) ที่ออกแล้วในเดือนนี้ — ข้อมูลประกอบ ยอดเงินจริงอยู่ในรายงานเงินสดแล้ว' }, depositSummary: depositSummary, days: days, totalIn: tin, totalOut: tout, balance: bal, skippedCancelled: skipped, empty: items.length === 0, deposits: { items: dep, total: depTotal, note: 'เงินประกันรับ (ไม่นับเป็นรายรับ — ไม่รวมในยอดข้างบน)' },
+    depositDeducted: { items: nc.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; }), total: ncTotal, note: 'หักจากเงินประกัน (เป็นรายรับ แต่ไม่ใช่เงินสดเข้า — ไม่รวมในยอดเงินสดข้างบน)' },
     bookingFees: { items: bkf, total: bkfTotal, note: 'ค่าจองรับ (ไม่นับเป็นรายรับ — ไม่รวมในยอดข้างบน)' },
     bookingRefunds: { items: bkr, total: bkrTotal, note: 'คืนค่าจอง (ไม่นับเป็นรายจ่าย — ไม่รวมในยอดข้างบน) · ค่าจองที่ยึดลงรายรับอื่น ๆ แล้ว นับอยู่ในยอดข้างบน' } };
 }
 
 function billReportCash_(p) {
   var month = billReportMonth_(p && p.month), s = billReportSources_();
-  var out = billReportCashCalc_(month, s.finance, s.payments, s.moveIns, s.bookings);
+  var out = billReportCashCalc_(month, s.finance, s.payments, s.moveIns, s.bookings, s.tenancies);
   // ใบเสร็จของเดือนนี้ที่แถวรายรับถูกแก้/ลบนอกระบบ (ซิงก์จาก Apps Script รุ่นเก่า) → เตือน ไม่ปฏิเสธ
   var drift = billPayFinanceDriftCalc_(s.payments, s.finance, s.moveIns, billBookingRows_()).filter(function (d) { return d.payDate.slice(0, 7) === month; });
   out.financeDrift = drift;
@@ -414,6 +458,13 @@ function billReportTaxCalc_(year, invRows, payRows, services, threshold, horgaRe
       return;
     }
     exc.total += amt; exc.months[m] += amt; exc.byPrefix[pre] = (exc.byPrefix[pre] || 0) + amt;
+  });
+  // ใบย้ายออกของระบบใหม่ (RO ที่ออกแล้ว) — จัดกลุ่มเดียวกับ RO จาก Horga: ไม่นับเข้าเกณฑ์ VAT แสดงยอดแยกให้ตรวจกับนักบัญชี
+  (moveIns || []).forEach(function (mv) {
+    if (mv.kind !== 'RO' || mv.status !== 'ออกแล้ว' || String(mv.payDate || '').slice(0, 4) !== year) return;
+    var m = Number(String(mv.payDate).slice(5, 7)) - 1, amt = Math.round(billNum_(mv.amountSatang));
+    if (!(m >= 0 && m < 12) || !amt) return;
+    exc.total += amt; exc.months[m] += amt; exc.byPrefix.RO = (exc.byPrefix.RO || 0) + amt;
   });
   var rank = function (g) { var i = tagOpts.indexOf(g); return i >= 0 ? i : g === BILL_RPT_HORGA_RENT_GROUP ? 8 : g === BILL_RPT_HORGA_GROUP ? 9 : g === BILL_RPT_LATE_GROUP ? 10 : g === BILL_RPT_CREDIT_GROUP ? 11 : 12; };
   groups.sort(function (a, b) { return rank(a) - rank(b); });

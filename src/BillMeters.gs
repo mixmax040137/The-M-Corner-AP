@@ -105,6 +105,13 @@ function billMeterRound_(kind, month, role) {
     pts.forEach(function (p) {
       if (p.type === 'ประจำเดือน' && billMeterHasValue_(p.value) && String(p.month) < month && (!lastMonthly || String(p.month) > String(lastMonthly.month))) lastMonthly = p;
     });
+    var movedOut = null;                                  // เลขตอนย้ายออก (เฟส 2e) ที่ใหม่กว่าเลขประจำเดือนล่าสุด = ฐานเทียบเลขตั้งต้นของผู้เช่าใหม่
+    pts.forEach(function (p) {
+      if (p.type !== 'ย้ายออก' || !billMeterHasValue_(p.value) || String(p.month) > month) return;
+      if (lastMonthly && String(p.month) <= String(lastMonthly.month)) return;
+      if (!movedOut || String(p.readAt || '') > String(movedOut.readAt || '')) movedOut = p;
+    });
+    if (movedOut) lastMonthly = movedOut;
     var startDiff = null;
     if (start && billMeterHasValue_(start.value) && lastMonthly && Number(start.value) !== Number(lastMonthly.value)) startDiff = Number(start.value) - Number(lastMonthly.value);
     var warnings = billMeterRoomWarnings_(info, { occupied: occupied, history: history, spikePct: settings.spikePct, spikeMin: settings.spikeMin, vacantMax: settings.vacantMax, startDiff: startDiff });
@@ -159,6 +166,7 @@ function billMeterSaveRoom_(room, list, mine, roomRow, by) {
     var kind = String(e.kind || '').trim(), month = billMeterCheckMonth_(e.month), type = String(e.type || '').trim();
     if (BILL_METER_KINDS.indexOf(kind) < 0) throw new Error('ชนิดมิเตอร์: ต้องเป็น ไฟ หรือ น้ำ');
     if (BILL_METER_TYPES.indexOf(type) < 0) throw new Error('ชนิดจุดที่อ่าน ไม่ถูกต้อง: ' + type);
+    if (type === 'ย้ายออก') throw new Error('เลขตอนย้ายออกระบบบันทึกให้จากใบย้ายออก (RO) — แก้ที่ใบย้ายออกของห้องนั้น');
     var value = billMeterCleanInt_(e.value, 'เลขบนมิเตอร์');
     var rollover = billMeterCleanInt_(e.rolloverAt, 'เลขที่วนกลับเป็น 0');
     if (rollover !== null && value === null) throw new Error('เลขที่วนกลับเป็น 0 ใช้ได้เมื่อมีเลขเดือนนี้เท่านั้น');
@@ -263,7 +271,7 @@ function billMeterSortedPts_(work, kind) {
   work.forEach(function (p) {
     var ti = BILL_METER_TYPES.indexOf(p.type);
     if (p.kind !== kind || ti < 0 || !billMeterHasValue_(p.value)) return;
-    list.push({ p: p, key: String(p.month) + '|' + ti });
+    list.push({ p: p, key: billMeterSortKey_(p) });
   });
   list.sort(function (a, b) { return a.key < b.key ? -1 : a.key > b.key ? 1 : 0; });
   return list;
@@ -369,6 +377,7 @@ function deleteBillMeter_(p) {
   if (!reason) throw new Error('ต้องใส่เหตุผลที่ลบเลขมิเตอร์');
   var found = findRow_(SHEETS.BILL_METERS, p.id);
   if (!found) throw new Error('ไม่พบเลขมิเตอร์: ' + p.id);
+  if (found.type === 'ย้ายออก') throw new Error('เลขตอนย้ายออกลบเองไม่ได้ — ยกเลิกใบย้ายออก (RO) ของห้องนั้นแทน');
   var allRows = readRows_(SHEETS.BILL_METERS);
   var victims = billMeterVictims_(found, allRows);
   var block = billMeterDeleteBlock_(found, allRows, victims);

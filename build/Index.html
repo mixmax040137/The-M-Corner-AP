@@ -1481,7 +1481,7 @@ button.sync-pill:active{transform:translateY(1px)}
 .bk-t .bk-room{position:sticky;left:0;z-index:2;background:var(--surface);min-width:52px;padding:4px 6px;font-weight:600}
 .bk-t .bk-d{min-width:24px;padding:3px 0;font-weight:500;color:var(--muted)}
 .bk-t .bk-c{min-width:24px;height:24px;cursor:pointer}
-.bk-v{background:var(--ok-soft)}.bk-b{background:#f4d35e}.bk-o{background:var(--info-soft);box-shadow:inset 0 0 0 99px rgba(11,111,164,.28)}.bk-e{background:var(--warn-2)}
+.bk-v{background:var(--ok-soft)}.bk-b{background:#f4d35e}.bk-o{background:var(--info-soft);box-shadow:inset 0 0 0 99px rgba(11,111,164,.28)}.bk-e{background:var(--warn-2)}.bk-m{background:#c7a6e6;box-shadow:inset 0 0 0 99px rgba(120,60,170,.22)}
 .bk-t .bk-today{outline:2px solid var(--brand);outline-offset:-2px}
 .bk-f{display:flex;flex-direction:column;gap:4px;font-size:13px}.bk-f.full{grid-column:1/-1}
 .bk-form .inp,.bk-form .sel,.bk-form .ta{width:100%;max-width:100%;box-sizing:border-box}
@@ -1499,6 +1499,7 @@ button.sync-pill:active{transform:translateY(1px)}
 .tn-ack{display:flex;gap:8px;align-items:flex-start;font-size:13px}
 .tnr-pane{min-width:0}
 .tnr-pane[hidden]{display:none}
+#tnmoHost{min-width:0;overflow-wrap:anywhere}#tnmoHost .tn-tools label{display:flex;gap:6px;align-items:center;flex-wrap:wrap}#tnmoHost .fgrid{margin:6px 0}#tnmoHost .fgrid .inp{width:100%;min-width:0}#tnmoLines .inp{min-width:110px;width:100%}#tnmoLines td:last-child{width:1%;white-space:nowrap}#tnmoHost .tn-tools .btn{max-width:100%;white-space:normal}
 .tnr-mm{margin-bottom:10px}
 </style>
 </head>
@@ -6676,7 +6677,9 @@ function bsInfoGroups(d){
       { key:'bill_rd_horga_last', label:'เลขใบรับเงินประกัน (RD) ล่าสุดจาก Horga', full:true,
         hint:'กรอกเฉพาะตอนย้ายมารับเงินประกันกลางเดือน เช่น RD202612000005 (ใช้กับเดือนที่รับเงินเดือนนั้นเท่านั้น) · ไม่เคยออกที่ Horga เว้นว่างไว้' },
       { key:'bill_rb_horga_last', label:'เลขใบเสร็จค่าจองห้อง (RB) ล่าสุดจาก Horga', full:true,
-        hint:'กรอกเฉพาะตอนย้ายมารับค่าจองกลางเดือน เช่น RB202612000005 (ใช้กับเดือนที่รับเงินเดือนนั้นเท่านั้น) · ไม่เคยออกที่ Horga เว้นว่างไว้' }
+        hint:'กรอกเฉพาะตอนย้ายมารับค่าจองกลางเดือน เช่น RB202612000005 (ใช้กับเดือนที่รับเงินเดือนนั้นเท่านั้น) · ไม่เคยออกที่ Horga เว้นว่างไว้' },
+      { key:'bill_ro_horga_last', label:'เลขใบย้ายออก (RO) ล่าสุดจาก Horga', full:true,
+        hint:'กรอกเฉพาะตอนย้ายมาออกใบย้ายออกกลางเดือน เช่น RO202612000005 (ใช้กับเดือนที่ออกใบเดือนนั้นเท่านั้น) · ไม่เคยออกที่ Horga เว้นว่างไว้' }
     ] },
     { id:'text', title:'📝 ข้อความบนบิล', fields:[
       { key:'bill_copy_mode',      label:'รูปแบบต้นฉบับ/สำเนา', type:'select', options: (d && d.copyModes) || [], blank:false, full:true },
@@ -6692,7 +6695,15 @@ function bsInfoGroups(d){
     { id:'assets', title:'🛏️ รายการทรัพย์สินในห้อง', fields:[
       { key:'room_asset_items', label:'รายการทรัพย์สิน (หนึ่งรายการต่อหนึ่งบรรทัด)', type:'textarea', full:true,
         hint:'ใช้ในบันทึกสภาพห้องแนบท้ายสัญญา · เพิ่ม/ลบ/แก้ชื่อได้เอง · ใบที่บันทึกไปแล้วไม่เปลี่ยนตาม',
-        show: function(v){ return rmcItemsToLines(v).split('\n').filter(Boolean).length + ' รายการ: ' + rmcItemsToLines(v).split('\n').filter(Boolean).join(' · '); } }
+        show: function(v){ return rmcItemsToLines(v).split('\n').filter(Boolean).length + ' รายการ: ' + rmcItemsToLines(v).split('\n').filter(Boolean).join(' · '); } },
+      { key:'room_asset_prices', label:'ค่าปรับทรัพย์สินเสียหาย (หนึ่งรายการต่อหนึ่งบรรทัด: ชื่อทรัพย์สิน | ราคา บาท)', type:'textarea', full:true,
+        hint:'ใช้เติมราคาในใบย้ายออกเมื่อทรัพย์สินเสียหาย/หาย · ชื่อต้องตรงกับรายการด้านบน · ไม่ใส่ = 0 บาท · แก้ราคาในใบย้ายออกแต่ละใบได้อีก',
+        show: function(v){ var n = bsPriceLinesOf(v).split('\n').filter(Boolean).length; return n ? n + ' รายการ' : 'ยังไม่ตั้งราคา'; } }
+    ] },
+    { id:'moveout', title:'🚪 ใบย้ายออก', fields:[
+      { key:'bill_moveout_items', label:'รายการค่าใช้จ่ายตอนย้ายออก (หนึ่งรายการต่อหนึ่งบรรทัด: ชื่อ | ราคา บาท)', type:'textarea', full:true,
+        hint:'เช่น ค่าทำความสะอาด | 500 · ใช้เป็นปุ่มเติมรายการในใบย้ายออก · เพิ่ม/ลบ/แก้ชื่อและราคาได้เอง · แก้ราคาในใบย้ายออกแต่ละใบได้อีก',
+        show: function(v){ return bsPriceLinesOf(v).split('\n').filter(Boolean).join(' · '); } }
     ] },
     { id:'booking', title:'📅 การจองห้อง', fields:[
       { key:'bill_booking_fee_default', label:'ค่าจองห้องเริ่มต้น (บาท)', type:'number', full:true,
@@ -6703,6 +6714,16 @@ function bsInfoGroups(d){
         show: function(v){ return rmcItemsToLines(v).split('\n').filter(Boolean).join(' · '); } }
     ] }
   ];
+}
+
+/** ค่าตั้งแบบ "ชื่อ | ราคา": JSON (อาร์เรย์ {label,baht} หรืออ็อบเจ็กต์ {ชื่อ: บาท}) → หนึ่งบรรทัดต่อรายการ (เซิร์ฟเวอร์รับได้ทั้งสองแบบ) */
+function bsPriceLinesOf(v){
+  var s = String(v == null ? '' : v), data = null;
+  var c = s.replace(/^\s+/, '').charAt(0);
+  if (c === '[' || c === '{') { try { data = JSON.parse(s); } catch (e) { data = null; } }
+  if (!data) return s;
+  var list = Array.isArray(data) ? data : Object.keys(data).map(function(k){ return { label: k, baht: data[k] }; });
+  return list.map(function(x){ return String(x.label) + ' | ' + (x.baht == null ? 0 : x.baht); }).join('\n');
 }
 
 BS_VIEWS.info = function(d){
@@ -6769,6 +6790,8 @@ function bsFormInfo(id){
   });
   var formVals = Object.assign({}, d.building || {});
   if (formVals.bill_booking_channels != null) formVals.bill_booking_channels = rmcItemsToLines(formVals.bill_booking_channels);
+  if (formVals.bill_moveout_items != null) formVals.bill_moveout_items = bsPriceLinesOf(formVals.bill_moveout_items);
+  if (formVals.room_asset_prices != null) formVals.room_asset_prices = bsPriceLinesOf(formVals.room_asset_prices);
   if (formVals.room_asset_items != null) formVals.room_asset_items = rmcItemsToLines(formVals.room_asset_items);     // JSON → หนึ่งบรรทัดต่อรายการ (เซิร์ฟเวอร์รับได้ทั้งสองแบบ)
   openModal(g.title, fieldsHtml(specs, formVals), bsFormFoot('บันทึก'));
   document.getElementById('bsSave').onclick = function(){
@@ -9806,10 +9829,13 @@ function ivStep(n){ ivSetMonth(ivMonthAdd(IV.month, n)); }
 
 /* ---------------- ตัวช่วย ---------------- */
 
+/** รหัสแถว: ผู้เช่าปัจจุบัน = เลขห้อง · ผู้เช่าที่ย้ายออกแล้ว (บิลเดือนเดียวกัน) = ห้อง|การเข้าพัก */
+function ivKey(r){ return String(r.key || r.room); }
 function ivRoom(room){
   var rows = (IV.data && IV.data.rooms) || [];
-  return rows.filter(function(r){ return String(r.room) === String(room); })[0] || null;
+  return rows.filter(function(r){ return ivKey(r) === String(room); })[0] || null;
 }
+function ivSaveArgs(r){ return r && r.ended ? { room: r.room, tenancyId: r.tenancyId } : { room: r ? r.room : '' }; }
 function ivCanEdit(){ return !!(IV.data && IV.data.canEdit); }
 function ivIsAdmin(){ return !!(S.boot && S.boot.isAdmin); }
 /** สตางค์ → ข้อความบาท (แสดงผลอย่างเดียว) */
@@ -9823,7 +9849,7 @@ function ivBadge(r){
   var cls = { 'พร้อมออก': 'ok', 'ไม่สมบูรณ์': 'warn', 'ออกแล้ว': 'info', 'ห้องว่าง': 'mute' }[r.status] || 'mute';
   return '<span class="b ' + cls + '">' + esc(r.status) + '</span>';
 }
-function ivReady(d){ return d.rooms.filter(function(r){ return r.status === 'พร้อมออก'; }); }
+function ivReady(d){ return d.rooms.filter(function(r){ return r.status === 'พร้อมออก' && !r.ended; }); }      // แถวผู้เช่าที่ย้ายออกแล้ว: ไม่ติ๊กให้เอง ต้องกดออกเป็นรายใบ
 function ivRerender(){
   if (S.page !== 'invoices' || !IV.data) return;
   var view = document.getElementById('view'), y = window.scrollY || 0;
@@ -9902,7 +9928,7 @@ function ivRowMatch(r){
 function ivApplyFilter(){
   if (!IV.data) return;
   var n = 0, byRoom = {};
-  IV.data.rooms.forEach(function(r){ byRoom[String(r.room)] = ivRowMatch(r); });
+  IV.data.rooms.forEach(function(r){ byRoom[ivKey(r)] = ivRowMatch(r); });
   Array.prototype.forEach.call(document.querySelectorAll('#view .iv-row'), function(el){
     var ok = !!byRoom[el.getAttribute('data-room')];
     el.hidden = !ok;
@@ -9955,10 +9981,10 @@ function ivRowNote(r){
 }
 
 function ivRow(r){
-  var room = String(r.room), vac = r.status === 'ห้องว่าง';
+  var room = ivKey(r), vac = r.status === 'ห้องว่าง';
   var total = vac ? '–' : ivSign(r.total);
   return '<div class="iv-row' + (vac ? ' vac' : '') + ' st-' + (r.status === 'พร้อมออก' ? 'ready' : r.status === 'ไม่สมบูรณ์' ? 'bad' : r.status === 'ออกแล้ว' ? 'done' : 'vac') + '" data-room="' + esc(room) + '">' +
-    '<div class="iv-c iv-no"><b>' + esc(room) + '</b></div>' +
+    '<div class="iv-c iv-no"><b>' + esc(r.room) + '</b>' + (r.ended ? '<div class="faint fs12">ผู้เช่าเดิม</div>' : '') + '</div>' +
     '<div class="iv-c iv-tn">' + (r.tenant ? esc(r.tenant) : '<span class="muted">–</span>') + '</div>' +
     '<div class="iv-c iv-dn" data-l="เลขที่เอกสาร">' + (r.status === 'ออกแล้ว' && r.invoice && r.invoice.docNo ? '<b>' + esc(r.invoice.docNo) + '</b>' : '<span class="muted">–</span>') + '</div>' +
     '<div class="iv-c iv-tt r" data-l="ยอดรวม (บาท)"><b>' + total + '</b></div>' +
@@ -9987,6 +10013,7 @@ function ivPrintHtml(d){
         '<td class="r">' + (vac ? '' : ivSign(r.total)) + '</td><td>' + esc(r.status) + '</td><td>' + (r.status === 'ออกแล้ว' && r.invoice ? (r.invoice.sentAt ? 'ส่งแล้ว ' + esc(ivSentLabel(r.invoice.sentAt)) : 'ยังไม่ส่ง') : '') + '</td></tr>';
     }).join('') +
     '</tbody><tfoot><tr><td colspan="3"><b>รวม (พร้อมออก + ออกแล้ว)</b></td><td class="r"><b>' + ivMoney(d.summary.totalSatang) + '</b></td><td></td><td></td></tr></tfoot></table>' +
+    (d.summary.ended && (d.summary.ended.ready || d.summary.ended.issued || d.summary.ended.incomplete) ? '<div class="iv-hint">แถว "ผู้เช่าเดิม" (ออกจากห้องแล้ว) แยกนับ: พร้อมออก ' + d.summary.ended.ready + ' · ออกแล้ว ' + d.summary.ended.issued + ' · ไม่สมบูรณ์ ' + d.summary.ended.incomplete + ' (ยอด ' + ivMoney(d.summary.ended.totalSatang) + ' บาท — ไม่รวมในยอดข้างบน)</div>' : '') +
   '</div>';
 }
 function ivPrint(){
@@ -10063,9 +10090,9 @@ function ivLateHtml(r){
   if (!l || !(l.computedSatang > 0) || !ivEditable(r)) return '';
   return '<div class="bs-note mt8 iv-late" id="ivLate"><div>ค่าปรับชำระล่าช้า บิล ' + esc(l.srcDocNo) + ' · เลยกำหนด ' + l.days + ' วัน · คิดได้ <b>' + ivMoney(l.computedSatang) + '</b> บาท' + (l.paidOn ? ' (จ่ายครบเมื่อ ' + esc(l.paidOn) + ')' : ' (ยังไม่จ่ายครบ คิดถึงวันทำบิล)') + '</div>' +
     '<div class="iv-late-r"><label for="ivLateAmt">เรียกเก็บ (บาท)</label><input type="text" inputmode="decimal" class="inp" id="ivLateAmt" value="' + esc(ivAmtText(l.appliedSatang)) + '">' +
-    '<button type="button" class="btn sm" id="ivLateSave" onclick="ivLateSave(' + jsq(r.room) + ')">ใช้ยอดนี้</button>' +
-    '<button type="button" class="btn sm" id="ivLateWaive" onclick="ivLateSet(' + jsq(r.room) + ',0)">ยกเว้นทั้งหมด</button>' +
-    (l.reduced ? '<button type="button" class="btn sm" id="ivLateFull" onclick="ivLateSet(' + jsq(r.room) + ',' + l.computedSatang + ')">เรียกเต็มจำนวน</button>' : '') + '</div></div>';
+    '<button type="button" class="btn sm" id="ivLateSave" onclick="ivLateSave(' + jsq(ivKey(r)) + ')">ใช้ยอดนี้</button>' +
+    '<button type="button" class="btn sm" id="ivLateWaive" onclick="ivLateSet(' + jsq(ivKey(r)) + ',0)">ยกเว้นทั้งหมด</button>' +
+    (l.reduced ? '<button type="button" class="btn sm" id="ivLateFull" onclick="ivLateSet(' + jsq(ivKey(r)) + ',' + l.computedSatang + ')">เรียกเต็มจำนวน</button>' : '') + '</div></div>';
 }
 function ivLateSave(room){
   var t = String((document.getElementById('ivLateAmt') || {}).value || '').replace(/,/g, '').trim();
@@ -10075,7 +10102,7 @@ function ivLateSave(room){
 function ivLateSet(room, satang){
   if (ivDirty()) { toast('มีการแก้ที่ยังไม่ได้บันทึก — กด "บันทึกร่าง" ก่อนปรับค่าปรับ', 'err'); return; }
   var r = ivRoom(room);
-  callApi('billInv.setLate', { month: IV.month, room: room, satang: satang, base: r && r.invoice ? (r.invoice.updatedAt || '') : '' }).then(function(d){
+  callApi('billInv.setLate', Object.assign({ month: IV.month }, ivSaveArgs(r), { satang: satang, base: r && r.invoice ? (r.invoice.updatedAt || '') : '' })).then(function(d){
     if (d && d.conflict) { toast('มีคนแก้ร่างไปก่อนแล้ว — โหลดหน้าใหม่', 'err'); return load(); }
     IV.data = d; ivRerender(); ivOpen(room); toast('ปรับค่าปรับแล้ว', 'ok');
   }).catch(function(e){ toast(e.message || e, 'err'); });
@@ -10107,7 +10134,7 @@ function ivShowModal(){
   var foot = '<button type="button" class="btn" onclick="requestCloseModal()">ปิด</button>';
   if (edit) {
     foot += '<button type="button" class="btn" id="ivSave" onclick="ivSaveDraft()">บันทึกร่าง</button>';
-    foot += '<button type="button" class="btn pri" id="ivIssueOne" onclick="ivIssueOne(' + jsq(r.room) + ')"' + (r.status === 'พร้อมออก' || ivDirty() ? '' : ' disabled') + '>ออกบิลห้องนี้</button>';
+    foot += '<button type="button" class="btn pri" id="ivIssueOne" onclick="ivIssueOne(' + jsq(ivKey(r)) + ')"' + (r.status === 'พร้อมออก' || ivDirty() ? '' : ' disabled') + '>ออกบิลห้องนี้</button>';
   }
   if (r.status === 'ออกแล้ว' && inv && ivIsAdmin()) foot += '<button type="button" class="btn dgr" id="ivCancel" onclick="ivFormCancel(' + jsq(inv.id) + ')">ยกเลิกบิล</button>';
   openModal('ห้อง ' + r.room + ' · บิล ' + ivMonthLabel(r.month || IV.month), body, foot, true, ivBeforeClose);
@@ -10141,7 +10168,7 @@ function ivExtrasPayload(e){
 function ivPersist(){
   var e = IV.edit;
   if (!e || !ivDirty()) return Promise.resolve(true);
-  return callApi('billInv.saveDraft', { month: IV.month, room: e.room, extras: ivExtrasPayload(e), note: e.note, base: e.base }).then(function(res){
+  return callApi('billInv.saveDraft', Object.assign({ month: IV.month }, ivSaveArgs(ivRoom(e.room)), { extras: ivExtrasPayload(e), note: e.note, base: e.base })).then(function(res){
     if (res && res.conflict) { ivShowConflict(res); return false; }
     IV.data = res;
     var r = ivRoom(e.room);
@@ -10171,7 +10198,7 @@ function ivShowConflict(res){
     (cur.note ? '<div class="iv-note"><b>หมายเหตุตอนนี้:</b> ' + esc(cur.note).replace(/\n/g, '<br>') + '</div>' : '') +
     '<p class="muted">กด "โหลดข้อมูลล่าสุด" เพื่อดูของจริงแล้วแก้ใหม่ (ที่พิมพ์ไว้จะหายไป)</p>';
   IV.data = res.draft || IV.data;
-  var room = cur.room || (IV.edit && IV.edit.room);
+  var room = cur.key || cur.room || (IV.edit && IV.edit.room);
   IV.edit = null;
   openModal('มีคนแก้ไปก่อนแล้ว', body,
     '<button type="button" class="btn" onclick="closeModal();ivRerender()">ปิด</button>' +
@@ -10188,7 +10215,7 @@ function ivReloadRoom(room){
 /** ยอด (สตางค์) ที่เจ้าของเห็นบนจอ ส่งให้เซิร์ฟเวอร์ตรวจซ้ำก่อนออกเลข */
 function ivExpect(rooms){
   var m = {};
-  rooms.forEach(function(r){ m[r.room] = r.total; });
+  rooms.forEach(function(r){ m[ivKey(r)] = r.total; });
   return m;
 }
 function ivLateText(){
@@ -10197,7 +10224,7 @@ function ivLateText(){
 }
 function ivBases(rooms){
   var m = {};
-  rooms.forEach(function(r){ m[r.room] = r.invoice ? (r.invoice.updatedAt || '') : ''; });
+  rooms.forEach(function(r){ m[ivKey(r)] = r.invoice ? (r.invoice.updatedAt || '') : ''; });
   return m;
 }
 
@@ -10212,7 +10239,7 @@ function ivIssueOne(room){
     }
     confirmAction('ออกบิลห้อง ' + r.room + ' ยอด ' + ivMoney(r.total) + ' บาท? ออกแล้วแก้ไม่ได้ (ยกเลิกได้เฉพาะผู้ดูแล)' + ivLateText(), function(){
       IV.edit = null;
-      callApi('billInv.issue', { month: IV.month, rooms: [r.room], expect: ivExpect([r]), base: ivBases([r]) }).then(function(res){
+      callApi('billInv.issue', { month: IV.month, rooms: [ivKey(r)], expect: ivExpect([r]), base: ivBases([r]) }).then(function(res){
         ivAfterIssue(res);
       }, function(err){ toast(err.message || String(err), 'err'); });
     });
@@ -10225,7 +10252,7 @@ function ivIssueAll(){
   if (!ready.length) { toast('ไม่มีห้องที่พร้อมออก', 'err'); return; }
   var total = 0; ready.forEach(function(r){ total += r.total; });
   confirmAction('ออกบิล ' + ready.length + ' ห้อง ยอดรวม ' + ivMoney(total) + ' บาท? ออกแล้วแก้ไม่ได้ (ยกเลิกได้เฉพาะผู้ดูแล) · ห้องที่ไม่สมบูรณ์จะไม่ถูกออก' + ivLateText(), function(){
-    callApi('billInv.issue', { month: IV.month, rooms: ready.map(function(r){ return r.room; }), expect: ivExpect(ready), base: ivBases(ready) }).then(ivAfterIssue, function(err){ toast(err.message || String(err), 'err'); });
+    callApi('billInv.issue', { month: IV.month, rooms: ready.map(function(r){ return ivKey(r); }), expect: ivExpect(ready), base: ivBases(ready) }).then(ivAfterIssue, function(err){ toast(err.message || String(err), 'err'); });
   });
 }
 
@@ -10286,12 +10313,14 @@ var IDOC_FONT = 'Sarabun, "IBM Plex Sans Thai", "Noto Sans Thai", sans-serif';
 var IDOC_W = 1080;
 var IDOC_MAX_LINES_HALF = 7;
 
+/** รหัสระบุใบในหน้านี้: ใบแจ้งหนี้ = key (ห้อง หรือ ห้อง|การเข้าพัก ของผู้เช่าที่ย้ายออก) · ใบเสร็จ = รหัสใบ (เก็บใน room) */
+function idocId(b){ return b.key || b.room; }
 function idocOpen(month, rooms){
   var payload = { month: month };
   if (rooms) payload.rooms = rooms;
   return callApi('billInv.doc', payload).then(function(d){
     IDOC.kind = 'inv'; IDOC.data = d; IDOC.mode = 'a4'; IDOC.pngs = {}; IDOC.queue = null; IDOC.blobs = {}; IDOC.blobReady = {};
-    IDOC.pick = d.bills.length ? d.bills[0].room : '';
+    IDOC.pick = d.bills.length ? idocId(d.bills[0]) : '';
     return idocPreload(d);
   }).then(function(){ idocShow(); });
 }
@@ -10304,7 +10333,7 @@ function idocOpenReceipts(ids){
     });
     IDOC.kind = 'rcpt'; IDOC.data = { month: '', header: d.header, bills: bills, skipped: d.skipped || [], warnings: d.warnings || [] };
     IDOC.mode = 'a4'; IDOC.pngs = {}; IDOC.queue = null; IDOC.blobs = {}; IDOC.blobReady = {};
-    IDOC.pick = bills.length ? bills[0].room : '';
+    IDOC.pick = bills.length ? idocId(bills[0]) : '';
     return idocPreload(IDOC.data);
   }).then(function(){ idocShow(); });
 }
@@ -10322,7 +10351,7 @@ function idocOpenMoveIn(ids){
     var bills = idocMoveInBills(d.receipts);
     IDOC.kind = 'rcpt'; IDOC.data = { month: '', header: d.header, bills: bills, skipped: d.skipped || [], warnings: d.warnings || [] };
     IDOC.mode = 'a4'; IDOC.pngs = {}; IDOC.queue = null; IDOC.blobs = {}; IDOC.blobReady = {};
-    IDOC.pick = bills.length ? bills[0].room : '';
+    IDOC.pick = bills.length ? idocId(bills[0]) : '';
     return idocPreload(IDOC.data);
   }).then(function(){ idocShow(); });
 }
@@ -10457,7 +10486,7 @@ function idocSheetHtml(b, plan){
   plan = plan || idocCopyPlan(b);
   var wm = b.isDraft ? '<div class="idoc-wm" aria-hidden="true">ร่าง</div>' : (b.cancelled ? '<div class="idoc-wm" aria-hidden="true">ยกเลิก</div>' : '');
   var cls = 'idoc-sheet' + (b.isDraft ? ' draft' : '') + (b.cancelled ? ' draft' : '');
-  var data = ' data-room="' + esc(b.room) + '"';
+  var data = ' data-room="' + esc(idocId(b)) + '"';
   if (plan.kind === 'half') {
     return '<div class="' + cls + '"' + data + '>' + wm + '<div class="idoc-half">' + idocBillHtml(b, plan.labels[0]) + '</div><div class="idoc-half cut">' + idocBillHtml(b, plan.labels[1]) + '</div></div>';
   }
@@ -10467,7 +10496,7 @@ function idocSheetHtml(b, plan){
 /* ---------------- หน้าต่างดูบิล ---------------- */
 
 function idocBill(room){
-  return (IDOC.data ? IDOC.data.bills : []).filter(function(b){ return String(b.room) === String(room); })[0] || null;
+  return (IDOC.data ? IDOC.data.bills : []).filter(function(b){ return String(idocId(b)) === String(room); })[0] || null;
 }
 
 function idocNotes(d){
@@ -10500,7 +10529,7 @@ function idocRender(){
   var picker = '';
   if (d.bills.length > 1 && !q) {
     picker = '<select class="sel idoc-pick" id="idocPick" aria-label="เลือกห้อง" onchange="idocSetPick(this.value)">' +
-      d.bills.map(function(b){ return '<option value="' + esc(b.room) + '"' + (b.room === IDOC.pick ? ' selected' : '') + '>' + (b.isRcpt ? esc(b.docNo || b.title || 'ใบแจ้งยอด') + ' · ห้อง ' + esc(b.roomNo) : 'ห้อง ' + esc(b.room)) + '</option>'; }).join('') + '</select>';
+      d.bills.map(function(b){ return '<option value="' + esc(idocId(b)) + '"' + (idocId(b) === IDOC.pick ? ' selected' : '') + '>' + (b.isRcpt ? esc(b.docNo || b.title || 'ใบแจ้งยอด') + ' · ห้อง ' + esc(b.roomNo) : 'ห้อง ' + esc(b.room)) + '</option>'; }).join('') + '</select>';
   }
   var cur = idocBill(IDOC.pick);
   var notes = idocNotes(d);
@@ -10745,7 +10774,7 @@ function idocFillPng(){
   idocPng(b).then(function(cv){
     var w = document.getElementById('idocPngWrap');
     if (!w || IDOC.mode !== 'png') return;
-    IDOC.pngs[b.room] = cv;
+    IDOC.pngs[idocId(b)] = cv;
     w.innerHTML = '<img class="idoc-png" id="idocPngImg" alt="' + (b.isRcpt ? 'รูปใบเสร็จ ' + esc(b.docNo || b.title) : 'รูปบิลห้อง ' + esc(b.room)) + '" src="' + cv.toDataURL('image/png') + '">';
   });
 }
@@ -10783,7 +10812,7 @@ function idocActionsHtml(b){
       : '<span class="idoc-unsent" id="idocUnsent">ยังไม่ส่ง</span><button type="button" class="btn sm" id="idocMarkSent" onclick="idocMark(true)">ทำป้ายว่าส่งแล้ว</button>';
   }
   if (IDOC.queue && !IDOC.queue.done) {
-    var sentNow = !!(b && b.sentAt && IDOC.queue.marked[b.room]);
+    var sentNow = !!(b && b.sentAt && IDOC.queue.marked[idocId(b)]);
     out += '<button type="button" class="btn sm' + (sentNow ? ' pri' : '') + '" id="idocNext" onclick="idocQueueNext()">' + (sentNow ? 'ถัดไป ›' : 'ข้าม ›') + '</button>';
   }
   return out;
@@ -10796,18 +10825,18 @@ function idocBlob(b){
 }
 /** รูปของบิลหนึ่งใบ เก็บไว้ใช้ซ้ำ (เปลี่ยนเมื่อเปิดบิลชุดใหม่) · พร้อมแล้วเก็บ Blob ไว้ใน IDOC.blobReady ให้กดแชร์ได้ทันที */
 function idocBlobFor(b){
-  var k = b.room + '|' + b.docNo;
+  var k = idocId(b) + '|' + b.docNo;
   if (!IDOC.blobs[k]) {
     var blobs = IDOC.blobs, ready = IDOC.blobReady;   // ผูกกับชุดบิลตอนเริ่ม — เปิดชุดใหม่ระหว่างรอ รูปเก่าจะไม่ไปปนชุดใหม่
     blobs[k] = idocBlob(b).then(function(bl){ ready[k] = bl; return bl; }, function(e){ if (blobs === IDOC.blobs) delete blobs[k]; throw e; });
   }
   return IDOC.blobs[k];
 }
-function idocFileName(b){ return (b.docNo || (b.isMoveIn ? 'ใบแจ้งยอดแรกเข้า-' + b.roomNo : 'บิล-' + b.room)) + '.png'; }
+function idocFileName(b){ return (b.docNo || (b.kind === 'RO' ? 'ใบย้ายออก-' + b.roomNo : b.isMoveIn ? 'ใบแจ้งยอดแรกเข้า-' + b.roomNo : 'บิล-' + b.room)) + '.png'; }
 
 /** รับข้อมูลเดือนที่เซิร์ฟเวอร์ส่งกลับ → อัปเดตป้ายในหน้านี้และหน้าออกบิล */
 function idocApplyMonth(m){
-  (m.rooms || []).forEach(function(r){ var b = idocBill(r.room); if (b && r.invoice) b.sentAt = r.invoice.sentAt || ''; });
+  (m.rooms || []).forEach(function(r){ var b = idocBill(r.key || r.room); if (b && r.invoice) b.sentAt = r.invoice.sentAt || ''; });
   if (typeof IV !== 'undefined' && IV.data && IV.data.month === m.month) { IV.data = m; if (S.page === 'invoices') ivRerender(); }
 }
 
@@ -10821,7 +10850,7 @@ function idocMark(sent){
   if (!idocCanSend(b) || IDOC.busy) return;
   IDOC.busy = true;
   idocMarkApi(b, sent).then(function(){
-    if (IDOC.queue) { if (sent) IDOC.queue.marked[b.room] = true; else delete IDOC.queue.marked[b.room]; }
+    if (IDOC.queue) { if (sent) IDOC.queue.marked[idocId(b)] = true; else delete IDOC.queue.marked[idocId(b)]; }
     IDOC.busy = false; idocRender();
   }, function(e){ IDOC.busy = false; toast(e.message || 'บันทึกไม่ได้', 'err'); });
 }
@@ -10829,7 +10858,7 @@ function idocMark(sent){
 /** สำเร็จแล้ว → จดป้ายส่งแล้วให้เอง (ส่งซ้ำ = อัปเดตเวลา) */
 function idocAfterSent(b){
   if (b.isRcpt) { IDOC.busy = false; toast('ส่งใบเสร็จ ' + b.docNo + ' แล้ว', 'ok'); return Promise.resolve(); }
-  if (IDOC.queue) IDOC.queue.marked[b.room] = true;
+  if (IDOC.queue) IDOC.queue.marked[idocId(b)] = true;
   return idocMarkApi(b, true).then(function(){ IDOC.busy = false; idocRender(); toast('จดว่าส่งบิลห้อง ' + b.room + ' แล้ว', 'ok'); },
     function(e){ IDOC.busy = false; toast('ส่งแล้วแต่จดป้ายไม่สำเร็จ: ' + (e.message || ''), 'err'); });
 }
@@ -10838,7 +10867,7 @@ function idocShare(){
   var b = idocBill(IDOC.pick);
   if (!idocCanSend(b) || IDOC.busy) return;
   IDOC.busy = true;
-  var ready = IDOC.blobReady[b.room + '|' + b.docNo];
+  var ready = IDOC.blobReady[idocId(b) + '|' + b.docNo];
   var go = function(bl){ return navigator.share({ files: [new File([bl], idocFileName(b), { type: 'image/png' })], title: (b.isMoveIn ? b.title + ' ' : (b.isRcpt ? 'ใบเสร็จรับเงิน ' : 'ใบแจ้งหนี้ ')) + (b.docNo || b.room) }); };
   var p;
   // รูปพร้อมแล้ว → เรียก share ทันทีในจังหวะที่กด (iOS Safari ไม่ให้เรียกหลังรอนาน) · ยังไม่พร้อม → รอรูปแล้วลอง (บางเบราว์เซอร์อาจไม่ยอม)
@@ -10880,7 +10909,7 @@ function idocUnsentRooms(){
   if (IDOC.kind === 'rcpt') return [];
   return (IDOC.data ? IDOC.data.bills : []).filter(function(b){ return idocCanSend(b) && !b.sentAt; })
     .sort(function(a, c){ return (Number(a.floor) - Number(c.floor)) || (String(a.room) < String(c.room) ? -1 : String(a.room) > String(c.room) ? 1 : 0); })
-    .map(function(b){ return b.room; });
+    .map(function(b){ return idocId(b); });
 }
 function idocStartQueue(){
   var rooms = idocUnsentRooms();
@@ -10914,6 +10943,31 @@ function idocRcptRows(b){
   return rows;
 }
 
+/** ใบย้ายออก (RO): บรรทัดเลขมิเตอร์ + สรุปเงินประกัน → [{label, text, strong}] */
+function idocRoInfo(b){
+  var o = b.kind === 'RO' ? b.roInfo : null, out = [];
+  if (!o) return out;
+  var num = function(v){ return v === null || v === undefined || v === '' ? '-' : String(v); };
+  [['มิเตอร์ไฟ', o.elec], ['มิเตอร์น้ำ', o.water]].forEach(function(m){
+    if (m[1] && (m[1].after !== null || m[1].units !== null)) out.push({ label: m[0], text: 'ก่อน ' + num(m[1].before) + ' · หลัง ' + num(m[1].after) + ' · ใช้ ' + num(m[1].units) + ' หน่วย' });
+  });
+  var bt = function(s){ return money(s / 100, 2) + ' บาท'; };
+  if (o.depositSatang > 0 || o.deductedSatang || o.forfeitSatang || o.refundSatang) {
+    out.push({ label: 'เงินประกัน', text: bt(o.depositSatang) });
+    (o.deductedRc || []).forEach(function(d){ out.push({ label: 'หักชำระบิลค้าง ' + (d.docNo || ''), text: '-' + bt(d.satang) }); });
+    if (o.fromDepositSatang > 0) out.push({ label: 'หักค่าใช้จ่ายย้ายออก', text: '-' + bt(o.fromDepositSatang) });
+    if (o.forfeitSatang > 0) out.push({ label: 'ยึดเงินประกัน' + (o.mode === 'abscond' ? ' (ผู้เช่าหนี)' : ''), text: '-' + bt(o.forfeitSatang) });
+    if (o.refundSatang > 0) out.push({ label: 'เงินประกันคืนผู้เช่า', text: bt(o.refundSatang), strong: true });
+    if (o.extraDueSatang > 0) {
+      if (b.status === 'ออกแล้ว' && !o.extraPaid) {            // ผู้เช่าหนี/ยังไม่ได้รับส่วนที่เกิน: รับจริงเฉพาะที่หักจากเงินประกัน
+        out.push({ label: 'ค้างชำระ (ยังไม่ได้รับ)', text: bt(o.extraDueSatang), strong: true });
+        out.push({ label: 'รับจริง (หักจากเงินประกัน)', text: bt(o.fromDepositSatang) });
+      } else out.push({ label: 'ผู้เช่าชำระเพิ่ม', text: bt(o.extraDueSatang), strong: true });
+    }
+  }
+  return out;
+}
+
 function idocRcptHtml(b, label){
   var h = IDOC.data.header;
   var logo = idocImgNow(h.logo), sig = idocImgNow(h.signature);
@@ -10936,6 +10990,7 @@ function idocRcptHtml(b, label){
     '<table class="idoc-tbl"><thead><tr><th class="c">ลำดับ</th><th>รายการ</th><th class="r">จำนวนเงิน (บาท)</th></tr></thead><tbody>' + rows + '</tbody>' +
     '<tfoot><tr class="idoc-tot"><td colspan="2" class="r">' + (b.notice ? 'ยอดที่ต้องชำระทั้งสิ้น (บาท)' : 'รวมรับเงินทั้งสิ้น (บาท)') + '</td><td class="r">' + idocSign(b.amount) + '</td></tr></tfoot></table>' +
     '<div class="idoc-words">(' + esc(b.amountText) + ')</div>' +
+    (idocRoInfo(b).length ? '<table class="idoc-tbl idoc-ro"><tbody>' + idocRoInfo(b).map(function(x){ return '<tr><td>' + esc(x.label) + '</td><td class="r">' + (x.strong ? '<b>' + esc(x.text) + '</b>' : esc(x.text)) + '</td></tr>'; }).join('') + '</tbody></table>' : '') +
     (b.notice ? idocPayHtml(b) : '<div class="idoc-due">ชำระโดย <b>' + esc(idocRcptMethod(b)) + '</b></div>') +
     (b.replacesDocNo ? '<div class="idoc-note"><b>ออกแทนใบเลขที่ ' + esc(b.replacesDocNo) + '</b></div>' : '') +
     (b.cancelled ? '<div class="idoc-note idoc-prev"><b>ใบเสร็จนี้ถูกยกเลิกแล้ว</b>' + (b.cancelReason ? ' เหตุผล: ' + esc(b.cancelReason) : '') + '</div>' : '') +
@@ -11021,6 +11076,12 @@ function idocPaintRcpt(ctx, b, h, imgs, draw){
   y += 8;
   block('(' + b.amountText + ')', M, R - M, 400, 26, MUTE, 36);
   y += 20;
+  idocRoInfo(b).forEach(function(x){
+    setF(x.strong ? 700 : 400, 28, INK); var ls = idocWrap(ctx, x.label, R - M - 360), yy = y;
+    ls.forEach(function(t){ y += 38; txt(t, M, y); });
+    txt(x.text, R, yy + 38, 'right');
+  });
+  if (idocRoInfo(b).length) y += 14;
   if (b.notice) { y = idocPaintPayBox(ctx, b.pay || {}, imgs, y, draw, { W: W, M: M, R: R, INK: INK, MUTE: MUTE, LINE: LINE, BRAND: BRAND }); }
   else block('ชำระโดย ' + idocRcptMethod(b), M, R - M, 700, 28, INK, 40);
   if (b.replacesDocNo) { block('ออกแทนใบเลขที่ ' + b.replacesDocNo, M, R - M, 700, 28, INK, 40); }
@@ -11657,6 +11718,23 @@ function rpCashHtml(d){
       ((br && br.items) || []).map(function(x){ return '<div class="fs12">' + esc(rpDayLabel(x.date)) + ' · คืนค่าจอง ห้อง ' + esc(x.room) + (x.channel ? ' (' + esc(x.channel) + ')' : '') + ' · ' + rpMoney(x.satang) + ' บาท</div>'; }).join('') +
       '<div><b>รับ ' + rpMoney(bf ? bf.total : 0) + ' · คืน ' + rpMoney(br ? br.total : 0) + ' บาท</b></div></div></div>';
   }
+  var dd = d.depositDeducted;
+  if (dd && dd.items && dd.items.length) {
+    bkHtml += '<div class="card mt12" id="rpDepositDeducted"><div class="card-b"><b>หักจากเงินประกัน (ไม่ใช่เงินสดเข้า)</b> <span class="muted fs12">— เป็นรายรับ แต่ไม่รวมในยอดเงินสดและคงเหลือด้านล่าง</span>' +
+      dd.items.map(function(x){ return '<div class="fs12">' + esc(rpDayLabel(x.date)) + ' · ' + esc(x.desc) + ' · ' + rpMoney(x.satang) + ' บาท</div>'; }).join('') +
+      '<div><b>รวม ' + rpMoney(dd.total) + ' บาท</b></div></div></div>';
+  }
+  var mo = d.moveOuts;
+  if (mo && mo.items && mo.items.length) {
+    bkHtml += '<div class="card mt12" id="rpMoveOuts"><div class="card-b"><b>ย้ายออก</b> <span class="muted fs12">— ' + esc(mo.note) + '</span><div class="rp-scroll"><table class="rp-t"><thead><tr><th>วันที่</th><th>เลขที่</th><th>ห้อง</th><th>ผู้เช่า</th><th>ค่าใช้จ่าย</th><th>หักจากเงินประกัน</th><th>เรียกเก็บเพิ่ม</th><th>ยึด</th><th>คืนผู้เช่า</th><th>คืนแล้ว</th></tr></thead><tbody>' +
+      mo.items.map(function(x){ return '<tr><td>' + esc(rpDayLabel(x.date)) + '</td><td>' + esc(x.docNo) + '</td><td>' + esc(x.room) + '</td><td>' + esc(x.tenant) + (x.mode === 'abscond' ? ' (หนี)' : '') + '</td><td class="r">' + rpMoney(x.amount) + '</td><td class="r">' + rpMoney(x.fromDeposit) + '</td><td class="r">' + rpMoney(x.extraDue) + (x.extraDue && !x.extraPaid ? ' <b class="tn-diff">(ค้างชำระ ยังไม่ได้รับ)</b>' : '') + '</td><td class="r">' + rpMoney(x.forfeit) + '</td><td class="r">' + rpMoney(x.refund) + '</td><td class="r">' + (x.refundPaid ? rpMoney(x.refundPaid) : '–') + '</td></tr>'; }).join('') +
+      '</tbody><tfoot><tr><td colspan="4"><b>รวม</b></td><td class="r"><b>' + rpMoney(mo.sum.amount) + '</b></td><td class="r"><b>' + rpMoney(mo.sum.fromDeposit) + '</b></td><td class="r"><b>' + rpMoney(mo.sum.extraDue) + '</b></td><td class="r"><b>' + rpMoney(mo.sum.forfeit) + '</b></td><td class="r"><b>' + rpMoney(mo.sum.refund) + '</b></td><td class="r"><b>' + rpMoney(mo.sum.refundPaid) + '</b></td></tr></tfoot></table></div></div></div>';
+  }
+  var ds = d.depositSummary;
+  if (ds && (ds.received || ds.deducted || ds.forfeited || ds.refunded || ds.stillHeld)) {
+    bkHtml += '<div class="card mt12" id="rpDepositSummary"><div class="card-b"><b>เงินประกัน</b> <span class="muted fs12">— ข้อมูลประกอบ ไม่ใช่รายรับ (ส่วนที่ยึด/หักกลายเป็นรายรับ)</span>' +
+      [['รับเดือนนี้ (RD)', ds.received], ['หักจากเงินประกันเดือนนี้ (ชำระบิลค้าง ' + rpMoney(ds.deductedBills) + ' + ค่าใช้จ่ายย้ายออก ' + rpMoney(ds.deductedRo) + ')', ds.deducted], ['ยึดเดือนนี้', ds.forfeited], ['คืนผู้เช่าเดือนนี้', ds.refunded], ['ยังถือไว้ ณ สิ้นเดือน (รวมที่รอคืนผู้เช่า)', ds.stillHeld]].map(function(r){ return '<div class="fs12">' + esc(r[0]) + ' · <b>' + rpMoney(r[1]) + ' บาท</b></div>'; }).join('') + '</div></div>';
+  }
   depHtml += bkHtml;
   if (d.empty) return wn + '<div class="empty">ไม่มีรายการรับ-จ่ายในเดือนนี้<br><span class="fs12">บันทึกที่หน้ารายรับ-รายจ่าย หรือรับเงินที่หน้าจ่ายบิล</span></div>' + depHtml;
   var head = '<th>วันที่</th><th>รายการ</th><th class="r">รับ</th><th class="r">จ่าย</th><th class="r">คงเหลือสะสม</th>';
@@ -11676,7 +11754,7 @@ function rpTaxHtml(d){
   if (d.empty) return '<div class="empty">ยังไม่มีเงินที่รับจากใบเสร็จของระบบนี้ในปีนี้<br><span class="fs12">ใบเสร็จ RC ที่นำเข้าจาก Horga จะนับรวมให้อัตโนมัติ</span></div>';
   var v = d.vat, pct = v.thresholdSatang > 0 ? Math.min(100, Math.round(v.pct * 1000) / 10) : 0;
   var hx = d.horgaExcluded;
-  var exNote = hx && hx.total ? '<div class="bs-note warn mb12" id="rpHorgaEx"><b>ไม่นับ (ตรวจกับนักบัญชี)</b> ใบเสร็จ Horga ประเภทอื่นที่ไม่นับเป็นรายได้: ' + Object.keys(hx.byPrefix).sort().map(function(k){ return esc(k) + ' ' + rpMoney(hx.byPrefix[k]) + ' บาท'; }).join(' · ') + ' (รวม ' + rpMoney(hx.total) + ' บาท)</div>' : '';
+  var exNote = hx && hx.total ? '<div class="bs-note warn mb12" id="rpHorgaEx"><b>ไม่นับ (ตรวจกับนักบัญชี)</b> ใบเสร็จประเภทอื่นที่ไม่นับเป็นรายได้ (Horga และใบย้ายออก RO ของระบบใหม่): ' + Object.keys(hx.byPrefix).sort().map(function(k){ return esc(k) + ' ' + rpMoney(hx.byPrefix[k]) + ' บาท'; }).join(' · ') + ' (รวม ' + rpMoney(hx.total) + ' บาท)</div>' : '';
   var vat = '<div class="card rp-vat rp-' + esc(v.level) + '"><div class="card-b"><b>ยอดที่นับเข้าเกณฑ์ VAT สะสมปีนี้</b> ' + rpMoney(v.counted) + ' / ' + rpMoney(v.thresholdSatang) + ' บาท' +
     ' <span class="muted">(' + (v.thresholdSatang > 0 ? (Math.round(v.pct * 1000) / 10) + '%' : 'ยังไม่ตั้งเกณฑ์') + ')</span>' +
     '<div class="rp-meter" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + pct + '"><i style="width:' + pct + '%"></i></div>' +
@@ -11949,6 +12027,8 @@ function tnDraw(){
   var rows = tnRows(), cur = TN.tab === 'current';
   body.innerHTML = rows.length ? rows.map(function(r){
     var warn = r.mismatch ? ' <span class="b warn" title="ชื่อในผังห้องไม่ตรงกับผู้เช่า">ชื่อในผังห้องไม่ตรง</span>' : '';
+    if (r.depositPending) warn += ' <span class="b warn tn-dep" title="จบการเข้าพักแล้วแต่ยังไม่ออกใบย้ายออก">ยังไม่สรุปเงินประกัน</span>';
+    if (r.movingOut) warn += ' <span class="b info tn-moving" title="ย้ายออก ' + esc(r.moveOutDate) + '">กำลังจะย้ายออก ' + tnD(r.moveOutDate) + '</span>';
     return '<tr class="tn-row" onclick="openRoom(' + jsq(r.room) + ',\'tenant\')"><td><button type="button" class="tn-room" onclick="event.stopPropagation();openRoom(' + jsq(r.room) + ',\'tenant\')">' + esc(r.room) + '</button></td>' +
       '<td>' + esc(r.name || '–') + warn + '</td><td>' + esc(r.nickname || '–') + '</td><td class="nowrap">' + esc(r.phone || '–') + '</td>' +
       '<td class="nowrap">' + tnD(r.moveInDate) + '</td><td class="nowrap">' + tnD(r.contractStart) + (r.contractMonths ? ' <span class="faint">(' + esc(r.contractMonths) + ' ด.)</span>' : '') + '</td>' +
@@ -12078,8 +12158,10 @@ function tnRoomLoad(room){
 
 /** ครอบเนื้อหาห้องเดิมด้วยแท็บ — ใช้ใน openRoom */
 function tnRoomWrap(room, T, roomHtml, tab){
-  TNR.room = room; TNR.cache = T.L; TNR.tab =['room', 'tenant', 'contract', 'pay', 'book'].indexOf(tab) >= 0 && (tab !== 'book' || T.bk) ? tab : 'room';
+  TNR.room = room; TNR.cache = T.L; var mo = tnIsAdmin() && !!tnmoTarget(T.L);
+  TNR.tab =['room', 'tenant', 'contract', 'pay', 'book', 'moveout'].indexOf(tab) >= 0 && (tab !== 'book' || T.bk) && (tab !== 'moveout' || mo) ? tab : 'room';
   var tabs = [['room', 'ห้อง'], ['tenant', 'ผู้เช่า'], ['contract', 'สัญญาเช่า'], ['pay', 'ชำระเงิน']];
+  if (mo) tabs.push(['moveout', 'ย้ายออก']);
   if (T.bk) tabs.push(['book', 'จองห้อง']);
   var bar = '<div class="bs-tabs" id="tnrTabs" role="tablist" aria-label="หน้าต่างห้อง">' + tabs.map(function(t){
     var on = TNR.tab === t[0];
@@ -12087,16 +12169,18 @@ function tnRoomWrap(room, T, roomHtml, tab){
   }).join('') + '</div>';
   var pane = function(id, html){ return '<div class="tnr-pane" id="tnrPane-' + id + '" role="tabpanel"' + (TNR.tab === id ? '' : ' hidden') + '>' + html + '</div>'; };
   if (TNR.tab === 'contract' && typeof ctRoomInit === 'function') setTimeout(ctRoomInit, 0);
-  return bar + pane('room', roomHtml) + pane('tenant', tnrTenantPane(T.L)) + pane('contract', tnrContractPane(T.L)) + pane('pay', tnrPayPane(T)) + (T.bk ? pane('book', bkRoomPane(T.bk, room)) : '');
+  if (TNR.tab === 'moveout') setTimeout(function(){ tnmoLoad(true); }, 0);
+  return bar + pane('room', roomHtml) + pane('tenant', tnrTenantPane(T.L)) + pane('contract', tnrContractPane(T.L)) + pane('pay', tnrPayPane(T)) + (mo ? pane('moveout', tnmoPane(T)) : '') + (T.bk ? pane('book', bkRoomPane(T.bk, room)) : '');
 }
 function tnrTab(t){
   TNR.tab = t;
-  ['room', 'tenant', 'contract', 'pay', 'book'].forEach(function(id){
+  ['room', 'tenant', 'contract', 'pay', 'book', 'moveout'].forEach(function(id){
     var b = document.getElementById('tnrTab-' + id), p = document.getElementById('tnrPane-' + id), on = id === t;
     if (b) { b.classList.toggle('on', on); b.setAttribute('aria-selected', on ? 'true' : 'false'); }
     if (p) p.hidden = !on;
   });
   if (t === 'contract' && typeof ctRoomInit === 'function') ctRoomInit();
+  if (t === 'moveout') tnmoLoad(true);
 }
 function tnrReopen(){ openRoom(TNR.room, TNR.tab); load({ quiet: true }); }
 
@@ -12150,7 +12234,9 @@ function tnrContractPane(L){
   var terms = (a.terms || []).length ? '<h4 class="tn-h">ประวัติการต่อสัญญา</h4>' + tnMigTable(['รอบที่', 'เริ่ม', 'ระยะ (เดือน)', 'สิ้นสุด'], a.terms.map(function(t, i){ return [String(i + 1), t.start ? thDateShort(t.start) : '–', t.months == null ? '–' : String(t.months), t.end ? thDateShort(t.end) : '–']; })) : '';
   var btns = '<div class="row mb12">' + (canEdit() ? '<button type="button" class="btn sm" id="tnrEditC" onclick="tnrFormContract()">✏️ แก้ไขข้อมูลสัญญา</button>' +
     '<button type="button" class="btn sm" id="tnrRenew" onclick="tnrFormRenew()">🔁 ต่อสัญญา</button>' : '') +
-    (tnIsAdmin() ? '<button type="button" class="btn sm dgr" id="tnrEnd" onclick="tnrFormEnd()">🚪 บันทึกวันย้ายออก</button>' : '') + '</div>';
+    (tnIsAdmin() ? '<button type="button" class="btn sm dgr" id="tnrEnd" onclick="tnrFormEnd()">🚪 บันทึกวันย้ายออก</button>' : '') +
+    (tnIsAdmin() && a.movingOut ? '<button type="button" class="btn sm" id="tnrEndClear" onclick="tnrClearEnd()">↩️ ยกเลิกวันย้ายออกล่วงหน้า</button>' : '') + '</div>' +
+    (a.movingOut ? '<div class="bs-note warn mb12" id="tnrMovingOut">กำลังจะย้ายออก ' + esc(thDate(a.moveOutDate)) + ' — ห้องยังมีผู้เช่าจนถึงวันนั้น ระบบจะจบการเข้าพักให้อัตโนมัติเมื่อถึงวัน</div>' : '');
   if (tnIsAdmin()) setTimeout(function(){ sgnMount(document.getElementById('sgnHost'), a.id); }, 0);
   return btns + '<div class="card"><div class="card-b">' + kv + terms + '</div></div>' + (tnIsAdmin() ? '<div class="card mb12"><div class="card-b" id="sgnHost"></div></div>' : '') + (typeof ctRoomPane === 'function' ? ctRoomPane(a) : '');
 }
@@ -12375,6 +12461,11 @@ function tnrFormRenew(){
     return callApi('tenancy.renew', { id: a.id, start: data.start || '', months: data.months == null ? '' : data.months });
   }, 'ต่อสัญญา');
 }
+function tnrClearEnd(){
+  var a = TNR.cache && TNR.cache.active; if (!a) return;
+  if (!confirm('ยกเลิกวันย้ายออกล่วงหน้าของห้อง ' + TNR.room + ' ?')) return;
+  callApi('tenancy.end', { id: a.id, clear: true }).then(function(){ toast('ยกเลิกวันย้ายออกล่วงหน้าแล้ว', 'ok'); tnrReopen(); }).catch(function(e){ toast(e.message || String(e), 'err'); });
+}
 function tnrFormEnd(){
   var a = TNR.cache && TNR.cache.active; if (!a) return;
   var specs = [{ key: 'moveOutDate', label: 'วันที่ย้ายออก', type: 'date', required: true }, { key: 'reason', label: 'เหตุผล', full: true }];
@@ -12389,6 +12480,240 @@ function tnrFormEnd(){
     var n = (r.receipts || []).length, mb = document.querySelector('#modalRoot .modal-b');
     if (n && mb) { var w = document.createElement('div'); w.id = 'tnrEndDraftWarn'; w.className = 'bs-note warn mb12'; w.textContent = 'มีร่างใบแรกเข้า/เงินประกันที่ยังไม่ออกเลข ' + n + ' ใบ — จะถูกยกเลิกอัตโนมัติเมื่อบันทึกวันย้ายออก (ใบที่ออกเลขแล้วไม่แตะ)'; mb.insertBefore(w, mb.firstChild); }
   }).catch(function(){});
+}
+/* ---------------- แท็บ "ย้ายออก" (เฟส 2e · ADMIN) ---------------- */
+var TNMO = { tid: '', d: null, mode: 'normal', date: '', elA: '', waA: '', elS: '', waS: '', forfeit: '', note: '', lines: [], busy: false, err: '' };
+
+/** การเข้าพักที่แท็บนี้ใช้: ผู้เช่าปัจจุบัน · ถ้าออกใบย้ายออกไปแล้ว (จบการเข้าพัก) ใช้ใบล่าสุดที่มี roId */
+function tnmoTarget(L){
+  if (!L) return null;
+  if (L.active) return L.active;
+  var keep = (L.tenancies || []).filter(function(t){ return t.id === TNMO.tid && (t.depositPending || t.roId); })[0];      // ใบที่เพิ่งทำอยู่ ยังอยู่ที่เดิม แม้ห้องมีการเข้าพักเก่าที่ค้างสรุปเงินประกันอีกใบ
+  if (keep) return keep;
+  return (L.tenancies || []).filter(function(t){ return t.depositPending; })[0] || (L.tenancies || []).filter(function(t){ return t.roId; })[0] || null;
+}
+function tnmoPane(T){
+  var t = tnmoTarget(T.L);
+  if (!t) return '<div class="empty">ห้องนี้ยังไม่มีผู้เข้าพักในทะเบียน</div>';
+  return '<div id="tnmoHost" data-tid="' + esc(t.id) + '"><div class="empty">กำลังโหลด…</div></div>';
+}
+function tnmoBaht(sat){ return sat === null || sat === undefined || sat === '' ? '' : String(Math.round(Number(sat)) / 100); }
+function tnmoSat(v){ var s = String(v === null || v === undefined ? '' : v).replace(/,/g, '').trim(); if (s === '') return null; var n = Number(s); return isFinite(n) ? Math.round(n * 100) : NaN; }
+
+/** โหลดข้อมูลจากเซิร์ฟเวอร์ · keep = เก็บสิ่งที่พิมพ์ไว้ (เปลี่ยนวันที่/ทำรายการแล้วโหลดซ้ำ) */
+function tnmoLoad(keep){
+  var host = document.getElementById('tnmoHost'); if (!host) return Promise.resolve();
+  var tid = host.getAttribute('data-tid');
+  var same = TNMO.tid === tid && keep;
+  return callApi('moveout.get', { tenancyId: tid, moveOutDate: same && TNMO.date ? TNMO.date : undefined }).then(function(d){
+    if (!same || (d.ro && d.ro.status === 'ออกแล้ว')) tnmoInit(tid, d);
+    TNMO.d = d; if (!TNMO.date) TNMO.date = d.moveOutDate;
+    tnmoRender();
+  }).catch(function(e){ host.innerHTML = '<div class="empty">โหลดไม่สำเร็จ: ' + esc(e && e.message || e) + '</div>'; });
+}
+function tnmoInit(tid, d){
+  TNMO.tid = tid; TNMO.err = ''; TNMO.date = d.moveOutDate || ''; TNMO.mode = 'normal'; TNMO.forfeit = ''; TNMO.note = '';
+  TNMO.elA = ''; TNMO.waA = ''; TNMO.elS = ''; TNMO.waS = ''; TNMO.lines = [];
+  var ro = d.ro;
+  if (ro) {
+    var m = ro.meta || {}, inp = m.input || {};
+    TNMO.mode = m.mode || 'normal'; TNMO.date = m.moveOutDate || TNMO.date; TNMO.note = ro.note || '';
+    TNMO.elA = inp.meterElecAfter === undefined ? '' : String(inp.meterElecAfter); TNMO.waA = inp.meterWaterAfter === undefined ? '' : String(inp.meterWaterAfter);
+    TNMO.elS = tnmoBaht(inp.elecSatang); TNMO.waS = tnmoBaht(inp.waterSatang); TNMO.forfeit = tnmoBaht(inp.forfeitSatang);
+    TNMO.lines = (ro.lines || []).filter(function(l){ return l.key !== 'elec' && l.key !== 'water'; }).map(function(l){ return { key: l.key, label: l.label, baht: tnmoBaht(l.satang) }; });
+  } else {
+    tnmoAddDamaged(true, d);
+  }
+}
+/** ค่าทรัพย์สินเสียหาย/หายตามราคาที่ตั้งไว้ → เพิ่มเป็นรายการ (ไม่ซ้ำรายการเดิม) */
+function tnmoAddDamaged(silent, d){
+  d = d || TNMO.d; if (!d) return;
+  var n = 0;
+  (d.damagedAssets || []).forEach(function(a, i){
+    var label = (a.missing ? 'ค่าทรัพย์สินสูญหาย: ' : 'ค่าทรัพย์สินเสียหาย: ') + a.label;
+    if (!(a.baht > 0) || TNMO.lines.some(function(l){ return l.label === label; })) return;
+    TNMO.lines.push({ key: 'asset_' + (i + 1), label: label, baht: String(a.baht) }); n++;
+  });
+  if (!silent) { tnmoRender(); toast(n ? 'เพิ่มค่าทรัพย์สิน ' + n + ' รายการ' : 'ไม่มีทรัพย์สินที่ต้องคิดค่าเสียหาย (ตรวจราคาในตั้งค่าหอพัก)', n ? 'ok' : ''); }
+}
+function tnmoKeyFor(prefix){
+  var used = {}; TNMO.lines.forEach(function(l){ used[l.key] = true; });
+  for (var i = 1; i < 1000; i++) if (!used[prefix + '_' + i]) return prefix + '_' + i;
+  return 'custom';
+}
+function tnmoAddLine(kind, i){
+  if (kind === 'preset') { var p = TNMO.d.presets[i]; TNMO.lines.push({ key: tnmoKeyFor('clean'), label: p.label, baht: String(p.baht || 0) }); }
+  else if (kind === 'discount') { if (TNMO.lines.some(function(l){ return l.key === 'discount'; })) { toast('มีส่วนลดแล้ว', 'err'); return; } TNMO.lines.push({ key: 'discount', label: 'ส่วนลด', baht: '' }); }
+  else TNMO.lines.push({ key: 'custom', label: '', baht: '' });
+  tnmoRender();
+}
+function tnmoDelLine(i){ TNMO.lines.splice(i, 1); tnmoRender(); }
+function tnmoSetLine(i, k, v){ TNMO.lines[i][k] = v; }
+function tnmoSetMode(m){ TNMO.mode = m; tnmoRender(); }
+function tnmoSetDate(v){ TNMO.date = v; tnmoLoad(true); }
+
+function tnmoInput(){
+  var disc = function(l){ var s = tnmoSat(l.baht); if (s === null || isNaN(s)) return s; return l.key === 'discount' ? -Math.abs(s) : s; };
+  var lines = [];
+  for (var i = 0; i < TNMO.lines.length; i++) {
+    var l = TNMO.lines[i], s = disc(l);
+    if (!String(l.label).trim() && (s === null || s === 0)) continue;
+    if (s === null || isNaN(s)) throw new Error('รายการที่ ' + (i + 1) + ': ยอดเงินไม่ถูกต้อง');
+    lines.push({ key: l.key, label: String(l.label).trim(), satang: s });
+  }
+  var o = { tenancyId: TNMO.tid, mode: TNMO.mode, moveOutDate: TNMO.date, lines: lines, note: TNMO.note };
+  if (String(TNMO.elA).trim() !== '') o.meterElecAfter = TNMO.elA;
+  if (String(TNMO.waA).trim() !== '') o.meterWaterAfter = TNMO.waA;
+  var es = tnmoSat(TNMO.elS), ws = tnmoSat(TNMO.waS), fs = tnmoSat(TNMO.forfeit);
+  if (isNaN(es) || isNaN(ws) || isNaN(fs)) throw new Error('ยอดเงินที่พิมพ์ไม่ถูกต้อง');
+  if (es !== null) o.elecSatang = es;
+  if (ws !== null) o.waterSatang = ws;
+  if (TNMO.mode === 'abscond' && fs !== null) o.forfeitSatang = fs;
+  var ro = TNMO.d && TNMO.d.ro; if (ro && ro.status === 'รอชำระ') o.expectUpdatedAt = ro.updatedAt;
+  return o;
+}
+function tnmoBusy(on){ TNMO.busy = on; [].forEach.call(document.querySelectorAll('#tnmoHost button'), function(b){ b.disabled = on; }); }
+function tnmoErr(e){ tnmoBusy(false); toast(e && e.message || e, 'err'); }
+/** บันทึกร่าง = ให้เซิร์ฟเวอร์คำนวณยอดใหม่ (ค่าไฟ/น้ำ · หักเงินประกัน · คืน/เรียกเก็บเพิ่ม) */
+function tnmoSave(silent){
+  var o; try { o = tnmoInput(); } catch (e) { toast(e.message, 'err'); return Promise.reject(e); }
+  tnmoBusy(true);
+  return callApi('moveout.draft.save', o).then(function(r){
+    tnmoBusy(false);
+    return tnmoReload().then(function(){ if (!silent) toast('บันทึกร่างใบย้ายออกแล้ว', 'ok'); return r; });
+  }, function(e){ tnmoErr(e); throw e; });
+}
+function tnmoReload(){
+  var host = document.getElementById('tnmoHost'); if (!host) return Promise.resolve();
+  return callApi('moveout.get', { tenancyId: TNMO.tid, moveOutDate: TNMO.date || undefined }).then(function(d){
+    TNMO.d = d; tnmoRender();
+  });
+}
+
+function tnmoPrint(){
+  var ro = TNMO.d.ro, go2 = function(id){ return idocOpenMoveIn([id]); };
+  var p = ro && ro.status === 'ออกแล้ว' ? Promise.resolve(ro.id) : tnmoSave(true).then(function(r){ return r.receipt.id; });
+  p.then(go2).catch(function(e){ if (e) toast(e.message || e, 'err'); });
+}
+function tnmoCond(){
+  openModal('บันทึกสภาพห้อง (ตอนย้ายออก)', '<div id="rmcHost"></div>', '<button type="button" class="btn" onclick="tnrReopen2()">กลับไปหน้าย้ายออก</button>');
+  rmcMount(document.getElementById('rmcHost'), TNMO.tid, 'out');
+}
+function tnmoDeductAsk(invId, remaining, docNo){
+  var avail = TNMO.d.availSatang, def = Math.min(remaining, avail);
+  tnForm('หักบิล ' + docNo + ' จากเงินประกัน', [{ key: 'baht', label: 'ยอดที่หัก (บาท) — ค้าง ' + tnSat(remaining) + ' · เงินประกันคงเหลือ ' + tnSat(avail), type: 'money', required: true }], { baht: def / 100 }, function(data){
+    var s = tnmoSat(data.baht); if (!s || isNaN(s) || s <= 0) throw new Error('ยอดที่หักไม่ถูกต้อง');
+    return callApi('moveout.deduct', { tenancyId: TNMO.tid, invoiceId: invId, satang: s });
+  }, 'หักจากเงินประกัน');
+}
+function tnmoPayGo(){ closeModal(); go('payments'); }
+function tnmoConfirmAsk(){
+  var d = TNMO.d, ro = d.ro, m = ro ? ro.meta || {} : {};
+  var go2 = function(){
+    var extra = Number(m.extraDueSatang) || 0;
+    var accs = (S.boot && S.boot.billSettings && S.boot.billSettings.accounts) || null;
+    var specs = [{ key: 'payDate', label: 'วันที่ออกใบ/รับเงิน', type: 'date', required: true }];
+    if (extra > 0) specs.push({ key: 'channel', label: 'ผู้เช่าชำระเพิ่ม ' + tnSat(extra) + ' บาท ด้วย', type: 'select', options: ['เงินสด', 'โอน'], blank: false, required: true }, { key: 'accountId', label: 'บัญชีที่รับเงิน (กรณีโอน)', type: 'select', options: (TNMO.accounts || []).map(function(a){ return { value: a.id, label: a.bank + ' · ' + a.accountName }; }) });
+    specs.push({ key: 'note', label: 'หมายเหตุ', full: true });
+    tnForm('เคลียร์บิลค้างชำระและย้ายออก ห้อง ' + TNR.room, specs, { payDate: d.today, channel: 'เงินสด' }, function(data){
+      if (data.channel === 'โอน' && !data.accountId) throw new Error('กรุณาเลือกบัญชีที่รับเงิน');
+      return callApi('moveout.confirm', { id: ro.id, payDate: data.payDate, channel: extra > 0 ? data.channel : undefined, accountId: extra > 0 && data.channel === 'โอน' ? data.accountId : undefined, note: data.note || '' });
+    }, 'ยืนยันออกใบย้ายออก');
+  };
+  var pre = TNMO.accounts ? Promise.resolve() : callApi('billset.get').then(function(r){ TNMO.accounts = r.accounts || []; }).catch(function(){ TNMO.accounts = []; });
+  (ro && ro.status === 'รอชำระ' ? tnmoSave(true) : Promise.resolve()).then(function(){ ro = TNMO.d.ro; m = ro ? ro.meta || {} : {}; if (!ro) throw new Error('ยังไม่มีร่างใบย้ายออก'); return pre; }).then(go2).catch(function(e){ if (e) toast(e.message || e, 'err'); });
+}
+function tnmoRefundAsk(clear){
+  var ro = TNMO.d.ro;
+  if (clear) { confirmAction('ล้างบันทึกการคืนเงินประกัน?', function(){ callApi('moveout.refund', { id: ro.id, clear: true }).then(function(){ toast('ล้างบันทึกแล้ว', 'ok'); tnrReopen(); }).catch(function(e){ toast(e.message || e, 'err'); }); }); return; }
+  tnForm('บันทึกการคืนเงินประกัน ' + tnSat(ro.meta.refundSatang) + ' บาท', [
+    { key: 'date', label: 'วันที่คืนเงิน', type: 'date', required: true }, { key: 'channel', label: 'ช่องทาง', type: 'select', options: ['เงินสด', 'โอน'], blank: false, required: true }, { key: 'note', label: 'หมายเหตุ', full: true }],
+    { date: TNMO.d.today, channel: 'เงินสด' }, function(data){ return callApi('moveout.refund', { id: ro.id, date: data.date, channel: data.channel, note: data.note || '' }); }, 'บันทึกการคืนเงิน');
+}
+function tnmoCancelAsk(){
+  var ro = TNMO.d.ro;
+  tnForm('ยกเลิกใบย้ายออก ' + (ro.docNo || '(ร่าง)'), [{ key: 'reason', label: 'เหตุผลที่ยกเลิก', required: true, full: true }], {}, function(data){
+    return callApi('moveout.cancel', { id: ro.id, reason: data.reason });
+  }, 'ยกเลิกใบย้ายออก');
+}
+
+function tnmoRender(){
+  var host = document.getElementById('tnmoHost'), d = TNMO.d; if (!host || !d) return;
+  var ro = d.ro, issued = !!(ro && ro.status === 'ออกแล้ว'), m = ro ? ro.meta || {} : {}, locked = issued ? ' disabled' : '';
+  var t = d.tenancy, c = d.contract, ab = TNMO.mode === 'abscond';
+  var future = !issued && String(TNMO.date) > String(d.today);
+  var h = '<div class="bs-note mb12"><b>ขั้นตอนการย้ายออกจะมี 4 ขั้นตอน</b> เคลียร์บิลค้าง → ตรวจสภาพห้อง → ออกใบย้ายออก (ค่าไฟ-น้ำสุดท้าย/ค่าเสียหาย) → คืนเงินประกัน</div>';
+  if ((d.warnings || []).length) h += d.warnings.map(function(w){ return '<div class="bs-note warn mb12">' + esc(w) + '</div>'; }).join('');
+  if (t.status !== 'active' && !issued) h += '<div class="bs-note warn mb12" id="tnmoPending">ผู้เช่าย้ายออกแล้วเมื่อ ' + esc(thDate(t.moveOutDate)) + ' แต่ยังไม่สรุปเงินประกัน — ออกใบย้ายออกเพื่อหัก/คืนเงินประกัน (วันย้ายออกแก้ไม่ได้ เพราะจบการเข้าพักแล้ว)</div>';
+  h += tnKv([['ผู้เช่า', t.tenantName], ['ห้อง', t.room], ['วันทำสัญญา', c.contractStart ? thDate(c.contractStart) : ''], ['วันสิ้นสุดสัญญา', c.contractEnd ? thDate(c.contractEnd) : ''],
+    ['สถานะสัญญา', c.status], ['เงินประกัน', tnSat(d.deposit.satang) + ' บาท' + (d.deposit.docNo ? ' (' + d.deposit.docNo + ')' : '')]]);
+  h += '<div class="tn-tools mt12" role="group" aria-label="ประเภทการย้ายออก"><button type="button" class="btn' + (ab ? '' : ' pri') + '" onclick="tnmoSetMode(\'normal\')"' + locked + '>ผู้เช่าย้ายออก</button>' +
+    '<button type="button" class="btn' + (ab ? ' pri' : '') + '" onclick="tnmoSetMode(\'abscond\')"' + locked + '>ผู้เช่าหนี</button>' +
+    '<label class="fs12">วันที่ย้ายออก* <input class="inp" type="date" id="tnmoDate" value="' + esc(TNMO.date) + '" onchange="tnmoSetDate(this.value)"' + (locked || t.status !== 'active' ? ' disabled' : '') + '></label></div>';
+  // STEP 1
+  h += '<h4 class="tn-h">STEP 1 · เคลียร์บิลค่าเช่าค้างชำระ ด้วยการชำระเงินหรือหักจากเงินประกัน</h4>';
+  if (!d.openInvoices.length) h += '<div class="faint fs12">ไม่มีบิลค้างชำระ</div>';
+  else h += tnMigTable(['เลขที่', 'เดือน', 'ยอดบิล', 'ค้างชำระ', ''], d.openInvoices.map(function(i){
+    return [i.docNo, i.month, tnSat(i.total), tnSat(i.remaining), { h: issued ? '' : '<button type="button" class="btn sm" onclick="tnmoPayGo()">รับชำระ</button> <button type="button" class="btn sm" onclick="tnmoDeductAsk(' + jsq(i.id) + ',' + i.remaining + ',' + jsq(i.docNo) + ')">หักจากเงินประกัน</button>' }];
+  }));
+  if (d.creditSatang) h += '<div class="fs12 muted mt8">ผู้เช่ามีเครดิตคงเหลือ ' + tnSat(d.creditSatang) + ' บาท (ไม่นำมาหักในใบนี้)</div>';
+  // STEP 2
+  var ci = d.roomCond.in, co = d.roomCond.out;
+  h += '<h4 class="tn-h">STEP 2 · รายการทรัพย์สิน (รับห้อง) ตรวจของเสียหาย</h4>';
+  var labels = []; (ci.items || []).concat(co.items || []).forEach(function(it){ if (labels.indexOf(it.label) < 0) labels.push(it.label); });
+  var find = function(arr, l){ return (arr || []).filter(function(x){ return x.label === l; })[0]; };
+  var st = function(x){ return !x ? '–' : (x.present === false ? 'ไม่มี' : (x.ok === false ? 'เสียหาย' : 'ปกติ')) + (x.note ? ' (' + x.note + ')' : ''); };
+  h += labels.length ? tnMigTable(['รายการ', 'ตอนเข้า', 'ตอนออก', 'ราคาเสียหาย (บาท)'], labels.map(function(l){
+    var b = d.assetPrices[l], o = find(co.items, l), bad = o && (o.present === false || o.ok === false);
+    return [l, st(find(ci.items, l)), { h: bad ? '<b class="tn-diff">' + esc(st(o)) + '</b>' : esc(st(o)) }, b === undefined ? '–' : String(b)];
+  })) : '<div class="faint fs12">ยังไม่มีรายการทรัพย์สินของห้องนี้</div>';
+  h += '<div class="tn-tools mt8"><button type="button" class="btn sm" onclick="tnmoCond()"' + locked + '>🧾 บันทึกสภาพห้องตอนย้ายออก</button>' + (issued ? '' : '<button type="button" class="btn sm" onclick="tnmoAddDamaged()">ใส่ค่าเสียหายตามราคาที่ตั้งไว้</button>') +
+    '<button type="button" class="btn sm" onclick="tnmoLoad(true)">โหลดสภาพห้องใหม่</button></div>';
+  // STEP 3
+  h += '<h4 class="tn-h">STEP 3 · ใบเสร็จย้ายออก' + (ro && ro.docNo ? ' ' + esc(ro.docNo) : '') + '</h4>';
+  var me = d.meters, meterRow = function(side, lab, startO, aKey, sKey){
+    var before = startO ? startO.value + ' (' + thDateShort(startO.readAt) + ')' : 'ไม่พบเลขเริ่มนับ';
+    return '<div class="fgrid"><label>เลขมิเตอร์' + lab + 'ก่อนหน้า<input class="inp" readonly value="' + esc(before) + '"></label>' +
+      '<label>เลขมิเตอร์' + lab + 'ตอนย้ายออก<input class="inp" inputmode="numeric" value="' + esc(TNMO[aKey]) + '" oninput="TNMO.' + aKey + '=this.value"' + locked + '></label>' +
+      '<label>หรือพิมพ์ยอดค่า' + lab + 'เอง (บาท)<input class="inp" inputmode="decimal" value="' + esc(TNMO[sKey]) + '" oninput="TNMO.' + sKey + '=this.value"' + locked + '></label></div>';
+  };
+  h += meterRow('elec', 'ไฟฟ้า', me.elec, 'elA', 'elS') + (me.hasWater ? meterRow('water', 'น้ำ', me.water, 'waA', 'waS') : '');
+  var auto = (ro && ro.lines || []).filter(function(l){ return l.key === 'elec' || l.key === 'water'; });
+  if (auto.length) h += '<div class="bs-note mb8">' + auto.map(function(l){ return esc(l.label) + ' = <b>' + tnSat(l.satang) + '</b> บาท'; }).join('<br>') + '</div>';
+  h += '<div class="rp-scroll"><table class="rp-t" id="tnmoLines"><thead><tr><th>รายการ</th><th>จำนวนเงิน (บาท)</th><th></th></tr></thead><tbody>' + (TNMO.lines.length ? TNMO.lines.map(function(l, i){
+    return '<tr><td><input class="inp" maxlength="120" value="' + esc(l.label) + '" aria-label="ชื่อรายการ" oninput="tnmoSetLine(' + i + ',\'label\',this.value)"' + locked + '></td>' +
+      '<td><input class="inp" inputmode="decimal" value="' + esc(l.baht) + '" aria-label="จำนวนเงิน" oninput="tnmoSetLine(' + i + ',\'baht\',this.value)"' + locked + '></td>' +
+      '<td>' + (issued ? '' : '<button type="button" class="btn sm" onclick="tnmoDelLine(' + i + ')" aria-label="ลบรายการ">✕</button>') + '</td></tr>';
+  }).join('') : '<tr><td colspan="3" class="faint">ยังไม่มีรายการอื่น</td></tr>') + '</tbody></table></div>';
+  if (!issued) h += '<div class="tn-tools mt8">' + (d.presets || []).map(function(p, i){ return '<button type="button" class="btn sm" onclick="tnmoAddLine(\'preset\',' + i + ')">+ ' + esc(p.label) + (p.baht ? ' (' + p.baht + ')' : '') + '</button>'; }).join('') +
+    '<button type="button" class="btn sm" onclick="tnmoAddLine(\'custom\')">+ เพิ่มรายการ</button><button type="button" class="btn sm" onclick="tnmoAddLine(\'discount\')">+ เพิ่มส่วนลด</button></div>';
+  h += '<label class="fs12 mt8" style="display:block">หมายเหตุ<input class="inp" maxlength="200" value="' + esc(TNMO.note) + '" oninput="TNMO.note=this.value" aria-label="หมายเหตุ"' + locked + '></label>';
+  if (!issued) h += '<div class="mt8"><button type="button" class="btn pri" onclick="tnmoSave()">บันทึกร่างและคำนวณยอด</button></div>';
+  // STEP 4
+  h += '<h4 class="tn-h">STEP 4 · รายการคืนเงินประกัน</h4>';
+  h += tnKv([['เงินประกันห้องพัก', tnSat(d.deposit.satang) + ' บาท'], ['หักไปแล้ว (ชำระบิลค้าง)', tnSat(d.deducted.total) + ' บาท'], ['เงินประกันคงเหลือให้หัก', tnSat(d.availSatang) + ' บาท']]);
+  if (ab) h += '<label class="fs12" style="display:block">ยึดเงินประกัน (บาท) — เว้นว่าง = ยึดส่วนที่เหลือทั้งหมด<input class="inp" inputmode="decimal" value="' + esc(TNMO.forfeit) + '" oninput="TNMO.forfeit=this.value" aria-label="ยอดยึดเงินประกัน"' + locked + '></label>';
+  // สรุป
+  if (future) h += '<div class="bs-note warn mt12" id="tnmoFuture">ออกใบย้ายออกได้ตั้งแต่วันย้ายออก (' + esc(thDate(TNMO.date)) + ') — บันทึกร่างไว้ได้ ถ้าต้องการล็อกวันล่วงหน้าให้ใช้ปุ่ม "แจ้งย้ายออก" ที่แท็บสัญญาเช่า</div>';
+  h += '<div class="card mt12" id="tnmoSummary"><div class="card-b"><b>สรุปการย้ายออก</b>';
+  if (!ro) h += '<div class="faint fs12 mt8">กด "บันทึกร่างและคำนวณยอด" เพื่อดูสรุป</div>';
+  else {
+    var done = (d.deducted.list || []).map(function(x){ return esc(x.docNo) + ' ' + tnSat(x.satang); }).join(' · ') || '–';
+    h += tnKv([['วันที่ย้ายออก*', thDate(m.moveOutDate || TNMO.date)], ['รายการชำระสำเร็จ (หักบิลค้างจากเงินประกัน)', done + (d.deducted.total ? ' (รวม ' + tnSat(d.deducted.total) + ')' : ''), true],
+      ['ค่าใช้จ่ายย้ายออก', tnSat(ro.amountSatang) + ' บาท'], ['รายการหักจากเงินประกัน (ค่าใช้จ่ายย้ายออก)', tnSat(m.fromDepositSatang) + ' บาท']]
+      .concat(m.forfeitSatang ? [['ยึดเงินประกัน', tnSat(m.forfeitSatang) + ' บาท']] : [])
+      .concat(m.extraDueSatang ? [[issued && !m.extraPaid ? 'ผู้เช่าค้างชำระ (ยังไม่ได้รับ)' : 'ผู้เช่าต้องชำระเพิ่ม', '<b class="tn-diff">' + tnSat(m.extraDueSatang) + ' บาท</b>', true]] : [])
+      .concat([['ยอดเงินประกันคืนผู้เช่า', '<b>' + tnSat(m.refundSatang) + ' บาท</b>', true]])
+      .concat(issued && m.refund ? [['คืนเงินแล้ว', thDate(m.refund.date) + ' · ' + esc(m.refund.channel), true]] : []));
+  }
+  h += '<div class="tn-tools mt12">' +
+    '<button type="button" class="btn" onclick="tnmoPrint()">🖨️ พิมพ์ใบย้ายออก</button>' +
+    (issued ? '' : '<button type="button" class="btn pri" id="tnmoConfirm" onclick="tnmoConfirmAsk()"' + (future ? ' disabled' : '') + '>เคลียร์บิลค้างชำระและย้ายออก</button>') +
+    (issued && Number(m.refundSatang) > 0 ? (m.refund ? '<button type="button" class="btn" onclick="tnmoRefundAsk(true)">ล้างบันทึกคืนเงิน</button>' : '<button type="button" class="btn pri" onclick="tnmoRefundAsk()">บันทึกการคืนเงินประกัน</button>') : '') +
+    (ro && !(issued && m.refund) ? '<button type="button" class="btn dgr" onclick="tnmoCancelAsk()">ยกเลิกใบย้ายออก</button>' : '') + '</div>';
+  if ((d.cancelledRo || []).length) h += '<div class="fs12 muted mt8">ใบที่ยกเลิก: ' + d.cancelledRo.map(function(x){ return esc(x.docNo); }).join(', ') + '</div>';
+  h += '</div></div>';
+  host.innerHTML = h;
 }
 </script>
 <script>
@@ -13771,7 +14096,7 @@ function bkSummaryHtml(s){
 
 /* ---------------- ปฏิทิน ---------------- */
 function bkSegAt(segs, iso){
-  var hit = null, rank = { ending: 3, occupied: 2, booked: 1 };
+  var hit = null, rank = { moving_out: 4, ending: 3, occupied: 2, booked: 1 };
   segs.forEach(function(s){
     if (s.from <= iso && (!s.to || s.to >= iso) && (!hit || rank[s.type] > rank[hit.type])) hit = s;
   });
@@ -13783,7 +14108,7 @@ function bkCalHtml(){
     '<b class="bk-mon" id="bkMonLabel">' + esc(bkMonthLabel(BK.month)) + '</b>' +
     '<button type="button" class="btn sm" id="bkNext" onclick="bkMonth(1)" aria-label="เดือนถัดไป">▶</button>' +
     '<button type="button" class="btn sm" id="bkNow" onclick="bkToday()">วันนี้</button></div>';
-  var legend = '<div class="bk-legend"><span><i class="bk-k bk-v"></i>ว่าง</span><span><i class="bk-k bk-b"></i>จอง</span><span><i class="bk-k bk-o"></i>มีผู้เช่า</span><span><i class="bk-k bk-e"></i>ใกล้หมดสัญญา</span></div>';
+  var legend = '<div class="bk-legend"><span><i class="bk-k bk-v"></i>ว่าง</span><span><i class="bk-k bk-b"></i>จอง</span><span><i class="bk-k bk-o"></i>มีผู้เช่า</span><span><i class="bk-k bk-e"></i>ใกล้หมดสัญญา</span><span><i class="bk-k bk-m"></i>กำลังจะย้ายออก</span></div>';
   var head = '<th class="bk-room">ห้อง</th>', i;
   for (i = 1; i <= r.days; i++) {
     var iso = BK.month + '-' + bkPad(i);
@@ -13793,8 +14118,8 @@ function bkCalHtml(){
     var tds = '';
     for (var d = 1; d <= r.days; d++) {
       var day = BK.month + '-' + bkPad(d), seg = bkSegAt(rm.segments, day);
-      var cls = !seg ? 'bk-v' : seg.type === 'booked' ? 'bk-b' : seg.type === 'ending' ? 'bk-e' : 'bk-o';
-      var tip = (seg ? (seg.type === 'booked' ? 'จอง' : seg.type === 'ending' ? 'ใกล้หมดสัญญา' : 'มีผู้เช่า') + (seg.label ? ' · ' + seg.label : '') : 'ว่าง') + ' · ห้อง ' + rm.room + ' · ' + bkD(day);
+      var cls = !seg ? 'bk-v' : seg.type === 'booked' ? 'bk-b' : seg.type === 'ending' ? 'bk-e' : seg.type === 'moving_out' ? 'bk-m' : 'bk-o';
+      var tip = (seg ? (seg.type === 'booked' ? 'จอง' : seg.type === 'ending' ? 'ใกล้หมดสัญญา' : seg.type === 'moving_out' ? 'กำลังจะย้ายออก' : 'มีผู้เช่า') + (seg.label ? ' · ' + seg.label : '') : 'ว่าง') + ' · ห้อง ' + rm.room + ' · ' + bkD(day);
       tds += '<td class="bk-c ' + cls + (day === today ? ' bk-today' : '') + '" title="' + esc(tip) + '" onclick="bkCell(' + jsq(rm.room) + ',' + jsq(day) + ',' + jsq(seg ? seg.type : '') + ',' + jsq(seg ? seg.refId : '') + ')"></td>';
     }
     return '<tr><th class="bk-room" scope="row">' + esc(rm.room) + '</th>' + tds + '</tr>';

@@ -81,6 +81,8 @@ var CF_EXPORTS = {
   /** ทางสาธารณะเดียวของหน้าเซ็นสัญญา (sign.view / sign.submit) — ไม่ผ่านระบบสิทธิ์ ใช้เฉพาะจาก /sign/api */
   signPublic: function (body, ctx) { return signPublic_(body, ctx); },
   tenantDocRefsAmong: function (ids) { return tenantDocLiveRefs_(ids); },
+  /** จบการเข้าพักที่ถึงวันย้ายออกแล้ว (รอบ alarm รายวัน) */
+  tenancyAutoEnd: function () { return tenancyAutoEnd_(); },
   /** ตั้งเวลาสำรอง: ชั่วโมง (เวลาไทย) ตามค่าตั้ง backup_hour — ว่าง/ผิดรูป = ตี 2 */
   billBackupConfig: function () {
     var raw = String(getSetting_('backup_hour', '2')).trim();

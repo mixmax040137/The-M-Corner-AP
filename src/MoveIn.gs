@@ -95,6 +95,10 @@ function moveInView_(r, canEdit, admin) {
   out.history = billInvParse_(r.history, []);
   if (r.kind === 'RB' && canEdit && admin === false) out.payer = horgaMaskName_(r.payer);     // ชื่อผู้จองในใบ RB: ผู้แก้ไขเห็นชื่อย่อ เหมือนในหน้าจอง
   out.slips = canEdit ? (Array.isArray(r.slips) ? r.slips : splitList_(r.slips)) : [];
+  if (r.kind === 'RO') {                                 // ใบย้ายออก: รายละเอียดการเงินเห็นเฉพาะผู้ดูแล
+    out.meta = admin === true ? billInvParse_(r.meta, {}) : {};
+    if (admin !== true) { out.lines = []; out.payer = ''; out.note = ''; out.slips = []; out.amountSatang = 0; out.history = []; out.channel = ''; out.accountId = ''; out.financeId = ''; out.confirmedBy = ''; }
+  } else delete out.meta;
   if (!canEdit) {
     out.payer = ''; out.note = ''; out.financeId = '';
     out.confirmedBy = ''; out.cancelledBy = ''; out.cancelReason = ''; out.createdBy = '';
@@ -145,9 +149,11 @@ function moveInDraftSave_(p) {
   var rows = readRows_(SHEETS.MOVEIN_RECEIPTS);
   var row = null;
   if (String(rec.kind || '') === 'RB') throw new Error('ใบ RB (ค่าจองห้อง) สร้างและแก้จากหน้าจองห้องเท่านั้น');
+  if (String(rec.kind || '') === 'RO') throw new Error('ใบ RO (ย้ายออก) สร้างและแก้จากหน้าย้ายออกเท่านั้น');
   if (rec.id) {
     row = findRow_(SHEETS.MOVEIN_RECEIPTS, rec.id);
     if (!row) throw new Error('ไม่พบใบนี้');
+    if (row.kind === 'RO') throw new Error('ใบ RO (ย้ายออก) แก้จากหน้าย้ายออกเท่านั้น');
     if (row.kind === 'RB') throw new Error('ใบ RB (ค่าจองห้อง) แก้จากหน้าจองห้องเท่านั้น');
     if (row.status !== 'รอชำระ') throw new Error('แก้ได้เฉพาะร่าง "รอชำระ" — ใบที่ออกแล้วให้ยกเลิกแล้วออกใหม่');
     moveInCheckFresh_(row, p.expectUpdatedAt);
@@ -159,7 +165,7 @@ function moveInDraftSave_(p) {
   if (!tn) throw new Error('ไม่พบการเข้าพักนี้');
   if (tn.status !== TENANCY_ACTIVE) throw new Error('การเข้าพักนี้จบไปแล้ว — บันทึกหรือแก้ใบแรกเข้า/เงินประกันไม่ได้');
   var kind = row ? row.kind : String(rec.kind || '').trim();
-  if (MOVEIN_KINDS.indexOf(kind) < 0) throw new Error('ชนิดใบ: ต้องเป็น RI หรือ RD');
+  if (kind !== 'RI' && kind !== 'RD') throw new Error('ชนิดใบ: ต้องเป็น RI หรือ RD');
   var forMonth = '';
   if (kind === 'RI') {
     forMonth = String(tn.moveInDate || '').slice(0, 7);
@@ -218,6 +224,7 @@ function moveInConfirm_(p) {
   if (p.role !== ROLE.ADMIN) throw new Error('เฉพาะผู้ดูแลเท่านั้นที่ยืนยันรับเงินได้');
   var row = findRow_(SHEETS.MOVEIN_RECEIPTS, p.id);
   if (!row) throw new Error('ไม่พบใบนี้');
+  if (row.kind === 'RO') throw new Error('ใบ RO (ย้ายออก) ยืนยันจากหน้าย้ายออกเท่านั้น');
   if (row.status !== 'รอชำระ') throw new Error('ยืนยันได้เฉพาะร่าง "รอชำระ" (ใบนี้' + row.status + 'แล้ว)');
   moveInCheckFresh_(row, p.expectUpdatedAt);
   var isRb = row.kind === 'RB';                  // RB = ค่าจองห้อง: ผูกกับการจอง ไม่ต้องมีการเข้าพัก · ไม่ลง Finance
@@ -293,8 +300,13 @@ function moveInCancel_(p) {
   var reason = billCleanText_(p.reason, 'เหตุผลที่ยกเลิก', 200, true);
   if (reason.length < 3) throw new Error('เหตุผลที่ยกเลิก: ต้องยาวอย่างน้อย 3 ตัวอักษร');
   if (row.status === 'ยกเลิก') throw new Error('ใบนี้ยกเลิกไปแล้ว');
+  if (row.kind === 'RO') throw new Error('ใบ RO (ย้ายออก) ยกเลิกจากหน้าย้ายออกเท่านั้น');
   if (row.kind === 'RB' && !p.fromBooking) bookingCheckRb_(row, 'cancel');   // ใบ RB ยกเลิกได้เฉพาะตอนการจองยังเป็น "จอง" (ยกเลิกการจองทั้งใบใช้ทางของมันเอง)
   if ((row.kind === 'RI' || row.kind === 'RD') && moveInBookingDeductSatang_(row.lines) > 0 && bookingSettledForTenancy_(row.tenancyId)) throw new Error('ตัดค่าจองคงเหลือแล้ว — ยกเลิกใบที่หักค่าจองไม่ได้');
+  if (row.kind === 'RD' && row.tenancyId && onCloudflare_()) {         // เงินประกันที่ถูกหักบิล/มีใบย้ายออกอ้างอิงอยู่ → ยกเลิกใบรับเงินประกันไม่ได้
+    if (moveOutDeducted_(row.tenancyId, readRows_(SHEETS.BILL_PAYMENTS), []).total > 0) throw new Error('มีใบเสร็จที่หักจากเงินประกันของการเข้าพักนี้แล้ว — ยกเลิกใบเสร็จเหล่านั้นก่อนจึงจะยกเลิกใบรับเงินประกันได้');
+    if (moveOutLiveRo_(row.tenancyId)) throw new Error('การเข้าพักนี้มีใบย้ายออก (RO) อยู่ — ยกเลิกใบย้ายออกก่อนจึงจะยกเลิกใบรับเงินประกันได้');
+  }
   var nowIso = new Date().toISOString(), by = String(p.by || '');
   var finRow = row.financeId ? findRow_(SHEETS.FINANCE, row.financeId) : null;
   if (finRow) deleteFinance_(row.financeId);          // ลบรายรับก่อน — พลาดตรงนี้ = ไม่แตะใบ (error ถึงผู้เรียก)
@@ -392,7 +404,7 @@ function moveInCancelDrafts_(tenancyId, by) {
   if (hostSheets_().indexOf(SHEETS.MOVEIN_RECEIPTS) < 0) return 0;
   var nowIso = new Date().toISOString(), n = 0;
   readRows_(SHEETS.MOVEIN_RECEIPTS).forEach(function (r) {
-    if (String(r.tenancyId) !== String(tenancyId) || r.status !== 'รอชำระ') return;
+    if (String(r.tenancyId) !== String(tenancyId) || r.status !== 'รอชำระ' || r.kind === 'RO') return;      // ร่างใบย้ายออก (RO) ไม่ถูกยกเลิกตอนจบการเข้าพัก — ต้องออกใบหลังถึงวันย้ายออกได้
     updateRow_(SHEETS.MOVEIN_RECEIPTS, r._row, Object.assign({}, r, {
       status: 'ยกเลิก', cancelReason: 'จบการเข้าพัก — ยกเลิกร่างอัตโนมัติ', cancelledBy: String(by || ''), cancelledAt: nowIso, updatedAt: nowIso,
       history: moveInPush_(r, { at: nowIso, by: String(by || ''), action: 'ยกเลิกร่างอัตโนมัติ (จบการเข้าพัก)', reason: 'จบการเข้าพัก' })

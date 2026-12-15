@@ -32,6 +32,18 @@ function billMethodUsesUnits_(method) {
 function billMeterHasValue_(v) { return v !== '' && v !== null && v !== undefined; }
 
 /**
+ * กุญแจเรียงจุดอ่าน: เดือน | กลุ่ม | วันที่อ่าน | ลำดับในวัน
+ * ย้ายออก (เฟส 2e) อยู่กลุ่มเดียวกับ ตั้งต้น (กลุ่ม 0 = จุดเริ่มนับ) แล้วเรียงตามวันที่อ่าน — วันเดียวกัน ย้ายออกมาก่อน ตั้งต้น (ผู้เช่าเก่าออก แล้วผู้เช่าใหม่เข้า)
+ */
+function billMeterSortKey_(p) {
+  var ti = BILL_METER_TYPES.indexOf(p.type);
+  var out = p.type === 'ย้ายออก';
+  var grp = out ? 0 : ti;
+  var at = String(p.readAt || '').slice(0, 10);
+  return String(p.month) + '|' + grp + '|' + (grp === 0 ? (at || String(p.month) + '-99') : '') + '|' + (out ? 0 : 1);     // ไม่มีวันที่อ่าน = ท้ายสุดของเดือน (ไม่ใช่ต้นเดือน)
+}
+
+/**
  * หน่วยที่ใช้ของรอบ month จากจุดอ่านเลขของห้องเดียว ชนิดเดียว (ลำดับในอาร์เรย์ไม่สำคัญ)
  * คืน {cur, prev, prevFrom, units, months, negative, text}
  */
@@ -42,12 +54,12 @@ function billMeterUnits_(points, month) {
   (points || []).forEach(function (p) {
     var ti = BILL_METER_TYPES.indexOf(p.type);
     if (ti < 0 || !billMeterHasValue_(p.value)) return;     // จุดที่ยังไม่มีเลข ไม่นับ
-    list.push({ p: p, ord: ti, key: String(p.month) + '|' + ti });
+    list.push({ p: p, ord: p.type === 'ย้ายออก' ? 0 : ti, key: billMeterSortKey_(p) });     // ย้ายออก = จุดเริ่มนับเหมือน ตั้งต้น
   });
   list.sort(function (a, b) { return a.key < b.key ? -1 : a.key > b.key ? 1 : 0; });
   var curKey = String(month) + '|' + curType;
   var cur = null, priorIdx = -1, i;
-  for (i = 0; i < list.length; i++) if (list[i].key === curKey) cur = list[i];
+  for (i = 0; i < list.length; i++) if (String(list[i].p.month) === String(month) && list[i].ord === curType) cur = list[i];
   if (cur) res.cur = billNum_(cur.p.value);
   for (i = 0; i < list.length; i++) {
     if (list[i].key >= curKey) break;

@@ -139,6 +139,23 @@ function rpCashHtml(d){
       ((br && br.items) || []).map(function(x){ return '<div class="fs12">' + esc(rpDayLabel(x.date)) + ' · คืนค่าจอง ห้อง ' + esc(x.room) + (x.channel ? ' (' + esc(x.channel) + ')' : '') + ' · ' + rpMoney(x.satang) + ' บาท</div>'; }).join('') +
       '<div><b>รับ ' + rpMoney(bf ? bf.total : 0) + ' · คืน ' + rpMoney(br ? br.total : 0) + ' บาท</b></div></div></div>';
   }
+  var dd = d.depositDeducted;
+  if (dd && dd.items && dd.items.length) {
+    bkHtml += '<div class="card mt12" id="rpDepositDeducted"><div class="card-b"><b>หักจากเงินประกัน (ไม่ใช่เงินสดเข้า)</b> <span class="muted fs12">— เป็นรายรับ แต่ไม่รวมในยอดเงินสดและคงเหลือด้านล่าง</span>' +
+      dd.items.map(function(x){ return '<div class="fs12">' + esc(rpDayLabel(x.date)) + ' · ' + esc(x.desc) + ' · ' + rpMoney(x.satang) + ' บาท</div>'; }).join('') +
+      '<div><b>รวม ' + rpMoney(dd.total) + ' บาท</b></div></div></div>';
+  }
+  var mo = d.moveOuts;
+  if (mo && mo.items && mo.items.length) {
+    bkHtml += '<div class="card mt12" id="rpMoveOuts"><div class="card-b"><b>ย้ายออก</b> <span class="muted fs12">— ' + esc(mo.note) + '</span><div class="rp-scroll"><table class="rp-t"><thead><tr><th>วันที่</th><th>เลขที่</th><th>ห้อง</th><th>ผู้เช่า</th><th>ค่าใช้จ่าย</th><th>หักจากเงินประกัน</th><th>เรียกเก็บเพิ่ม</th><th>ยึด</th><th>คืนผู้เช่า</th><th>คืนแล้ว</th></tr></thead><tbody>' +
+      mo.items.map(function(x){ return '<tr><td>' + esc(rpDayLabel(x.date)) + '</td><td>' + esc(x.docNo) + '</td><td>' + esc(x.room) + '</td><td>' + esc(x.tenant) + (x.mode === 'abscond' ? ' (หนี)' : '') + '</td><td class="r">' + rpMoney(x.amount) + '</td><td class="r">' + rpMoney(x.fromDeposit) + '</td><td class="r">' + rpMoney(x.extraDue) + (x.extraDue && !x.extraPaid ? ' <b class="tn-diff">(ค้างชำระ ยังไม่ได้รับ)</b>' : '') + '</td><td class="r">' + rpMoney(x.forfeit) + '</td><td class="r">' + rpMoney(x.refund) + '</td><td class="r">' + (x.refundPaid ? rpMoney(x.refundPaid) : '–') + '</td></tr>'; }).join('') +
+      '</tbody><tfoot><tr><td colspan="4"><b>รวม</b></td><td class="r"><b>' + rpMoney(mo.sum.amount) + '</b></td><td class="r"><b>' + rpMoney(mo.sum.fromDeposit) + '</b></td><td class="r"><b>' + rpMoney(mo.sum.extraDue) + '</b></td><td class="r"><b>' + rpMoney(mo.sum.forfeit) + '</b></td><td class="r"><b>' + rpMoney(mo.sum.refund) + '</b></td><td class="r"><b>' + rpMoney(mo.sum.refundPaid) + '</b></td></tr></tfoot></table></div></div></div>';
+  }
+  var ds = d.depositSummary;
+  if (ds && (ds.received || ds.deducted || ds.forfeited || ds.refunded || ds.stillHeld)) {
+    bkHtml += '<div class="card mt12" id="rpDepositSummary"><div class="card-b"><b>เงินประกัน</b> <span class="muted fs12">— ข้อมูลประกอบ ไม่ใช่รายรับ (ส่วนที่ยึด/หักกลายเป็นรายรับ)</span>' +
+      [['รับเดือนนี้ (RD)', ds.received], ['หักจากเงินประกันเดือนนี้ (ชำระบิลค้าง ' + rpMoney(ds.deductedBills) + ' + ค่าใช้จ่ายย้ายออก ' + rpMoney(ds.deductedRo) + ')', ds.deducted], ['ยึดเดือนนี้', ds.forfeited], ['คืนผู้เช่าเดือนนี้', ds.refunded], ['ยังถือไว้ ณ สิ้นเดือน (รวมที่รอคืนผู้เช่า)', ds.stillHeld]].map(function(r){ return '<div class="fs12">' + esc(r[0]) + ' · <b>' + rpMoney(r[1]) + ' บาท</b></div>'; }).join('') + '</div></div>';
+  }
   depHtml += bkHtml;
   if (d.empty) return wn + '<div class="empty">ไม่มีรายการรับ-จ่ายในเดือนนี้<br><span class="fs12">บันทึกที่หน้ารายรับ-รายจ่าย หรือรับเงินที่หน้าจ่ายบิล</span></div>' + depHtml;
   var head = '<th>วันที่</th><th>รายการ</th><th class="r">รับ</th><th class="r">จ่าย</th><th class="r">คงเหลือสะสม</th>';
@@ -158,7 +175,7 @@ function rpTaxHtml(d){
   if (d.empty) return '<div class="empty">ยังไม่มีเงินที่รับจากใบเสร็จของระบบนี้ในปีนี้<br><span class="fs12">ใบเสร็จ RC ที่นำเข้าจาก Horga จะนับรวมให้อัตโนมัติ</span></div>';
   var v = d.vat, pct = v.thresholdSatang > 0 ? Math.min(100, Math.round(v.pct * 1000) / 10) : 0;
   var hx = d.horgaExcluded;
-  var exNote = hx && hx.total ? '<div class="bs-note warn mb12" id="rpHorgaEx"><b>ไม่นับ (ตรวจกับนักบัญชี)</b> ใบเสร็จ Horga ประเภทอื่นที่ไม่นับเป็นรายได้: ' + Object.keys(hx.byPrefix).sort().map(function(k){ return esc(k) + ' ' + rpMoney(hx.byPrefix[k]) + ' บาท'; }).join(' · ') + ' (รวม ' + rpMoney(hx.total) + ' บาท)</div>' : '';
+  var exNote = hx && hx.total ? '<div class="bs-note warn mb12" id="rpHorgaEx"><b>ไม่นับ (ตรวจกับนักบัญชี)</b> ใบเสร็จประเภทอื่นที่ไม่นับเป็นรายได้ (Horga และใบย้ายออก RO ของระบบใหม่): ' + Object.keys(hx.byPrefix).sort().map(function(k){ return esc(k) + ' ' + rpMoney(hx.byPrefix[k]) + ' บาท'; }).join(' · ') + ' (รวม ' + rpMoney(hx.total) + ' บาท)</div>' : '';
   var vat = '<div class="card rp-vat rp-' + esc(v.level) + '"><div class="card-b"><b>ยอดที่นับเข้าเกณฑ์ VAT สะสมปีนี้</b> ' + rpMoney(v.counted) + ' / ' + rpMoney(v.thresholdSatang) + ' บาท' +
     ' <span class="muted">(' + (v.thresholdSatang > 0 ? (Math.round(v.pct * 1000) / 10) + '%' : 'ยังไม่ตั้งเกณฑ์') + ')</span>' +
     '<div class="rp-meter" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + pct + '"><i style="width:' + pct + '%"></i></div>' +

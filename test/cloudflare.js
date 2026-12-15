@@ -1120,6 +1120,24 @@ function makeCtx(db) {
     const tlv = (t, v) => t + String(v.length).padStart(2, '0') + v;
     const QR_PP = tlv('00', '01') + tlv('01', '11') + tlv('29', tlv('00', 'A000000677010111') + tlv('01', '0066800000099')) + tlv('58', 'TH') + '6304ABCD';
 
+    /* ===== 2e: alarm จบการเข้าพักที่ถึงวันย้ายออก — ต้อง commit (ไม่หายหลังโหลดฐานข้อมูลใหม่) ===== */
+    {
+      const dd = n => new Date(Date.now() + n * 864e5 + 7 * 36e5).toISOString().slice(0, 10);
+      const AE_ROOM = (() => { const act = new Set(cf.app.readRows('Tenancies').filter(t => t.status === 'active').map(t => String(t.room))); const r = cf.app.readRows('Rooms').map(x => String(x.room)).filter(x => !act.has(x)); return r[r.length - 1]; })();
+      const aeT = (await capi('tenancy.save', { _session: ses2, record: { room: AE_ROOM, tenant: { name: 'ผู้เช่าครบวันย้ายออก', phone: '0811110001' }, moveInDate: dd(-60), contractStart: dd(-60), contractMonths: 12 } })).data.tenancy;
+      await capi('tenancy.end', { _session: ses2, id: aeT.id, moveOutDate: dd(3), reason: 'ทดสอบ alarm' });
+      const planned = cf.app.readRows('Tenancies').filter(t => t.id === aeT.id)[0];
+      check('2e: แจ้งย้ายล่วงหน้า → ยังใช้งาน มีวันย้ายออก', [planned.status, planned.moveOutDate], ['active', dd(3)]);
+      // ย้อนวันที่ในฐานข้อมูลให้ถึงกำหนด (จำลองว่าเวลาผ่านไป) แล้วโหลดฐานข้อมูลใหม่
+      cf.store.sql.exec("UPDATE cells SET v = REPLACE(v, ?, ?) WHERE sheet = 'Tenancies' AND v LIKE ?", dd(3), dd(-1), '%' + aeT.id + '%');
+      cf.store.reset(); cf.boot();
+      await cf.alarm(); await settle();
+      cf.store.reset(); cf.boot();                                   // ถ้า alarm ไม่ commit การจบการเข้าพักจะหายตรงนี้
+      const ended = cf.app.readRows('Tenancies').filter(t => t.id === aeT.id)[0];
+      check('2e: alarm จบการเข้าพักที่ถึงวันย้ายออก และ commit ลงฐานข้อมูล (หลังโหลดใหม่ยังจบอยู่)', [ended.status, ended.moveOutDate, String(ended.history).includes('auto')], ['ended', dd(-1), true]);
+      await capi('tenancy.remove', { _session: ses2, id: aeT.id, reason: 'เก็บกวาดเทสต์ alarm 2e' });
+    }
+
     /* ===== 2c-7 เซ็นสัญญาออนไลน์: เส้นทางสาธารณะ /sign (ระบบหลัก + เว็บบิลค่าเช่า) + หน้าเซ็นบนมือถือ 360px ===== */
     {
       const SG_ROOM = (() => { const act = new Set(cf.app.readRows('Tenancies').filter(t => t.status === 'active').map(t => String(t.room))); const r = cf.app.readRows('Rooms').map(x => String(x.room)).filter(x => !act.has(x)); return r[r.length - 1]; })();
@@ -2879,7 +2897,7 @@ function makeCtx(db) {
         await mp.evaluate(() => { go('rooms'); }); await mp.waitForSelector('#tnBanner', { timeout: 15000 }).catch(() => {});
         await mp.evaluate(() => openRoom('515'));
         await mp.waitForSelector('#tnrTabs', { timeout: 15000 }).catch(() => {});
-        check(name + ': 2a — หน้าต่างห้อง: แท็บ ห้อง · ผู้เช่า · สัญญาเช่า · ชำระเงิน · จองห้อง', await mp.$$eval('#tnrTabs .bs-tab', e => e.map(x => x.innerText.trim())), ['ห้อง', 'ผู้เช่า', 'สัญญาเช่า', 'ชำระเงิน', 'จองห้อง']);
+        check(name + ': 2a — หน้าต่างห้อง: แท็บ ห้อง · ผู้เช่า · สัญญาเช่า · ชำระเงิน · ย้ายออก (ผู้ดูแล · มีผู้เช่า) · จองห้อง', await mp.$$eval('#tnrTabs .bs-tab', e => e.map(x => x.innerText.trim())), ['ห้อง', 'ผู้เช่า', 'สัญญาเช่า', 'ชำระเงิน', 'ย้ายออก', 'จองห้อง']);
         await mp.click('#tnrTab-tenant');
         const tp = await mp.innerText('#tnrPane-tenant');
         check(name + ': 2a — แท็บผู้เช่า: ผู้ดูแลเห็นข้อมูลเต็มตามป้าย Horga + ปุ่มแก้ไข/เพิ่มผู้พักร่วม', [tp.indexOf(FULL) >= 0, /เลขบัตรประชาชน/.test(tp), tp.indexOf('1111111111119') < 0 && /1119/.test(tp), /ที่อยู่/.test(tp), await mp.$$eval('#tnrEditTenant, #tnrAddCo', e => e.length)], [true, true, true, true, 2]);
@@ -3132,6 +3150,49 @@ function makeCtx(db) {
               MIW.booking = sv[0]; MIW.rc = sv[1]; return r;
             });
             check(name + ' 360px: 2d — วิซาร์ดขั้น 5: คำนวณ "ค่าจองที่ยังไม่ได้หัก" = ค่าจอง − บรรทัดหักในใบ (600) · มีปุ่มเพิ่มบรรทัดหักส่วนที่เหลือ', unusedUi, [60000, true, true]);
+          }
+          /* ---- 2e: แท็บ "ย้ายออก" — ร่าง RO · พิมพ์ · ออกใบ · คืนเงินประกัน ที่จอ 360px ---- */
+          {
+            const mo = () => cf.app.readRows('MoveInReceipts').filter(r => r.kind === 'RO');
+            for (const t0 of cf.app.readRows('Tenancies').filter(r => r.room === MR && r.status === 'ended')) await capi('tenancy.remove', { _session: ses2, id: t0.id, reason: 'เก็บกวาดก่อนเทสต์ 2e' });
+            const Emo = (await capi('tenancy.save', { _session: ses2, record: { room: MR, tenant: { name: 'ผู้ย้ายออกหน้าจอ ' + name, phone: '0866660516' }, moveInDate: dIso(-40), contractStart: dIso(-40), contractMonths: 12, depositSatang: 300000 } })).data.tenancy;
+            await mp.evaluate(r => openRoom(r, 'moveout'), MR); await mp.waitForSelector('#tnmoHost .tn-h', { timeout: 20000 }).catch(() => {});
+            check(name + ' 360px: 2e — แท็บ "ย้ายออก" ในหน้าต่างห้อง (ผู้ดูแล): มีแท็บ · หัวขั้นตอน 4 ขั้น · ปุ่มผู้เช่าย้ายออก/ผู้เช่าหนี · ปุ่มเคลียร์บิลและย้ายออก · ไม่ล้นจอ',
+              [(await mp.$$eval('#tnrTabs .bs-tab', e => e.map(x => x.innerText.trim()))).includes('ย้ายออก'), await mp.$$eval('#tnmoHost .tn-h', e => e.length), /ขั้นตอนการย้ายออกจะมี 4 ขั้นตอน/.test(await mp.innerText('#tnmoHost')),
+                (await mp.$$('#tnmoConfirm')).length, await noOverflow(mp)], [true, 4, true, 1, 0]);
+            await mp.evaluate(() => { TNMO.lines = [{ key: 'custom', label: 'ค่าซ่อมทดสอบ', baht: '200' }]; return tnmoSave(); });
+            await mp.waitForSelector('#tnmoSummary .tn-kv', { timeout: 15000 }).catch(() => {}); await settle();
+            const ro1 = mo().filter(r => r.tenancyId === Emo.id)[0] || {}, rm1 = JSON.parse(ro1.meta || '{}');
+            check(name + ' 360px: 2e — บันทึกร่างจากหน้าจอ: ร่าง RO ยอด 200 · คืนผู้เช่า 2,800 · สรุปแสดงยอดคืน · ไม่ล้นจอ',
+              [ro1.status, Number(ro1.amountSatang), rm1.refundSatang, /2,800\.00/.test(await mp.innerText('#tnmoSummary')), await noOverflow(mp)], ['รอชำระ', 20000, 280000, true, 0]);
+            await mp.evaluate(() => tnmoPrint()); await mp.waitForSelector('#idocRoot .idoc-sheet', { timeout: 20000 }).catch(() => {}); await settle();
+            check(name + ' 360px: 2e — พิมพ์ใบย้ายออก (ร่าง): ชื่อ "ใบแจ้งยอดย้ายออก" · มีเงินประกันคืนผู้เช่า', [/ใบแจ้งยอดย้ายออก/.test(await mp.innerText('#idocRoot')), /เงินประกันคืนผู้เช่า/.test(await mp.innerText('#idocRoot'))], [true, true]);
+            await mp.click('#idocClose').catch(() => {}); await mp.evaluate(() => closeModal());
+            await mp.evaluate(r => openRoom(r, 'moveout'), MR); await mp.waitForSelector('#tnmoConfirm', { timeout: 20000 }).catch(() => {});
+            await mp.click('#tnmoConfirm'); await mp.waitForSelector('#tnfSave', { timeout: 15000 }).catch(() => {});
+            await mp.click('#tnfSave'); await mp.waitForFunction(() => !document.getElementById('tnfSave'), null, { timeout: 20000 }).catch(() => {}); await settle();
+            const ro2 = mo().filter(r => r.tenancyId === Emo.id)[0] || {};
+            check(name + ' 360px: 2e — เคลียร์บิลและย้ายออก: ออกเลข RO · ออกแล้ว · การเข้าพักจบ', [ro2.status, /^RO\d+/.test(String(ro2.docNo)), cf.app.readRows('Tenancies').filter(r => r.id === Emo.id)[0].status], ['ออกแล้ว', true, 'ended']);
+            await mp.waitForSelector('#tnmoHost .tn-kv', { timeout: 15000 }).catch(() => {});
+            check(name + ' 360px: 2e — หลังออกใบ: แท็บยังอยู่ แสดงสรุป · ปุ่มบันทึกคืนเงินประกัน · ไม่มีปุ่มเคลียร์ซ้ำ · ไม่ล้นจอ', [(await mp.$$('#tnmoConfirm')).length, /บันทึกการคืนเงินประกัน/.test(await mp.innerText('#tnmoSummary')), await noOverflow(mp)], [0, true, 0]);
+            await mp.evaluate(() => tnmoPrint()); await mp.waitForSelector('#idocRoot .idoc-sheet', { timeout: 20000 }).catch(() => {}); await settle();
+            const idt = await mp.innerText('#idocRoot');
+            check(name + ' 360px: 2e — ใบย้ายออกที่ออกแล้ว: ชื่อ "ใบเสร็จรับเงิน (ย้ายออก)" · สรุปเงินประกัน · ชื่อไฟล์ใบย้ายออก', [/ใบเสร็จรับเงิน \(ย้ายออก\)/.test(idt), /เงินประกันคืนผู้เช่า/.test(idt), await mp.evaluate(() => idocFileName({ kind: 'RO', roomNo: '512' }))], [true, true, 'ใบย้ายออก-512.png']);
+            await mp.click('#idocClose').catch(() => {}); await mp.evaluate(() => closeModal());
+            await mp.evaluate(r => openRoom(r, 'moveout'), MR); await mp.waitForSelector('#tnmoSummary', { timeout: 20000 }).catch(() => {});
+            await mp.evaluate(() => tnmoRefundAsk()); await mp.waitForSelector('#tnfSave', { timeout: 15000 }).catch(() => {});
+            await mp.click('#tnfSave'); await mp.waitForFunction(() => !document.getElementById('tnfSave'), null, { timeout: 20000 }).catch(() => {}); await settle();
+            const rm3 = JSON.parse((mo().filter(r => r.tenancyId === Emo.id)[0] || {}).meta || '{}');
+            check(name + ' 360px: 2e — บันทึกการคืนเงินประกันจากหน้าจอ: มี meta.refund ช่องทางเงินสด', [!!rm3.refund, rm3.refund && rm3.refund.channel], [true, 'เงินสด']);
+            await mp.evaluate(() => closeModal());
+            // จบการเข้าพักโดยไม่มี RO (ถึงวันย้ายออก/จบด้วยมือ): ยังเห็นแท็บ + ป้ายเตือน + ออกใบได้
+            await capi('tenancy.remove', { _session: ses2, id: Emo.id, reason: 'เก็บกวาดก่อนเทสต์ 2e ต่อ' });
+            const Epd = (await capi('tenancy.save', { _session: ses2, record: { room: MR, tenant: { name: 'ผู้จบไม่มีใบ ' + name, phone: '0866660517' }, moveInDate: dIso(-30), contractStart: dIso(-30), contractMonths: 12, depositSatang: 100000 } })).data.tenancy;
+            await capi('tenancy.end', { _session: ses2, id: Epd.id, moveOutDate: dIso(-1), reason: 'ทดสอบ' });
+            await mp.evaluate(r => openRoom(r, 'moveout'), MR); await mp.waitForSelector('#tnmoPending', { timeout: 20000 }).catch(() => {});
+            check(name + ' 360px: 2e — จบการเข้าพักแล้วไม่มี RO: แท็บยังขึ้น · ป้ายยังไม่สรุปเงินประกัน · ช่องวันที่ล็อก · ปุ่มออกใบใช้ได้ · ไม่ล้นจอ',
+              [(await mp.$$eval('#tnrTabs .bs-tab', e => e.map(x => x.innerText.trim()))).includes('ย้ายออก'), (await mp.$$('#tnmoPending')).length, await mp.$eval('#tnmoDate', e => e.disabled), await mp.$eval('#tnmoConfirm', e => e.disabled), await noOverflow(mp)], [true, 1, true, false, 0]);
+            await mp.evaluate(() => closeModal());
           }
           await mp.setViewportSize(wvp || vp2);
         }

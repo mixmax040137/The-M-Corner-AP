@@ -8,7 +8,7 @@
 var APP = {
   NAME: 'The M Corner AP',
   SUBTITLE: 'ระบบบริหารหอพัก',
-  VERSION: '1.21.0',
+  VERSION: '1.22.0',
   TIMEZONE: 'Asia/Bangkok',
   CURRENCY: 'THB'
 };
@@ -81,14 +81,14 @@ var BILL_SHEETS = [
 
 /** มิเตอร์ที่จด · ชนิดจุดอ่าน (ลำดับ = ลำดับจุดในเดือนเดียวกัน) */
 var BILL_METER_KINDS = ['ไฟ', 'น้ำ'];
-var BILL_METER_TYPES = ['ตั้งต้น', 'ถอดมิเตอร์เก่า', 'มิเตอร์ใหม่', 'ประจำเดือน'];
+var BILL_METER_TYPES = ['ตั้งต้น', 'ถอดมิเตอร์เก่า', 'มิเตอร์ใหม่', 'ประจำเดือน', 'ย้ายออก'];
 
 /** สถานะใบแจ้งหนี้ (เฟส 1c) */
 var BILL_INV_STATUSES = ['ร่าง', 'ออกแล้ว', 'ยกเลิก'];
 /** สถานะการรับเงิน (เฟส 1e) */
 var BILL_PAY_STATUSES = ['รอตรวจ', 'ยืนยันแล้ว', 'ปฏิเสธ', 'ยกเลิก'];
 /** ใบเสร็จแรกเข้า (เฟส 2c): ชนิด RI = ใบเสร็จแรกเข้า · RD = ใบรับเงินประกัน */
-var MOVEIN_KINDS = ['RI', 'RD', 'RB'];
+var MOVEIN_KINDS = ['RI', 'RD', 'RB', 'RO'];
 var MOVEIN_STATUSES = ['รอชำระ', 'ออกแล้ว', 'ยกเลิก'];
 /** การจองห้อง (เฟส 2d): RB = ใบเสร็จค่าจองห้อง (เก็บใน MoveInReceipts) */
 var BOOKING_STATUSES = ['จอง', 'เข้าพักแล้ว', 'ยกเลิก'];
@@ -259,7 +259,7 @@ SCHEMA[SHEETS.FINANCE] = [
       'ค่าระบบบริหารหอพัก', 'เงินเดือน/ค่าแรง', 'ค่าใช้จ่ายอื่น ๆ'] },
   { key: 'amount',   label: 'จำนวนเงิน',      type: 'money' },
   { key: 'billMonth', label: 'รอบบิลเดือน',    type: 'text' },
-  { key: 'channel',  label: 'ช่องทาง',        type: 'select', options: ['โอน QR', 'โอนธนาคาร', 'เงินสด', 'บัตรเครดิต', 'หักบัญชีอัตโนมัติ', 'อื่น ๆ'] },
+  { key: 'channel',  label: 'ช่องทาง',        type: 'select', options: ['โอน QR', 'โอนธนาคาร', 'เงินสด', 'บัตรเครดิต', 'หักบัญชีอัตโนมัติ', 'อื่น ๆ', 'หักเงินประกัน'] },
   { key: 'slips',    label: 'สลิป/ใบเสร็จ',    type: 'files' },
   { key: 'note',     label: 'หมายเหตุ',       type: 'multiline' },
   { key: 'updatedAt', label: 'แก้ไขล่าสุด',    type: 'date' }
@@ -580,11 +580,12 @@ SCHEMA[SHEETS.TENANCIES] = [
   { key: 'templateId',    label: 'แม่แบบสัญญาที่เลือก',     type: 'text' },
   { key: 'contractHtml',  label: 'ข้อความสัญญาเฉพาะห้อง (HTML)', type: 'multiline' },
   { key: 'contractHtmlAt', label: 'แก้ข้อความสัญญาเมื่อ',   type: 'text' },
-  { key: 'contractHtmlBy', label: 'แก้ข้อความสัญญาโดย',    type: 'text' }
+  { key: 'contractHtmlBy', label: 'แก้ข้อความสัญญาโดย',    type: 'text' },
+  { key: 'roId',          label: 'รหัสใบย้ายออก (RO)',     type: 'text' }
 ];
 SCHEMA[SHEETS.MOVEIN_RECEIPTS] = [
   { key: 'id',            label: 'รหัส',                 type: 'text' },
-  { key: 'kind',          label: 'ชนิด (RI/RD)',          type: 'select', options: MOVEIN_KINDS },
+  { key: 'kind',          label: 'ชนิด (RI/RD/RB/RO)',    type: 'select', options: MOVEIN_KINDS },
   { key: 'bookingId',     label: 'รหัสการจอง (RB)',        type: 'text' },
   { key: 'status',        label: 'สถานะ',                type: 'select', options: MOVEIN_STATUSES },
   { key: 'docNo',         label: 'เลขที่เอกสาร',          type: 'text' },
@@ -609,7 +610,8 @@ SCHEMA[SHEETS.MOVEIN_RECEIPTS] = [
   { key: 'history',       label: 'ประวัติ (JSON)',         type: 'text' },
   { key: 'createdAt',     label: 'สร้างเมื่อ',             type: 'text' },
   { key: 'createdBy',     label: 'สร้างโดย',              type: 'text' },
-  { key: 'updatedAt',     label: 'แก้ไขล่าสุด',            type: 'text' }
+  { key: 'updatedAt',     label: 'แก้ไขล่าสุด',            type: 'text' },
+  { key: 'meta',          label: 'ข้อมูลเพิ่มเติม (JSON · ใบย้ายออก RO)', type: 'text' }
 ];
 SCHEMA[SHEETS.BOOKINGS] = [
   { key: 'id',             label: 'รหัส',                  type: 'text' },
@@ -769,6 +771,9 @@ var DEFAULT_SETTINGS = [
   { key: 'bill_rb_horga_last', label: 'เลขที่ใบเสร็จค่าจองห้อง (RB) ล่าสุดจาก Horga', value: '', note: 'เช่น RB202612000005 · ใช้นับต่อจากเดือนนั้น ว่างได้' },
   { key: 'bill_booking_fee_default', label: 'ค่าจองห้องเริ่มต้น (บาท)', value: '', note: 'ว่าง = ไม่เก็บค่าจอง · แก้ตอนจองแต่ละห้องได้' },
   { key: 'bill_booking_channels', label: 'ช่องทางการจอง', value: JSON.stringify(['จองโดยตรงกับที่พัก']), note: 'หนึ่งช่องทางต่อหนึ่งบรรทัด' },
+  { key: 'bill_ro_horga_last', label: 'เลขที่ใบย้ายออก (RO) ล่าสุดจาก Horga', value: '', note: 'เช่น RO202612000005 · ใช้นับต่อจากเดือนนั้น ว่างได้' },
+  { key: 'bill_moveout_items', label: 'รายการใบเสร็จย้ายออก (ค่าทำความสะอาด ฯลฯ)', value: JSON.stringify([{ label: 'ค่าทำความสะอาด', baht: 0 }, { label: 'ค่าล้างแอร์', baht: 0 }]), note: 'หนึ่งรายการต่อหนึ่งบรรทัด: ชื่อ | ราคา (บาท)' },
+  { key: 'room_asset_prices', label: 'ค่าปรับทรัพย์สินเสียหาย (บาท ต่อรายการ)', value: '{}', note: 'หนึ่งรายการต่อหนึ่งบรรทัด: ชื่อทรัพย์สิน | ราคา (บาท) · ใช้เติมในใบย้ายออก แก้ได้' },
   { key: 'bill_rd_horga_last', label: 'เลขที่ใบรับเงินประกัน (RD) ล่าสุดจาก Horga', value: '', note: 'เช่น RD202612000005 · ใช้นับต่อจากเดือนนั้น ว่างได้' },
   { key: 'bill_round_total',   label: 'การปัดเศษยอดบิล',          value: 'ปัดยอดรวมขึ้นเป็นบาทเต็ม', note: 'ปัดยอดรวมขึ้นเป็นบาทเต็ม · ไม่ปัด · ปัดทุกรายการขึ้น' },
   { key: 'bill_late_mode',     label: 'วิธีคิดค่าปรับชำระล่าช้า',    value: 'ดอกเบี้ยผิดนัด', note: 'ดอกเบี้ยผิดนัด · รายวัน · ขั้นบันได · ปิด' },

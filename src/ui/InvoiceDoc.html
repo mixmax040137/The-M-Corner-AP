@@ -17,12 +17,14 @@ var IDOC_FONT = 'Sarabun, "IBM Plex Sans Thai", "Noto Sans Thai", sans-serif';
 var IDOC_W = 1080;
 var IDOC_MAX_LINES_HALF = 7;
 
+/** รหัสระบุใบในหน้านี้: ใบแจ้งหนี้ = key (ห้อง หรือ ห้อง|การเข้าพัก ของผู้เช่าที่ย้ายออก) · ใบเสร็จ = รหัสใบ (เก็บใน room) */
+function idocId(b){ return b.key || b.room; }
 function idocOpen(month, rooms){
   var payload = { month: month };
   if (rooms) payload.rooms = rooms;
   return callApi('billInv.doc', payload).then(function(d){
     IDOC.kind = 'inv'; IDOC.data = d; IDOC.mode = 'a4'; IDOC.pngs = {}; IDOC.queue = null; IDOC.blobs = {}; IDOC.blobReady = {};
-    IDOC.pick = d.bills.length ? d.bills[0].room : '';
+    IDOC.pick = d.bills.length ? idocId(d.bills[0]) : '';
     return idocPreload(d);
   }).then(function(){ idocShow(); });
 }
@@ -35,7 +37,7 @@ function idocOpenReceipts(ids){
     });
     IDOC.kind = 'rcpt'; IDOC.data = { month: '', header: d.header, bills: bills, skipped: d.skipped || [], warnings: d.warnings || [] };
     IDOC.mode = 'a4'; IDOC.pngs = {}; IDOC.queue = null; IDOC.blobs = {}; IDOC.blobReady = {};
-    IDOC.pick = bills.length ? bills[0].room : '';
+    IDOC.pick = bills.length ? idocId(bills[0]) : '';
     return idocPreload(IDOC.data);
   }).then(function(){ idocShow(); });
 }
@@ -53,7 +55,7 @@ function idocOpenMoveIn(ids){
     var bills = idocMoveInBills(d.receipts);
     IDOC.kind = 'rcpt'; IDOC.data = { month: '', header: d.header, bills: bills, skipped: d.skipped || [], warnings: d.warnings || [] };
     IDOC.mode = 'a4'; IDOC.pngs = {}; IDOC.queue = null; IDOC.blobs = {}; IDOC.blobReady = {};
-    IDOC.pick = bills.length ? bills[0].room : '';
+    IDOC.pick = bills.length ? idocId(bills[0]) : '';
     return idocPreload(IDOC.data);
   }).then(function(){ idocShow(); });
 }
@@ -188,7 +190,7 @@ function idocSheetHtml(b, plan){
   plan = plan || idocCopyPlan(b);
   var wm = b.isDraft ? '<div class="idoc-wm" aria-hidden="true">ร่าง</div>' : (b.cancelled ? '<div class="idoc-wm" aria-hidden="true">ยกเลิก</div>' : '');
   var cls = 'idoc-sheet' + (b.isDraft ? ' draft' : '') + (b.cancelled ? ' draft' : '');
-  var data = ' data-room="' + esc(b.room) + '"';
+  var data = ' data-room="' + esc(idocId(b)) + '"';
   if (plan.kind === 'half') {
     return '<div class="' + cls + '"' + data + '>' + wm + '<div class="idoc-half">' + idocBillHtml(b, plan.labels[0]) + '</div><div class="idoc-half cut">' + idocBillHtml(b, plan.labels[1]) + '</div></div>';
   }
@@ -198,7 +200,7 @@ function idocSheetHtml(b, plan){
 /* ---------------- หน้าต่างดูบิล ---------------- */
 
 function idocBill(room){
-  return (IDOC.data ? IDOC.data.bills : []).filter(function(b){ return String(b.room) === String(room); })[0] || null;
+  return (IDOC.data ? IDOC.data.bills : []).filter(function(b){ return String(idocId(b)) === String(room); })[0] || null;
 }
 
 function idocNotes(d){
@@ -231,7 +233,7 @@ function idocRender(){
   var picker = '';
   if (d.bills.length > 1 && !q) {
     picker = '<select class="sel idoc-pick" id="idocPick" aria-label="เลือกห้อง" onchange="idocSetPick(this.value)">' +
-      d.bills.map(function(b){ return '<option value="' + esc(b.room) + '"' + (b.room === IDOC.pick ? ' selected' : '') + '>' + (b.isRcpt ? esc(b.docNo || b.title || 'ใบแจ้งยอด') + ' · ห้อง ' + esc(b.roomNo) : 'ห้อง ' + esc(b.room)) + '</option>'; }).join('') + '</select>';
+      d.bills.map(function(b){ return '<option value="' + esc(idocId(b)) + '"' + (idocId(b) === IDOC.pick ? ' selected' : '') + '>' + (b.isRcpt ? esc(b.docNo || b.title || 'ใบแจ้งยอด') + ' · ห้อง ' + esc(b.roomNo) : 'ห้อง ' + esc(b.room)) + '</option>'; }).join('') + '</select>';
   }
   var cur = idocBill(IDOC.pick);
   var notes = idocNotes(d);
@@ -476,7 +478,7 @@ function idocFillPng(){
   idocPng(b).then(function(cv){
     var w = document.getElementById('idocPngWrap');
     if (!w || IDOC.mode !== 'png') return;
-    IDOC.pngs[b.room] = cv;
+    IDOC.pngs[idocId(b)] = cv;
     w.innerHTML = '<img class="idoc-png" id="idocPngImg" alt="' + (b.isRcpt ? 'รูปใบเสร็จ ' + esc(b.docNo || b.title) : 'รูปบิลห้อง ' + esc(b.room)) + '" src="' + cv.toDataURL('image/png') + '">';
   });
 }
@@ -514,7 +516,7 @@ function idocActionsHtml(b){
       : '<span class="idoc-unsent" id="idocUnsent">ยังไม่ส่ง</span><button type="button" class="btn sm" id="idocMarkSent" onclick="idocMark(true)">ทำป้ายว่าส่งแล้ว</button>';
   }
   if (IDOC.queue && !IDOC.queue.done) {
-    var sentNow = !!(b && b.sentAt && IDOC.queue.marked[b.room]);
+    var sentNow = !!(b && b.sentAt && IDOC.queue.marked[idocId(b)]);
     out += '<button type="button" class="btn sm' + (sentNow ? ' pri' : '') + '" id="idocNext" onclick="idocQueueNext()">' + (sentNow ? 'ถัดไป ›' : 'ข้าม ›') + '</button>';
   }
   return out;
@@ -527,18 +529,18 @@ function idocBlob(b){
 }
 /** รูปของบิลหนึ่งใบ เก็บไว้ใช้ซ้ำ (เปลี่ยนเมื่อเปิดบิลชุดใหม่) · พร้อมแล้วเก็บ Blob ไว้ใน IDOC.blobReady ให้กดแชร์ได้ทันที */
 function idocBlobFor(b){
-  var k = b.room + '|' + b.docNo;
+  var k = idocId(b) + '|' + b.docNo;
   if (!IDOC.blobs[k]) {
     var blobs = IDOC.blobs, ready = IDOC.blobReady;   // ผูกกับชุดบิลตอนเริ่ม — เปิดชุดใหม่ระหว่างรอ รูปเก่าจะไม่ไปปนชุดใหม่
     blobs[k] = idocBlob(b).then(function(bl){ ready[k] = bl; return bl; }, function(e){ if (blobs === IDOC.blobs) delete blobs[k]; throw e; });
   }
   return IDOC.blobs[k];
 }
-function idocFileName(b){ return (b.docNo || (b.isMoveIn ? 'ใบแจ้งยอดแรกเข้า-' + b.roomNo : 'บิล-' + b.room)) + '.png'; }
+function idocFileName(b){ return (b.docNo || (b.kind === 'RO' ? 'ใบย้ายออก-' + b.roomNo : b.isMoveIn ? 'ใบแจ้งยอดแรกเข้า-' + b.roomNo : 'บิล-' + b.room)) + '.png'; }
 
 /** รับข้อมูลเดือนที่เซิร์ฟเวอร์ส่งกลับ → อัปเดตป้ายในหน้านี้และหน้าออกบิล */
 function idocApplyMonth(m){
-  (m.rooms || []).forEach(function(r){ var b = idocBill(r.room); if (b && r.invoice) b.sentAt = r.invoice.sentAt || ''; });
+  (m.rooms || []).forEach(function(r){ var b = idocBill(r.key || r.room); if (b && r.invoice) b.sentAt = r.invoice.sentAt || ''; });
   if (typeof IV !== 'undefined' && IV.data && IV.data.month === m.month) { IV.data = m; if (S.page === 'invoices') ivRerender(); }
 }
 
@@ -552,7 +554,7 @@ function idocMark(sent){
   if (!idocCanSend(b) || IDOC.busy) return;
   IDOC.busy = true;
   idocMarkApi(b, sent).then(function(){
-    if (IDOC.queue) { if (sent) IDOC.queue.marked[b.room] = true; else delete IDOC.queue.marked[b.room]; }
+    if (IDOC.queue) { if (sent) IDOC.queue.marked[idocId(b)] = true; else delete IDOC.queue.marked[idocId(b)]; }
     IDOC.busy = false; idocRender();
   }, function(e){ IDOC.busy = false; toast(e.message || 'บันทึกไม่ได้', 'err'); });
 }
@@ -560,7 +562,7 @@ function idocMark(sent){
 /** สำเร็จแล้ว → จดป้ายส่งแล้วให้เอง (ส่งซ้ำ = อัปเดตเวลา) */
 function idocAfterSent(b){
   if (b.isRcpt) { IDOC.busy = false; toast('ส่งใบเสร็จ ' + b.docNo + ' แล้ว', 'ok'); return Promise.resolve(); }
-  if (IDOC.queue) IDOC.queue.marked[b.room] = true;
+  if (IDOC.queue) IDOC.queue.marked[idocId(b)] = true;
   return idocMarkApi(b, true).then(function(){ IDOC.busy = false; idocRender(); toast('จดว่าส่งบิลห้อง ' + b.room + ' แล้ว', 'ok'); },
     function(e){ IDOC.busy = false; toast('ส่งแล้วแต่จดป้ายไม่สำเร็จ: ' + (e.message || ''), 'err'); });
 }
@@ -569,7 +571,7 @@ function idocShare(){
   var b = idocBill(IDOC.pick);
   if (!idocCanSend(b) || IDOC.busy) return;
   IDOC.busy = true;
-  var ready = IDOC.blobReady[b.room + '|' + b.docNo];
+  var ready = IDOC.blobReady[idocId(b) + '|' + b.docNo];
   var go = function(bl){ return navigator.share({ files: [new File([bl], idocFileName(b), { type: 'image/png' })], title: (b.isMoveIn ? b.title + ' ' : (b.isRcpt ? 'ใบเสร็จรับเงิน ' : 'ใบแจ้งหนี้ ')) + (b.docNo || b.room) }); };
   var p;
   // รูปพร้อมแล้ว → เรียก share ทันทีในจังหวะที่กด (iOS Safari ไม่ให้เรียกหลังรอนาน) · ยังไม่พร้อม → รอรูปแล้วลอง (บางเบราว์เซอร์อาจไม่ยอม)
@@ -611,7 +613,7 @@ function idocUnsentRooms(){
   if (IDOC.kind === 'rcpt') return [];
   return (IDOC.data ? IDOC.data.bills : []).filter(function(b){ return idocCanSend(b) && !b.sentAt; })
     .sort(function(a, c){ return (Number(a.floor) - Number(c.floor)) || (String(a.room) < String(c.room) ? -1 : String(a.room) > String(c.room) ? 1 : 0); })
-    .map(function(b){ return b.room; });
+    .map(function(b){ return idocId(b); });
 }
 function idocStartQueue(){
   var rooms = idocUnsentRooms();
@@ -645,6 +647,31 @@ function idocRcptRows(b){
   return rows;
 }
 
+/** ใบย้ายออก (RO): บรรทัดเลขมิเตอร์ + สรุปเงินประกัน → [{label, text, strong}] */
+function idocRoInfo(b){
+  var o = b.kind === 'RO' ? b.roInfo : null, out = [];
+  if (!o) return out;
+  var num = function(v){ return v === null || v === undefined || v === '' ? '-' : String(v); };
+  [['มิเตอร์ไฟ', o.elec], ['มิเตอร์น้ำ', o.water]].forEach(function(m){
+    if (m[1] && (m[1].after !== null || m[1].units !== null)) out.push({ label: m[0], text: 'ก่อน ' + num(m[1].before) + ' · หลัง ' + num(m[1].after) + ' · ใช้ ' + num(m[1].units) + ' หน่วย' });
+  });
+  var bt = function(s){ return money(s / 100, 2) + ' บาท'; };
+  if (o.depositSatang > 0 || o.deductedSatang || o.forfeitSatang || o.refundSatang) {
+    out.push({ label: 'เงินประกัน', text: bt(o.depositSatang) });
+    (o.deductedRc || []).forEach(function(d){ out.push({ label: 'หักชำระบิลค้าง ' + (d.docNo || ''), text: '-' + bt(d.satang) }); });
+    if (o.fromDepositSatang > 0) out.push({ label: 'หักค่าใช้จ่ายย้ายออก', text: '-' + bt(o.fromDepositSatang) });
+    if (o.forfeitSatang > 0) out.push({ label: 'ยึดเงินประกัน' + (o.mode === 'abscond' ? ' (ผู้เช่าหนี)' : ''), text: '-' + bt(o.forfeitSatang) });
+    if (o.refundSatang > 0) out.push({ label: 'เงินประกันคืนผู้เช่า', text: bt(o.refundSatang), strong: true });
+    if (o.extraDueSatang > 0) {
+      if (b.status === 'ออกแล้ว' && !o.extraPaid) {            // ผู้เช่าหนี/ยังไม่ได้รับส่วนที่เกิน: รับจริงเฉพาะที่หักจากเงินประกัน
+        out.push({ label: 'ค้างชำระ (ยังไม่ได้รับ)', text: bt(o.extraDueSatang), strong: true });
+        out.push({ label: 'รับจริง (หักจากเงินประกัน)', text: bt(o.fromDepositSatang) });
+      } else out.push({ label: 'ผู้เช่าชำระเพิ่ม', text: bt(o.extraDueSatang), strong: true });
+    }
+  }
+  return out;
+}
+
 function idocRcptHtml(b, label){
   var h = IDOC.data.header;
   var logo = idocImgNow(h.logo), sig = idocImgNow(h.signature);
@@ -667,6 +694,7 @@ function idocRcptHtml(b, label){
     '<table class="idoc-tbl"><thead><tr><th class="c">ลำดับ</th><th>รายการ</th><th class="r">จำนวนเงิน (บาท)</th></tr></thead><tbody>' + rows + '</tbody>' +
     '<tfoot><tr class="idoc-tot"><td colspan="2" class="r">' + (b.notice ? 'ยอดที่ต้องชำระทั้งสิ้น (บาท)' : 'รวมรับเงินทั้งสิ้น (บาท)') + '</td><td class="r">' + idocSign(b.amount) + '</td></tr></tfoot></table>' +
     '<div class="idoc-words">(' + esc(b.amountText) + ')</div>' +
+    (idocRoInfo(b).length ? '<table class="idoc-tbl idoc-ro"><tbody>' + idocRoInfo(b).map(function(x){ return '<tr><td>' + esc(x.label) + '</td><td class="r">' + (x.strong ? '<b>' + esc(x.text) + '</b>' : esc(x.text)) + '</td></tr>'; }).join('') + '</tbody></table>' : '') +
     (b.notice ? idocPayHtml(b) : '<div class="idoc-due">ชำระโดย <b>' + esc(idocRcptMethod(b)) + '</b></div>') +
     (b.replacesDocNo ? '<div class="idoc-note"><b>ออกแทนใบเลขที่ ' + esc(b.replacesDocNo) + '</b></div>' : '') +
     (b.cancelled ? '<div class="idoc-note idoc-prev"><b>ใบเสร็จนี้ถูกยกเลิกแล้ว</b>' + (b.cancelReason ? ' เหตุผล: ' + esc(b.cancelReason) : '') + '</div>' : '') +
@@ -752,6 +780,12 @@ function idocPaintRcpt(ctx, b, h, imgs, draw){
   y += 8;
   block('(' + b.amountText + ')', M, R - M, 400, 26, MUTE, 36);
   y += 20;
+  idocRoInfo(b).forEach(function(x){
+    setF(x.strong ? 700 : 400, 28, INK); var ls = idocWrap(ctx, x.label, R - M - 360), yy = y;
+    ls.forEach(function(t){ y += 38; txt(t, M, y); });
+    txt(x.text, R, yy + 38, 'right');
+  });
+  if (idocRoInfo(b).length) y += 14;
   if (b.notice) { y = idocPaintPayBox(ctx, b.pay || {}, imgs, y, draw, { W: W, M: M, R: R, INK: INK, MUTE: MUTE, LINE: LINE, BRAND: BRAND }); }
   else block('ชำระโดย ' + idocRcptMethod(b), M, R - M, 700, 28, INK, 40);
   if (b.replacesDocNo) { block('ออกแทนใบเลขที่ ' + b.replacesDocNo, M, R - M, 700, 28, INK, 40); }

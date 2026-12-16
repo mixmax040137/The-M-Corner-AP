@@ -28,7 +28,7 @@ export default {
     const method = request.method === 'HEAD' ? 'GET' : request.method;
     const path = url.pathname.replace(/\/+$/, '') || '/';
     // หน้าเซ็นสัญญาออนไลน์ (สาธารณะ ใช้กุญแจในลิงก์) — ส่งต่อเฉพาะ GET /sign/<กุญแจ> และ POST /sign/api
-    const signTarget = (method === 'GET' && /^\/sign\/[A-Za-z0-9]{1,64}$/.test(path)) || (method === 'POST' && path === '/sign/api') ? path : '';
+    const signTarget = (method === 'GET' && /^\/(sign|d)\/[A-Za-z0-9]{1,64}$/.test(path)) || (method === 'POST' && (path === '/sign/api' || path === '/d/api')) ? path : '';
     const target = signTarget || ROUTE_MAP[method + ' ' + path];
     if (!target) {
       return new Response('ไม่พบหน้านี้', { status: 404, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });

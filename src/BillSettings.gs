@@ -94,7 +94,7 @@ function billTaxIdValid_(id) {
 }
 
 /** รูปส่วนตัว (บัตรประชาชน) รหัสขึ้นต้น PID- — เปิดได้เฉพาะ tenantDoc.* ของผู้ดูแล · ไม่ส่งลง Drive · ใช้เป็นรูปอื่นของบิลไม่ได้ */
-function billBlobIsPrivate_(id) { return /^PID-/.test(String(id === null || id === undefined ? '' : id)); }
+function billBlobIsPrivate_(id) { return /^(PID|LSL)-/.test(String(id === null || id === undefined ? '' : id)); }   // LSL- = สลิปจาก LINE (เฟส 3e): ผู้แก้ไขขึ้นไปเปิดผ่าน billFile.get ได้ · ไม่ส่งลง Drive/ไฟล์ส่งออก · ไม่เปิดสาธารณะ
 
 function billFileExists_(id) {
   if (billBlobIsPrivate_(id)) return false;
@@ -299,8 +299,10 @@ function billSettingsAll_(role) {
 
 function billCleanBuildingValue_(key, raw) {
   var label = settingMeta_(key).label;
+  if (key.indexOf('bill_line_tpl_') === 0) return lineCleanTemplate_(raw, label);   // ข้อความ LINE: เก็บการขึ้นบรรทัดใหม่ไว้ (ยาวสุด 5000)
   var v = String(raw === null || raw === undefined ? '' : raw).trim();
   var n;
+  if (key.indexOf('bill_line_') === 0) { var lv = lineCleanSetting_(key, v, label); if (lv !== null) return lv; }
   switch (key) {
     case 'bill_issue_day':
     case 'bill_due_day':
@@ -769,6 +771,12 @@ function billBlobDelete_(id) {
 
 function billFile_(id, role) {
   requireBillHost_();
+  if (/^LSL-/.test(String(id))) {
+    if (roleRank_(role) < roleRank_(ROLE.EDITOR)) throw new Error('สลิปจาก LINE เปิดดูได้เฉพาะผู้แก้ไขขึ้นไป');
+    var sf = billBlobGet_(id);
+    if (!sf) throw new Error('ไม่พบรูปภาพ: ' + id);
+    return sf;
+  }
   if (billBlobIsPrivate_(id)) throw new Error('รูปนี้เปิดได้เฉพาะผู้ดูแลผ่านหน้าผู้เช่า');   // ทางเปิดรูปด้วยรหัสทั่วไปห้ามให้รูปบัตรผ่านเด็ดขาด (ทุกบทบาท)
   var f = billBlobGet_(id);
   if (!f) throw new Error('ไม่พบรูปภาพ: ' + id);

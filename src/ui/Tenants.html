@@ -269,6 +269,7 @@ function tnrTenantPane(L){
     if (canEdit()) h += '<div class="row mb12"><button type="button" class="btn" id="tnrMoveInResume" onclick="miwOpen(' + jsq(TNR.room) + ')">🏠 ขั้นตอนเข้าพัก (มิเตอร์ · สภาพห้อง · รับเงิน)</button></div>';
     h += '<div class="card mb12"><div class="card-h"><h3>👤 ผู้เช่า</h3>' + (admin ? '<button type="button" class="btn sm" id="tnrEditTenant" onclick="tnrFormTenant(' + jsq(t.id) + ')">✏️ แก้ไขข้อมูลผู้เช่า</button>' : '') + '</div><div class="card-b">' +
       tnKv(rows) + (admin ? '' : '<div class="hint">ข้อมูลส่วนบุคคลถูกปิดบัง — ดูเต็มได้เฉพาะผู้ดูแล</div>') + '</div></div>';
+    h += lnCard(a);
     h += '<div class="card mb12"><div class="card-h"><h3>👥 ผู้พักร่วม (' + (a.coTenants || []).length + ')</h3>' +
       (canEdit() ? '<button type="button" class="btn sm" id="tnrAddCo" onclick="tnrFormCo(' + jsq(a.id) + ')">+ เพิ่มผู้พักร่วม</button>' : '') + '</div><div class="card-b">' +
       ((a.coTenants || []).length ? '<ul class="tn-list">' + a.coTenants.map(function(c){ return '<li>' + esc(c.name || '–') + (c.phone ? ' · ' + esc(c.phone) : '') + '</li>'; }).join('') + '</ul>' : '<div class="faint">ไม่มี</div>') + '</div></div>';
@@ -282,6 +283,116 @@ function tnrTenantPane(L){
       return '<li>' + esc((x.tenant && x.tenant.name) || '–') + ' <span class="faint">· ' + esc(tnRange(x)) + '</span></li>'; }).join('') + '</ul></div></div>';
   }
   return h;
+}
+
+/* ---------- ผูกบัญชี LINE กับผู้เช่า (เฟส 3b) — ผู้ดูแลเห็นรายชื่อ/สร้างรหัส · คนอื่นเห็นแค่ป้ายจำนวน ---------- */
+var LN = { host: null, tenancyId: '', room: '', issued: null };
+function lnCard(a){
+  var n = Number(a.lineLinked) || 0, admin = tnIsAdmin();
+  var badge = n ? '<span class="b ok" id="lnBadge">LINE ✓ ' + n + '</span>' : '<span class="b mute" id="lnBadge">ยังไม่ผูก</span>';
+  var h = '<div class="card mb12" id="lnCard"><div class="card-h"><h3>💬 LINE</h3>' + badge + '</div><div class="card-b">';
+  if (!admin) return h + '<div class="hint">รายชื่อบัญชี LINE และรหัสผูก ดูได้เฉพาะผู้ดูแล</div></div></div>';
+  if (LN.tenancyId !== a.id) LN.issued = null;
+  setTimeout(function(){ lnMount(document.getElementById('lnHost'), a.id, a.room); }, 0);
+  return h + '<div id="lnHost" class="ln-host"></div></div></div>';
+}
+function lnMount(host, tenancyId, room){
+  if (!host) return;
+  LN.host = host; LN.tenancyId = tenancyId; LN.room = room;
+  lnLoad();
+}
+function lnDate(ms){ return thDate(new Date(Number(ms) + 7 * 3600000).toISOString().slice(0, 10)); }
+function lnLoad(){
+  var host = LN.host; if (!host || !document.body.contains(host)) return;
+  callApi('line.links.list', { room: LN.room }).then(function(r){
+    if (!document.body.contains(host)) return;
+    var live = (r.links || []).filter(function(l){ return l.status === 'active' || l.status === 'blocked'; });
+    var code = (r.codes || []).filter(function(c){ return c.tenancyId === LN.tenancyId; })[0];
+    var h = '<div class="ln-list" id="lnList">' + (live.length ? live.map(function(l){
+      return '<div class="ln-row"><span class="ln-nm">' + esc(l.displayName || 'ไม่ทราบชื่อ') + '</span>' +
+        (l.status === 'blocked' ? '<span class="b warn">เลิกเป็นเพื่อน</span>' : '<span class="b ok">ผูกอยู่</span>') +
+        '<span class="faint fs12">' + esc(String(l.linkedAt || '').slice(0, 10)) + '</span>' +
+        '<button type="button" class="btn sm dgr lnUnlink" onclick="lnUnlink(' + jsq(l.id) + ')">ยกเลิกผูก</button></div>';
+    }).join('') : '<div class="faint">ยังไม่มีบัญชี LINE ที่ผูกกับห้องนี้</div>') + '</div>';
+    if (LN.issued && LN.issued.tenancyId === LN.tenancyId) {
+      var q = LN.issued;
+      h += '<div class="ln-new" id="lnNew"><div class="faint fs12">รหัสผูกบัญชี (แสดงครั้งนี้ครั้งเดียว · ใช้ได้ถึง ' + esc(lnDate(q.expiresAt)) + ')</div><div class="ln-code" id="lnCode">' + esc(q.code) + '</div>' +
+        '<div class="hint">ให้ผู้เช่าเพิ่มเพื่อน ' + esc(q.botName || 'บัญชี LINE ของหอ') + ' แล้วพิมพ์รหัสนี้ในแชต หรือพิมพ์ใบผูก LINE ให้ผู้เช่า</div></div>';
+    } else if (code) {
+      h += '<div class="hint" id="lnCodeInfo">มีรหัสผูกที่ใช้งานอยู่ (หมดอายุ ' + esc(lnDate(code.expiresAt)) + ') — รหัสเต็มดูซ้ำไม่ได้ ถ้าต้องการพิมพ์ให้กดสร้างรหัสใหม่</div>';
+    }
+    h += '<div class="row mt8"><button type="button" class="btn sm pri" id="lnNewBtn" onclick="lnCodeNew()">🔑 สร้างรหัสผูก</button>' +
+      '<button type="button" class="btn sm" id="lnPrintBtn" onclick="lnPrint()">🖨️ พิมพ์ใบผูก LINE</button>' +
+      (code || (LN.issued && LN.issued.tenancyId === LN.tenancyId) ? '<button type="button" class="btn sm dgr" id="lnRevokeBtn" onclick="lnCodeRevoke()">ยกเลิกรหัส</button>' : '') + '</div>';
+    host.innerHTML = h;
+    var bg = document.getElementById('lnBadge'), na = (r.links || []).filter(function(l){ return l.status === 'active'; }).length;
+    if (bg) { bg.className = 'b ' + (na ? 'ok' : 'mute'); bg.textContent = na ? 'LINE ✓ ' + na : 'ยังไม่ผูก'; }
+  }).catch(function(e){ host.innerHTML = '<div class="faint">โหลดข้อมูล LINE ไม่ได้: ' + esc((e && e.message) || e) + '</div>'; });
+}
+function lnCodeNew(thenPrint){
+  return callApi('line.code.create', { tenancyId: LN.tenancyId }).then(function(r){
+    LN.issued = r; toast('สร้างรหัสผูกแล้ว', 'ok'); lnLoad();
+    if (thenPrint === true) lnPrintOpen(r);
+  }).catch(function(e){ toast((e && e.message) || String(e), 'err'); });
+}
+function lnCodeRevoke(){
+  confirmAction('ยกเลิกรหัสผูก LINE ของห้องนี้? รหัสที่ให้ผู้เช่าไปแล้วจะใช้ไม่ได้ (บัญชีที่ผูกแล้วไม่ถูกยกเลิก)', function(){
+    callApi('line.code.revoke', { tenancyId: LN.tenancyId }).then(function(){ LN.issued = null; toast('ยกเลิกรหัสแล้ว', 'ok'); lnLoad(); })
+      .catch(function(e){ toast((e && e.message) || String(e), 'err'); });
+  });
+}
+function lnUnlink(id){
+  confirmAction('ยกเลิกการผูกบัญชี LINE นี้? ระบบจะไม่ส่งใบแจ้งหนี้/ใบเสร็จไปที่บัญชีนี้อีก (ผูกใหม่ได้ด้วยรหัสผูก)', function(){
+    callApi('line.link.unlink', { id: id }).then(function(){ toast('ยกเลิกการผูกแล้ว — รหัสผูกเดิมของห้องนี้ถูกยกเลิกด้วย ถ้าจะให้ผูกใหม่ ให้กด "สร้างรหัสผูก" ใหม่', 'ok'); lnLoad(); load({ quiet: true }); })
+      .catch(function(e){ toast((e && e.message) || String(e), 'err'); });
+  });
+}
+function lnPrint(){
+  if (LN.issued && LN.issued.tenancyId === LN.tenancyId) { lnPrintOpen(LN.issued); return; }
+  confirmAction('รหัสผูกเต็มดูซ้ำไม่ได้ — สร้างรหัสใหม่เพื่อพิมพ์? (รหัสเก่าของห้องนี้จะใช้ไม่ได้)', function(){ lnCodeNew(true); });
+}
+function lnQrSvg(m){
+  var n = m.length, q = 4, size = n + 2 * q, d = '';
+  for (var y = 0; y < n; y++) for (var x = 0; x < n; x++) if (m[y][x]) d += 'M' + (x + q) + ' ' + (y + q) + 'h1v1h-1z';
+  return '<svg class="ln-qr" viewBox="0 0 ' + size + ' ' + size + '" xmlns="http://www.w3.org/2000/svg" shape-rendering="crispEdges" role="img" aria-label="QR เพิ่มเพื่อน LINE"><rect width="' + size + '" height="' + size + '" fill="#fff"/><path d="' + d + '" fill="#000"/></svg>';
+}
+var LN_TITLE = null;
+function lnPrintOpen(q){
+  lnPrintClose();
+  LN_TITLE = document.title; document.title = 'ใบผูก LINE';
+  var root = document.createElement('div');
+  root.id = 'lnRoot'; root.className = 'ct-ov';
+  root.innerHTML = '<div class="ct-pbar"><b class="ct-pt">ใบผูก LINE ห้อง ' + esc(q.room) + '</b><span class="ct-psp"><button type="button" class="btn pri" id="lnDoPrint" onclick="lnDoPrint()">🖨️ พิมพ์</button><button type="button" class="btn" id="lnClose" onclick="lnPrintClose()">ปิด</button></span></div>' +
+    '<div class="ct-pbody"><div class="ln-sheet" id="lnSheet"><h2>ผูกบัญชี LINE กับห้อง ' + esc(q.room) + '</h2>' +
+    '<div class="ln-qrbox">' + lnQrSvg(q.qr.matrix) + '</div><div class="ln-cap">' + esc(q.botName || 'บัญชี LINE ของหอพัก') + '</div>' +
+    '<div class="ln-codebox"><div class="ln-cap">รหัสผูกบัญชี (8 หลัก)</div><div class="ln-code" id="lnSheetCode">' + esc(q.code) + '</div><div class="ln-cap">ใช้ได้ถึงวันที่ ' + esc(lnDate(q.expiresAt)) + '</div></div>' +
+    '<ol class="ln-steps"><li>เปิดแอป LINE สแกน QR ด้านบน แล้วกด "เพิ่มเพื่อน"</li><li>พิมพ์รหัส 8 หลักด้านบนส่งในแชตของบัญชีนี้</li><li>เมื่อได้รับข้อความว่าผูกบัญชีแล้ว เป็นอันเสร็จ — ใบแจ้งหนี้และใบเสร็จจะส่งมาทาง LINE</li></ol>' +
+    '<div class="ln-note">เก็บรหัสนี้เป็นความลับ อย่าแชร์ให้คนนอก</div></div></div>';
+  document.body.appendChild(root);
+  document.body.classList.add('ln-open');
+  document.body.style.overflow = 'hidden';
+}
+function lnPrintClose(){
+  var root = document.getElementById('lnRoot');
+  if (root) root.parentNode.removeChild(root);
+  document.body.classList.remove('ln-open');
+  if (!document.getElementById('idocRoot') && !document.getElementById('ctRoot')) document.body.style.overflow = '';
+  if (LN_TITLE !== null) { document.title = LN_TITLE; LN_TITLE = null; }
+  var s = document.getElementById('lnPageStyle'); if (s && s.parentNode) s.parentNode.removeChild(s);
+}
+window.addEventListener('keydown', function(e){ if (e.key === 'Escape' && document.getElementById('lnRoot')) { e.stopPropagation(); e.preventDefault(); lnPrintClose(); } }, true);
+function lnDoPrint(){
+  var s = document.getElementById('lnPageStyle'); if (s && s.parentNode) s.parentNode.removeChild(s);
+  s = document.createElement('style'); s.id = 'lnPageStyle'; s.textContent = '@page{size:A5 portrait;margin:10mm}'; document.head.appendChild(s);
+  try { window.print(); } catch (e) { toast('เครื่องนี้สั่งพิมพ์ไม่ได้', 'err'); }
+}
+/** จำนวนบัญชี LINE ที่ผูกต่อห้อง (ทุกบทบาทเห็น ไม่มี userId/ชื่อ) — Apps Script/ดึงไม่ได้ → null (ผังไม่แสดงจุด) */
+function lnMapLoad(){
+  if (!(S.boot && S.boot.billSettings)) return Promise.resolve(null);
+  return callApi('line.badges').then(function(b){ return (b && b.rooms) || {}; }, function(){ return null; });
+}
+function lnDot(room, map){
+  return map && map[room] ? ' <span class="ln-dot" title="ผูก LINE แล้ว ' + map[room] + ' บัญชี">LINE</span>' : '';
 }
 
 function tnrContractPane(L){

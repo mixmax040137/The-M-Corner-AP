@@ -779,6 +779,7 @@ function billInvCancel_(p) {
     history: billInvPushHist_(row, { at: nowIso, by: by, action: 'ยกเลิก', docNo: row.docNo, reason: reason })
   });
   updateRow_(SHEETS.BILL_INVOICES, row._row, obj);       // เลขเอกสารคงอยู่ ไม่ลบแถว ไม่นำเลขกลับมาใช้
+  try { docLinksRevokeRef_(row.id); } catch (eDl) { console.error('docLinks revoke -> ' + eDl); }      // ยกเลิกเอกสาร → ลิงก์ดูเอกสารทางสาธารณะเลิกใช้ทันที
   logActivity_('ยกเลิกบิล', row.room, row.docNo + ' · ' + reason);
   return billInvDraft_(String(row.month), p.role);
 }

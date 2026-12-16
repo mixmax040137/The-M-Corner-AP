@@ -1,0 +1,206 @@
+<script>
+/* =========================================================
+   DocRender.html — ตัววาดใบแจ้งหนี้ A4 (HTML) ที่ใช้ร่วมกัน 2 ที่:
+     1) หน้าเว็บหลัก (InvoiceDoc.html เรียกใช้)   2) หน้าลิงก์สาธารณะ /d/<token> (DocPublic.html — cloudflare/build.js แทรกโค้ดส่วนนี้ให้)
+   ไม่ยุ่งกับหน้าจอ/การเรียก API · สิ่งที่ต้องมีมาให้ (global): esc(), money(), ivDateLabel(), idocImgNow(id), idocId(b),
+   และ IDOC.data.header (ข้อมูลหัวบิลสำหรับ copyMode) · ถ้าเป็นใบเสร็จ (b.isRcpt) ต้องมี idocRcptHtml ด้วย (หน้าเว็บหลักเท่านั้น)
+   ========================================================= */
+
+var IDOC_MAX_LINES_HALF = 7;     // ใบแจ้งหนี้ที่มีรายการไม่เกินนี้พิมพ์ 2 ฉบับต่อแผ่น
+
+function idocMoney(satang){ return money((Number(satang) || 0) / 100, 2); }
+function idocSign(satang){ return (satang < 0 ? '−' : '') + idocMoney(Math.abs(satang)); }
+
+/* ---------------- QR ---------------- */
+
+/** ตาราง 0/1 → SVG (เติมขอบขาว 4 โมดูลรอบด้านเสมอ) */
+function idocQrSvg(m){
+  var n = m.length, q = 4, size = n + 2 * q, d = '';
+  for (var y = 0; y < n; y++) for (var x = 0; x < n; x++) if (m[y][x]) d += 'M' + (x + q) + ' ' + (y + q) + 'h1v1h-1z';
+  return '<svg class="idoc-qr" viewBox="0 0 ' + size + ' ' + size + '" xmlns="http://www.w3.org/2000/svg" shape-rendering="crispEdges" role="img" aria-label="QR พร้อมเพย์">' +
+    '<rect width="' + size + '" height="' + size + '" fill="#fff"/><path d="' + d + '" fill="#000"/></svg>';
+}
+
+/* ---------------- ตัวช่วยเนื้อหา ---------------- */
+
+/** บรรทัดรายละเอียดใต้ชื่อรายการ (ค่าไฟ: เลขมิเตอร์ก่อน/หลัง หน่วย ราคาต่อหน่วย ที่มาราคา) */
+function idocLineNotes(l){
+  var out = [];
+  if (l.meter) {
+    out.push('เลขมิเตอร์ก่อน ' + l.meter.prev + ' · หลัง ' + l.meter.cur + ' · ใช้ ' + l.meter.units + ' หน่วย' + (l.meter.months > 1 ? ' (รวม ' + l.meter.months + ' เดือน)' : ''));
+    var p = [];
+    if (l.unitPrice) p.push('ราคา ' + l.unitPrice + ' บาท/หน่วย');
+    if (l.method) p.push('วิธีคิด: ' + l.method);
+    if (p.length) out.push(p.join(' · '));
+    if (l.priceText) out.push(l.priceText);
+  } else if (l.detail) {
+    out.push(l.detail);
+  }
+  return out;
+}
+
+function idocCopyPlan(b){
+  var mode0 = (IDOC.data.header.copyMode || '');
+  if (b.isRcpt) {
+    if (mode0 === 'ต้นฉบับอย่างเดียว') return { kind: 'one', labels: ['ต้นฉบับ'] };
+    if (mode0 !== 'ต้นฉบับและสำเนาแยกแผ่น' && (b.isMoveIn ? b.lines.length : b.allocations.length) <= 4 && String(b.note || '').length <= 120) return { kind: 'half', labels: ['ต้นฉบับ', 'สำเนา'] };
+    return { kind: 'sep', labels: ['ต้นฉบับ', 'สำเนา'] };
+  }
+  var mode = (IDOC.data.header.copyMode || '');
+  if (mode === 'ต้นฉบับอย่างเดียว') return { kind: 'one', labels: ['ต้นฉบับ'] };
+  if (mode === 'ต้นฉบับและสำเนาแยกแผ่น') return { kind: 'sep', labels: ['ต้นฉบับ', 'สำเนา'] };
+  // ต้นฉบับ+สำเนาใน 1 แผ่น — ถ้ารายการเยอะเกินจะไม่พอครึ่งแผ่น แยกเป็น 2 แผ่นให้เอง
+  if (b.lines.length <= IDOC_MAX_LINES_HALF && String(b.note || '').length <= 120) return { kind: 'half', labels: ['ต้นฉบับ', 'สำเนา'] };
+  return { kind: 'sep', labels: ['ต้นฉบับ', 'สำเนา'] };
+}
+
+function idocPayHtml(b){
+  var p = b.pay || {};
+  if (p.mode === 'none' || !p.mode) return '';
+  var info = '<div class="idoc-pay-t">ช่องทางชำระเงิน</div>';
+  var due = b.remainingSatang != null ? b.remainingSatang : b.total;      // ยอดที่ยังต้องชำระ (หักที่รับชำระแล้ว)
+  if (b.paidSatang > 0 && !b.isRcpt) info += '<div class="idoc-pay-s">ยอดบิล ' + idocMoney(b.total) + ' · ชำระแล้ว ' + idocMoney(b.paidSatang) + ' · คงเหลือ ' + idocMoney(due) + ' บาท</div>';
+  if (p.mode === 'promptpay') info += '<div class="idoc-pay-s">สแกนเพื่อชำระผ่านพร้อมเพย์ (ยอด ' + idocMoney(due) + ' บาท)</div>';
+  if (p.hint) info += '<div class="idoc-pay-s">' + esc(p.hint) + '</div>';
+  if (p.placeholder) info += '<div class="idoc-pay-s idoc-pay-ph">' + esc(p.placeholder) + '</div>';
+  var rows = [];
+  if (p.bank) rows.push('ธนาคาร ' + esc(p.bank) + (p.branch ? ' สาขา' + esc(p.branch) : ''));
+  if (p.accountName) rows.push('ชื่อบัญชี ' + esc(p.accountName));
+  if (p.accountNo) rows.push('เลขที่บัญชี <b>' + esc(p.accountNo) + '</b>');
+  info += rows.map(function(x){ return '<div>' + x + '</div>'; }).join('');
+  var qr = '';
+  if (p.mode === 'promptpay' && p.qr) qr = '<div class="idoc-qrbox">' + idocQrSvg(p.qr.matrix) + '</div>';
+  else if (p.mode === 'image') { var u = idocImgNow(p.qrImage); if (u) qr = '<div class="idoc-qrbox"><img class="idoc-qrimg" alt="QR สำหรับชำระเงิน" src="' + esc(u) + '"></div>'; }
+  return '<div class="idoc-pay">' + qr + '<div class="idoc-pay-i">' + info + '</div></div>';
+}
+
+/** เนื้อบิลหนึ่งใบ (ใช้ทั้งแผ่นเต็มและครึ่งแผ่น) */
+function idocBillHtml(b, label){
+  if (b.isRcpt) return idocRcptHtml(b, label);
+  var h = IDOC.data.header;
+  var logo = idocImgNow(h.logo), sig = idocImgNow(h.signature);
+  var issuer = '<div class="idoc-iss"><b class="idoc-iss-n">' + esc(h.name) + '</b>' +
+    (h.address ? '<div>' + esc(h.address).replace(/\n/g, '<br>') + '</div>' : '') +
+    (h.taxId ? '<div>เลขประจำตัวผู้เสียภาษี ' + esc(h.taxId) + '</div>' : '') +
+    ((h.phone || h.email) ? '<div>' + [h.phone ? 'โทร ' + esc(h.phone) : '', h.email ? esc(h.email) : ''].filter(Boolean).join(' · ') + '</div>' : '') + '</div>';
+  var meta = '<div class="idoc-meta"><div class="idoc-title">ใบแจ้งหนี้ (Invoice)</div><span class="idoc-tag">' + esc(label) + '</span>' +
+    '<table class="idoc-mt">' +
+      '<tr><td>เลขที่</td><td><b>' + (b.docNo ? esc(b.docNo) : 'ยังไม่ออกเลขที่') + '</b></td></tr>' +
+      '<tr><td>วันที่</td><td>' + esc(ivDateLabel(b.issueDate)) + '</td></tr>' +
+      '<tr><td>ห้อง</td><td><b>' + esc(b.room) + '</b></td></tr>' +
+    '</table></div>';
+  var rows = b.lines.map(function(l, i){
+    var notes = idocLineNotes(l);
+    return '<tr><td class="c">' + (i + 1) + '</td><td>' + esc(l.label) +
+      notes.map(function(x){ return '<div class="idoc-ln-d">' + esc(x) + '</div>'; }).join('') +
+      '</td><td class="r' + (l.satang < 0 ? ' neg' : '') + '">' + idocSign(l.satang) + '</td></tr>';
+  }).join('');
+  var sums = '';
+  if (b.roundAdjust) sums += '<tr><td colspan="2" class="r">รวมก่อนปัดเศษ</td><td class="r">' + idocSign(b.subtotal) + '</td></tr>' +
+    '<tr><td colspan="2" class="r">ปัดเศษ</td><td class="r">' + idocSign(b.roundAdjust) + '</td></tr>';
+  sums += '<tr class="idoc-tot"><td colspan="2" class="r">ยอดรวมทั้งสิ้น (บาท)</td><td class="r">' + idocSign(b.total) + '</td></tr>';
+  if (b.paidSatang > 0) sums += '<tr><td colspan="2" class="r">ชำระแล้ว</td><td class="r neg">' + idocSign(-b.paidSatang) + '</td></tr>' +
+    '<tr class="idoc-tot"><td colspan="2" class="r">คงเหลือที่ต้องชำระ (บาท)</td><td class="r">' + idocSign(b.remainingSatang) + '</td></tr>';
+  return '<div class="idoc-bill">' +
+    '<div class="idoc-top">' + (logo ? '<img class="idoc-logo" alt="โลโก้" src="' + esc(logo) + '">' : '') + issuer + meta + '</div>' +
+    '<div class="idoc-cust"><span>ลูกค้า</span> <b>' + esc(b.tenant || '-') + '</b> · ห้อง ' + esc(b.room) + '</div>' +
+    '<table class="idoc-tbl"><thead><tr><th class="c">ลำดับ</th><th>รายการ</th><th class="r">จำนวนเงิน (บาท)</th></tr></thead><tbody>' + rows + '</tbody><tfoot>' + sums + '</tfoot></table>' +
+    '<div class="idoc-words">(' + esc(b.totalText) + ')</div>' +
+    '<div class="idoc-due">วันครบกำหนดชำระ <b>' + esc(ivDateLabel(b.dueDate)) + '</b></div>' +
+    idocPayHtml(b) +
+    (b.prevDue ? '<div class="idoc-note idoc-prev"><b>' + esc(b.prevDue) + '</b> <span>(ไม่รวมในยอดบิลนี้)</span></div>' : '') +
+    (b.note ? '<div class="idoc-note"><b>หมายเหตุ:</b> ' + esc(b.note).replace(/\n/g, '<br>') + '</div>' : '') +
+    (h.footer ? '<div class="idoc-foot">' + esc(h.footer).replace(/\n/g, '<br>') + '</div>' : '') +
+    (h.nonVatNote ? '<div class="idoc-foot sm">' + esc(h.nonVatNote) + '</div>' : '') +
+    '<div class="idoc-sign">' + (sig ? '<img class="idoc-sigimg" alt="ลายเซ็น" src="' + esc(sig) + '">' : '<div class="idoc-sigsp"></div>') +
+      '<div class="idoc-sigl">' + (h.signer ? '(' + esc(h.signer) + ')' : '') + '</div><div class="idoc-sigl">ผู้วางบิล</div></div>' +
+  '</div>';
+}
+
+/** A4 หนึ่งแผ่นของบิลหนึ่งใบ (อาจมี 1–2 แผ่นตามรูปแบบต้นฉบับ/สำเนา) */
+function idocSheetHtml(b, plan){
+  plan = plan || idocCopyPlan(b);
+  var wm = b.isDraft ? '<div class="idoc-wm" aria-hidden="true">ร่าง</div>' : (b.cancelled ? '<div class="idoc-wm" aria-hidden="true">ยกเลิก</div>' : '');
+  var cls = 'idoc-sheet' + (b.isDraft ? ' draft' : '') + (b.cancelled ? ' draft' : '');
+  var data = ' data-room="' + esc(idocId(b)) + '"';
+  if (plan.kind === 'half') {
+    return '<div class="' + cls + '"' + data + '>' + wm + '<div class="idoc-half">' + idocBillHtml(b, plan.labels[0]) + '</div><div class="idoc-half cut">' + idocBillHtml(b, plan.labels[1]) + '</div></div>';
+  }
+  return plan.labels.map(function(l){ return '<div class="' + cls + '"' + data + '>' + wm + idocBillHtml(b, l) + '</div>'; }).join('');
+}
+/* ---------------- ใบเสร็จรับเงิน (เอกสาร A4 + รูปมือถือ) ---------------- */
+
+function idocRcptWho(b){ return b.payer || b.tenant || '-'; }
+function idocRcptMethod(b){
+  if (b.channel === 'โอน') return 'โอนเงิน' + (b.accountName ? ' · เข้าบัญชี ' + (b.bank ? b.bank + ' ' : '') + b.accountName : '');
+  return b.channel || '';
+}
+/** รายการในตารางใบเสร็จ: [{label, satang}] — ชำระบิล INV… (เดือน…) ต่อ allocation + เครดิตคงเหลือยกไป */
+function idocRcptRows(b){
+  if (b.isMoveIn) return (b.lines || []).map(function(l){ return { label: l.label, satang: l.satang }; });
+  var rows = (b.allocations || []).map(function(a){
+    return { label: 'ชำระบิล ' + (a.docNo || a.invId) + (a.month ? ' ประจำเดือน ' + ivMonthLabel(a.month) : ''), satang: a.satang };
+  });
+  if (b.creditAdded > 0) rows.push({ label: 'เครดิตคงเหลือยกไป (ชำระเกินยอดบิล)', satang: b.creditAdded });
+  return rows;
+}
+
+/** ใบย้ายออก (RO): บรรทัดเลขมิเตอร์ + สรุปเงินประกัน → [{label, text, strong}] */
+function idocRoInfo(b){
+  var o = b.kind === 'RO' ? b.roInfo : null, out = [];
+  if (!o) return out;
+  var num = function(v){ return v === null || v === undefined || v === '' ? '-' : String(v); };
+  [['มิเตอร์ไฟ', o.elec], ['มิเตอร์น้ำ', o.water]].forEach(function(m){
+    if (m[1] && (m[1].after !== null || m[1].units !== null)) out.push({ label: m[0], text: 'ก่อน ' + num(m[1].before) + ' · หลัง ' + num(m[1].after) + ' · ใช้ ' + num(m[1].units) + ' หน่วย' });
+  });
+  var bt = function(s){ return money(s / 100, 2) + ' บาท'; };
+  if (o.depositSatang > 0 || o.deductedSatang || o.forfeitSatang || o.refundSatang) {
+    out.push({ label: 'เงินประกัน', text: bt(o.depositSatang) });
+    (o.deductedRc || []).forEach(function(d){ out.push({ label: 'หักชำระบิลค้าง ' + (d.docNo || ''), text: '-' + bt(d.satang) }); });
+    if (o.fromDepositSatang > 0) out.push({ label: 'หักค่าใช้จ่ายย้ายออก', text: '-' + bt(o.fromDepositSatang) });
+    if (o.forfeitSatang > 0) out.push({ label: 'ยึดเงินประกัน' + (o.mode === 'abscond' ? ' (ผู้เช่าหนี)' : ''), text: '-' + bt(o.forfeitSatang) });
+    if (o.refundSatang > 0) out.push({ label: 'เงินประกันคืนผู้เช่า', text: bt(o.refundSatang), strong: true });
+    if (o.extraDueSatang > 0) {
+      if (b.status === 'ออกแล้ว' && !o.extraPaid) {            // ผู้เช่าหนี/ยังไม่ได้รับส่วนที่เกิน: รับจริงเฉพาะที่หักจากเงินประกัน
+        out.push({ label: 'ค้างชำระ (ยังไม่ได้รับ)', text: bt(o.extraDueSatang), strong: true });
+        out.push({ label: 'รับจริง (หักจากเงินประกัน)', text: bt(o.fromDepositSatang) });
+      } else out.push({ label: 'ผู้เช่าชำระเพิ่ม', text: bt(o.extraDueSatang), strong: true });
+    }
+  }
+  return out;
+}
+
+function idocRcptHtml(b, label){
+  var h = IDOC.data.header;
+  var logo = idocImgNow(h.logo), sig = idocImgNow(h.signature);
+  var issuer = '<div class="idoc-iss"><b class="idoc-iss-n">' + esc(h.name) + '</b>' +
+    (h.address ? '<div>' + esc(h.address).replace(/\n/g, '<br>') + '</div>' : '') +
+    (h.taxId ? '<div>เลขประจำตัวผู้เสียภาษี ' + esc(h.taxId) + '</div>' : '') +
+    ((h.phone || h.email) ? '<div>' + [h.phone ? 'โทร ' + esc(h.phone) : '', h.email ? esc(h.email) : ''].filter(Boolean).join(' · ') + '</div>' : '') + '</div>';
+  var meta = '<div class="idoc-meta"><div class="idoc-title">' + (b.isMoveIn ? esc(b.title) : 'ใบเสร็จรับเงิน (Receipt)') + '</div><span class="idoc-tag">' + esc(label) + '</span>' +
+    '<table class="idoc-mt">' +
+      '<tr><td>เลขที่</td><td><b>' + (b.docNo ? esc(b.docNo) : 'ยังไม่ออกเลขที่') + '</b></td></tr>' +
+      '<tr><td>' + (b.notice ? 'วันที่' : 'วันที่รับเงิน') + '</td><td>' + (b.payDate ? esc(ivDateLabel(b.payDate)) : '-') + '</td></tr>' +
+      '<tr><td>ห้อง</td><td><b>' + esc(b.roomNo) + '</b></td></tr>' +
+    '</table></div>';
+  var rows = idocRcptRows(b).map(function(r, i){
+    return '<tr><td class="c">' + (i + 1) + '</td><td>' + esc(r.label) + '</td><td class="r' + (r.satang < 0 ? ' neg' : '') + '">' + idocSign(r.satang) + '</td></tr>';
+  }).join('');
+  return '<div class="idoc-bill idoc-rc">' +
+    '<div class="idoc-top">' + (logo ? '<img class="idoc-logo" alt="โลโก้" src="' + esc(logo) + '">' : '') + issuer + meta + '</div>' +
+    '<div class="idoc-cust"><span>' + (b.notice ? 'ผู้ชำระเงิน' : 'ได้รับเงินจาก') + '</span> <b>' + esc(idocRcptWho(b)) + '</b> · ห้อง ' + esc(b.roomNo) + '</div>' +
+    '<table class="idoc-tbl"><thead><tr><th class="c">ลำดับ</th><th>รายการ</th><th class="r">จำนวนเงิน (บาท)</th></tr></thead><tbody>' + rows + '</tbody>' +
+    '<tfoot><tr class="idoc-tot"><td colspan="2" class="r">' + (b.notice ? 'ยอดที่ต้องชำระทั้งสิ้น (บาท)' : 'รวมรับเงินทั้งสิ้น (บาท)') + '</td><td class="r">' + idocSign(b.amount) + '</td></tr></tfoot></table>' +
+    '<div class="idoc-words">(' + esc(b.amountText) + ')</div>' +
+    (idocRoInfo(b).length ? '<table class="idoc-tbl idoc-ro"><tbody>' + idocRoInfo(b).map(function(x){ return '<tr><td>' + esc(x.label) + '</td><td class="r">' + (x.strong ? '<b>' + esc(x.text) + '</b>' : esc(x.text)) + '</td></tr>'; }).join('') + '</tbody></table>' : '') +
+    (b.notice ? idocPayHtml(b) : '<div class="idoc-due">ชำระโดย <b>' + esc(idocRcptMethod(b)) + '</b></div>') +
+    (b.replacesDocNo ? '<div class="idoc-note"><b>ออกแทนใบเลขที่ ' + esc(b.replacesDocNo) + '</b></div>' : '') +
+    (b.cancelled ? '<div class="idoc-note idoc-prev"><b>ใบเสร็จนี้ถูกยกเลิกแล้ว</b>' + (b.cancelReason ? ' เหตุผล: ' + esc(b.cancelReason) : '') + '</div>' : '') +
+    (b.note ? '<div class="idoc-note"><b>หมายเหตุ:</b> ' + esc(b.note).replace(/\n/g, '<br>') + '</div>' : '') +
+    (h.footer ? '<div class="idoc-foot">' + esc(h.footer).replace(/\n/g, '<br>') + '</div>' : '') +
+    (h.nonVatNote ? '<div class="idoc-foot sm">' + esc(h.nonVatNote) + '</div>' : '') +
+    '<div class="idoc-sign">' + (sig ? '<img class="idoc-sigimg" alt="ลายเซ็น" src="' + esc(sig) + '">' : '<div class="idoc-sigsp"></div>') +
+      '<div class="idoc-sigl">' + ((b.receiver || h.signer) ? '(' + esc(b.receiver || h.signer) + ')' : '') + '</div><div class="idoc-sigl">ผู้รับเงิน</div></div>' +
+  '</div>';
+}
+</script>

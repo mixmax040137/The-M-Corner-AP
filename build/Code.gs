@@ -1,10 +1,10 @@
 /**
  * The M Corner AP — ระบบบริหารหอพัก
- * ไฟล์นี้สร้างอัตโนมัติจากโฟลเดอร์ src/ เมื่อ 2026-12-15 14:44 UTC
+ * ไฟล์นี้สร้างอัตโนมัติจากโฟลเดอร์ src/ เมื่อ 2026-12-16 03:50 UTC
  *
  * ⚠️ อย่าแก้ไฟล์นี้โดยตรง — แก้ที่ src/ แล้วรัน  node build/bundle.js
  *
- * ประกอบด้วย: Config.gs, Util.gs, Setup.gs, Users.gs, Auth.gs, Settings.gs, Drive.gs, Ocr.gs, Seed.gs, Finance.gs, Migrate.gs, Backup.gs, Debt.gs, Purchase.gs, Maintenance.gs, Building.gs, Dashboard.gs, BillCalc.gs, BillSettings.gs, BillMeterCalc.gs, BillMeters.gs, BillInvoices.gs, BillPayments.gs, BillReport.gs, BillPromptPay.gs, BillDoc.gs, HorgaImport.gs, Tenancy.gs, Contract.gs, Booking.gs, BookingCalendar.gs, MoveIn.gs, MoveOut.gs, Transfer.gs, MoveInWizard.gs, RoomCondition.gs, TenantDocs.gs, Sign.gs, Api.gs, Sync.gs, Notify.gs, Web.gs
+ * ประกอบด้วย: Config.gs, Util.gs, Setup.gs, Users.gs, Auth.gs, Settings.gs, Drive.gs, Ocr.gs, Seed.gs, Finance.gs, Migrate.gs, Backup.gs, Debt.gs, Purchase.gs, Maintenance.gs, Building.gs, Dashboard.gs, BillCalc.gs, BillSettings.gs, BillMeterCalc.gs, BillMeters.gs, BillInvoices.gs, BillPayments.gs, BillReport.gs, BillPromptPay.gs, BillDoc.gs, HorgaImport.gs, Tenancy.gs, Contract.gs, Booking.gs, BookingCalendar.gs, MoveIn.gs, MoveOut.gs, Transfer.gs, MoveInWizard.gs, RoomCondition.gs, TenantDocs.gs, Sign.gs, Line.gs, LineDoc.gs, Api.gs, Sync.gs, Notify.gs, Web.gs
  */
 
 
@@ -22,7 +22,7 @@
 var APP = {
   NAME: 'The M Corner AP',
   SUBTITLE: 'ระบบบริหารหอพัก',
-  VERSION: '1.23.0',
+  VERSION: '1.24.0',
   TIMEZONE: 'Asia/Bangkok',
   CURRENCY: 'THB'
 };
@@ -85,6 +85,11 @@ var SHEETS = {
   BOOKINGS: 'Bookings',               // การจองห้อง (เฟส 2d) — Cloudflare อย่างเดียว · เก็บแค่รหัสผู้เช่า
   ROOM_TRANSFERS: 'RoomTransfers',    // การย้ายห้อง (เฟส 2f) — Cloudflare อย่างเดียว · ไม่มีข้อมูลส่วนบุคคล
   BILL_CARRY_LINES: 'BillCarryLines', // รายการยกยอดไปบิลถัดไปของการเข้าพักใหม่ (เฟส 2f)
+  DOC_LINKS: 'DocLinks',              // ลิงก์ดูเอกสารสาธารณะ /d/<token> (เฟส 3) — เก็บแต่แฮชของ token · Cloudflare อย่างเดียว
+  LINE_BIND_CODES: 'LineBindCodes',   // รหัสผูก LINE ของผู้เช่า (เฟส 3b) — เก็บแต่แฮช · Cloudflare อย่างเดียว
+  LINE_LINKS: 'LineLinks',            // บัญชี LINE ที่ผูกกับการเข้าพัก (เฟส 3b) — มี userId/ชื่อ จึงเป็นข้อมูลส่วนบุคคล (ผู้ดูแลเท่านั้น) · Cloudflare อย่างเดียว
+  LINE_MESSAGES: 'LineMessages',      // คิว + ประวัติข้อความ LINE (เฟส 3) — Cloudflare อย่างเดียว · มี userId ของ LINE จึงไม่ติดไฟล์สำรอง Drive
+  LINE_SLIPS: 'LineSlips',            // สลิปที่ผู้เช่าส่งมาทาง LINE (เฟส 3e) — Cloudflare อย่างเดียว · มี userId/ชื่อ จึงไม่ติดไฟล์สำรอง Drive
   TENANT_DOCS: 'TenantDocs'           // รูปบัตรประชาชนผู้เช่า (เฟส 2c ส่วน F) — ผู้ดูแลเท่านั้น · ไม่ส่งลง Drive
 };
 
@@ -92,7 +97,7 @@ var SHEETS = {
 var BILL_SHEETS = [
   SHEETS.BILL_ROOMS, SHEETS.BILL_SERVICES, SHEETS.BILL_ROOM_SERVICES,
   SHEETS.BILL_ACCOUNTS, SHEETS.BILL_UTILITIES, SHEETS.BILL_FILES, SHEETS.BILL_METERS, SHEETS.BILL_INVOICES, SHEETS.BILL_PAYMENTS,
-  SHEETS.HORGA_INVOICES, SHEETS.HORGA_RECEIPTS, SHEETS.HORGA_TENANTS, SHEETS.TENANTS, SHEETS.TENANCIES, SHEETS.CONTRACT_TEMPLATES, SHEETS.MOVEIN_RECEIPTS, SHEETS.ROOM_CONDITIONS, SHEETS.SIGN_LINKS, SHEETS.TENANT_DOCS, SHEETS.BOOKINGS, SHEETS.ROOM_TRANSFERS, SHEETS.BILL_CARRY_LINES
+  SHEETS.HORGA_INVOICES, SHEETS.HORGA_RECEIPTS, SHEETS.HORGA_TENANTS, SHEETS.TENANTS, SHEETS.TENANCIES, SHEETS.CONTRACT_TEMPLATES, SHEETS.MOVEIN_RECEIPTS, SHEETS.ROOM_CONDITIONS, SHEETS.SIGN_LINKS, SHEETS.TENANT_DOCS, SHEETS.BOOKINGS, SHEETS.ROOM_TRANSFERS, SHEETS.BILL_CARRY_LINES, SHEETS.LINE_MESSAGES, SHEETS.LINE_BIND_CODES, SHEETS.LINE_LINKS, SHEETS.DOC_LINKS, SHEETS.LINE_SLIPS
 ];
 
 /** มิเตอร์ที่จด · ชนิดจุดอ่าน (ลำดับ = ลำดับจุดในเดือนเดียวกัน) */
@@ -698,6 +703,84 @@ SCHEMA[SHEETS.BILL_CARRY_LINES] = [
   { key: 'updatedAt',      label: 'แก้ไขล่าสุด',             type: 'text' },
   { key: 'updatedBy',      label: 'แก้ไขโดย',              type: 'text' }
 ];
+/** คิว + ประวัติข้อความ LINE (เฟส 3) — id = UUID ใช้เป็น X-Line-Retry-Key ด้วย (ส่งซ้ำด้วยรหัสเดิมจะไม่ซ้ำที่ปลายทาง) */
+SCHEMA[SHEETS.LINE_MESSAGES] = [
+  { key: 'id',          label: 'รหัส (UUID · ใช้เป็น retry key)', type: 'text' },
+  { key: 'at',          label: 'สร้างเมื่อ',             type: 'text' },
+  { key: 'kind',        label: 'ชนิด (bill/receipt/remind_before/remind_after/test/reply)', type: 'text' },
+  { key: 'refKind',     label: 'ชนิดเอกสารอ้างอิง',       type: 'text' },
+  { key: 'refId',       label: 'รหัสเอกสารอ้างอิง',       type: 'text' },
+  { key: 'room',        label: 'ห้อง',                  type: 'text' },
+  { key: 'tenancyId',   label: 'รหัสการเข้าพัก',          type: 'text' },
+  { key: 'userId',      label: 'LINE userId (ผู้ดูแลเท่านั้น)', type: 'text' },
+  { key: 'displayName', label: 'ชื่อที่แสดงใน LINE (ผู้ดูแลเท่านั้น)', type: 'text' },
+  { key: 'text',        label: 'ข้อความ',               type: 'multiline' },
+  { key: 'status',      label: 'สถานะ (queued/sent/failed/skipped)', type: 'text' },
+  { key: 'error',       label: 'เหตุผลที่ไม่สำเร็จ/ข้าม',   type: 'text' },
+  { key: 'sentAt',      label: 'ส่งเมื่อ',               type: 'text' },
+  { key: 'by',          label: 'สร้างโดย',               type: 'text' },
+  { key: 'day',         label: 'วันที่ (ไทย yyyy-mm-dd)', type: 'text' },
+  { key: 'attempts',    label: 'จำนวนครั้งที่ลองส่ง',      type: 'number' },
+  { key: 'nextAt',      label: 'ลองส่งใหม่ได้เมื่อ (ms)',  type: 'number' },
+  { key: 'updatedAt',   label: 'แก้ไขล่าสุด',            type: 'text' },
+  { key: 'batch',       label: 'ชุดการส่ง (ส่งบิลหลายผู้รับพร้อมกัน)', type: 'text' },
+  { key: 'resentId',    label: 'รหัสข้อความที่ส่งใหม่แทน (3f)',        type: 'text' }
+];
+/** รหัสผูก LINE ของผู้เช่า (เฟส 3b) — เก็บเฉพาะแฮช (รหัสจริงเห็นครั้งเดียวตอนสร้าง) · หนึ่งการเข้าพักมีรหัสที่ใช้งานได้ชุดเดียว */
+/** ลิงก์ดูเอกสารสาธารณะ (เฟส 3) — token สุ่ม 32 ตัว เก็บเฉพาะแฮช · เปิดดูเอกสารฉบับเดียวผ่าน /d/<token> */
+SCHEMA[SHEETS.DOC_LINKS] = [
+  { key: 'id',         label: 'รหัส',                          type: 'text' },
+  { key: 'tokenHash',  label: 'แฮชของ token',                  type: 'text' },
+  { key: 'kind',       label: 'ชนิดเอกสาร (INV/RC/RI/RD/RO/RB)', type: 'text' },
+  { key: 'refId',      label: 'รหัสเอกสารอ้างอิง',              type: 'text' },
+  { key: 'room',       label: 'ห้อง',                          type: 'text' },
+  { key: 'expiresAt',  label: 'หมดอายุ (ms)',                  type: 'number' },
+  { key: 'createdAt',  label: 'สร้างเมื่อ',                     type: 'text' },
+  { key: 'createdBy',  label: 'สร้างโดย',                      type: 'text' },
+  { key: 'revokedAt',  label: 'ยกเลิกเมื่อ',                    type: 'text' },
+  { key: 'lastViewAt', label: 'เปิดดูล่าสุด',                   type: 'text' },
+  { key: 'views',      label: 'จำนวนครั้งที่เปิดดู',              type: 'number' }
+];
+/** สลิปจาก LINE (เฟส 3e) — รูปอยู่ในตารางรูป (รหัส LSL-…) · สถานะ รอตรวจ|บันทึกแล้ว|ไม่ใช่สลิป · userId/ชื่อ = ผู้ดูแลเท่านั้น */
+SCHEMA[SHEETS.LINE_SLIPS] = [
+  { key: 'id',          label: 'รหัส',                          type: 'text' },
+  { key: 'at',          label: 'ได้รับเมื่อ',                    type: 'text' },
+  { key: 'userId',      label: 'LINE userId (ผู้ดูแลเท่านั้น)',     type: 'text' },
+  { key: 'displayName', label: 'ชื่อที่แสดงใน LINE (ผู้ดูแลเท่านั้น)', type: 'text' },
+  { key: 'tenancyId',   label: 'รหัสการเข้าพัก',                  type: 'text' },
+  { key: 'room',        label: 'ห้อง',                          type: 'text' },
+  { key: 'messageId',   label: 'รหัสข้อความรูปใน LINE',           type: 'text' },
+  { key: 'blobId',      label: 'รหัสรูป (LSL-…)',                type: 'text' },
+  { key: 'status',      label: 'สถานะ (รอตรวจ/บันทึกแล้ว/ไม่ใช่สลิป)', type: 'text' },
+  { key: 'paymentId',   label: 'รหัสรายการรับเงินที่บันทึก',        type: 'text' },
+  { key: 'by',          label: 'ตรวจโดย',                       type: 'text' },
+  { key: 'note',        label: 'หมายเหตุ/เหตุผล',                type: 'text' },
+  { key: 'updatedAt',   label: 'แก้ไขล่าสุด',                    type: 'text' }
+];
+SCHEMA[SHEETS.LINE_BIND_CODES] = [
+  { key: 'id',        label: 'รหัส',                  type: 'text' },
+  { key: 'tenancyId', label: 'รหัสการเข้าพัก',          type: 'text' },
+  { key: 'room',      label: 'ห้อง',                  type: 'text' },
+  { key: 'codeHash',  label: 'แฮชของรหัส 8 หลัก',       type: 'text' },
+  { key: 'expiresAt', label: 'หมดอายุ (ms)',           type: 'number' },
+  { key: 'createdAt', label: 'สร้างเมื่อ',             type: 'text' },
+  { key: 'createdBy', label: 'สร้างโดย',              type: 'text' },
+  { key: 'revokedAt', label: 'ยกเลิกเมื่อ',            type: 'text' }
+];
+/** บัญชี LINE ที่ผูกแล้ว (เฟส 3b) — userId/ชื่อ = ผู้ดูแลเท่านั้น · ผู้รับข้อความของการเข้าพัก T = ลิงก์ active ในสายย้ายห้องเดียวกับ T */
+SCHEMA[SHEETS.LINE_LINKS] = [
+  { key: 'id',           label: 'รหัส',                          type: 'text' },
+  { key: 'userId',       label: 'LINE userId (ผู้ดูแลเท่านั้น)',     type: 'text' },
+  { key: 'displayName',  label: 'ชื่อที่แสดงใน LINE (ผู้ดูแลเท่านั้น)', type: 'text' },
+  { key: 'tenantId',     label: 'รหัสผู้เช่า',                    type: 'text' },
+  { key: 'tenancyId',    label: 'รหัสการเข้าพัก',                  type: 'text' },
+  { key: 'room',         label: 'ห้อง (ตอนผูก)',                  type: 'text' },
+  { key: 'status',       label: 'สถานะ (active/unlinked/blocked)', type: 'text' },
+  { key: 'linkedAt',     label: 'ผูกเมื่อ',                      type: 'text' },
+  { key: 'unlinkedAt',   label: 'เลิกผูกเมื่อ',                   type: 'text' },
+  { key: 'unlinkReason', label: 'เหตุผลที่เลิกผูก',                type: 'text' },
+  { key: 'by',           label: 'ผูกโดย',                        type: 'text' }
+];
 SCHEMA[SHEETS.ROOM_CONDITIONS] = [
   { key: 'id',         label: 'รหัส',                type: 'text' },
   { key: 'tenancyId',  label: 'รหัสการเข้าพัก',        type: 'text' },
@@ -850,6 +933,30 @@ var DEFAULT_SETTINGS = [
   { key: 'bill_footer_receipt', label: 'ข้อความท้ายใบเสร็จ',        value: '', note: '' },
   { key: 'bill_vat_threshold', label: 'เกณฑ์รายได้ที่ต้องจด VAT (บาท/ปี)', value: '1800000', note: 'ใช้เทียบยอดสะสมในรายงานสรุป › ภาษี' },
   { key: 'bill_non_vat_note',  label: 'ข้อความกรณีไม่จด VAT',      value: 'ผู้ออกใบรับไม่ได้จดทะเบียนภาษีมูลค่าเพิ่ม', note: '' },
+  // เฟส 3: LINE OA (ค่าตั้งที่ไม่ลับ · secret/token เก็บใน script property ไม่ใช่ที่นี่)
+  { key: 'bill_line_auto_receipt', label: 'ส่งใบเสร็จทาง LINE อัตโนมัติ (1 = ส่ง · 0 = ไม่ส่ง)', value: '1', note: '' },
+  { key: 'bill_line_remind_before_on', label: 'เตือนก่อนครบกำหนดทาง LINE (1 = เตือน · 0 = ไม่เตือน)', value: '1', note: '' },
+  { key: 'bill_line_remind_before_days', label: 'เตือนก่อนครบกำหนดกี่วัน', value: '3', note: '' },
+  { key: 'bill_line_remind_after_on', label: 'เตือนหลังครบกำหนดทาง LINE (1 = เตือน · 0 = ไม่เตือน)', value: '1', note: '' },
+  { key: 'bill_line_remind_after_days', label: 'เตือนหลังครบกำหนดกี่วัน', value: '1', note: '' },
+  { key: 'bill_line_remind_hour', label: 'ส่งข้อความเตือนตอนกี่โมง (0–23)', value: '9', note: 'เวลาไทย' },
+  { key: 'bill_line_link_days', label: 'ลิงก์ดูเอกสารใช้ได้กี่วัน', value: '90', note: '' },
+  { key: 'bill_line_quota_warn_pct', label: 'เตือนเมื่อใช้โควตาข้อความถึงกี่เปอร์เซ็นต์', value: '80', note: '' },
+  { key: 'bill_line_quota_fallback', label: 'โควตาข้อความต่อเดือน (ใช้เมื่อถาม LINE ไม่ได้)', value: '300', note: 'แพ็กเกจฟรีของ LINE = 300 ข้อความ/เดือน' },
+  { key: 'bill_line_bind_code_days', label: 'รหัสผูก LINE ของผู้เช่าใช้ได้กี่วัน', value: '14', note: '' },
+  { key: 'bill_line_tpl_bill', label: 'ข้อความส่งใบแจ้งหนี้', value: 'เรียน คุณ{ชื่อ} (ห้อง {ห้อง})\n{หอพัก} ขอแจ้งใบแจ้งหนี้ประจำเดือน {เดือน}\nเลขที่ {เลขที่}\nยอดที่ต้องชำระ {ยอด} บาท\nครบกำหนดชำระวันที่ {วันครบกำหนด}\nดูรายละเอียดและสแกนจ่ายได้ที่ {ลิงก์}\nขอบคุณครับ', note: 'ตัวแทนที่ใช้ได้: {หอพัก} {ห้อง} {ชื่อ} {เดือน} {เลขที่} {ยอด} {วันครบกำหนด} {ลิงก์} {เอกสาร}' },
+  { key: 'bill_line_tpl_receipt', label: 'ข้อความส่งใบเสร็จ', value: 'เรียน คุณ{ชื่อ} (ห้อง {ห้อง})\n{หอพัก} ขอบคุณที่ชำระเงินครับ ได้รับยอด {ยอด} บาท\nใบเสร็จเลขที่ {เลขที่}\nดูใบเสร็จได้ที่ {ลิงก์}', note: 'ตัวแทนที่ใช้ได้: {หอพัก} {ห้อง} {ชื่อ} {เดือน} {เลขที่} {ยอด} {วันครบกำหนด} {ลิงก์} {เอกสาร}' },
+  { key: 'bill_line_tpl_remind_before', label: 'ข้อความเตือนก่อนครบกำหนด', value: 'เรียน คุณ{ชื่อ} (ห้อง {ห้อง})\nขอเรียนแจ้งว่าใบแจ้งหนี้เลขที่ {เลขที่} ยอด {ยอด} บาท จะครบกำหนดชำระวันที่ {วันครบกำหนด}\nดูรายละเอียดได้ที่ {ลิงก์}\nหากชำระแล้วต้องขออภัยที่รบกวนครับ', note: 'ตัวแทนที่ใช้ได้: {หอพัก} {ห้อง} {ชื่อ} {เดือน} {เลขที่} {ยอด} {วันครบกำหนด} {ลิงก์} {เอกสาร}' },
+  { key: 'bill_line_tpl_remind_after', label: 'ข้อความเตือนหลังครบกำหนด', value: 'เรียน คุณ{ชื่อ} (ห้อง {ห้อง})\nใบแจ้งหนี้เลขที่ {เลขที่} ยอด {ยอด} บาท ครบกำหนดชำระเมื่อวันที่ {วันครบกำหนด} แล้ว ขอความกรุณาชำระโดยเร็วครับ\nดูรายละเอียดได้ที่ {ลิงก์}\nหากชำระแล้วต้องขออภัยที่รบกวนครับ', note: 'ตัวแทนที่ใช้ได้: {หอพัก} {ห้อง} {ชื่อ} {เดือน} {เลขที่} {ยอด} {วันครบกำหนด} {ลิงก์} {เอกสาร}' },
+  { key: 'bill_line_tpl_slip_ack', label: 'ข้อความตอบเมื่อได้รับสลิป', value: 'ได้รับสลิปแล้วครับ ทางหอพักจะตรวจสอบและยืนยันให้โดยเร็ว', note: 'ตัวแทนที่ใช้ได้: {หอพัก} {ห้อง} {ชื่อ} {เดือน} {เลขที่} {ยอด} {วันครบกำหนด} {ลิงก์} {เอกสาร}' },
+  { key: 'bill_line_tpl_linked', label: 'ข้อความตอบเมื่อผูกบัญชีสำเร็จ', value: 'ผูกบัญชี LINE กับห้อง {ห้อง} เรียบร้อยแล้วครับ ต่อไปนี้ {หอพัก} จะส่งใบแจ้งหนี้และใบเสร็จมาทางแชตนี้ พิมพ์ "บิล" เพื่อดูใบแจ้งหนี้ล่าสุด และส่งรูปสลิปการโอนมาได้เลยครับ', note: 'ตัวแทนที่ใช้ได้: {หอพัก} {ห้อง} {ชื่อ} {เดือน} {เลขที่} {ยอด} {วันครบกำหนด} {ลิงก์} {เอกสาร}' },
+  { key: 'bill_line_tpl_welcome', label: 'ข้อความต้อนรับเมื่อเพิ่มเพื่อน', value: 'สวัสดีครับ ยินดีต้อนรับสู่ {หอพัก}\nหากเป็นผู้เช่า กรุณาพิมพ์รหัสผูกบัญชี 8 หลักที่ได้รับจากเจ้าของหอพัก เพื่อรับใบแจ้งหนี้และใบเสร็จทาง LINE ครับ', note: 'ตัวแทนที่ใช้ได้: {หอพัก} {ห้อง} {ชื่อ} {เดือน} {เลขที่} {ยอด} {วันครบกำหนด} {ลิงก์} {เอกสาร}' },
+  { key: 'bill_line_tpl_latest_bill', label: 'ข้อความตอบเมื่อพิมพ์ "บิล"', value: 'ใบแจ้งหนี้ล่าสุดของห้อง {ห้อง}\nเลขที่ {เลขที่} ยอด {ยอด} บาท ครบกำหนด {วันครบกำหนด}\nดูรายละเอียดได้ที่ {ลิงก์}', note: 'ตัวแทนที่ใช้ได้: {หอพัก} {ห้อง} {ชื่อ} {เดือน} {เลขที่} {ยอด} {วันครบกำหนด} {ลิงก์} {เอกสาร}' },
+  { key: 'bill_line_tpl_slip_unlinked', label: 'ข้อความตอบเมื่อส่งรูปแต่ยังไม่ผูกบัญชี', value: 'ยังไม่ได้ผูกบัญชี LINE กับห้องพัก จึงรับสลิปไม่ได้ครับ\nกรุณาพิมพ์รหัสผูกบัญชี 8 หลักที่ทางหอพักให้ไว้ก่อน แล้วส่งรูปสลิปอีกครั้ง', note: 'ตัวแทนที่ใช้ได้: {หอพัก}' },
+  { key: 'bill_line_tpl_slip_fail', label: 'ข้อความตอบเมื่อรับรูปสลิปไม่สำเร็จ', value: 'ระบบรับรูปสลิปไม่สำเร็จครับ กรุณาส่งรูปอีกครั้ง หรือแจ้งทางหอพักโดยตรง', note: 'ตัวแทนที่ใช้ได้: {หอพัก} {ห้อง}' },
+  { key: 'bill_line_tpl_no_bill', label: 'ข้อความตอบเมื่อไม่มีบิลค้าง', value: 'ขณะนี้ไม่มีใบแจ้งหนี้ค้างชำระของห้อง {ห้อง} ครับ', note: 'ตัวแทนที่ใช้ได้: {หอพัก} {ห้อง} {ชื่อ} {เดือน} {เลขที่} {ยอด} {วันครบกำหนด} {ลิงก์} {เอกสาร}' },
+  { key: 'bill_line_tpl_admin_bound', label: 'ข้อความตอบเมื่อผูกผู้ดูแล', value: 'ผูกบัญชีผู้ดูแลแล้ว ระบบ {หอพัก} จะส่งข้อความแจ้งเตือนมาทางแชตนี้ครับ', note: 'ตัวแทนที่ใช้ได้: {หอพัก} {ห้อง} {ชื่อ} {เดือน} {เลขที่} {ยอด} {วันครบกำหนด} {ลิงก์} {เอกสาร}' },
+  { key: 'bill_line_tpl_code_wrong', label: 'ข้อความตอบเมื่อรหัสผูกผิด/หมดอายุ', value: 'รหัสไม่ถูกต้องหรือหมดอายุ กรุณาตรวจสอบรหัสอีกครั้ง หรือขอรหัสใหม่จากเจ้าของหอพักครับ', note: 'ตัวแทนที่ใช้ได้: {หอพัก} {ห้อง} {ชื่อ} {เดือน} {เลขที่} {ยอด} {วันครบกำหนด} {ลิงก์} {เอกสาร}' },
   // เฟส 2a: เตือนสัญญาใกล้หมด (ไม่ขึ้นต้น bill_ แต่ถือเป็นค่าตั้งหอพักที่แก้ในหน้าตั้งค่าหอพัก — ดู billBuildingKey_)
   { key: 'tenancy_expiry_warn_days', label: 'จำนวนวันการแจ้งเตือนใกล้หมดสัญญา', value: '60', note: 'เหลือกี่วันก่อนวันสิ้นสุดสัญญาจึงขึ้น "ใกล้หมดสัญญา"' }
 ];
@@ -2280,7 +2387,7 @@ var MUTATING_ACTIONS = /^ocr\.read$|\.(save|delete|savePayment|deletePayment|bul
  * คำสั่งที่เฉพาะผู้ดูแลเท่านั้น
  * backup.* ทั้งหมดอยู่ในนี้เพราะไฟล์สำรองมีข้อมูลบัญชีผู้ใช้ติดไปด้วย
  */
-var ADMIN_ONLY_ACTIONS = /^(user\.|share\.|billInv\.cancel|billPay\.cancel|movein\.(confirm|cancel)|moveout\.|transfer\.|booking\.(cancel|settle)|billReport\.|horga\.|tenancy\.(end|remove|migrate|syncRoom)|contractTpl\.(save|remove|setDefault)|tenantDoc\.|signLink\.|contract\.(saveRoomText|resetRoomText|setTemplate)|settings\.save|backup\.|sync\.|auth\.forgetAllDevices)/;
+var ADMIN_ONLY_ACTIONS = /^(user\.|share\.|billInv\.cancel|billPay\.cancel|movein\.(confirm|cancel)|moveout\.|transfer\.|booking\.(cancel|settle)|billReport\.|horga\.|tenancy\.(end|remove|migrate|syncRoom)|contractTpl\.(save|remove|setDefault)|tenantDoc\.|signLink\.|line\.(settings|test|webhook|quota|admin|links|code|link\.|doclink)|contract\.(saveRoomText|resetRoomText|setTemplate)|settings\.save|backup\.|sync\.|auth\.forgetAllDevices)/;
 
 /** ระดับสิทธิ์ ยิ่งมากยิ่งทำได้เยอะ */
 function roleRank_(role) {
@@ -4557,10 +4664,11 @@ function isSecretRow_(sheetName, row) {
 function exportAll_() {
   var out = { app: APP.NAME, version: APP.VERSION, exportedAt: nowStamp_(), sheets: {} };
   hostSheets_().forEach(function (name) {
-    if (!exportable_(name)) return;
+    if (!exportable_(name) || name === SHEETS.LINE_BIND_CODES || name === SHEETS.DOC_LINKS) return;   // รหัสผูก LINE (3b): แฮชรหัสไม่ออกไปกับไฟล์ส่งออก
     out.sheets[name] = readRows_(name).filter(function (r) { return !isSecretRow_(name, r); }).map(function (r) {
       var c = {};
       Object.keys(r).forEach(function (key) { if (key !== '_row') c[key] = r[key]; });
+      if (name === SHEETS.LINE_MESSAGES || name === SHEETS.LINE_LINKS || name === SHEETS.LINE_SLIPS) { c.userId = ''; c.displayName = ''; if (name === SHEETS.LINE_MESSAGES) c.text = lineStripDocUrls_(c.text); }   // เหมือนไฟล์สำรอง Drive: ไม่เอา userId/ชื่อใน LINE
       return c;
     });
   });
@@ -4575,8 +4683,9 @@ function exportCsv_(sheetName) {
   if (!cols) throw new Error('ไม่รู้จักชีต: ' + sheetName);
   if (hostSheets_().indexOf(sheetName) < 0) throw new Error('ชีต ' + sheetName + ' ใช้ได้บนระบบหลัก (Cloudflare) เท่านั้น');
   if (sheetName === SHEETS.BILL_FILES) throw new Error('ตารางรูปภาพส่งออกเป็น CSV ไม่ได้ (เป็นข้อมูลรูป) — ใช้ไฟล์สำรองแบบ JSON แทน');
-  if (!exportable_(sheetName)) throw new Error('ชีตนี้ส่งออกไม่ได้เพราะมีข้อมูลการเข้าใช้งานอยู่');
+  if (!exportable_(sheetName) || sheetName === SHEETS.LINE_BIND_CODES || sheetName === SHEETS.DOC_LINKS) throw new Error('ชีตนี้ส่งออกไม่ได้เพราะมีข้อมูลการเข้าใช้งานอยู่');
   var rows = readRows_(sheetName).filter(function (r) { return !isSecretRow_(sheetName, r); });
+  if (sheetName === SHEETS.LINE_MESSAGES || sheetName === SHEETS.LINE_LINKS || sheetName === SHEETS.LINE_SLIPS) rows = rows.map(function (r) { var o = Object.assign({}, r, { userId: '', displayName: '' }); if (sheetName === SHEETS.LINE_MESSAGES) o.text = lineStripDocUrls_(o.text); return o; });
   var lines = [cols.map(function (c) { return csvCell_(c.label); }).join(',')];
   rows.forEach(function (r) {
     lines.push(cols.map(function (c) {
@@ -4609,7 +4718,7 @@ function importAll_(payload) {
   Object.keys(data.sheets).forEach(function (name) {
     if (!SCHEMA[name]) return;
     if (hostSheets_().indexOf(name) < 0) return;   // ตาราง Bill* ไม่รับบนฝั่งที่ไม่ใช่ Cloudflare
-    if (name === SHEETS.TENANT_DOCS || name === SHEETS.SIGN_LINKS) { stat[name] = 'ข้าม — ข้อมูลส่วนตัว/กุญแจ กู้คืนจากไฟล์ไม่ได้ (ของเดิมไม่ถูกแตะ)'; return; }   // ไม่ว่าแบบเพิ่มหรือแทนที่: ไม่แตะรูปบัตร/ลิงก์เซ็น
+    if (name === SHEETS.TENANT_DOCS || name === SHEETS.SIGN_LINKS || name === SHEETS.LINE_MESSAGES || name === SHEETS.LINE_LINKS || name === SHEETS.LINE_SLIPS || name === SHEETS.LINE_BIND_CODES || name === SHEETS.DOC_LINKS) { stat[name] = 'ข้าม — ข้อมูลส่วนตัว/กุญแจ/ประวัติ LINE กู้คืนจากไฟล์ไม่ได้ (ของเดิมไม่ถูกแตะ)'; return; }   // ไม่ว่าแบบเพิ่มหรือแทนที่: ไม่แตะรูปบัตร/ลิงก์เซ็น
     if (!exportable_(name)) return;      // ไม่ยอมให้ยัดรหัสอ้างอิงปลอมเข้ามาทางไฟล์สำรอง
     var incoming = (data.sheets[name] || []).filter(function (r) { return r && !isSecretRow_(name, r); });
     // แทนที่บัญชีผู้ใช้ทั้งชุดด้วยไฟล์ที่ไม่มีผู้ดูแลที่ใช้งานได้ = ล็อกทุกคนออกจากระบบ ไม่ยอม
@@ -4783,6 +4892,9 @@ function billBackupDump_() {
     out.sheets[name] = readRows_(name).filter(function (r) { return !(name === SHEETS.BILL_FILES && billBlobIsPrivate_(r.id)); }).map(function (r) {   // รูปบัตร (PID-) ไม่ติดไฟล์สำรองแม้อยู่ในชีตรุ่นเก่า
       var c = {};
       Object.keys(r).forEach(function (key) { if (key !== '_row') c[key] = r[key]; });
+      if (name === SHEETS.LINE_MESSAGES || name === SHEETS.LINE_LINKS || name === SHEETS.LINE_SLIPS) { c.userId = ''; c.displayName = ''; if (name === SHEETS.LINE_MESSAGES) c.text = lineStripDocUrls_(c.text); return c; }
+      if (name === SHEETS.LINE_BIND_CODES) { c.codeHash = ''; return c; }
+      if (name === SHEETS.DOC_LINKS) { c.tokenHash = ''; return c; }   // ลิงก์ดูเอกสาร: ไม่เอาแฮช token ไปกับไฟล์สำรอง   // รหัสผูก LINE (3b): ไม่เอาแฮชรหัสไปกับไฟล์สำรอง   // ล็อกข้อความ LINE (เฟส 3): ไม่เอา userId/ชื่อใน LINE ไปกับไฟล์สำรอง
       if (name === SHEETS.SIGN_LINKS) { c.tokenHash = ''; return c; }   // ลิงก์เซ็นออนไลน์ (2c G): ไม่เอาแฮชกุญแจไปกับไฟล์สำรอง
       if (name === SHEETS.TENANTS) return tenantBackupRow_(c);   // ทะเบียนผู้เช่า (เฟส 2a): ข้อมูลส่วนบุคคลอยู่ Cloudflare เท่านั้น
       return name === SHEETS.HORGA_TENANTS ? horgaTenantBackupRow_(c) : c;   // ไฟล์ที่ไปอยู่ Drive: ข้อมูลส่วนบุคคลของผู้เช่าจาก Horga อยู่บน Cloudflare เท่านั้น
@@ -4793,6 +4905,11 @@ function billBackupDump_() {
   out.privacy[SHEETS.TENANTS] = 'stripped';
   out.privacy[SHEETS.TENANT_DOCS] = 'excluded';
   out.privacy[SHEETS.SIGN_LINKS] = 'stripped';
+  out.privacy[SHEETS.LINE_MESSAGES] = 'stripped';
+  out.privacy[SHEETS.LINE_LINKS] = 'stripped';
+  out.privacy[SHEETS.LINE_SLIPS] = 'stripped';
+  out.privacy[SHEETS.LINE_BIND_CODES] = 'stripped';
+  out.privacy[SHEETS.DOC_LINKS] = 'stripped';
   readRows_(SHEETS.SETTINGS).forEach(function (r) {
     if (!isBillSettingKey_(r.key) || isSecretRow_(SHEETS.SETTINGS, r)) return;
     var c = {};
@@ -7382,7 +7499,7 @@ function billTaxIdValid_(id) {
 }
 
 /** รูปส่วนตัว (บัตรประชาชน) รหัสขึ้นต้น PID- — เปิดได้เฉพาะ tenantDoc.* ของผู้ดูแล · ไม่ส่งลง Drive · ใช้เป็นรูปอื่นของบิลไม่ได้ */
-function billBlobIsPrivate_(id) { return /^PID-/.test(String(id === null || id === undefined ? '' : id)); }
+function billBlobIsPrivate_(id) { return /^(PID|LSL)-/.test(String(id === null || id === undefined ? '' : id)); }   // LSL- = สลิปจาก LINE (เฟส 3e): ผู้แก้ไขขึ้นไปเปิดผ่าน billFile.get ได้ · ไม่ส่งลง Drive/ไฟล์ส่งออก · ไม่เปิดสาธารณะ
 
 function billFileExists_(id) {
   if (billBlobIsPrivate_(id)) return false;
@@ -7587,8 +7704,10 @@ function billSettingsAll_(role) {
 
 function billCleanBuildingValue_(key, raw) {
   var label = settingMeta_(key).label;
+  if (key.indexOf('bill_line_tpl_') === 0) return lineCleanTemplate_(raw, label);   // ข้อความ LINE: เก็บการขึ้นบรรทัดใหม่ไว้ (ยาวสุด 5000)
   var v = String(raw === null || raw === undefined ? '' : raw).trim();
   var n;
+  if (key.indexOf('bill_line_') === 0) { var lv = lineCleanSetting_(key, v, label); if (lv !== null) return lv; }
   switch (key) {
     case 'bill_issue_day':
     case 'bill_due_day':
@@ -8057,6 +8176,12 @@ function billBlobDelete_(id) {
 
 function billFile_(id, role) {
   requireBillHost_();
+  if (/^LSL-/.test(String(id))) {
+    if (roleRank_(role) < roleRank_(ROLE.EDITOR)) throw new Error('สลิปจาก LINE เปิดดูได้เฉพาะผู้แก้ไขขึ้นไป');
+    var sf = billBlobGet_(id);
+    if (!sf) throw new Error('ไม่พบรูปภาพ: ' + id);
+    return sf;
+  }
   if (billBlobIsPrivate_(id)) throw new Error('รูปนี้เปิดได้เฉพาะผู้ดูแลผ่านหน้าผู้เช่า');   // ทางเปิดรูปด้วยรหัสทั่วไปห้ามให้รูปบัตรผ่านเด็ดขาด (ทุกบทบาท)
   var f = billBlobGet_(id);
   if (!f) throw new Error('ไม่พบรูปภาพ: ' + id);
@@ -9611,6 +9736,7 @@ function billInvCancel_(p) {
     history: billInvPushHist_(row, { at: nowIso, by: by, action: 'ยกเลิก', docNo: row.docNo, reason: reason })
   });
   updateRow_(SHEETS.BILL_INVOICES, row._row, obj);       // เลขเอกสารคงอยู่ ไม่ลบแถว ไม่นำเลขกลับมาใช้
+  try { docLinksRevokeRef_(row.id); } catch (eDl) { console.error('docLinks revoke -> ' + eDl); }      // ยกเลิกเอกสาร → ลิงก์ดูเอกสารทางสาธารณะเลิกใช้ทันที
   logActivity_('ยกเลิกบิล', row.room, row.docNo + ' · ' + reason);
   return billInvDraft_(String(row.month), p.role);
 }
@@ -9716,6 +9842,7 @@ function billRcNextNo_(month, rows) { return billDocNextNo_('RC', month, rows); 
 /** ขยับระดับเลขสูงสุดหลังเขียนแถวสำเร็จ (ผู้เรียกส่ง { prefix, docNo, month }) · เลขอยู่ในแถวแล้ว จึงไม่ให้ความผิดพลาดตรงนี้ทำให้ล้ม */
 function billDocHwCommit_(prefix, done) {
   try { billDocHwSet_(prefix, done.month, billDocSeqOf_(prefix, done.docNo, done.month)); } catch (e) { console.error('billDocHw commit -> ' + e); }
+  if (prefix !== 'RO') lineAutoReceipt_(prefix, done.docNo);      // ส่งใบเสร็จทาง LINE (ใส่คิวในธุรกรรมเดียวกัน · ส่งจริงหลังบันทึก) — RO ทำเองใน moveOutConfirm_ (ต้องจดผู้รับก่อนจบการเข้าพัก)
 }
 
 /* ------------------------------------------------------------------ */
@@ -10026,7 +10153,8 @@ function billPayRecord_(p) {
   if (BILL_PAY_CHANNELS.indexOf(channel) < 0) throw new Error('ช่องทางรับเงิน: ต้องเป็น เงินสด หรือ โอน');
   var accountId = billPayCheckAccount_(channel, p.accountId);
   var slipRef = billPayCleanRef_(p.slipRef);
-  var slips = billPayCleanSlips_(p.slips);
+  var lsRow = p.lineSlipId ? lineSlipForRecord_(p.lineSlipId) : null;      // สลิปจาก LINE (3e): รูป = รูปที่ผู้เช่าส่ง · บันทึกเป็น "รอตรวจ" เสมอ
+  var slips = lsRow ? [String(lsRow.blobId)] : billPayCleanSlips_(p.slips);
   var note = billCleanText_(p.note, 'หมายเหตุ', BILL_INV_NOTE_MAX, false);
   var payRows = readRows_(SHEETS.BILL_PAYMENTS);
   var payerRes = billPayResolvePayer_(room, billPartyCurrent_(room, roomRow, billCurrentParties_()), p.payer, p.payerTenancyId, readRows_(SHEETS.BILL_INVOICES), payRows);
@@ -10039,7 +10167,7 @@ function billPayRecord_(p) {
   }
   billPaySlipCheck_(slipRef, '', payRows);
   var nowIso = new Date().toISOString(), by = String(p.by || '');
-  var confirm = p.confirm === true || p.confirm === 'true';
+  var confirm = (p.confirm === true || p.confirm === 'true') && !lsRow;
   if (confirm && slipRef && channel === 'โอน' && !replaces) throw new Error('สลิปที่มีเลขอ้างอิงต้องบันทึกเป็น "รอตรวจ" ก่อน แล้วกดยืนยันที่แท็บรอตรวจ (ตรวจยอดในแอปธนาคาร)');
   var row = {
     id: uid_('BP'), status: 'รอตรวจ', docNo: '', room: room, payer: payerRes.payer, payerTenancyId: payerRes.payerTenancyId, payDate: payDate, amount: amount,
@@ -10051,6 +10179,7 @@ function billPayRecord_(p) {
   if (!confirm) {
     row.history = billPayPush_(null, { at: nowIso, by: by, action: 'บันทึกรอตรวจ', amount: amount });
     saved = insertRow_(SHEETS.BILL_PAYMENTS, row);
+    if (lsRow) lineSlipMarkRecorded_(lsRow, saved.id, by);
     logActivity_('บันทึกรับเงินรอตรวจ', room, String(amount));
     return { payment: billPayView_(saved, true) };
   }
@@ -10186,6 +10315,7 @@ function billPayCancel_(p) {
     }
     throw e;
   }
+  try { docLinksRevokeRef_(row.id); } catch (eDl) { console.error('docLinks revoke -> ' + eDl); }      // ยกเลิกเอกสาร → ลิงก์ดูเอกสารทางสาธารณะเลิกใช้ทันที
   logActivity_('ยกเลิกใบเสร็จ', row.room, row.docNo + ' · ' + reason);
   return { payment: billPayView_(saved, true) };
 }
@@ -12895,6 +13025,7 @@ function tenancyEndApply_(row, moveOut, reason, by, patch) {
   }));
   tenancySyncRoomRow_(saved.room);
   var cancelledDrafts = moveInCancelDrafts_(saved.id, by);
+  try { lineLinksOnTenancyEnd_(saved.id, 'ย้ายออก'); } catch (eL) { console.error('line unlink -> ' + eL); }   // เฟส 3b: ไม่เหลือผู้เข้าพักในสาย = เลิกผูก LINE
   logActivity_('บันทึกวันย้ายออก', saved.room, saved.id + ' · ' + moveOut);
   return { saved: saved, cancelledDrafts: cancelledDrafts };
 }
@@ -12912,6 +13043,7 @@ function tenancyRemove_(p, role, by) {
   var pay = readRows_(SHEETS.BILL_PAYMENTS).filter(function (r) { return String(r.payerTenancyId) === id; });
   if (inv.length || pay.length) throw new Error('ลบไม่ได้: มีบิล ' + inv.length + ' ใบ/ใบเสร็จ ' + pay.length + ' ใบผูกกับการเข้าพักนี้ — ใช้ "บันทึกวันย้ายออก" แทน');
   deleteRow_(SHEETS.TENANCIES, row._row, row);
+  try { lineLinksOnTenancyEnd_(id, 'ลบการเข้าพัก'); } catch (eL) { console.error('line unlink -> ' + eL); }
   if (row.horgaTenantId) tenRememberRemoved_(row.horgaTenantId);
   if (row.status === TENANCY_ACTIVE) tenancySyncRoomRow_(row.room);       // ลบที่จบแล้วไม่แตะทะเบียนห้อง
   logActivity_('ลบการเข้าพัก', row.room, id + ' · ' + reason);
@@ -12994,6 +13126,7 @@ function tenancyListRoom_(p, role) {
   var active = tenancyActive_(room, rows);
   var views = rows.map(function (t) { return tenancyView_(t, tenants, role, today, warn); })
     .sort(function (a, b) { return a.status === b.status ? (a.moveInDate < b.moveInDate ? 1 : -1) : (a.status === TENANCY_ACTIVE ? -1 : 1); });
+  lineDecorateViews_(views);
   var pick = p && p.tenancyId ? rows.filter(function (t) { return String(t.id) === String(p.tenancyId); })[0] : active;
   var bills = pick ? tenancyBills_(pick, tenants) : null;
   return {
@@ -15073,6 +15206,7 @@ function moveInCancel_(p) {
       try { updateRow_(SHEETS.TENANCIES, tnY._row, Object.assign({}, findRow_(SHEETS.TENANCIES, row.tenancyId), { depositSatang: moveInTransferDeposit_(tnY.id) })); } catch (e4) { console.error('moveIn deposit resync -> ' + e4); }
     }
   }
+  try { docLinksRevokeRef_(row.id); } catch (eDl) { console.error('docLinks revoke -> ' + eDl); }      // ยกเลิกเอกสาร → ลิงก์ดูเอกสารทางสาธารณะเลิกใช้ทันที
   logActivity_('ยกเลิกใบ ' + row.kind, row.room, (row.docNo || row.id) + ' · ' + reason);
   return { receipt: moveInView_(saved, true) };
 }
@@ -15728,6 +15862,7 @@ function moveOutConfirm_(p) {
     try { moveOutMeterRowsDelete_(tn, m); } catch (e1) { console.error('moveOut meter rollback -> ' + e1); }
     throw e;
   }
+  var roWho = lineCaptureRecipients_(String(row.tenancyId));          // จดผู้รับ LINE ก่อนจบการเข้าพัก (จบแล้วลิงก์จะถูกเลิก)
   var reason = MOVEOUT_REASONS[m.mode];
   try {
     if (wasEnded) updateRow_(SHEETS.TENANCIES, tn._row, Object.assign({}, tn, {
@@ -15744,6 +15879,7 @@ function moveOutConfirm_(p) {
   }
   try { transferCarryMarkUsed_(calc.lines, String(row.id), by); } catch (eC) { console.error('moveOut carry mark -> ' + eC); }      // รายการยกยอดในใบนี้ = ใช้แล้ว
   billDocHwCommit_('RO', { docNo: docNo, month: month });            // ขยับ high-water หลังทุกขั้นสำเร็จ
+  lineAutoReceipt_('RO', docNo, roWho);                              // ส่งใบ RO ทาง LINE (ถ้าเปิดไว้และมีผู้รับ)
   try { logActivity_('ยืนยันใบ RO', row.room, docNo + ' · ' + calc.amount); } catch (e5) { console.error('moveOut log -> ' + e5); }
   return { receipt: moveOutView_(saved), ended: true, meterIds: meterIds };
 }
@@ -15806,6 +15942,7 @@ function moveOutCancel_(p) {
     }
   }
   if (issued) { try { transferCarryRelease_(String(row.id), by); } catch (eC) { console.error('moveOut carry release -> ' + eC); } }       // รายการยกยอดกลับเป็นรอ
+  try { docLinksRevokeRef_(row.id); } catch (eDl) { console.error('docLinks revoke -> ' + eDl); }      // ยกเลิกเอกสาร → ลิงก์ดูเอกสารทางสาธารณะเลิกใช้ทันที
   try { logActivity_('ยกเลิกใบ RO', row.room, (row.docNo || row.id) + ' · ' + reason); } catch (e6) { console.error('moveOut log -> ' + e6); }
   return { receipt: moveOutView_(saved), reopened: reopen };
 }
@@ -16748,6 +16885,8 @@ function transferChainHistory_(tn) {
 function transferDropNew_(newId, forceEnd, by) {
   var c = findRow_(SHEETS.TENANCIES, String(newId));
   if (!c) return;
+  // ลิงก์ LINE + รหัสผูกที่ผูกไว้กับการเข้าพักใหม่ ต้องกลับไปอยู่กับการเข้าพักเดิม (ไม่งั้นผู้เช่าไม่ได้รับข้อความ)
+  if (c.movedFromTenancyId) { try { lineRepoint_(String(newId), String(c.movedFromTenancyId)); } catch (eL) { console.error('line repoint -> ' + eL); } }
   var numbered = moveOutRows_().some(function (r) { return String(r.tenancyId) === String(newId) && r.docNo; });
   if (!forceEnd && !numbered) deleteRow_(SHEETS.TENANCIES, c._row, c);
   else {
@@ -17489,6 +17628,1531 @@ function signSubmit_(body, row, t, view, ipHash, ctx) {
 
 
 /* ══════════════════════════════════════════════════════════════
+   Line.gs
+   ══════════════════════════════════════════════════════════════ */
+
+/**
+ * Line.gs — LINE OA อัตโนมัติ (เฟส 3a: ตั้งค่า · webhook · ส่งทดสอบ · โควตา · คิวข้อความ)
+ *
+ * ทำงานบน Cloudflare อย่างเดียว · โค้ดชุดนี้ "ไม่เรียกเครือข่ายเอง" (UrlFetchApp ใช้ไม่ได้บน Cloudflare)
+ *   - ทุกการเรียก LINE API อยู่ใน cloudflare/server.mjs (lineApi) — ที่นี่แค่ตัดสินใจ/จดข้อมูล แล้วคืนคำสั่งให้ server.mjs ทำ
+ *   - ข้อความที่จะ push เขียนเป็นแถวในตาราง LineMessages (สถานะ queued) ก่อน · server.mjs ส่งหลังบันทึกสำเร็จ
+ *     แล้วจดผลกลับ (sent / queued ลองใหม่ / failed) · id ของแถว = X-Line-Retry-Key (ส่งซ้ำด้วยรหัสเดิมไม่ซ้ำที่ปลายทาง)
+ *
+ * ความลับ (script property · ไม่ซิงก์ ไม่ลงไฟล์สำรอง ไม่ส่งกลับหน้าเว็บ ไม่ลงประวัติการแก้ไข):
+ *   LINE_CHANNEL_SECRET · LINE_ACCESS_TOKEN
+ * ข้อมูลอื่นของ LINE (script property เช่นกัน):
+ *   LINE_ADMIN_USERS [{userId,displayName,addedAt}] · LINE_PUBLIC_ORIGIN · LINE_BOT {displayName,basicId} · LINE_QUOTA
+ *   LINE_ADMIN_CODE {hash,exp,bad} · LINE_SEEN {webhookEventId:ms} · LINE_RL {userId:{n,since}} · LINE_CODE_SALT · DOC_IP_SALT
+ * ค่าตั้งที่ไม่ลับ = Settings คีย์ bill_line_* (แก้ในหน้าตั้งค่า ซิงก์ตามปกติ)
+ */
+
+var LINE_PROP = {
+  SECRET: 'LINE_CHANNEL_SECRET', TOKEN: 'LINE_ACCESS_TOKEN', ADMINS: 'LINE_ADMIN_USERS', ORIGIN: 'LINE_PUBLIC_ORIGIN',
+  BOT: 'LINE_BOT', QUOTA: 'LINE_QUOTA', ADMIN_CODE: 'LINE_ADMIN_CODE', SEEN: 'LINE_SEEN', RATE: 'LINE_RL',
+  CODE_SALT: 'LINE_CODE_SALT', IP_SALT: 'DOC_IP_SALT', KW: 'LINE_KW'
+};
+var LINE_QUOTA_TTL_MS = 10 * 60 * 1000;       // โควตาที่ถามจาก LINE จำไว้ไม่เกิน 10 นาที
+var LINE_ADMIN_CODE_MS = 10 * 60 * 1000;      // รหัสผูกผู้ดูแลอายุ 10 นาที ใช้ได้ครั้งเดียว
+var LINE_ADMIN_CODE_BAD_MAX = 5;              // เดารหัสผิดครบกี่ครั้ง รหัสนั้นถูกเผา
+var LINE_BAD_GLOBAL_PER_HOUR = 30;            // รหัสผิดรวมทุกคนเกินนี้ต่อชั่วโมง = เมินการใส่รหัสทั้งหมดจนครบชั่วโมง (กันเดาสุ่มหลาย LINE)
+var LINE_RATE_ALL = '*';                      // คีย์นับรวมทุกคนใน LINE_RL (userId ของ LINE ขึ้นต้นด้วย U จึงไม่ชน)
+var LINE_BIND_CODE_LEN = 8;                   // รหัสผูกของผู้เช่า 8 หลัก
+var LINE_BAD_PER_HOUR = 5;                    // ผู้ใช้หนึ่งคนใส่รหัสผิดได้กี่ครั้งต่อชั่วโมง (เกินแล้วเงียบ)
+var LINE_SEEN_MAX = 500;                      // จำ webhookEventId ล่าสุดไว้กี่รายการ
+var LINE_SEEN_MS = 7 * 24 * 3600 * 1000;      // ... และนานแค่ไหน
+var LINE_TEXT_MAX = 5000;                     // เพดานข้อความของ LINE
+var LINE_RETRY_MAX_MS = 30 * 60 * 1000;      // ช่วงรอระหว่างการลองใหม่ ไม่เกิน 30 นาที (ลองซ้ำรวมราว 6 ชั่วโมงก่อนตัดว่าล้มเหลว)
+var LINE_MAX_ATTEMPTS = 17;                   // ส่งไม่สำเร็จ (ชั่วคราว) ลองได้กี่ครั้งก่อนตัดว่าล้มเหลว
+var LINE_RETRY_BASE_MS = 60 * 1000;           // รอก่อนลองใหม่: 1 นาที · 2 นาที ...
+var LINE_QUEUE_BATCH = 50;                    // ส่งต่อรอบกี่ข้อความ
+var LINE_TEST_TEXT = 'ทดสอบการเชื่อมต่อ LINE จากระบบ {หอพัก} — ถ้าเห็นข้อความนี้ แสดงว่าระบบส่งข้อความถึงคุณได้ตามปกติครับ';
+var LINE_TEMPLATE_KEYS = ['bill', 'receipt', 'remind_before', 'remind_after', 'slip_ack', 'linked', 'welcome', 'latest_bill', 'no_bill', 'admin_bound', 'code_wrong', 'slip_unlinked', 'slip_fail'];
+
+/* ------------------------------------------------------------------ */
+/*  ตัวช่วย                                                             */
+/* ------------------------------------------------------------------ */
+
+function lineProp_(k) {
+  var v = props_().getProperty(k);
+  return v === null || v === undefined ? '' : String(v);
+}
+
+function lineJsonProp_(k, fallback) {
+  try {
+    var v = JSON.parse(lineProp_(k));
+    return v === null || v === undefined ? fallback : v;
+  } catch (e) { return fallback; }
+}
+
+function lineSetJson_(k, v) { props_().setProperty(k, JSON.stringify(v)); }
+
+function lineNowMs_() { return new Date().getTime(); }
+
+/** ค่าสุ่มประจำระบบ (สร้างครั้งแรกที่ใช้) */
+function lineSalt_(key) {
+  var s = lineProp_(key);
+  if (!s) { s = randomString_('abcdefghijklmnopqrstuvwxyz0123456789', 32); props_().setProperty(key, s); }
+  return s;
+}
+
+function lineCodeHash_(code) { return sha256_('lineadm|' + lineSalt_(LINE_PROP.CODE_SALT) + '|' + String(code)); }
+
+/** รหัสอ้างอิงผู้ดูแล (ไม่ใช่ userId) ที่ส่งให้หน้าเว็บใช้ตอนกดลบ */
+function lineAdminKey_(userId) { return sha256_('lineadmkey|' + String(userId)).replace(/[^A-Za-z0-9]/g, '').slice(0, 12); }
+
+function lineAdminList_() {
+  var list = lineJsonProp_(LINE_PROP.ADMINS, []);
+  return Array.isArray(list) ? list.filter(function (a) { return a && a.userId; }) : [];
+}
+
+function lineCleanName_(v) {
+  return String(v === null || v === undefined ? '' : v).replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 100);
+}
+
+/** ตัวเลขจำนวนเต็มจากค่าตั้ง (ผิดรูป = ค่าสำรอง) */
+function lineIntSetting_(key, fallback) {
+  var n = toNumber_(billBuildingValues_()[key]);
+  return n === null || n === undefined || isNaN(n) ? fallback : Math.floor(n);
+}
+
+/* ------------------------------------------------------------------ */
+/*  ข้อความแม่แบบ                                                       */
+/* ------------------------------------------------------------------ */
+
+function lineDefaultTemplate_(key) {
+  var k = 'bill_line_tpl_' + key;
+  var d = DEFAULT_SETTINGS.filter(function (x) { return x.key === k; })[0];
+  return d ? String(d.value) : '';
+}
+
+function lineTemplateText_(key) {
+  var v = String(billBuildingValues_()['bill_line_tpl_' + key] || '');
+  return v.trim() ? v : lineDefaultTemplate_(key);
+}
+
+/** แทนตัวแทน {…} ทีเดียวทั้งข้อความ — ตัวที่ไม่รู้จักคงไว้ · ค่าที่ใส่เป็นข้อความล้วน ไม่ถูกขยายซ้ำ · ยาวสุด 5000 ตัวอักษร */
+function lineRender_(tpl, vars) {
+  vars = vars || {};
+  var out = String(tpl === null || tpl === undefined ? '' : tpl).replace(/\{([^{}\n]{1,40})\}/g, function (m, k) {
+    if (!Object.prototype.hasOwnProperty.call(vars, k)) return m;
+    var v = vars[k];
+    return String(v === null || v === undefined ? '' : v).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '');
+  });
+  return out.length > LINE_TEXT_MAX ? out.slice(0, LINE_TEXT_MAX) : out;
+}
+
+function lineBaseVars_() {
+  var b = billBuildingValues_();
+  return { 'หอพัก': String(b.bill_name || getSetting_('building_name', '') || '') };
+}
+
+/** ข้อความจากแม่แบบ (key = bill|receipt|...) พร้อมตัวแทนที่ */
+function lineMessage_(key, vars) {
+  return lineRender_(lineTemplateText_(key), Object.assign(lineBaseVars_(), vars || {}));
+}
+
+/** ตรวจ/ทำความสะอาดแม่แบบก่อนบันทึก (เก็บการขึ้นบรรทัดใหม่ไว้) */
+function lineCleanTemplate_(raw, label) {
+  var s = String(raw === null || raw === undefined ? '' : raw).replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').trim();
+  if (!s) throw new Error(label + ': ห้ามเว้นว่าง (ถ้าอยากใช้ข้อความเดิมให้กด "ใช้ข้อความมาตรฐาน")');
+  if (s.length > LINE_TEXT_MAX) throw new Error(label + ': ยาวเกินไป (ไม่เกิน ' + LINE_TEXT_MAX + ' ตัวอักษร)');
+  return s;
+}
+
+/** ค่าตั้งแบบ 0/1, จำนวนเต็มช่วงที่กำหนด (ใช้จาก billCleanBuildingValue_) */
+function lineCleanSetting_(key, v, label) {
+  var n;
+  switch (key) {
+    case 'bill_line_auto_receipt': case 'bill_line_remind_before_on': case 'bill_line_remind_after_on':
+      if (v !== '0' && v !== '1') throw new Error(label + ': ต้องเป็น 1 (เปิด) หรือ 0 (ปิด)');
+      return v;
+    case 'bill_line_remind_before_days': case 'bill_line_remind_after_days': return lineCleanInt_(v, label, 0, 60);
+    case 'bill_line_remind_hour': return lineCleanInt_(v, label, 0, 23);
+    case 'bill_line_link_days': case 'bill_line_bind_code_days': return lineCleanInt_(v, label, 1, 365);
+    case 'bill_line_quota_warn_pct': return lineCleanInt_(v, label, 1, 100);
+    case 'bill_line_quota_fallback': return lineCleanInt_(v, label, 0, 1000000);
+  }
+  return null;
+}
+
+function lineCleanInt_(v, label, min, max) {
+  var n = toNumber_(v);
+  if (n === null || n === undefined || isNaN(n) || Math.floor(n) !== n || n < min || n > max) throw new Error(label + ': ต้องเป็นจำนวนเต็ม ' + min + '–' + max);
+  return String(n);
+}
+
+/* ------------------------------------------------------------------ */
+/*  โควตา                                                               */
+/* ------------------------------------------------------------------ */
+
+/** ข้อความที่ส่งสำเร็จเดือนนี้ (เวลาไทย) นับจากล็อกของเรา — ใช้เมื่อถาม LINE ไม่ได้ · reply ไม่นับ (ฟรี) */
+function lineLocalCount_() {
+  var month = todayIso_().slice(0, 7);
+  return readRows_(SHEETS.LINE_MESSAGES).filter(function (r) {
+    return r.status === 'sent' && r.kind !== 'reply' && String(r.day || '').slice(0, 7) === month;
+  }).length;
+}
+
+/** { source:'line'|'local', limit, used, remaining, pct, unlimited, needsRefresh, fetchedAt, warnPct } */
+function lineQuotaState_() {
+  var c = lineJsonProp_(LINE_PROP.QUOTA, null), now = lineNowMs_();
+  var fresh = !!(c && c.ok && now - Number(c.fetchedAt || 0) <= LINE_QUOTA_TTL_MS);
+  var out = { source: 'local', unlimited: false, limit: lineIntSetting_('bill_line_quota_fallback', 300), used: lineLocalCount_(), needsRefresh: !fresh,
+    fetchedAt: c ? Number(c.fetchedAt || 0) : 0, error: c && !c.ok ? String(c.err || '') : '', warnPct: lineIntSetting_('bill_line_quota_warn_pct', 80) };
+  if (fresh) {
+    out.source = 'line';
+    out.unlimited = c.type === 'none';
+    out.limit = out.unlimited ? null : Number(c.limit || 0);
+    out.used = Number(c.usage || 0);
+  }
+  out.remaining = out.unlimited ? null : Math.max(0, out.limit - out.used);
+  out.pct = out.unlimited || !out.limit ? 0 : Math.min(100, Math.round(out.used * 100 / out.limit));
+  out.level = out.unlimited ? 'ok' : (out.remaining <= 0 ? 'full' : (out.pct >= out.warnPct ? 'warn' : 'ok'));   // ok | warn (เหลือง ≥ เกณฑ์เตือน) | full (แดง 100%)
+  return out;
+}
+
+/** server.mjs จดผลที่ถามจาก LINE · q = { ok, type, limit, usage, err } */
+function lineStoreQuota_(q) {
+  q = q || {};
+  lineSetJson_(LINE_PROP.QUOTA, {
+    ok: q.ok === true, type: q.type === 'none' ? 'none' : 'limited', limit: Number(q.limit) || 0, usage: Number(q.usage) || 0,
+    err: String(q.err || '').slice(0, 200), fetchedAt: lineNowMs_()
+  });
+  return lineQuotaState_();
+}
+
+/** server.mjs จดข้อมูลบอทที่ได้จาก /v2/bot/info */
+function lineStoreBot_(bot) {
+  bot = bot || {};
+  lineSetJson_(LINE_PROP.BOT, { displayName: lineCleanName_(bot.displayName), basicId: lineCleanName_(bot.basicId) });
+}
+
+/* ------------------------------------------------------------------ */
+/*  ตั้งค่า (หน้าเว็บ · ผู้ดูแลเท่านั้น)                                  */
+/* ------------------------------------------------------------------ */
+
+function lineSettingsGet_() {
+  requireBillHost_();
+  var bot = lineJsonProp_(LINE_PROP.BOT, null);
+  var origin = (lineProp_(LINE_PROP.ORIGIN) || String(webAppUrl_() || '')).replace(/\/+$/, '');
+  var basic = bot && bot.basicId ? String(bot.basicId) : '';
+  var code = lineJsonProp_(LINE_PROP.ADMIN_CODE, null);
+  var defaults = {};
+  LINE_TEMPLATE_KEYS.forEach(function (k) { defaults['bill_line_tpl_' + k] = lineDefaultTemplate_(k); });
+  return {
+    hasSecret: !!lineProp_(LINE_PROP.SECRET),
+    hasToken: !!lineProp_(LINE_PROP.TOKEN),
+    bot: bot ? { displayName: String(bot.displayName || ''), basicId: basic } : null,
+    webhookUrl: origin ? origin + '/line/webhook' : '',
+    addFriendUrl: basic ? 'https://line.me/R/ti/p/' + encodeURIComponent(basic) : '',
+    quota: lineQuotaState_(),
+    bindGuard: lineRateGuard_(),
+    adminUsers: lineAdminList_().map(function (a) { return { id: lineAdminKey_(a.userId), displayName: String(a.displayName || '') || 'ผู้ดูแล' }; }),
+    adminCodePending: !!(code && Number(code.exp) > lineNowMs_()),
+    templateDefaults: defaults
+  };
+}
+
+/** p = { secret?, token? } — ว่าง = คงค่าเดิม · server.mjs ตรวจ token กับ LINE ก่อนเรียกที่นี่ */
+function lineSettingsSave_(p) {
+  requireBillHost_();
+  p = p || {};
+  var secret = String(p.secret === null || p.secret === undefined ? '' : p.secret).trim();
+  var token = String(p.token === null || p.token === undefined ? '' : p.token).trim();
+  if (secret && !/^[A-Za-z0-9]{16,64}$/.test(secret)) throw new Error('Channel secret ไม่ถูกต้อง — ต้องเป็นตัวอักษรหรือตัวเลข 16–64 ตัว ไม่มีช่องว่าง');
+  if (token && !/^[A-Za-z0-9+\/=_.\-]{40,500}$/.test(token)) throw new Error('Channel access token ไม่ถูกต้อง — ต้องไม่มีช่องว่างและยาวพอ (คัดลอกจากหน้า Messaging API ของ LINE Developers)');
+  if (!secret && !token) return lineSettingsGet_();
+  if (secret) props_().setProperty(LINE_PROP.SECRET, secret);
+  if (token) {
+    props_().setProperty(LINE_PROP.TOKEN, token);
+    props_().deleteProperty(LINE_PROP.BOT);
+    props_().deleteProperty(LINE_PROP.QUOTA);
+  }
+  var origin = String(webAppUrl_() || '').replace(/\/+$/, '');
+  if (origin) props_().setProperty(LINE_PROP.ORIGIN, origin);
+  lineSalt_(LINE_PROP.CODE_SALT);
+  lineSalt_(LINE_PROP.IP_SALT);
+  logActivity_('แก้ไขการเชื่อมต่อ LINE OA', [secret ? 'Channel secret' : '', token ? 'Access token' : ''].filter(Boolean).join(', '), '');   // บันทึกเฉพาะชื่อช่อง ไม่มีค่า
+  return lineSettingsGet_();
+}
+
+function lineSettingsClear_() {
+  requireBillHost_();
+  [LINE_PROP.SECRET, LINE_PROP.TOKEN, LINE_PROP.BOT, LINE_PROP.QUOTA, LINE_PROP.ADMIN_CODE].forEach(function (k) { props_().deleteProperty(k); });
+  logActivity_('ล้างการเชื่อมต่อ LINE OA', '', '');
+  return lineSettingsGet_();
+}
+
+/** แผนตั้ง webhook อัตโนมัติ — server.mjs เรียก LINE ต่อ */
+function lineWebhookPlan_() {
+  requireBillHost_();
+  if (!lineProp_(LINE_PROP.TOKEN)) throw new Error('ยังไม่ได้ตั้ง Channel access token');
+  var origin = (lineProp_(LINE_PROP.ORIGIN) || String(webAppUrl_() || '')).replace(/\/+$/, '');
+  if (!/^https:\/\//.test(origin)) throw new Error('ที่อยู่เว็บต้องเป็น https:// (ตอนนี้เปิดจากที่อยู่ที่ LINE เรียกไม่ได้)');
+  return { endpoint: origin + '/line/webhook' };
+}
+
+/* ------------------------------------------------------------------ */
+/*  ผู้ดูแล (เจ้าของหอ) — ผูกด้วยรหัสพิมพ์ในแชต                           */
+/* ------------------------------------------------------------------ */
+
+function lineAdminCodeIssue_() {
+  requireBillHost_();
+  if (!lineProp_(LINE_PROP.SECRET) || !lineProp_(LINE_PROP.TOKEN)) throw new Error('ตั้ง Channel secret และ Access token ก่อน');
+  var code = 'ADM' + randomString_('0123456789', 6);
+  var exp = lineNowMs_() + LINE_ADMIN_CODE_MS;
+  lineSetJson_(LINE_PROP.ADMIN_CODE, { hash: lineCodeHash_(code), exp: exp, bad: 0 });
+  return { code: code, minutes: Math.round(LINE_ADMIN_CODE_MS / 60000), expiresAt: new Date(exp).toISOString() };
+}
+
+function lineAdminRemove_(id) {
+  requireBillHost_();
+  var list = lineAdminList_(), keep = list.filter(function (a) { return lineAdminKey_(a.userId) !== String(id || ''); });
+  if (keep.length === list.length) throw new Error('ไม่พบผู้ดูแลคนนี้');
+  lineSetJson_(LINE_PROP.ADMINS, keep);
+  logActivity_('นำผู้ดูแล LINE ออก', '', '');
+  return { removed: 1 };
+}
+
+function lineAdminAdd_(userId) {
+  var list = lineAdminList_();
+  if (list.some(function (a) { return a.userId === userId; })) return;
+  list.push({ userId: userId, displayName: '', addedAt: nowStamp_() });
+  lineSetJson_(LINE_PROP.ADMINS, list);
+  logActivity_('ผูกผู้ดูแล LINE', '', '');
+}
+
+/** server.mjs ดึงชื่อจาก /v2/bot/profile แล้วมาจดไว้ */
+function lineAdminSetName_(userId, name) {
+  var list = lineAdminList_();
+  list.forEach(function (a) { if (a.userId === userId) a.displayName = lineCleanName_(name); });
+  lineSetJson_(LINE_PROP.ADMINS, list);
+}
+
+/* ------------------------------------------------------------------ */
+/*  Webhook (server.mjs ตรวจลายเซ็นแล้วเท่านั้นจึงเรียกที่นี่)              */
+/* ------------------------------------------------------------------ */
+
+/** เหตุการณ์นี้เคยเห็นแล้วไหม (ถ้ายังไม่เคย จดไว้) */
+/** เหตุการณ์นี้ประมวลผลเสร็จไปแล้วหรือยัง (อ่านอย่างเดียว) */
+function lineSeenHas_(id) { return Object.prototype.hasOwnProperty.call(lineJsonProp_(LINE_PROP.SEEN, {}), String(id)); }
+
+/** จดว่าประมวลผลเสร็จแล้ว (เรียกหลังทำสำเร็จทั้งหมด — พังกลางทาง LINE ส่งซ้ำมาแล้วทำใหม่ได้) */
+function lineSeen_(id) {
+  var seen = lineJsonProp_(LINE_PROP.SEEN, {}), now = lineNowMs_();
+  if (Object.prototype.hasOwnProperty.call(seen, id)) return true;
+  seen[id] = now;
+  var ids = Object.keys(seen).filter(function (k) { return now - Number(seen[k]) <= LINE_SEEN_MS; });
+  ids.sort(function (a, b) { return Number(seen[b]) - Number(seen[a]); });
+  var out = {};
+  ids.slice(0, LINE_SEEN_MAX).forEach(function (k) { out[k] = seen[k]; });
+  lineSetJson_(LINE_PROP.SEEN, out);
+  return false;
+}
+
+/** ใส่รหัสผิดเกินกี่ครั้งต่อชั่วโมงแล้วหรือยัง */
+function lineRateBlocked_(userId) {
+  var rl = lineJsonProp_(LINE_PROP.RATE, {}), now = lineNowMs_(), r = rl[userId], g = rl[LINE_RATE_ALL];
+  if (g && now - Number(g.since) < 3600000 && Number(g.n) >= LINE_BAD_GLOBAL_PER_HOUR) return true;
+  return !!(r && now - Number(r.since) < 3600000 && Number(r.n) >= LINE_BAD_PER_HOUR);
+}
+
+/** สถานะตัวกันเดารหัสรวม (ไว้เตือนในหน้า LINE) → { blocked, n, until(ms) } */
+function lineRateGuard_() {
+  var g = lineJsonProp_(LINE_PROP.RATE, {})[LINE_RATE_ALL], now = lineNowMs_();
+  var live = !!(g && now - Number(g.since) < 3600000);
+  return { blocked: live && Number(g.n) >= LINE_BAD_GLOBAL_PER_HOUR, n: live ? Number(g.n) : 0, limit: LINE_BAD_GLOBAL_PER_HOUR, until: live ? Number(g.since) + 3600000 : 0 };
+}
+
+function lineRateMark_(userId, ok) {
+  var rl = lineJsonProp_(LINE_PROP.RATE, {}), now = lineNowMs_(), out = {};
+  Object.keys(rl).forEach(function (k) { if (now - Number(rl[k].since) < 3600000) out[k] = rl[k]; });      // ตัดเฉพาะรายการที่หมดชั่วโมงแล้ว — รายการที่ยังบล็อกอยู่ไม่ถูกทิ้ง
+  if (!ok) {
+    [userId, LINE_RATE_ALL].forEach(function (k) {
+      var r = out[k];
+      if (!r) r = out[k] = { n: 0, since: now };
+      r.n = Number(r.n) + 1;
+    });
+  } else delete out[userId];
+  lineSetJson_(LINE_PROP.RATE, out);
+}
+
+/** พิมพ์รหัสผูกผู้ดูแลในแชต */
+function lineAdminBind_(userId, code, replyToken, out) {
+  if (lineRateBlocked_(userId)) return;       // ผิดเกินกำหนด: เงียบจนกว่าจะครบชั่วโมง
+  var rec = lineJsonProp_(LINE_PROP.ADMIN_CODE, null), now = lineNowMs_();
+  var good = !!(rec && Number(rec.exp) > now && Number(rec.bad || 0) < LINE_ADMIN_CODE_BAD_MAX && safeEqual_(String(rec.hash || ''), lineCodeHash_(code)));
+  if (good) {
+    props_().deleteProperty(LINE_PROP.ADMIN_CODE);   // ใช้ได้ครั้งเดียว
+    lineAdminAdd_(userId);
+    lineRateMark_(userId, true);
+    out.profile = { userId: userId, kind: 'admin' };
+    if (replyToken) out.replies.push({ replyToken: replyToken, text: lineMessage_('admin_bound', {}) });
+    return;
+  }
+  lineRateMark_(userId, false);
+  if (rec) {
+    rec.bad = Number(rec.bad || 0) + 1;
+    if (rec.bad >= LINE_ADMIN_CODE_BAD_MAX || Number(rec.exp) <= now) props_().deleteProperty(LINE_PROP.ADMIN_CODE);
+    else lineSetJson_(LINE_PROP.ADMIN_CODE, rec);
+  }
+  if (replyToken) out.replies.push({ replyToken: replyToken, text: lineMessage_('code_wrong', {}) });
+}
+
+/**
+ * เหตุการณ์จาก webhook หนึ่งรายการ → { replies:[{replyToken,text}], profile:{userId}|null, ignored:'' }
+ * ไม่มีการเรียกเครือข่าย — server.mjs เป็นคนตอบกลับ (reply = ฟรี) และดึงชื่อโปรไฟล์ตามที่บอก
+ * รับเฉพาะแชตส่วนตัว (source.type = user) · กรองเหตุการณ์ซ้ำด้วย webhookEventId
+ */
+function lineWebhookEvent_(ev) {
+  var out = { replies: [], profile: null, ignored: '' };
+  if (!ev || typeof ev !== 'object') { out.ignored = 'bad'; return out; }
+  var src = ev.source || {};
+  if (src.type !== 'user' || !src.userId || typeof src.userId !== 'string') { out.ignored = 'source'; return out; }
+  if (ev.webhookEventId && lineSeenHas_(String(ev.webhookEventId))) { out.ignored = 'dup'; return out; }
+  var token = ev.replyToken ? String(ev.replyToken) : '';
+  if (ev.type === 'message' && ev.message && ev.message.type === 'text') {
+    var text = String(ev.message.text || '').trim().slice(0, 200);
+    if (/^ADM\d{6}$/i.test(text)) lineAdminBind_(String(src.userId), text.toUpperCase(), token, out);
+    else if (/^\d{8}$/.test(text)) lineBindChat_(String(src.userId), text, token, out);
+    else if (/^(ดู)?บิล$/.test(text)) lineKeywordBill_(String(src.userId), token, out);
+    else out.ignored = 'text';
+    return out;
+  }
+  if (ev.type === 'message' && ev.message && ev.message.type === 'image') { lineSlipEvent_(String(src.userId), ev, token, out); return out; }
+  if (ev.type === 'follow') {
+    if (token) out.replies.push({ replyToken: token, text: lineMessage_('welcome', {}) });
+    return out;
+  }
+  if (ev.type === 'unfollow') {
+    if (hostSheets_().indexOf(SHEETS.LINE_LINKS) >= 0) lineLinksBlock_(String(src.userId));
+    return out;
+  }
+  out.ignored = 'type';
+  return out;
+}
+
+/* ------------------------------------------------------------------ */
+/*  ผูกบัญชี LINE กับผู้เช่า (เฟส 3b)                                     */
+/* ------------------------------------------------------------------ */
+
+var LINE_LINK_ACTIVE = 'active', LINE_LINK_UNLINKED = 'unlinked', LINE_LINK_BLOCKED = 'blocked';
+var LINE_BIND_TRIES = 40;                       // สุ่มรหัสไม่ให้ซ้ำกับรหัสที่ยังใช้งานได้ ลองกี่ครั้ง
+
+function lineBindHash_(code) { return sha256_('linkbind|' + lineSalt_(LINE_PROP.CODE_SALT) + '|' + String(code)); }
+
+function lineLinkRows_() { return hostSheets_().indexOf(SHEETS.LINE_LINKS) < 0 ? [] : readRows_(SHEETS.LINE_LINKS); }
+
+function lineAddFriendUrl_() {
+  var bot = lineJsonProp_(LINE_PROP.BOT, null), basic = bot && bot.basicId ? String(bot.basicId) : '';
+  return basic ? 'https://line.me/R/ti/p/' + encodeURIComponent(basic) : '';
+}
+
+/**
+ * รหัสการเข้าพักทั้งสายย้ายห้อง (เก่า → ใหม่) ที่มี tenancyId นี้อยู่ด้วย · ไม่มีการย้ายห้อง = [tenancyId]
+ * fresh = ล้างแคชสายก่อน (ตอนหลังแก้ตารางการเข้าพักในคำขอเดียวกัน)
+ */
+function lineChainIds_(tenancyId, fresh) {
+  var id = String(tenancyId || '');
+  if (!id) return [];
+  if (fresh) transferChainReset_();
+  var idx = transferChainIndex_(), ids = [id], cur = id, g = 0;
+  while (idx.from[cur] && g++ < 50) { cur = idx.from[cur]; ids.unshift(cur); }
+  cur = id; g = 0;
+  while (idx.to[cur] && g++ < 50) { cur = idx.to[cur]; ids.push(cur); }
+  return ids;
+}
+
+/** การเข้าพักที่ยัง active ในสายของ tenancyId (ไม่มี = null) */
+function lineChainActive_(tenancyId, fresh) {
+  var ids = lineChainIds_(tenancyId, fresh), found = null;
+  readRows_(SHEETS.TENANCIES).forEach(function (t) { if (!found && t.status === TENANCY_ACTIVE && ids.indexOf(String(t.id)) >= 0) found = t; });
+  return found;
+}
+
+/** ผู้รับข้อความของการเข้าพัก = ลิงก์ active ที่อยู่ในสายย้ายห้องเดียวกัน (ใช้ใน 3c-3e) */
+function lineRecipients_(tenancyId) {
+  var ids = lineChainIds_(tenancyId);
+  return lineLinkRows_().filter(function (l) { return l.status === LINE_LINK_ACTIVE && ids.indexOf(String(l.tenancyId)) >= 0; });
+}
+
+/** รหัสผูกที่ใช้งานได้ ณ เวลา nowMs (ไม่ถูกยกเลิก ไม่หมดอายุ) */
+function lineBindLive_(nowMs) {
+  if (hostSheets_().indexOf(SHEETS.LINE_BIND_CODES) < 0) return [];
+  return readRows_(SHEETS.LINE_BIND_CODES).filter(function (r) { return !r.revokedAt && Number(r.expiresAt) > nowMs; });
+}
+
+/** รหัส 8 หลัก → แถวรหัสที่ใช้งานได้ หรือ null (เทียบทุกแถวแบบเวลาคงที่) */
+function lineBindMatch_(code, nowMs) {
+  var h = lineBindHash_(code), found = null;
+  lineBindLive_(nowMs).forEach(function (r) { if (safeEqual_(String(r.codeHash || ''), h) && !found) found = r; });
+  return found;
+}
+
+function lineBindRevokeRows_(rows, stamp) {
+  rows.forEach(function (r) { updateRow_(SHEETS.LINE_BIND_CODES, r._row, Object.assign({}, r, { revokedAt: stamp })); });
+}
+
+/** สร้างรหัสผูกให้การเข้าพัก (ADMIN) — รหัสเก่าของการเข้าพักนี้ถูกยกเลิก · คืนรหัสจริงครั้งเดียว */
+function lineCodeCreate_(p) {
+  requireBillHost_();
+  var tn = findRow_(SHEETS.TENANCIES, String(p && p.tenancyId || ''));
+  if (!tn) throw new Error('ไม่พบการเข้าพักนี้');
+  if (tn.status !== TENANCY_ACTIVE) throw new Error('การเข้าพักนี้จบแล้ว — สร้างรหัสผูก LINE ไม่ได้');
+  if (!lineProp_(LINE_PROP.TOKEN)) throw new Error('ยังไม่ได้ตั้งค่า LINE OA — ไปที่ ตั้งค่าบิล > LINE OA ก่อน');
+  var url = lineAddFriendUrl_();
+  if (!url) throw new Error('ยังไม่ทราบรหัสบอท LINE — กด "บันทึกและตรวจสอบ" ที่หน้า ตั้งค่าบิล > LINE OA ก่อน');
+  var now = lineNowMs_(), stamp = nowStamp_(), live = lineBindLive_(now);
+  var days = lineIntSetting_('bill_line_bind_code_days', 14);
+  if (days < 1) days = 1;
+  var used = {};
+  live.forEach(function (r) { if (String(r.tenancyId) !== String(tn.id)) used[String(r.codeHash)] = true; });
+  var code = '', hash = '';
+  for (var i = 0; i < LINE_BIND_TRIES; i++) {
+    var c = randomString_('0123456789', LINE_BIND_CODE_LEN), h = lineBindHash_(c);
+    if (!used[h]) { code = c; hash = h; break; }
+  }
+  if (!code) throw new Error('สุ่มรหัสไม่สำเร็จ — ลองกดอีกครั้ง');
+  lineBindRevokeRows_(live.filter(function (r) { return String(r.tenancyId) === String(tn.id); }), stamp);
+  var row = insertRow_(SHEETS.LINE_BIND_CODES, {
+    id: uid_('LB'), tenancyId: String(tn.id), room: String(tn.room), codeHash: hash,
+    expiresAt: now + days * 86400000, createdAt: stamp, createdBy: String(p.by || ''), revokedAt: ''
+  });
+  var bot = lineJsonProp_(LINE_PROP.BOT, null);
+  return { id: row.id, tenancyId: String(tn.id), room: String(tn.room), code: code, expiresAt: Number(row.expiresAt),
+    addFriendUrl: url, botName: bot && bot.displayName ? String(bot.displayName) : '', qr: { matrix: billQrMatrix_(url) } };
+}
+
+function lineCodeRevoke_(p) {
+  requireBillHost_();
+  var tid = String(p && p.tenancyId || ''), stamp = nowStamp_();
+  var rows = lineBindLive_(lineNowMs_()).filter(function (r) { return String(r.tenancyId) === tid; });
+  lineBindRevokeRows_(rows, stamp);
+  return { revoked: rows.length };
+}
+
+/** รายการลิงก์ + รหัสที่ยังใช้งานได้ (ADMIN เท่านั้น — มี userId/ชื่อ) p = { room? } */
+function lineLinksList_(p) {
+  requireBillHost_();
+  var room = p && p.room ? String(p.room) : '', now = lineNowMs_();
+  var tids = {};
+  if (room) readRows_(SHEETS.TENANCIES).forEach(function (t) { if (String(t.room) === room) lineChainIds_(t.id).forEach(function (x) { tids[x] = true; }); });
+  var inRoom = function (tenancyId) { return !room || tids[String(tenancyId)]; };
+  var links = lineLinkRows_().filter(function (l) { return inRoom(l.tenancyId); }).sort(function (a, b) {
+    return String(a.linkedAt) < String(b.linkedAt) ? 1 : (String(a.linkedAt) > String(b.linkedAt) ? -1 : 0);
+  }).map(function (l) {
+    return { id: l.id, userId: String(l.userId), displayName: String(l.displayName || ''), tenantId: String(l.tenantId), tenancyId: String(l.tenancyId), room: String(l.room),
+      status: l.status, linkedAt: String(l.linkedAt || ''), unlinkedAt: String(l.unlinkedAt || ''), unlinkReason: String(l.unlinkReason || ''), by: String(l.by || '') };
+  });
+  var codes = lineBindLive_(now).filter(function (r) { return inRoom(r.tenancyId); }).map(function (r) {
+    return { id: r.id, tenancyId: String(r.tenancyId), room: String(r.room), expiresAt: Number(r.expiresAt), createdAt: String(r.createdAt || '') };
+  });
+  return { links: links, codes: codes };
+}
+
+function lineLinkUnlink_(p) {
+  requireBillHost_();
+  var row = findRow_(SHEETS.LINE_LINKS, String(p && p.id || ''));
+  if (!row) throw new Error('ไม่พบการผูก LINE นี้');
+  if (row.status === LINE_LINK_UNLINKED) return { id: row.id, status: row.status };
+  var stamp = nowStamp_();
+  var saved = updateRow_(SHEETS.LINE_LINKS, row._row, Object.assign({}, row, { status: LINE_LINK_UNLINKED, unlinkedAt: stamp, unlinkReason: 'ผู้ดูแลยกเลิก' }));
+  // ยกเลิกรหัสผูกที่ยังใช้ได้ของทั้งสายการเข้าพักด้วย — ไม่งั้นคนเดิมพิมพ์รหัสเก่าผูกกลับได้เอง
+  var chain = lineChainIds_(row.tenancyId, true);
+  lineBindRevokeRows_(lineBindLive_(lineNowMs_()).filter(function (r) { return chain.indexOf(String(r.tenancyId)) >= 0; }), stamp);
+  try { logActivity_('ยกเลิกผูก LINE', row.room, String(row.tenancyId)); } catch (e) { console.error('line log -> ' + e); }
+  return { id: saved.id, status: saved.status };
+}
+
+/** จำนวนลิงก์ active ต่อการเข้าพัก/ห้อง — ทุกบทบาทเห็น (ไม่มี userId/ชื่อ) */
+function lineBadges_() {
+  requireBillHost_();
+  var links = lineLinkRows_().filter(function (l) { return l.status === LINE_LINK_ACTIVE; });
+  var out = { rooms: {}, tenancies: {} };
+  if (!links.length) return out;
+  var byId = {};
+  readRows_(SHEETS.TENANCIES).forEach(function (t) { byId[String(t.id)] = t; });
+  links.forEach(function (l) {
+    var ids = lineChainIds_(l.tenancyId), cur = null;
+    ids.forEach(function (x) { var t = byId[x]; if (t && t.status === TENANCY_ACTIVE && !cur) cur = t; });
+    if (!cur) return;
+    out.rooms[String(cur.room)] = (out.rooms[String(cur.room)] || 0) + 1;
+    out.tenancies[String(cur.id)] = (out.tenancies[String(cur.id)] || 0) + 1;
+  });
+  return out;
+}
+
+/** ใส่จำนวนลิงก์ (lineLinked) ลงมุมมองการเข้าพักของห้องหนึ่ง — ไม่มี userId/ชื่อ */
+function lineDecorateViews_(views) {
+  var b = hostSheets_().indexOf(SHEETS.LINE_LINKS) < 0 ? { tenancies: {} } : lineBadges_();
+  (views || []).forEach(function (v) {
+    var n = 0;
+    lineChainIds_(v.id).forEach(function (x) { if (b.tenancies[x]) n += b.tenancies[x]; });
+    v.lineLinked = v.status === TENANCY_ACTIVE ? n : 0;
+  });
+  return views;
+}
+
+/**
+ * การเข้าพักจบ/ถูกลบ: ถ้าไม่เหลือการเข้าพักที่ active ในสายย้ายห้อง → ลิงก์ของสายนี้เป็น unlinked (เหตุผลที่ระบุ) และรหัสผูกถูกยกเลิก
+ * ย้ายห้อง (ยังมีการเข้าพักใหม่ active) และยกเลิกการย้ายห้อง ไม่แตะลิงก์ · พังต้องไม่ขวางการย้ายออก (ผู้เรียกครอบ try)
+ */
+function lineLinksOnTenancyEnd_(tenancyId, reason) {
+  if (hostSheets_().indexOf(SHEETS.LINE_LINKS) < 0) return 0;
+  var ids = lineChainIds_(tenancyId, true);
+  if (lineChainActive_(tenancyId, false)) return 0;
+  var stamp = nowStamp_(), n = 0;
+  lineLinkRows_().forEach(function (l) {
+    if (l.status === LINE_LINK_UNLINKED || ids.indexOf(String(l.tenancyId)) < 0) return;
+    updateRow_(SHEETS.LINE_LINKS, l._row, Object.assign({}, l, { status: LINE_LINK_UNLINKED, unlinkedAt: stamp, unlinkReason: reason }));
+    n++;
+  });
+  lineBindRevokeRows_(lineBindLive_(lineNowMs_()).filter(function (r) { return ids.indexOf(String(r.tenancyId)) >= 0; }), stamp);
+  return n;
+}
+
+/**
+ * ย้ายลิงก์ LINE + รหัสผูกที่ใช้อยู่ จากการเข้าพักหนึ่งกลับไปอีกอันหนึ่ง (ยกเลิกการย้ายห้อง: การเข้าพักใหม่เป็นโมฆะ)
+ * ลิงก์ซ้ำ (คนเดียวกันมีลิงก์ active ที่ปลายทางอยู่แล้ว) ปิดอันที่ย้ายมา
+ */
+function lineRepoint_(fromId, toId) {
+  if (hostSheets_().indexOf(SHEETS.LINE_LINKS) < 0 || !fromId || !toId || String(fromId) === String(toId)) return 0;
+  var to = findRow_(SHEETS.TENANCIES, String(toId));
+  if (!to) return 0;
+  var stamp = nowStamp_(), n = 0, have = {};
+  lineLinkRows_().forEach(function (l) { if (String(l.tenancyId) === String(toId) && l.status === LINE_LINK_ACTIVE) have[String(l.userId)] = true; });
+  lineLinkRows_().forEach(function (l) {
+    if (String(l.tenancyId) !== String(fromId) || l.status === LINE_LINK_UNLINKED) return;
+    if (l.status === LINE_LINK_ACTIVE && have[String(l.userId)]) { updateRow_(SHEETS.LINE_LINKS, l._row, Object.assign({}, l, { status: LINE_LINK_UNLINKED, unlinkedAt: stamp, unlinkReason: 'ซ้ำหลังยกเลิกการย้ายห้อง' })); return; }
+    updateRow_(SHEETS.LINE_LINKS, l._row, Object.assign({}, l, { tenancyId: String(toId), room: String(to.room), tenantId: String(to.tenantId) }));
+    if (l.status === LINE_LINK_ACTIVE) have[String(l.userId)] = true;
+    n++;
+  });
+  lineBindLive_(lineNowMs_()).forEach(function (r) {
+    if (String(r.tenancyId) === String(fromId)) updateRow_(SHEETS.LINE_BIND_CODES, r._row, Object.assign({}, r, { tenancyId: String(toId), room: String(to.room) }));
+  });
+  return n;
+}
+
+/** ผู้ใช้เลิกเป็นเพื่อน (unfollow): ลิงก์ active ของคนนี้ → blocked (ไม่ส่ง) · ผูกใหม่ได้เมื่อเพิ่มเพื่อนกลับ + ใส่รหัสถูก */
+function lineLinksBlock_(userId) {
+  var n = 0;
+  lineLinkRows_().forEach(function (l) {
+    if (String(l.userId) !== String(userId) || l.status !== LINE_LINK_ACTIVE) return;
+    updateRow_(SHEETS.LINE_LINKS, l._row, Object.assign({}, l, { status: LINE_LINK_BLOCKED }));
+    n++;
+  });
+  return n;
+}
+
+/** ชื่อใน LINE ที่ดึงจาก profile (ตั้งให้ทุกลิงก์ของ userId นี้) */
+function lineLinkSetName_(userId, name) {
+  var nm = lineCleanName_(name);
+  lineLinkRows_().forEach(function (l) {
+    if (String(l.userId) === String(userId) && String(l.displayName || '') !== nm) updateRow_(SHEETS.LINE_LINKS, l._row, Object.assign({}, l, { displayName: nm }));
+  });
+}
+
+/** ผู้เช่าพิมพ์รหัส 8 หลักในแชต → ผูกบัญชี · ผิดเกินกำหนดต่อชั่วโมง = เงียบ */
+function lineBindChat_(userId, code, replyToken, out) {
+  if (hostSheets_().indexOf(SHEETS.LINE_LINKS) < 0) { out.ignored = 'text'; return; }
+  if (lineRateBlocked_(userId)) { out.ignored = 'rate'; return; }
+  var wrong = function () {
+    lineRateMark_(userId, false);
+    if (replyToken) out.replies.push({ replyToken: replyToken, text: lineMessage_('code_wrong', {}) });
+  };
+  var rec = lineBindMatch_(code, lineNowMs_());
+  var tn = rec ? lineChainActive_(rec.tenancyId, false) : null;
+  if (!rec || !tn) { wrong(); return; }
+  var ids = lineChainIds_(tn.id), mine = lineLinkRows_().filter(function (l) { return String(l.userId) === userId && ids.indexOf(String(l.tenancyId)) >= 0; });
+  var live = mine.filter(function (l) { return l.status === LINE_LINK_ACTIVE; })[0], blocked = mine.filter(function (l) { return l.status === LINE_LINK_BLOCKED; })[0];
+  if (!live) {
+    if (blocked) updateRow_(SHEETS.LINE_LINKS, blocked._row, Object.assign({}, blocked, { status: LINE_LINK_ACTIVE, linkedAt: nowStamp_(), unlinkedAt: '', unlinkReason: '', tenancyId: String(tn.id), room: String(tn.room) }));
+    else insertRow_(SHEETS.LINE_LINKS, { id: uid_('LL'), userId: userId, displayName: '', tenantId: String(tn.tenantId), tenancyId: String(tn.id), room: String(tn.room),
+      status: LINE_LINK_ACTIVE, linkedAt: nowStamp_(), unlinkedAt: '', unlinkReason: '', by: 'line' });
+    try { logActivity_('ผู้เช่าผูก LINE', tn.room, String(tn.id)); } catch (e) { console.error('line log -> ' + e); }
+  }
+  lineRateMark_(userId, true);
+  out.profile = { userId: userId, kind: 'link' };
+  if (replyToken) out.replies.push({ replyToken: replyToken, text: lineMessage_('linked', { 'ห้อง': String(tn.room) }) });
+}
+
+/* ------------------------------------------------------------------ */
+/*  คิวข้อความ (LineMessages)                                           */
+/* ------------------------------------------------------------------ */
+
+/** เพิ่มข้อความเข้าคิวส่ง (queued) — ใช้ภายในธุรกรรมเดียวกับงานที่ทำให้เกิดข้อความ */
+function lineQueueAdd_(p) {
+  requireBillHost_();
+  var text = String(p.text === null || p.text === undefined ? '' : p.text);
+  if (text.length > LINE_TEXT_MAX) text = text.slice(0, LINE_TEXT_MAX);
+  var stamp = nowStamp_();
+  if (typeof HOST !== 'undefined' && HOST && typeof HOST.lineKick === 'function') HOST.lineKick();   // Cloudflare: ส่งหลังบันทึกสำเร็จ
+  return insertRow_(SHEETS.LINE_MESSAGES, {
+    id: Utilities.getUuid(), at: stamp, kind: String(p.kind || ''), refKind: String(p.refKind || ''), refId: String(p.refId || ''), room: String(p.room || ''),
+    tenancyId: String(p.tenancyId || ''), userId: String(p.userId || ''), displayName: lineCleanName_(p.displayName), text: text,
+    status: p.status || 'queued', error: String(p.error || ''), sentAt: '', by: String(p.by || ''), day: String(p.day || '') || todayIso_(), attempts: 0, nextAt: null, updatedAt: stamp, batch: String(p.batch || '')
+  });
+}
+
+/** กดส่งทดสอบ: ใส่คิวถึงผู้ดูแลทุกคน (ตรวจโควตาก่อน) · server.mjs ส่งต่อ */
+function lineTestQueue_(p) {
+  requireBillHost_();
+  if (!lineProp_(LINE_PROP.TOKEN)) throw new Error('ยังไม่ได้ตั้ง Channel access token');
+  var admins = lineAdminList_();
+  if (!admins.length) throw new Error('ยังไม่มีผู้ดูแลที่ผูก LINE — กด "สร้างรหัสผูกผู้ดูแล" แล้วพิมพ์รหัสในแชตของบอทก่อน');
+  var q = lineQuotaState_();
+  if (!q.unlimited && q.remaining < admins.length) throw new Error('โควตาข้อความ LINE เดือนนี้ไม่พอ (เหลือ ' + q.remaining + ' ข้อความ)');
+  var text = lineRender_(LINE_TEST_TEXT, lineBaseVars_());
+  var ids = admins.map(function (a) {
+    return lineQueueAdd_({ kind: 'test', userId: a.userId, displayName: a.displayName, text: text, by: String((p && p.by) || '') }).id;
+  });
+  return { ids: ids };
+}
+
+/** ข้อความที่ถึงเวลาส่ง (queued และพ้น nextAt) เก่าสุดก่อน */
+function lineQueuePending_(nowMs) {
+  nowMs = nowMs || lineNowMs_();
+  return readRows_(SHEETS.LINE_MESSAGES).filter(function (r) {
+    return r.status === 'queued' && (r.nextAt === null || r.nextAt === '' || Number(r.nextAt) <= nowMs);
+  }).sort(function (a, b) { return String(a.at) < String(b.at) ? -1 : (String(a.at) > String(b.at) ? 1 : 0); })
+    .slice(0, LINE_QUEUE_BATCH)
+    .map(function (r) { return { id: r.id, userId: r.userId, text: r.text, attempts: Number(r.attempts) || 0, kind: r.kind }; });
+}
+
+/**
+ * จดผลการส่ง · r = { sent:true } | { retry:true, error } (ชั่วคราว: 429/5xx/เครือข่าย) | { error } (ถาวร)
+ * retry ครบ LINE_MAX_ATTEMPTS ครั้งแล้วถือว่าล้มเหลว
+ */
+function lineMarkResult_(id, r, nowMs) {
+  var row = findRow_(SHEETS.LINE_MESSAGES, id);
+  if (!row || row.status === 'sent') return null;
+  nowMs = nowMs || lineNowMs_();
+  var next = Object.assign({}, row), attempts = (Number(row.attempts) || 0) + 1;
+  next.attempts = attempts;
+  next.updatedAt = nowStamp_();
+  if (r && r.sent) {
+    next.status = 'sent'; next.error = ''; next.sentAt = nowStamp_(); next.day = todayIso_(); next.nextAt = null;
+  } else if (r && r.retry && attempts < LINE_MAX_ATTEMPTS) {
+    next.status = 'queued'; next.error = String(r.error || '').slice(0, 300); next.nextAt = nowMs + Math.min(LINE_RETRY_MAX_MS, LINE_RETRY_BASE_MS * Math.pow(2, attempts - 1));
+  } else {
+    next.status = 'failed'; next.nextAt = null;
+    next.error = (r && r.retry ? 'ลองส่งซ้ำนานกว่า 6 ชั่วโมงแล้วยังไม่สำเร็จ: ' : '') + String((r && r.error) || 'ส่งไม่สำเร็จ').slice(0, 250);
+  }
+  var saved = updateRow_(SHEETS.LINE_MESSAGES, row._row, next);
+  if (r && r.sent) { try { lineBillAfterSent_(saved); } catch (e) { console.error('line mark sent -> ' + e); } }   // ส่งบิลสำเร็จ → ป้าย "ส่งแล้ว" ที่บิล
+  return saved;
+}
+
+/** ตัดลิงก์ /d/<token> ออกจากข้อความ LINE ที่ติดไปกับไฟล์สำรอง/ส่งออก (ลิงก์ = กุญแจเปิดเอกสาร) */
+function lineStripDocUrls_(text) {
+  return String(text === null || text === undefined ? '' : text).replace(/\/d\/[A-Za-z0-9]{20,64}/g, '/d/…');
+}
+
+
+/* ══════════════════════════════════════════════════════════════
+   LineDoc.gs
+   ══════════════════════════════════════════════════════════════ */
+
+/**
+ * LineDoc.gs — ลิงก์ดูเอกสารสาธารณะ (/d/<token>) + ส่งใบแจ้งหนี้ทาง LINE (เฟส 3 ขั้น 3c)
+ *
+ * ลิงก์สาธารณะ (DocLinks · Cloudflare เท่านั้น · ไม่ซิงก์):
+ *   token 32 ตัวอักษรสุ่ม เก็บแต่แฮช sha256('doc|'+token) · เทียบแบบเวลาคงที่ทุกแถว · หมดอายุตาม bill_line_link_days
+ *   ทางเปิดสาธารณะทางเดียว docPublic_ (action doc.view เท่านั้น ไม่ผ่านระบบสิทธิ์) — คืนข้อมูลของเอกสารฉบับเดียวเท่านั้น
+ *   ใช้ไม่ได้ (ไม่มี/หมดอายุ/ถูกยกเลิก/เอกสารถูกยกเลิก/ยังเป็นร่าง) ตอบข้อความเดียวกันหมด · จำกัดจำนวนคำขอต่อ IP
+ * ส่งบิลทาง LINE: line.bill.preview / line.bill.send (ผู้แก้ไขขึ้นไป) → ใส่คิว LineMessages (ส่งจริงโดย server.mjs หลังบันทึก)
+ *   ผู้รับ = ลิงก์ active ในสายย้ายห้องของการเข้าพักของบิล (lineRecipients_)
+ *   บิลเก่าที่ไม่มี tenancyId: ใช้ "การเข้าพักปัจจุบันของห้อง" เฉพาะเมื่อผู้เช่าตรงกับผู้เช่าในบิล (billSameParty_) ไม่ตรง = ส่งไม่ได้
+ */
+
+var DOC_PROP = { IP_SALT: 'DOC_IP_SALT' };
+var DOC_KINDS = ['INV', 'RC', 'RI', 'RD', 'RO', 'RB'];
+var DOC_TOKEN_ABC = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
+var DOC_TOKEN_LEN = 32;
+var DOC_RATE_WINDOW_MS = 10 * 60 * 1000;
+var DOC_FAIL_MAX = 20;           // ลิงก์ผิด/ใช้ไม่ได้ ต่อ IP ต่อ 10 นาที
+var DOC_REQ_MAX = 300;           // ทุกคำขอ ต่อ IP ต่อ 10 นาที
+var DOC_RATE_ = {};
+var DOC_RATE_MAX_KEYS = 5000;
+var DOC_MSG_BAD = 'ลิงก์นี้ใช้ไม่ได้แล้ว';
+var DOC_MONTHS = ['มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน', 'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม'];
+
+function docHash_(token) { return sha256_('doc|' + String(token)); }
+function docNowMs_() { return new Date().getTime(); }
+
+function docRowsOf_(kind, refId) {
+  if (hostSheets_().indexOf(SHEETS.DOC_LINKS) < 0) return [];
+  return readRows_(SHEETS.DOC_LINKS).filter(function (r) { return String(r.kind) === String(kind) && String(r.refId) === String(refId); });
+}
+
+/** active | revoked | expired */
+function docState_(row) {
+  if (row.revokedAt) return 'revoked';
+  if (Number(row.expiresAt) <= docNowMs_()) return 'expired';
+  return 'active';
+}
+
+/** หาแถวจาก token — เทียบทุกแถวด้วยเวลาคงที่ ไม่หยุดเมื่อเจอ */
+function docFind_(token) {
+  token = String(token || '');
+  if (!/^[A-Za-z0-9]{20,64}$/.test(token)) return null;
+  var h = docHash_(token), found = null;
+  readRows_(SHEETS.DOC_LINKS).forEach(function (r) { if (r.tokenHash && safeEqual_(String(r.tokenHash), h)) found = r; });
+  return found;
+}
+
+/** สร้างลิงก์ใหม่ให้เอกสาร (แต่ละรอบที่ส่งได้ token ใหม่ — ลิงก์เก่ายังใช้ได้จนหมดอายุ/ถูกยกเลิก) → { id, token, expiresAt, url } */
+function docLinkIssue_(kind, refId, room, by) {
+  requireBillHost_();
+  if (DOC_KINDS.indexOf(String(kind)) < 0) throw new Error('ชนิดเอกสารไม่ถูกต้อง');
+  var origin = (lineProp_(LINE_PROP.ORIGIN) || String(webAppUrl_() || '')).replace(/\/+$/, '');
+  if (!origin) throw new Error('ยังไม่ทราบที่อยู่เว็บของระบบสำหรับสร้างลิงก์ — เปิดหน้า ตั้งค่าบิล > LINE OA แล้วกด "บันทึกและตรวจสอบ" ก่อน');
+  var days = lineIntSetting_('bill_line_link_days', 90);
+  if (days < 1) days = 1;
+  var token = randomString_(DOC_TOKEN_ABC, DOC_TOKEN_LEN), exp = docNowMs_() + days * 86400000;
+  var row = insertRow_(SHEETS.DOC_LINKS, {
+    id: uid_('DL'), tokenHash: docHash_(token), kind: String(kind), refId: String(refId), room: String(room || ''), expiresAt: exp,
+    createdAt: nowStamp_(), createdBy: String(by || ''), revokedAt: '', lastViewAt: '', views: 0
+  });
+  return { id: row.id, token: token, expiresAt: exp, url: origin + '/d/' + token };
+}
+
+/**
+ * ลิงก์ของเอกสาร: ใช้ลิงก์ล่าสุดที่เคยส่งไปในข้อความ (ยังไม่ยกเลิก ไม่หมดอายุ และเหลือ ≥ 7 วัน) ถ้ามี · ไม่มีก็ออกใหม่โดยไม่เลิกลิงก์เก่า
+ * (ตัว token เก็บแค่แฮช จึงหยิบกลับจากข้อความที่ส่งไปแล้ว) — มีแต่ "ส่งบิลด้วยปุ่ม" (line.bill.send) ที่เลิกลิงก์เก่า
+ */
+function docLinkReuse_(kind, refId, room, by) {
+  var now = docNowMs_(), best = null;
+  if (hostSheets_().indexOf(SHEETS.LINE_MESSAGES) >= 0) {
+    readRows_(SHEETS.LINE_MESSAGES).forEach(function (m) {
+      if (String(m.refId) !== String(refId) || !m.text) return;
+      var mt = /https?:\/\/[^\s\/]+\/d\/([A-Za-z0-9]{32})/.exec(String(m.text));
+      if (!mt) return;
+      var dl = docFind_(mt[1]);
+      if (!dl || dl.revokedAt || String(dl.refId) !== String(refId) || Number(dl.expiresAt) - now < 7 * 86400000) return;
+      if (!best || Number(dl.expiresAt) > best.exp) best = { id: String(dl.id), url: mt[0], exp: Number(dl.expiresAt) };
+    });
+  }
+  return best ? { id: best.id, url: best.url, expiresAt: best.exp } : docLinkIssue_(kind, refId, room, by);
+}
+
+/** ยกเลิกลิงก์ทั้งหมดของเอกสาร (ผู้ดูแล) p = { kind, refId } */
+function docLinkRevoke_(p) {
+  requireBillHost_();
+  var rows = docRowsOf_(p && p.kind, p && p.refId).filter(function (r) { return !r.revokedAt; }), stamp = nowStamp_();
+  rows.forEach(function (r) { updateRow_(SHEETS.DOC_LINKS, r._row, Object.assign({}, r, { revokedAt: stamp })); });
+  try { logActivity_('ยกเลิกลิงก์ดูเอกสาร', rows.length ? String(rows[0].room) : '', String(p && p.kind) + ' ' + String(p && p.refId)); } catch (e) { console.error('doc log -> ' + e); }
+  return { revoked: rows.length };
+}
+
+/* ---------------- ทางสาธารณะ ---------------- */
+
+function docIpHash_(ip) { return sha256_(lineSalt_(DOC_PROP.IP_SALT) + '|' + String(ip || '')).replace(/[^A-Za-z0-9]/g, '').slice(0, 22); }
+
+function docRatePrune_(now) {
+  var cut = now - DOC_RATE_WINDOW_MS;
+  Object.keys(DOC_RATE_).forEach(function (k) {
+    var e = DOC_RATE_[k], last = 0;
+    e.req.concat(e.fail).forEach(function (x) { if (x > last) last = x; });
+    if (last <= cut) delete DOC_RATE_[k];
+  });
+  if (Object.keys(DOC_RATE_).length > DOC_RATE_MAX_KEYS) DOC_RATE_ = {};
+}
+
+/** นับคำขอต่อ IP · คืน false = เกินกำหนด · failed = true ใช้บันทึกลิงก์ผิด */
+function docRateOk_(ipHash, failed) {
+  var now = docNowMs_();
+  if (Object.keys(DOC_RATE_).length >= 200) docRatePrune_(now);
+  var e = DOC_RATE_[ipHash];
+  if (!e) e = DOC_RATE_[ipHash] = { req: [], fail: [] };
+  var cut = now - DOC_RATE_WINDOW_MS;
+  e.req = e.req.filter(function (x) { return x > cut; });
+  e.fail = e.fail.filter(function (x) { return x > cut; });
+  if (failed) { e.fail.push(now); return true; }
+  if (e.fail.length >= DOC_FAIL_MAX || e.req.length >= DOC_REQ_MAX) return false;
+  e.req.push(now);
+  return true;
+}
+
+function docFail_(msg, status) { return { ok: false, error: msg, status: status || 404 }; }
+
+/** รูป (โลโก้ ลายเซ็น QR บัญชี) เป็น data URL — เฉพาะรหัสที่ระบุ ไม่มีรูปบัตร */
+function docImages_(ids) {
+  var out = {};
+  ids.forEach(function (id) {
+    id = String(id || '');
+    if (!id || out[id] !== undefined || billBlobIsPrivate_(id)) return;
+    var f = billBlobGet_(id);
+    if (f && f.mime && f.data) out[id] = 'data:' + f.mime + ';base64,' + f.data;
+  });
+  return out;
+}
+
+/** ข้อมูลของใบแจ้งหนี้ใบเดียว (ใช้ข้อมูลชุดเดียวกับหน้าพิมพ์) — ใช้ไม่ได้ (ไม่ใช่ใบที่ออกแล้ว) = null */
+function docInvView_(inv) {
+  if (!inv || inv.status !== 'ออกแล้ว') return null;
+  var d = billInvDoc_({ month: String(inv.month), role: ROLE.ADMIN });
+  var b = d.bills.filter(function (x) { return String(x.invoiceId) === String(inv.id) && x.status === 'ออกแล้ว'; })[0];
+  if (!b) return null;
+  var h = d.header;
+  var ids = [h.logo, h.signature];
+  if (b.pay && b.pay.qrImage) ids.push(b.pay.qrImage);
+  return {
+    kind: 'INV',
+    header: { name: h.name, address: h.address, taxId: h.taxId, phone: h.phone, email: h.email, logo: h.logo, signature: h.signature, signer: h.signer, copyMode: h.copyMode, footer: h.footer, nonVatNote: h.nonVatNote },
+    bill: {
+      room: b.room, tenant: b.tenant, month: b.month, isDraft: false, status: b.status, docNo: b.docNo, issueDate: b.issueDate, dueDate: b.dueDate,
+      lines: b.lines, subtotal: b.subtotal, roundAdjust: b.roundAdjust, total: b.total, totalText: b.totalText,
+      paidSatang: b.paidSatang, remainingSatang: b.remainingSatang, remainingText: b.remainingText, note: b.note, prevDue: b.prevDue, pay: b.pay
+    },
+    images: docImages_(ids)
+  };
+}
+
+/** ใบเสร็จ RC (BillPayments) → ข้อมูลพร้อมวาด · ยังไม่ออกเลข/ยกเลิก = null */
+function docRcView_(pay) {
+  if (!pay || pay.status !== 'ยืนยันแล้ว' || !pay.docNo) return null;
+  var d = billPayDoc_({ ids: [String(pay.id)], role: ROLE.ADMIN }), r = d.receipts[0];
+  if (!r || r.cancelled) return null;
+  var bill = Object.assign({}, r, { isRcpt: true, isDraft: false, room: r.id, roomNo: r.room, invoiceId: '', lines: [], note: r.note || '' });
+  bill.allocations = (bill.allocations || []).map(function (a) { return { docNo: a.docNo, month: a.month, satang: a.satang }; });   // ไม่ส่งรหัสบิลภายใน
+  return docReceiptWrap_('RC', d.header, bill);
+}
+
+/** ใบ RI/RD/RO (MoveInReceipts) → ข้อมูลพร้อมวาด · ร่าง/ยกเลิก/RB = null */
+function docMoveInView_(row) {
+  if (!row || row.status !== 'ออกแล้ว' || !row.docNo || row.kind === 'RB') return null;
+  var d = moveInDoc_({ ids: [String(row.id)], role: ROLE.ADMIN }), r = d.receipts[0];
+  if (!r || r.cancelled || r.notice) return null;
+  var bill = Object.assign({ allocations: [], creditAdded: 0 }, r, { isRcpt: true, isMoveIn: true, isDraft: false, room: r.id, roomNo: r.room, invoiceId: '', note: r.note || '' });
+  return docReceiptWrap_(String(row.kind), d.header, bill);
+}
+
+function docReceiptWrap_(kind, h, bill) {
+  var ids = [h.logo, h.signature];
+  return {
+    kind: kind,
+    header: { name: h.name, address: h.address, taxId: h.taxId, phone: h.phone, email: h.email, logo: h.logo, signature: h.signature, signer: h.signer, copyMode: h.copyMode, footer: h.footer, nonVatNote: h.nonVatNote },
+    bill: bill,
+    images: docImages_(ids)
+  };
+}
+
+/** เอกสารของลิงก์ → ข้อมูลพร้อมวาด หรือ null (ใช้ไม่ได้) */
+function docViewFor_(row) {
+  var kind = String(row.kind), id = String(row.refId);
+  if (kind === 'INV') return docInvView_(findRow_(SHEETS.BILL_INVOICES, id));
+  if (kind === 'RC') return docRcView_(findRow_(SHEETS.BILL_PAYMENTS, id));
+  if (kind === 'RI' || kind === 'RD' || kind === 'RO') {
+    var m = findRow_(SHEETS.MOVEIN_RECEIPTS, id);
+    return m && String(m.kind) === kind ? docMoveInView_(m) : null;
+  }
+  return null;
+}
+
+/** ยกเลิกลิงก์ทั้งหมดของเอกสาร (ตามรหัสแถวเอกสาร) — ใช้ตอนยกเลิกบิล/ใบเสร็จ และตอนส่งรอบใหม่ (ลิงก์เก่าเลิกใช้) */
+function docLinksRevokeRef_(refId, exceptId) {
+  if (hostSheets_().indexOf(SHEETS.DOC_LINKS) < 0) return 0;
+  var stamp = nowStamp_(), n = 0;
+  readRows_(SHEETS.DOC_LINKS).forEach(function (r) {
+    if (String(r.refId) !== String(refId) || r.revokedAt || String(r.id) === String(exceptId || '')) return;
+    updateRow_(SHEETS.DOC_LINKS, r._row, Object.assign({}, r, { revokedAt: stamp }));
+    n++;
+  });
+  return n;
+}
+
+/** ทางเดียวที่เปิดสาธารณะ: body = { action:'doc.view', token } · ctx = { ip } */
+function docPublic_(body, ctx) {
+  body = body && typeof body === 'object' ? body : {};
+  ctx = ctx || {};
+  if (String(body.action || '') !== 'doc.view') return docFail_('ไม่รู้จักคำสั่ง', 404);
+  if (!onCloudflare_()) return docFail_(DOC_MSG_BAD, 404);
+  runMigrations_();
+  var ip = docIpHash_(ctx.ip);
+  if (!docRateOk_(ip, false)) return docFail_('ส่งคำขอถี่เกินไป — รอสักครู่แล้วลองใหม่', 429);
+  syncBegin_();
+  try {
+    var row = docFind_(body.token);
+    if (!row || docState_(row) !== 'active') { docRateOk_(ip, true); return docFail_(DOC_MSG_BAD, 404); }
+    var data = docViewFor_(row);
+    if (!data) { docRateOk_(ip, true); return docFail_(DOC_MSG_BAD, 404); }
+    try { updateRow_(SHEETS.DOC_LINKS, row._row, Object.assign({}, row, { lastViewAt: nowStamp_(), views: (Number(row.views) || 0) + 1 })); } catch (e0) { console.error('doc view count -> ' + e0); }
+    return { ok: true, data: data };
+  } catch (e) {
+    console.error('doc.view -> ' + e + ' @ ' + (e && e.stack));
+    return docFail_(DOC_MSG_BAD, 404);
+  } finally {
+    try { syncEnd_(); } catch (e2) { console.error('sync -> ' + e2); }
+  }
+}
+
+/* ---------------- ส่งใบแจ้งหนี้ทาง LINE ---------------- */
+
+function lineThaiMonth_(ym) {
+  var m = /^(\d{4})-(\d{2})$/.exec(String(ym || ''));
+  return m ? DOC_MONTHS[Number(m[2]) - 1] + ' ' + (Number(m[1]) + 543) : String(ym || '');
+}
+
+function lineMoneyText_(satang) {
+  var s = Math.round(Number(satang) || 0), neg = s < 0;
+  s = Math.abs(s);
+  var baht = String(Math.floor(s / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, ','), st = s % 100;
+  return (neg ? '-' : '') + baht + (st ? '.' + (st < 10 ? '0' + st : st) : '');
+}
+
+/**
+ * ผู้รับของบิลหนึ่งใบ → { tenancyId, recipients:[ลิงก์], reason } (reason ไม่ว่าง = ส่งไม่ได้)
+ * บิลที่มี tenancyId → ผู้รับของสายย้ายห้องของการเข้าพักนั้น · บิลเก่า (ไม่มี tenancyId) → การเข้าพักปัจจุบันของห้อง ถ้าผู้เช่าตรงกัน (billSameParty_)
+ */
+function lineBillWho_(inv, tenants) {
+  var tid = String(inv.tenancyId || '');
+  if (!tid) {
+    var cur = readRows_(SHEETS.TENANCIES).filter(function (t) { return String(t.room) === String(inv.room) && t.status === TENANCY_ACTIVE; })[0];
+    if (!cur) return { tenancyId: '', recipients: [], reason: 'ห้องนี้ไม่มีผู้เช่าปัจจุบัน' };
+    if (!billSameParty_(billPartyInv_(inv), tenancyParty_(cur, tenants))) return { tenancyId: '', recipients: [], reason: 'ผู้เช่าในบิลไม่ตรงกับผู้เช่าปัจจุบันของห้อง' };
+    tid = String(cur.id);
+  }
+  var rec = lineRecipients_(tid);
+  return { tenancyId: tid, recipients: rec, reason: rec.length ? '' : 'ยังไม่ผูก LINE' };
+}
+
+/** รายการใบแจ้งหนี้ของเดือน (ออกแล้ว/ยกเลิก) พร้อมสถานะส่งได้/ไม่ได้ · p = { month, rooms?, invoiceIds?, resend?, role } */
+function lineBillPlan_(p) {
+  requireBillHost_();
+  p = p || {};
+  if (roleRank_(p.role) < roleRank_(ROLE.EDITOR)) throw new Error('ส่งบิลทาง LINE ได้เฉพาะผู้แก้ไขขึ้นไป');
+  var month = String(p.month || '');
+  if (!/^\d{4}-\d{2}$/.test(month)) throw new Error('เดือนบิลไม่ถูกต้อง');
+  var wantRooms = Array.isArray(p.rooms) ? p.rooms.map(String) : null, wantIds = Array.isArray(p.invoiceIds) ? p.invoiceIds.map(String) : null;
+  var tenants = tenantMap_(), paid = billPayPaidMap_(readRows_(SHEETS.BILL_PAYMENTS)), resend = p.resend === true || p.resend === 'true';
+  var inflight = {};           // บิลที่ยังมีข้อความรอส่ง/รอลองใหม่ในคิว = กำลังส่ง (กันกดซ้ำ)
+  if (hostSheets_().indexOf(SHEETS.LINE_MESSAGES) >= 0) readRows_(SHEETS.LINE_MESSAGES).forEach(function (m) { if (m.status === 'queued' && m.kind === 'bill' && m.refKind === 'INV') inflight[String(m.refId)] = (inflight[String(m.refId)] || 0) + 1; });
+  var items = [];
+  readRows_(SHEETS.BILL_INVOICES).forEach(function (inv) {
+    if (String(inv.month) !== month) return;
+    if (wantRooms && wantRooms.indexOf(String(inv.room)) < 0) return;
+    if (wantIds && wantIds.indexOf(String(inv.id)) < 0) return;
+    var total = Math.round(billNum_(inv.total)), pd = Math.min(Math.max(0, paid[inv.id] || 0), Math.max(0, total)), remaining = Math.max(0, total - pd);
+    var it = { invoiceId: String(inv.id), room: String(inv.room), tenant: String(inv.tenant || ''), docNo: String(inv.docNo || ''), total: total, remaining: remaining,
+      sent: !!inv.sentAt, sentAt: String(inv.sentAt || ''), recipients: 0, tenancyId: '', canSend: false, willSend: false, reason: '' };
+    if (inv.status === 'ยกเลิก') it.reason = 'ยกเลิกแล้ว';
+    else if (inv.status !== 'ออกแล้ว') it.reason = 'ยังไม่ได้ออกบิล';
+    else if (!(remaining > 0)) it.reason = total > 0 ? 'ชำระครบแล้ว' : 'ยอดไม่เกิน 0';
+    else {
+      var who = lineBillWho_(inv, tenants);
+      it.tenancyId = who.tenancyId; it.recipients = who.recipients.length; it.reason = who.reason;
+      if (!who.reason) {
+        it.canSend = true;
+        it.sending = !!inflight[it.invoiceId];
+        if (it.sending && !resend) it.reason = 'กำลังส่งอยู่ (รอคิว) — รอสักครู่';
+        else if (it.sent && !resend) it.reason = 'ส่งแล้ว (ไม่ได้เลือกส่งซ้ำ)'; else it.willSend = true;
+      }
+    }
+    items.push(it);
+  });
+  items.sort(function (a, b) { return a.room < b.room ? -1 : (a.room > b.room ? 1 : 0); });
+  var need = 0;
+  items.forEach(function (i) { if (i.willSend) need += i.recipients; });
+  var q = lineQuotaState_(), queued = hostSheets_().indexOf(SHEETS.LINE_MESSAGES) < 0 ? 0 : readRows_(SHEETS.LINE_MESSAGES).filter(function (r) { return r.status === 'queued'; }).length;
+  var left = q.unlimited ? null : Math.max(0, q.remaining - queued);
+  return { month: month, items: items, messages: need, quota: { unlimited: !!q.unlimited, level: q.level, remaining: left, limit: q.limit, used: q.used, pct: q.pct, warnPct: q.warnPct, source: q.source }, enough: q.unlimited || need <= left };
+}
+
+function lineBillPreview_(p) { return lineBillPlan_(p); }
+
+/** ส่งบิลทาง LINE: ตรวจโควตาทั้งชุดก่อน (ไม่พอ = ปฏิเสธทั้งชุด) → สร้างลิงก์ + ใส่คิวต่อผู้รับ · p = { month, invoiceIds, resend?, by, role } */
+function lineBillSend_(p) {
+  requireBillHost_();
+  p = p || {};
+  if (!lineProp_(LINE_PROP.TOKEN)) throw new Error('ยังไม่ได้ตั้งค่า LINE OA — ไปที่ ตั้งค่าบิล > LINE OA ก่อน');
+  if (!Array.isArray(p.invoiceIds) || !p.invoiceIds.length) throw new Error('ต้องเลือกบิลที่จะส่ง');
+  if (lineQuotaState_().level === 'full') throw new Error('โควตาข้อความ LINE เดือนนี้เต็มแล้ว (100%) — ส่งทาง LINE ไม่ได้ ใช้ปุ่มแชร์/คัดลอกลิงก์แทน');
+  var plan = lineBillPlan_(p);
+  if (!plan.messages) throw new Error('ไม่มีบิลที่ส่งได้ในรายการที่เลือก' + (plan.items.length ? ' — ' + plan.items.map(function (i) { return 'ห้อง ' + i.room + ': ' + i.reason; }).slice(0, 3).join(' · ') : ''));
+  if (!plan.enough) throw new Error('โควตาข้อความ LINE เดือนนี้ไม่พอ: ต้องใช้ ' + plan.messages + ' ข้อความ เหลือ ' + plan.quota.remaining + ' ข้อความ — ลดจำนวนบิล หรือใช้ปุ่มแชร์บิลแทน');
+  var batch = uid_('LBT'), by = String(p.by || ''), sent = [], skipped = [];
+  plan.items.forEach(function (it) {
+    if (!it.willSend) { skipped.push({ invoiceId: it.invoiceId, room: it.room, reason: it.reason }); return; }
+    var inv = findRow_(SHEETS.BILL_INVOICES, it.invoiceId);
+    var link = docLinkIssue_('INV', it.invoiceId, it.room, by);
+    docLinksRevokeRef_(it.invoiceId, link.id);       // ลิงก์ในข้อความรอบก่อนเลิกใช้ — ใช้ได้เฉพาะลิงก์ล่าสุด
+    var text = lineMessage_('bill', { 'ห้อง': it.room, 'ชื่อ': it.tenant, 'เดือน': lineThaiMonth_(inv.month), 'เลขที่': it.docNo, 'ยอด': lineMoneyText_(it.remaining),
+      'วันครบกำหนด': contractThaiDate_(String(inv.dueDate)), 'ลิงก์': link.url, 'เอกสาร': it.docNo });
+    lineBillRecipientsNow_(it, inv).forEach(function (l) {
+      lineQueueAdd_({ kind: 'bill', refKind: 'INV', refId: it.invoiceId, room: it.room, tenancyId: String(l.tenancyId), userId: String(l.userId), displayName: String(l.displayName || ''), text: text, by: by, batch: batch });
+    });
+    sent.push({ invoiceId: it.invoiceId, room: it.room, recipients: it.recipients });
+  });
+  return { batch: batch, queued: sent, skipped: skipped, messages: plan.messages };
+}
+
+/** ผู้รับ ณ ตอนนี้ของบิลหนึ่งใบ (เรียกซ้ำตอนใส่คิวเพื่อให้ตรงกับที่ตรวจแล้ว) */
+function lineBillRecipientsNow_(it, inv) {
+  return lineBillWho_(inv, tenantMap_()).recipients;
+}
+
+/**
+ * ส่งสำเร็จอย่างน้อย 1 ผู้รับ → ใส่ป้าย "ส่งแล้ว" ที่บิล (ครั้งเดียวต่อชุดการส่ง) — เรียกจาก lineMarkResult_ ในธุรกรรมเดียวกัน
+ * ชุดเดิมที่มีผู้รับสำเร็จก่อนแล้วจะไม่ทำซ้ำ (ไม่เพิ่มประวัติ "ส่งซ้ำ" ตามจำนวนผู้รับ)
+ */
+function lineBillAfterSent_(msg) {
+  if (!msg || msg.kind !== 'bill' || msg.refKind !== 'INV' || !msg.refId) return;
+  var earlier = readRows_(SHEETS.LINE_MESSAGES).some(function (r) {
+    return r.status === 'sent' && String(r.id) !== String(msg.id) && String(r.refId) === String(msg.refId) && String(r.kind) === 'bill' && String(r.batch || '') === String(msg.batch || '');
+  });
+  if (earlier) return;
+  var inv = findRow_(SHEETS.BILL_INVOICES, String(msg.refId));
+  if (!inv || inv.status !== 'ออกแล้ว') return;
+  var nowIso = new Date().toISOString(), again = !!inv.sentAt, by = String(msg.by || '');
+  updateRow_(SHEETS.BILL_INVOICES, inv._row, Object.assign({}, inv, { sentAt: nowIso, sentBy: by, updatedAt: nowIso,
+    history: billInvPushHist_(inv, { at: nowIso, by: by, action: again ? 'ส่งบิลซ้ำทาง LINE' : 'ส่งบิลทาง LINE', docNo: inv.docNo }) }));
+  try { logActivity_('ส่งบิลทาง LINE', inv.room, inv.docNo); } catch (e) { console.error('line log -> ' + e); }
+}
+
+/* ------------------------------------------------------------------ */
+/*  ใบเสร็จอัตโนมัติ (เฟส 3 ขั้น 3d)                                      */
+/* ------------------------------------------------------------------ */
+
+function lineSettingOn_(key) { return String(billBuildingValues_()[key]) === '1'; }
+
+/** โควตาที่ใช้ได้ตอนนี้ (หักข้อความที่รอส่งในคิวแล้ว) · null = ไม่จำกัด */
+function lineQuotaLeft_() {
+  var q = lineQuotaState_();
+  if (q.unlimited) return null;
+  var queued = readRows_(SHEETS.LINE_MESSAGES).filter(function (r) { return r.status === 'queued'; }).length;
+  return Math.max(0, q.remaining - queued);
+}
+
+/** มีข้อความชนิด/เอกสาร/วัน/ผู้รับนี้ในคิวหรือส่งแล้วหรือถูกข้ามแล้วหรือไม่ (กันส่งซ้ำ) */
+/** (เตือนรายวัน เก็บวันที่ของรอบไว้ใน batch เป็น R|วันที่ เพราะคอลัมน์ day ถูกเขียนทับเป็นวันที่ส่งจริงตอนส่งสำเร็จ) */
+function lineAlreadyQueued_(kind, refId, day, userId) {
+  return readRows_(SHEETS.LINE_MESSAGES).some(function (m) {
+    return m.kind === kind && String(m.refId) === String(refId) && (day === null || String(m.batch) === 'R|' + day) && (userId === null || String(m.userId) === userId) &&
+      (m.status === 'sent' || m.status === 'queued' || m.status === 'skipped');
+  });
+}
+
+/**
+ * ใส่ข้อความ (หรือบันทึก "ข้าม โควตาเต็ม") ให้ผู้รับของเอกสารหนึ่งใบ · ใช้ร่วมกันระหว่างใบเสร็จอัตโนมัติและการเตือน
+ * p = { kind, refKind, refId, room, tenancyId, recipients, textFn(link)→text, by, day, linkKind, linkRefId, left(โควตาที่เหลือ|null), dedupeDay|null }
+ * คืน { queued, skipped, left }
+ */
+function lineSendDoc_(p) {
+  var rec = p.recipients || [], out = { queued: 0, skipped: 0, left: p.left };
+  var fresh = rec.filter(function (l) { return !lineAlreadyQueued_(p.kind, p.refId, p.dedupeDay === undefined ? null : p.dedupeDay, String(l.userId)); });
+  if (!fresh.length) return out;
+  if (p.left !== null && p.left !== undefined && fresh.length > p.left) {
+    fresh.forEach(function (l) {
+      lineQueueAdd_({ kind: p.kind, refKind: p.refKind, refId: p.refId, room: p.room, tenancyId: String(l.tenancyId || p.tenancyId), userId: String(l.userId), displayName: String(l.displayName || ''),
+        text: '', status: 'skipped', error: 'โควตาเต็ม', by: p.by, day: p.day, batch: p.dedupeDay ? 'R|' + p.dedupeDay : '' });
+      out.skipped++;
+    });
+    return out;
+  }
+  var link = docLinkReuse_(p.linkKind, p.linkRefId, p.room, p.by);       // เตือน/ใบเสร็จอัตโนมัติ: ใช้ลิงก์เดิมที่ยังเหลือ ≥ 7 วัน ไม่เลิกลิงก์เก่า
+  var text = p.textFn(link.url);
+  fresh.forEach(function (l) {
+    lineQueueAdd_({ kind: p.kind, refKind: p.refKind, refId: p.refId, room: p.room, tenancyId: String(l.tenancyId || p.tenancyId), userId: String(l.userId), displayName: String(l.displayName || ''),
+      text: text, by: p.by, day: p.day, batch: p.dedupeDay ? 'R|' + p.dedupeDay : '' });
+    out.queued++;
+  });
+  if (out.left !== null && out.left !== undefined) out.left -= out.queued;
+  return out;
+}
+
+/** ผู้รับที่ "จดไว้ก่อน" (RO: การเข้าพักจบแล้วลิงก์จะถูกเลิก — ต้องเก็บผู้รับไว้ก่อนจบ) */
+function lineCaptureRecipients_(tenancyId) {
+  if (!tenancyId || hostSheets_().indexOf(SHEETS.LINE_LINKS) < 0) return [];
+  var seen = {}, out = [];
+  lineRecipients_(String(tenancyId)).concat(lineEndedLinks_(String(tenancyId))).forEach(function (l) {
+    if (seen[String(l.userId)]) return;
+    seen[String(l.userId)] = 1;
+    out.push({ userId: String(l.userId), displayName: String(l.displayName || ''), tenancyId: String(l.tenancyId) });
+  });
+  return out;
+}
+
+/** ลิงก์ที่ถูกเลิกเพราะ "จบการเข้าพัก (ย้ายออก)" ในสายเดียวกัน — ใช้ส่งใบ RO ตามหลังการจบ (ไม่รวมที่ผู้ดูแลเลิกเอง/ถูกบล็อก) */
+function lineEndedLinks_(tenancyId) {
+  var ids = lineChainIds_(tenancyId);
+  return lineLinkRows_().filter(function (l) { return l.status === LINE_LINK_UNLINKED && String(l.unlinkReason) === 'ย้ายออก' && ids.indexOf(String(l.tenancyId)) >= 0; });
+}
+
+/**
+ * ออกใบเสร็จแล้ว → ใส่ข้อความ "ใบเสร็จ" เข้าคิว (ส่งจริงหลังบันทึกสำเร็จโดย server.mjs)
+ * prefix RC|RI|RD|RO · RB (ค่าจอง ยังไม่มีผู้เช่า) ข้าม · pre = ผู้รับที่จดไว้ก่อน (RO) · ไม่เคยทำให้ขั้นตอนหลักล้ม
+ */
+function lineAutoReceipt_(prefix, docNo, pre) {
+  try {
+    if (prefix === 'RB' || !docNo) return 0;
+    if (hostSheets_().indexOf(SHEETS.LINE_MESSAGES) < 0 || hostSheets_().indexOf(SHEETS.DOC_LINKS) < 0) return 0;
+    if (!lineProp_(LINE_PROP.TOKEN) || !lineSettingOn_('bill_line_auto_receipt')) return 0;
+    var tid = '', room = '', refId = '', who = '', amountSatang = 0, dateIso = '', recipients = [];
+    if (prefix === 'RC') {
+      var pay = readRows_(SHEETS.BILL_PAYMENTS).filter(function (r) { return String(r.docNo) === String(docNo) && r.status === 'ยืนยันแล้ว'; })[0];
+      if (!pay || String(pay.channel) === MOVEOUT_DEDUCT_CHANNEL) return 0;        // หักจากเงินประกัน: ใบ RO เป็นตัวแจ้ง
+      var w = lineBillWho_({ room: pay.room, tenant: pay.payer, tenancyId: pay.payerTenancyId }, tenantMap_());
+      tid = w.tenancyId; recipients = w.recipients;
+      room = String(pay.room); refId = String(pay.id); who = String(pay.payer || ''); amountSatang = Math.round(billNum_(pay.amount)); dateIso = String(pay.payDate || '');
+    } else {
+      var m = readRows_(SHEETS.MOVEIN_RECEIPTS).filter(function (r) { return String(r.docNo) === String(docNo) && String(r.kind) === prefix && r.status === 'ออกแล้ว'; })[0];
+      if (!m) return 0;
+      tid = String(m.tenancyId || ''); recipients = pre || lineRecipients_(tid);
+      room = String(m.room); refId = String(m.id); amountSatang = Math.round(billNum_(m.amountSatang)); dateIso = String(m.payDate || '');
+      var tn = findRow_(SHEETS.TENANCIES, tid), tnt = tn ? tenantMap_()[String(tn.tenantId)] : null;
+      who = tnt ? tenText_(tnt.name) : String(m.payer || '');
+    }
+    if (!recipients || !recipients.length) return 0;
+    var res = lineSendDoc_({
+      kind: 'receipt', refKind: prefix, refId: refId, room: room, tenancyId: tid, recipients: recipients, by: 'auto', day: todayIso_(), dedupeDay: null,
+      linkKind: prefix, linkRefId: refId, left: lineQuotaLeft_(),
+      textFn: function (url) { return lineMessage_('receipt', { 'ห้อง': room, 'ชื่อ': who, 'เลขที่': String(docNo), 'ยอด': lineMoneyText_(amountSatang), 'ลิงก์': url, 'เอกสาร': String(docNo), 'เดือน': lineThaiMonth_(dateIso.slice(0, 7)) }); }
+    });
+    return res.queued;
+  } catch (e) { console.error('line auto receipt -> ' + e); return 0; }
+}
+
+/* ------------------------------------------------------------------ */
+/*  ข้อความเตือนก่อน/หลังครบกำหนดรายวัน                                    */
+/* ------------------------------------------------------------------ */
+
+/** วันที่ (ปฏิทิน) ↔ เลขวัน — คำนวณเองไม่พึ่ง Date (Cloudflare ทับ Date เป็นเวลาไทย) */
+function lineDayNum_(iso) {
+  var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ''));
+  if (!m) return NaN;
+  var y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+  y -= mo <= 2 ? 1 : 0;
+  var era = Math.floor(y / 400), yoe = y - era * 400, doy = Math.floor((153 * (mo + (mo > 2 ? -3 : 9)) + 2) / 5) + d - 1, doe = yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy;
+  return era * 146097 + doe - 719468;
+}
+
+function lineThaiIso_(ms) {
+  var t = Math.floor((ms + 7 * 3600000) / 86400000), z = t + 719468, era = Math.floor(z / 146097), doe = z - era * 146097;
+  var yoe = Math.floor((doe - Math.floor(doe / 1460) + Math.floor(doe / 36524) - Math.floor(doe / 146096)) / 365), y = yoe + era * 400, doy = doe - (365 * yoe + Math.floor(yoe / 4) - Math.floor(yoe / 100));
+  var mp = Math.floor((5 * doy + 2) / 153), d = doy - Math.floor((153 * mp + 2) / 5) + 1, mo = mp + (mp < 10 ? 3 : -9);
+  y += mo <= 2 ? 1 : 0;
+  return y + '-' + (mo < 10 ? '0' : '') + mo + '-' + (d < 10 ? '0' : '') + d;
+}
+
+/**
+ * งานเตือนรายวัน · p = { nowMs?, force? }
+ * ใบแจ้งหนี้ที่ออกแล้ว + เคยส่งแล้ว (sentAt) + ยังค้าง: วันนี้ = วันครบกำหนด − N → เตือนก่อน · วันนี้ = วันครบกำหนด + N → เตือนหลัง
+ * ไม่ย้อนส่งวันที่ผ่านมา · ซ้ำไม่ได้ (kind, refId, day) · โควตาเต็ม = บันทึก "ข้าม"
+ * ยังไม่ถึงชั่วโมงที่ตั้ง (เวลาไทย) = ไม่ทำ (force ข้ามข้อนี้)
+ */
+function lineRemindRun_(p) {
+  requireBillHost_();
+  p = p || {};
+  var out = { ran: false, queued: 0, skipped: 0, bills: 0 };
+  if (hostSheets_().indexOf(SHEETS.LINE_MESSAGES) < 0 || !lineProp_(LINE_PROP.TOKEN)) return out;
+  var nowMs = p.nowMs || lineNowMs_(), today = lineThaiIso_(nowMs), hour = Math.floor(((nowMs + 7 * 3600000) % 86400000) / 3600000);
+  if (!p.force && hour < lineIntSetting_('bill_line_remind_hour', 9)) return out;
+  var onB = lineSettingOn_('bill_line_remind_before_on'), onA = lineSettingOn_('bill_line_remind_after_on');
+  out.ran = true;
+  if (!onB && !onA) return out;
+  var nb = lineIntSetting_('bill_line_remind_before_days', 3), na = lineIntSetting_('bill_line_remind_after_days', 1), tnum = lineDayNum_(today);
+  var tenants = tenantMap_(), paid = billPayPaidMap_(readRows_(SHEETS.BILL_PAYMENTS)), left = lineQuotaLeft_();
+  readRows_(SHEETS.BILL_INVOICES).forEach(function (inv) {
+    if (inv.status !== 'ออกแล้ว' || !inv.sentAt) return;
+    var due = lineDayNum_(inv.dueDate);
+    if (isNaN(due)) return;
+    var kind = onB && due - tnum === nb ? 'remind_before' : (onA && tnum - due === na ? 'remind_after' : '');
+    if (!kind) return;
+    var total = Math.round(billNum_(inv.total)), remaining = Math.max(0, total - Math.min(Math.max(0, paid[inv.id] || 0), Math.max(0, total)));
+    if (!(remaining > 0)) return;
+    var who = lineBillWho_(inv, tenants);
+    if (who.reason || !who.recipients.length) return;
+    if (readRows_(SHEETS.LINE_MESSAGES).some(function (m) { return m.kind === kind && String(m.refId) === String(inv.id) && String(m.batch) === 'R|' + today && (m.status === 'sent' || m.status === 'queued' || m.status === 'skipped'); })) return;
+    out.bills++;
+    var res = lineSendDoc_({
+      kind: kind, refKind: 'INV', refId: String(inv.id), room: String(inv.room), tenancyId: who.tenancyId, recipients: who.recipients, by: 'auto', day: today, dedupeDay: today,
+      linkKind: 'INV', linkRefId: String(inv.id), left: left,
+      textFn: function (url) { return lineMessage_(kind, { 'ห้อง': String(inv.room), 'ชื่อ': String(inv.tenant || ''), 'เดือน': lineThaiMonth_(inv.month), 'เลขที่': String(inv.docNo), 'ยอด': lineMoneyText_(remaining), 'วันครบกำหนด': contractThaiDate_(String(inv.dueDate)), 'ลิงก์': url, 'เอกสาร': String(inv.docNo) }); }
+    });
+    out.queued += res.queued; out.skipped += res.skipped; left = res.left;
+  });
+  return out;
+}
+
+/* ------------------------------------------------------------------ */
+/*  เฟส 3e — สลิปที่ผู้เช่าส่งมาทาง LINE + พิมพ์ "บิล"                     */
+/*  ตารางสลิป LineSlips อยู่บน Cloudflare อย่างเดียว · รูปอยู่ในตารางรูป รหัส LSL-… (ผู้แก้ไขขึ้นไปเปิดได้ ไม่ส่งลง Drive ไม่เปิดสาธารณะ) */
+/*  ไม่ยืนยันเงินอัตโนมัติ: สลิปจาก LINE → เจ้าของเปิดดู → บันทึกเป็น "รอตรวจ" → ยืนยันเองเหมือนเดิม */
+/* ------------------------------------------------------------------ */
+
+var LINE_SLIP_MAX_BYTES = 10 * 1024 * 1024;       // รูปที่ดึงจาก LINE ไม่เกิน 10 MB (นับไบต์ตอนดึง)
+var LINE_SLIP_PENDING_MAX = 20;                   // ผู้เช่าหนึ่งคนมีสลิปรอตรวจค้างได้ไม่เกินนี้ (กันส่งรูปท่วม)
+var LINE_SLIP_MIMES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+var LINE_SLIP_WAIT = 'รอตรวจ', LINE_SLIP_DONE = 'บันทึกแล้ว', LINE_SLIP_NOT = 'ไม่ใช่สลิป';
+var LINE_KW_COOLDOWN_MS = 20000;                  // พิมพ์ "บิล" ซ้ำถี่เกินไป = ไม่ตอบ (กันสร้างลิงก์ท่วม)
+
+function lineNeedEditor_(role, what) {
+  if (roleRank_(role) < roleRank_(ROLE.EDITOR)) throw new Error(what + ' ได้เฉพาะผู้แก้ไขขึ้นไป');
+}
+
+/** ลิงก์ active ของบัญชี LINE นี้ (ถ้ามีหลายอัน เลือกอันที่การเข้าพักยังอยู่) */
+function lineActiveLink_(userId) {
+  var found = null;
+  lineLinkRows_().forEach(function (l) {
+    if (l.status !== LINE_LINK_ACTIVE || String(l.userId) !== String(userId)) return;
+    if (!found || (!lineChainActive_(found.tenancyId, false) && lineChainActive_(l.tenancyId, false))) found = l;
+  });
+  return found;
+}
+
+/** ผู้เช่าส่งรูปมาทาง LINE: ผูกแล้ว → จดแถว LineSlips (รอตรวจ) แล้วให้ server.mjs ไปดึงรูป · ยังไม่ผูก → ตอบให้ผูกก่อน ไม่เก็บอะไร */
+function lineSlipEvent_(userId, ev, token, out) {
+  if (hostSheets_().indexOf(SHEETS.LINE_SLIPS) < 0 || hostSheets_().indexOf(SHEETS.LINE_LINKS) < 0) { out.ignored = 'image'; return; }
+  var link = lineActiveLink_(userId);
+  if (!link) {
+    if (token) out.replies.push({ replyToken: token, text: lineMessage_('slip_unlinked', {}) });
+    out.ignored = 'unlinked';
+    return;
+  }
+  var mid = String(ev.message.id || '');
+  if (!/^\d{1,30}$/.test(mid)) { out.ignored = 'image'; return; }
+  var cp = ev.message.contentProvider;
+  if (cp && cp.type && cp.type !== 'line') { out.ignored = 'image'; return; }      // รูปที่อยู่ภายนอก LINE ไม่ดึง
+  var mine = readRows_(SHEETS.LINE_SLIPS).filter(function (r) { return String(r.userId) === userId || String(r.messageId) === mid; });
+  if (mine.some(function (r) { return String(r.messageId) === mid; })) { out.ignored = 'dup'; return; }
+  if (mine.filter(function (r) { return r.status === LINE_SLIP_WAIT; }).length >= LINE_SLIP_PENDING_MAX) { out.ignored = 'slipcap'; return; }
+  var tn = lineChainActive_(link.tenancyId, false);
+  var stamp = nowStamp_();
+  var row = insertRow_(SHEETS.LINE_SLIPS, { id: uid_('LS'), at: stamp, userId: userId, displayName: lineCleanName_(link.displayName),
+    tenancyId: String(tn ? tn.id : link.tenancyId), room: String(tn ? tn.room : link.room), messageId: mid, blobId: '', status: LINE_SLIP_WAIT,
+    paymentId: '', by: '', note: 'กำลังดึงรูป', updatedAt: stamp });
+  out.slip = { id: row.id, messageId: mid, replyToken: token };
+}
+
+/** server.mjs ดึงรูปสำเร็จ → เก็บรูป (LSL-…) แล้วคืนข้อความตอบ "ได้รับสลิป" p = { id, mime, data (base64), size } */
+function lineSlipAttach_(p) {
+  requireBillHost_();
+  var row = findRow_(SHEETS.LINE_SLIPS, String(p && p.id));
+  if (!row || row.status !== LINE_SLIP_WAIT || row.blobId) throw new Error('ไม่พบสลิปที่รอรับรูป');
+  var mime = String(p.mime || '').toLowerCase().split(';')[0].trim();
+  if (LINE_SLIP_MIMES.indexOf(mime) < 0) throw new Error('ชนิดไฟล์ไม่รองรับ (รับเฉพาะรูป JPEG/PNG/WebP/GIF)');
+  var size = Math.floor(Number(p.size) || 0);
+  if (size <= 0 || size > LINE_SLIP_MAX_BYTES) throw new Error('รูปใหญ่เกิน ' + Math.floor(LINE_SLIP_MAX_BYTES / 1048576) + ' MB');
+  var blobId = billBlobPut_(mime, String(p.data), size, 'LSL');
+  updateRow_(SHEETS.LINE_SLIPS, row._row, Object.assign({}, row, { blobId: blobId, note: '', updatedAt: nowStamp_() }));
+  try { logActivity_('รับสลิปทาง LINE', row.room, String(row.id)); } catch (e) { console.error('line slip log -> ' + e); }
+  return { reply: lineMessage_('slip_ack', { 'ห้อง': String(row.room) }) };
+}
+
+/** ดึงรูปไม่สำเร็จ — เก็บแถวไว้พร้อมเหตุผล (ผู้ดูแลเห็น "ดึงรูปไม่สำเร็จ" และกดลองใหม่ได้) */
+function lineSlipFail_(p) {
+  requireBillHost_();
+  var row = findRow_(SHEETS.LINE_SLIPS, String(p && p.id));
+  if (!row || row.status !== LINE_SLIP_WAIT || row.blobId) return { reply: '' };
+  var why = String((p && p.reason) || '').replace(/[\u0000-\u001f]/g, ' ').slice(0, 150);
+  updateRow_(SHEETS.LINE_SLIPS, row._row, Object.assign({}, row, { note: 'ดึงรูปไม่สำเร็จ' + (why ? ' — ' + why : ''), updatedAt: nowStamp_() }));
+  return { reply: lineMessage_('slip_fail', { 'ห้อง': String(row.room) }) };
+}
+
+/** ผู้ดูแล: สลิปที่รอตรวจ (ไม่มี userId · ชื่อ LINE เฉพาะ ADMIN) p = { role } */
+function lineSlipList_(p) {
+  requireBillHost_();
+  lineNeedEditor_(p && p.role, 'ดูสลิปจาก LINE');
+  var admin = p.role === ROLE.ADMIN;
+  var rows = readRows_(SHEETS.LINE_SLIPS).filter(function (r) { return r.status === LINE_SLIP_WAIT; });
+  rows.sort(function (a, b) { return a.at < b.at ? 1 : (a.at > b.at ? -1 : 0); });
+  return { slips: rows.slice(0, 100).map(function (r) {
+    return { id: String(r.id), at: String(r.at), room: String(r.room), tenancyId: String(r.tenancyId), name: admin ? String(r.displayName || '') : '',
+      blobId: String(r.blobId || ''), failed: !r.blobId && /ไม่สำเร็จ/.test(String(r.note || '')), note: String(r.note || '') };
+  }), total: rows.length };
+}
+
+/** ลองดึงรูปใหม่ (server.mjs ทำต่อ) p = { id, role } → { id, messageId } */
+function lineSlipRetryPrep_(p) {
+  requireBillHost_();
+  lineNeedEditor_(p && p.role, 'ดึงรูปสลิปใหม่');
+  var row = findRow_(SHEETS.LINE_SLIPS, String(p && p.id));
+  if (!row) throw new Error('ไม่พบสลิปนี้');
+  if (row.status !== LINE_SLIP_WAIT || row.blobId) throw new Error('สลิปนี้มีรูปแล้วหรือดำเนินการไปแล้ว');
+  return { id: String(row.id), messageId: String(row.messageId) };
+}
+
+/** "ไม่ใช่สลิป": ปิดรายการ + ลบรูปทิ้ง (ไม่เก็บรูปที่ไม่เกี่ยวข้องไว้) p = { id, by, role } */
+function lineSlipReject_(p) {
+  requireBillHost_();
+  lineNeedEditor_(p && p.role, 'ปิดสลิปจาก LINE');
+  var row = findRow_(SHEETS.LINE_SLIPS, String(p && p.id));
+  if (!row) throw new Error('ไม่พบสลิปนี้');
+  if (row.status !== LINE_SLIP_WAIT) throw new Error('สลิปนี้ดำเนินการไปแล้ว (' + row.status + ')');
+  if (row.blobId) billBlobDelete_(row.blobId);
+  updateRow_(SHEETS.LINE_SLIPS, row._row, Object.assign({}, row, { status: LINE_SLIP_NOT, blobId: '', by: String(p.by || ''), updatedAt: nowStamp_() }));
+  try { logActivity_('ปิดสลิปจาก LINE (ไม่ใช่สลิป)', row.room, String(row.id)); } catch (e) { console.error('line slip log -> ' + e); }
+  return { id: String(row.id) };
+}
+
+/** ตรวจก่อนบันทึกรับเงินจากสลิป LINE (billPayRecord_ เรียก) — คืนแถวสลิป */
+function lineSlipForRecord_(id) {
+  var row = findRow_(SHEETS.LINE_SLIPS, String(id));
+  if (!row) throw new Error('ไม่พบสลิปจาก LINE นี้');
+  if (row.status !== LINE_SLIP_WAIT) throw new Error('สลิปนี้ดำเนินการไปแล้ว (' + row.status + ') — บันทึกซ้ำไม่ได้');
+  if (!row.blobId) throw new Error('สลิปนี้ยังไม่มีรูป (ดึงรูปไม่สำเร็จ) — กดลองดึงรูปใหม่ก่อน');
+  return row;
+}
+
+/** บันทึกรับเงินสำเร็จแล้ว → ปิดสลิป (อยู่คำขอเดียวกับการสร้างรายการรับเงิน จึงไม่มีทางบันทึกซ้ำ) */
+function lineSlipMarkRecorded_(row, paymentId, by) {
+  updateRow_(SHEETS.LINE_SLIPS, row._row, Object.assign({}, row, { status: LINE_SLIP_DONE, paymentId: String(paymentId), by: String(by || ''), updatedAt: nowStamp_() }));
+}
+
+/* ---------------- พิมพ์ "บิล" / "ดูบิล" ---------------- */
+
+/** ใบแจ้งหนี้ที่ออกแล้วและยังค้างล่าสุดของสายการเข้าพักนี้ (ไม่มี = null) → { inv, remaining } */
+function lineLatestUnpaid_(tenancyId) {
+  var ids = lineChainIds_(tenancyId), tenants = tenantMap_(), paid = billPayPaidMap_(readRows_(SHEETS.BILL_PAYMENTS)), best = null;
+  readRows_(SHEETS.BILL_INVOICES).forEach(function (inv) {
+    if (inv.status !== 'ออกแล้ว') return;
+    var total = Math.round(billNum_(inv.total)), rem = total - Math.min(Math.max(0, paid[inv.id] || 0), Math.max(0, total));
+    if (!(rem > 0)) return;
+    var tid = String(inv.tenancyId || '');
+    if (tid) { if (ids.indexOf(tid) < 0) return; }
+    else if (ids.indexOf(String(lineBillWho_(inv, tenants).tenancyId)) < 0) return;
+    var key = String(inv.month) + '|' + String(inv.docNo);
+    if (!best || key > best.key) best = { key: key, inv: inv, remaining: rem };
+  });
+  return best;
+}
+
+function lineKeywordBill_(userId, token, out) {
+  out.ignored = 'text';
+  if (!token || hostSheets_().indexOf(SHEETS.LINE_LINKS) < 0 || hostSheets_().indexOf(SHEETS.DOC_LINKS) < 0) return;
+  var link = lineActiveLink_(userId);
+  if (!link) return;                                     // ยังไม่ผูก = ไม่ตอบ (ไม่เปิดเผยข้อมูลบิลให้คนนอก)
+  var kw = lineJsonProp_(LINE_PROP.KW, {}), now = lineNowMs_(), keep = {};
+  if (kw[userId] && now - Number(kw[userId]) < LINE_KW_COOLDOWN_MS) return;
+  Object.keys(kw).forEach(function (k) { if (now - Number(kw[k]) < 3600000) keep[k] = kw[k]; });
+  keep[userId] = now;
+  lineSetJson_(LINE_PROP.KW, keep);
+  var tn = lineChainActive_(link.tenancyId, false), room = String(tn ? tn.room : link.room);
+  var hit = lineLatestUnpaid_(link.tenancyId);
+  if (!hit) { out.replies.push({ replyToken: token, text: lineMessage_('no_bill', { 'ห้อง': room }) }); out.ignored = ''; return; }
+  var inv = hit.inv, l;
+  try { l = docLinkReuse_('INV', String(inv.id), String(inv.room), 'line'); } catch (e) { console.error('line keyword link -> ' + e); return; }
+  out.replies.push({ replyToken: token, text: lineMessage_('latest_bill', { 'ห้อง': String(inv.room), 'ชื่อ': String(inv.tenant || ''), 'เดือน': lineThaiMonth_(inv.month), 'เลขที่': String(inv.docNo),
+    'ยอด': lineMoneyText_(hit.remaining), 'วันครบกำหนด': contractThaiDate_(String(inv.dueDate)), 'ลิงก์': l.url, 'เอกสาร': String(inv.docNo) }) });
+  out.ignored = '';
+}
+
+/* ------------------------------------------------------------------ */
+/*  เฟส 3f — ประวัติการส่ง LINE · ส่งใหม่ · ป้ายโควตา                      */
+/* ------------------------------------------------------------------ */
+
+/** สถานะโควตาสำหรับป้ายเตือน (ปกติ/เหลือง/แดง) — ใช้ทั้งหน้าบิลและแท็บ LINE */
+function lineStatus_(p) {
+  requireBillHost_();
+  var q = lineQuotaState_(), left = lineQuotaLeft_();
+  return { configured: !!lineProp_(LINE_PROP.TOKEN), quota: { level: q.level, pct: q.pct, used: q.used, limit: q.limit, remaining: q.remaining, left: left,
+    warnPct: q.warnPct, unlimited: !!q.unlimited, source: q.source } };
+}
+
+function lineLogLabels_() {
+  var m = {};
+  readRows_(SHEETS.BILL_INVOICES).forEach(function (r) { if (r.docNo) m['INV|' + r.id] = String(r.docNo); });
+  readRows_(SHEETS.BILL_PAYMENTS).forEach(function (r) { if (r.docNo) m['RC|' + r.id] = String(r.docNo); });
+  readRows_(SHEETS.MOVEIN_RECEIPTS).forEach(function (r) { if (r.docNo) m[String(r.kind) + '|' + r.id] = String(r.docNo); });
+  return m;
+}
+
+var LINE_LOG_MAX = 300;
+
+/** ประวัติการส่ง (ผู้แก้ไขขึ้นไป · ชื่อ LINE เห็นเฉพาะ ADMIN) p = { month?, room?, kind?, status?, role } */
+function lineLogList_(p) {
+  requireBillHost_();
+  p = p || {};
+  lineNeedEditor_(p.role, 'ดูประวัติการส่ง LINE');
+  var admin = p.role === ROLE.ADMIN, month = String(p.month || ''), room = String(p.room || ''), kind = String(p.kind || ''), st = String(p.status || '');
+  if (month && !/^\d{4}-\d{2}$/.test(month)) throw new Error('เดือนไม่ถูกต้อง');
+  var labels = lineLogLabels_(), counts = { queued: 0, sent: 0, failed: 0, skipped: 0 }, rows = [];
+  readRows_(SHEETS.LINE_MESSAGES).forEach(function (r) {
+    if (month && String(r.at).slice(0, 7) !== month) return;
+    if (room && String(r.room) !== room) return;
+    if (kind && String(r.kind) !== kind) return;
+    if (st && String(r.status) !== st) return;
+    if (counts[r.status] !== undefined) counts[r.status]++;
+    rows.push(r);
+  });
+  rows.sort(function (a, b) { return a.at < b.at ? 1 : (a.at > b.at ? -1 : (a.id < b.id ? 1 : -1)); });
+  var shown = rows.slice(0, LINE_LOG_MAX).map(function (r) {
+    return { id: String(r.id), at: String(r.at), kind: String(r.kind), refKind: String(r.refKind || ''), room: String(r.room || ''),
+      who: admin ? String(r.displayName || '') || 'ผู้เช่า' : 'ผู้เช่า', doc: labels[String(r.refKind) + '|' + String(r.refId)] || '',
+      status: String(r.status), error: String(r.error || ''), attempts: Number(r.attempts) || 0, sentAt: String(r.sentAt || ''),
+      canResend: r.status === 'failed' && !r.resentId, resent: !!r.resentId };
+  });
+  return { rows: shown, counts: counts, total: rows.length, truncated: rows.length > shown.length };
+}
+
+/** ส่งใหม่ (เฉพาะข้อความที่ส่งไม่สำเร็จ) = สร้างแถวใหม่ ไม่ใช้รหัสส่งซ้ำเดิม p = { id, by, role } */
+function lineLogResend_(p) {
+  requireBillHost_();
+  p = p || {};
+  lineNeedEditor_(p.role, 'ส่งข้อความ LINE ใหม่');
+  if (!lineProp_(LINE_PROP.TOKEN)) throw new Error('ยังไม่ได้ตั้งค่า LINE OA — ไปที่ ตั้งค่าบิล > LINE OA ก่อน');
+  var row = findRow_(SHEETS.LINE_MESSAGES, String(p.id));
+  if (!row) throw new Error('ไม่พบข้อความนี้');
+  if (row.status !== 'failed') throw new Error('ส่งใหม่ได้เฉพาะข้อความที่ส่งไม่สำเร็จ (ที่ถูกข้ามเพราะโควตาเต็ม ให้ส่งบิล/ใบเสร็จใหม่จากหน้าเอกสาร)');
+  if (row.resentId) throw new Error('ข้อความนี้ถูกส่งใหม่ไปแล้ว');
+  if (/\/d\/…/.test(String(row.text || ''))) throw new Error('ข้อความเก่าจากไฟล์สำรอง (ลิงก์ถูกตัดออกแล้ว) ส่งใหม่จากหน้าบิลแทน');
+  if (row.kind !== 'test') {
+    var still = row.tenancyId ? lineRecipients_(String(row.tenancyId)).concat(row.kind === 'receipt' && row.refKind === 'RO' ? lineEndedLinks_(String(row.tenancyId)) : []).some(function (l) { return String(l.userId) === String(row.userId); }) : false;
+    if (!still) throw new Error('ผู้รับนี้ไม่ได้ผูก LINE อยู่แล้ว (เลิกผูกหรือย้ายออก) — ส่งใหม่ไม่ได้');
+  }
+  var tk = /\/d\/([A-Za-z0-9]{20,64})/.exec(String(row.text || ''));
+  if (tk) {
+    var dl = docFind_(tk[1]);
+    if (!dl || dl.revokedAt || Number(dl.expiresAt) <= docNowMs_()) throw new Error('ลิงก์ในข้อความนี้หมดอายุหรือถูกยกเลิกแล้ว — ให้ส่งบิล/ใบเสร็จใหม่จากหน้าของเอกสารแทน');
+  }
+  var left = lineQuotaLeft_();
+  if (left !== null && left < 1) throw new Error('โควตาข้อความ LINE เดือนนี้เต็มแล้ว — ส่งใหม่ไม่ได้ (ใช้ปุ่มแชร์แทน)');
+  var added = lineQueueAdd_({ kind: row.kind, refKind: row.refKind, refId: row.refId, room: row.room, tenancyId: row.tenancyId, userId: row.userId, displayName: row.displayName,
+    text: row.text, by: String(p.by || '') });
+  updateRow_(SHEETS.LINE_MESSAGES, row._row, Object.assign({}, row, { resentId: added.id, updatedAt: nowStamp_() }));
+  try { logActivity_('ส่งข้อความ LINE ใหม่', String(row.room || ''), String(row.id)); } catch (e) { console.error('line log -> ' + e); }
+  return { id: added.id };
+}
+
+/**
+ * ล้างรูป LSL- ที่ไม่มีใครต้องใช้แล้ว (เรียกจาก alarm รายวัน) → จำนวนที่แก้
+ *  - สลิปที่ค้าง "รอตรวจ" เกิน 90 วัน → ปิดเป็น "หมดอายุ" แล้วลบรูป
+ *  - สลิปที่บันทึกเป็นรายการรับเงินซึ่งถูกยกเลิก/ปฏิเสธไปเกิน 180 วัน → ลบรูป
+ *  - ไม่ลบรูปที่รายการรับเงิน "รอตรวจ" หรือ "ยืนยันแล้ว" ยังอ้างถึงอยู่
+ */
+var LINE_SLIP_WAIT_DAYS = 90, LINE_SLIP_DEAD_DAYS = 180;
+function lineSlipCleanup_(todayOverride) {
+  if (hostSheets_().indexOf(SHEETS.LINE_SLIPS) < 0) return 0;
+  var today = lineDayNum_(todayOverride || todayIso_()), n = 0, pays = readRows_(SHEETS.BILL_PAYMENTS), payById = {}, live = {};
+  pays.forEach(function (p) {
+    payById[String(p.id)] = p;
+    if (p.status === 'รอตรวจ' || p.status === 'ยืนยันแล้ว') (Array.isArray(p.slips) ? p.slips : splitList_(p.slips)).forEach(function (s) { live[String(s)] = true; });
+  });
+  var age = function (iso) { var d = lineDayNum_(String(iso || '').slice(0, 10)); return isNaN(d) ? 0 : today - d; };
+  readRows_(SHEETS.LINE_SLIPS).forEach(function (r) {
+    if (!r.blobId || live[String(r.blobId)]) return;
+    var rowNow = r;
+    if (r.status === LINE_SLIP_WAIT && age(r.at) > LINE_SLIP_WAIT_DAYS) {
+      billBlobDelete_(r.blobId);
+      updateRow_(SHEETS.LINE_SLIPS, rowNow._row, Object.assign({}, rowNow, { status: 'หมดอายุ', blobId: '', note: 'ค้างรอตรวจเกิน ' + LINE_SLIP_WAIT_DAYS + ' วัน', updatedAt: nowStamp_() }));
+      n++;
+    } else if (r.status === LINE_SLIP_DONE) {
+      var p = payById[String(r.paymentId)];
+      if (p && (p.status === 'ยกเลิก' || p.status === 'ปฏิเสธ') && age(p.cancelledAt || p.updatedAt) > LINE_SLIP_DEAD_DAYS) {
+        billBlobDelete_(r.blobId);
+        updateRow_(SHEETS.LINE_SLIPS, rowNow._row, Object.assign({}, rowNow, { blobId: '', note: 'ลบรูป (รายการรับเงิน' + p.status + 'เกิน ' + LINE_SLIP_DEAD_DAYS + ' วัน)', updatedAt: nowStamp_() }));
+        n++;
+      }
+    }
+  });
+  return n;
+}
+
+
+/* ══════════════════════════════════════════════════════════════
    Api.gs
    ══════════════════════════════════════════════════════════════ */
 
@@ -17769,7 +19433,7 @@ var API_ROUTES = {
   'billInv.cancel': function (p, role) { return billInvCancel_({ id: p.id, reason: p.reason, by: actorUsername_(p), role: role }); },
 
   /* ---------- รับเงิน/ใบเสร็จ (Cloudflare อย่างเดียว) ---------- */
-  'billPay.record': function (p, role) { return billPayRecord_({ room: p.room, payDate: p.payDate, amount: p.amount, channel: p.channel, accountId: p.accountId, slipRef: p.slipRef, slips: p.slips, note: p.note, payer: p.payer, payerTenancyId: p.payerTenancyId, confirm: p.confirm, replacesDocNo: p.replacesDocNo, by: actorUsername_(p), role: role }); },
+  'billPay.record': function (p, role) { return billPayRecord_({ room: p.room, payDate: p.payDate, amount: p.amount, channel: p.channel, accountId: p.accountId, slipRef: p.slipRef, slips: p.slips, note: p.note, payer: p.payer, payerTenancyId: p.payerTenancyId, confirm: p.confirm, replacesDocNo: p.replacesDocNo, lineSlipId: p.lineSlipId, by: actorUsername_(p), role: role }); },
   'billPay.confirm': function (p, role) { return billPayConfirm_({ id: p.id, payer: p.payer, payerTenancyId: p.payerTenancyId, by: actorUsername_(p), role: role }); },
   'billPay.edit': function (p, role) { return billPayEdit_({ id: p.id, room: p.room, amount: p.amount, payDate: p.payDate, channel: p.channel, accountId: p.accountId, note: p.note, payer: p.payer, payerTenancyId: p.payerTenancyId, by: actorUsername_(p), role: role }); },
   'billPay.reject': function (p, role) { return billPayReject_({ id: p.id, reason: p.reason, by: actorUsername_(p), role: role }); },
@@ -17786,6 +19450,30 @@ var API_ROUTES = {
   'movein.doc': function (p, role) { return moveInDoc_({ ids: p.ids, role: role }); },
   'roomCond.get': function (p, role) { return roomCondGet_({ tenancyId: p.tenancyId, phase: p.phase, role: role }); },
   'roomCond.save': function (p, role) { return roomCondSave_({ tenancyId: p.tenancyId, phase: p.phase, items: p.items, expectUpdatedAt: p.expectUpdatedAt, by: actorUsername_(p), role: role }); },
+  /* ---------- LINE OA (เฟส 3 · Cloudflare อย่างเดียว · ผู้ดูแลเท่านั้น) — ส่วนที่ต้องเรียก LINE ทำใน server.mjs แล้วค่อยมาเรียกคำสั่งเหล่านี้ ---------- */
+  'line.settings.get': function (p) { return lineSettingsGet_(); },
+  'line.settings.save': function (p) { return lineSettingsSave_({ secret: p.secret, token: p.token }); },
+  'line.settings.clear': function (p) { return lineSettingsClear_(); },
+  'line.test': function (p) { return lineTestQueue_({ by: actorUsername_(p) }); },
+  'line.webhook.setup': function (p) { return lineWebhookPlan_(); },
+  'line.quota.refresh': function (p) { requireBillHost_(); return { quota: lineQuotaState_() }; },
+  'line.admin.code': function (p) { return lineAdminCodeIssue_(); },
+  'line.admin.remove': function (p) { return lineAdminRemove_(p.id); },
+  'line.links.list': function (p) { return lineLinksList_({ room: p.room }); },
+  'line.code.create': function (p) { return lineCodeCreate_({ tenancyId: p.tenancyId, by: actorUsername_(p) }); },
+  'line.code.revoke': function (p) { return lineCodeRevoke_({ tenancyId: p.tenancyId }); },
+  'line.link.unlink': function (p) { return lineLinkUnlink_({ id: p.id }); },
+  'line.badges': function (p) { return lineBadges_(); },
+  'line.bill.preview': function (p, role) { return lineBillPreview_({ month: p.month, rooms: p.rooms, invoiceIds: p.invoiceIds, resend: p.resend, role: role }); },
+  'line.bill.send': function (p, role) { return lineBillSend_({ month: p.month, invoiceIds: p.invoiceIds, resend: p.resend, by: actorUsername_(p), role: role }); },
+  'line.status': function (p, role) { lineNeedEditor_(role, 'ดูสถานะโควตา LINE'); return lineStatus_(); },
+  'line.slip.list': function (p, role) { return lineSlipList_({ role: role }); },
+  'line.slip.retry': function (p, role) { return lineSlipRetryPrep_({ id: p.id, role: role }); },
+  'line.slip.reject': function (p, role) { return lineSlipReject_({ id: p.id, by: actorUsername_(p), role: role }); },
+  'line.log.list': function (p, role) { return lineLogList_({ month: p.month, room: p.room, kind: p.kind, status: p.status, role: role }); },
+  'line.log.retry': function (p, role) { return lineLogResend_({ id: p.id, by: actorUsername_(p), role: role }); },
+  'line.doclink.revoke': function (p) { return docLinkRevoke_({ kind: p.kind, refId: p.refId }); },
+
   'signLink.issue': function (p, role) { return signLinkIssue_({ tenancyId: p.tenancyId, by: actorUsername_(p), role: role }); },
   'signLink.status': function (p, role) { return signLinkStatus_({ tenancyId: p.tenancyId, role: role }); },
   'signLink.cancel': function (p, role) { return signLinkRevoke_({ tenancyId: p.tenancyId, by: actorUsername_(p), role: role }); },

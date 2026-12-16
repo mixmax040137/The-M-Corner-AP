@@ -10,7 +10,8 @@
      แท็บ (เรียงตาม Horga): due (ค้างชำระ · เปิดมาที่แท็บนี้) · pay (รับชำระ) · pend (รอตรวจ n) · rcpt (ใบเสร็จ)
    ========================================================= */
 
-var PY = { tab: 'due', data: null, f: null, scanHtml: '', matches: null, busy: false, rcMonth: '' };
+var PY = { tab: 'due', data: null, f: null, scanHtml: '', matches: null, busy: false, rcMonth: '', lineSlip: null };
+var PYL = { img: {} };      // รูปสลิปจาก LINE (รหัส LSL-… → data URL) · ล้างเมื่อออกจากหน้า
 
 ROUTES.payments = {
   load: function(){
@@ -18,21 +19,23 @@ ROUTES.payments = {
       callApi('billPay.outstanding'),
       callApi('billPay.list', {}),
       callApi('billset.get'),
-      pyRangesLoad()
+      pyRangesLoad(),
+      callApi('line.slip.list').catch(function(){ return { slips: [] }; })      // สลิปจาก LINE (เฟส 3e) · ผู้ดูอย่างเดียว/ยังไม่ตั้ง LINE = ว่าง
     ]).then(function(r){
-      PY.data = { out: r[0], list: r[1].payments || [], set: r[2] };
+      PY.data = { out: r[0], list: r[1].payments || [], set: r[2], lslips: (r[4] && r[4].slips) || [] };
       PY.rng = r[3] || {};
       if (!PY.f) PY.f = pyBlank();
       return PY.data;
     });
   },
   render: function(d){ return pyPage(d); },
+  after: function(){ pyLslHydrate(); },
   // ออกจากหน้านี้แล้ว เข้าใหม่ต้องเปิดที่ "ค้างชำระ" เสมอ (ไม่จำแท็บเดิม)
-  leave: function(){ PY.tab = 'due'; return true; }
+  leave: function(){ PY.tab = 'due'; PYL.img = {}; return true; }
 };
 
 function pyBlank(){
-  return { room: '', amount: '', payDate: pyToday(), channel: 'เงินสด', accountId: '', slipRef: '', note: '', file: null, scanned: false, replacesDocNo: '', payer: '', payerTid: '', payerKey: '' };
+  return { room: '', amount: '', payDate: pyToday(), channel: 'เงินสด', accountId: '', slipRef: '', note: '', file: null, scanned: false, replacesDocNo: '', payer: '', payerTid: '', payerKey: '', lineSlipId: '' };
 }
 function pyToday(){
   var d = new Date();
@@ -65,7 +68,7 @@ function pyRerender(){
   if (S.page !== 'payments' || !PY.data) return;
   var view = document.getElementById('view'), y = window.scrollY || 0;
   view.innerHTML = ROUTES.payments.render(PY.data);
-  labelCells(view); applyReadOnly(view);
+  labelCells(view); applyReadOnly(view); pyLslHydrate();
   window.scrollTo(0, y);
 }
 function pyReload(){ PY.busy = false; return load({ quiet: true }); }
@@ -73,7 +76,7 @@ function pyReload(){ PY.busy = false; return load({ quiet: true }); }
 /* ---------------- โครงหน้า ---------------- */
 
 function pyPage(d){
-  var n = pyPending().length;
+  var n = pyPending().length + (((d && d.lslips) || []).length);
   var tabs = [['due', 'ค้างชำระ'], ['pay', 'รับชำระ'], ['pend', 'รอตรวจ' + (n ? ' (' + n + ')' : '')], ['rcpt', 'ใบเสร็จ']];
   var bar = '<div class="bs-tabs" role="tablist" aria-label="หมวดจ่ายบิล">' + tabs.map(function(t){
     var on = PY.tab === t[0];
@@ -110,7 +113,8 @@ function pyPayHtml(d){
     return '<option value="' + esc(a.id) + '"' + (f.accountId === a.id ? ' selected' : '') + '>' + esc(a.bank + ' · ' + a.accountName) + '</option>';
   }).join('') + '</select>';
   var scan = '';
-  {
+  if (f.lineSlipId) scan = pyLslBanner();
+  else {
     scan = '<div class="scan-bar"><label class="btn pri scan-btn" for="pyScanPick">📷 สแกนสลิป</label>' +
       '<input type="file" id="pyScanPick" accept="image/*" hidden onchange="pyScanPicked(this)">' +
       '<div class="scan-tip">ถ่ายรูปหรือเลือกรูปสลิป — ระบบอ่าน<b>ยอด วันที่ เลขอ้างอิง</b>แล้วหาห้องที่ตรงให้ · <b>ต้องตรวจยอดในแอปธนาคารก่อนกดยืนยัน</b></div></div>';
@@ -125,7 +129,7 @@ function pyPayHtml(d){
       '<label class="py-f"><span>บัญชีที่รับ</span>' + accSel + '</label>' +
       '<label class="py-f"><span>ยอดที่รับ (บาท)</span><div class="py-amt"><input class="inp" inputmode="decimal" id="pyAmt" value="' + esc(f.amount) + '" oninput="pySet(\'amount\', this.value)" placeholder="0.00"><button type="button" class="btn sm" id="pyFull" onclick="pyFull()">จ่ายเต็ม</button></div></label>' +
       '<label class="py-f"><span>เลขอ้างอิงสลิป (ถ้ามี)</span><input class="inp" id="pyRef" value="' + esc(f.slipRef) + '" oninput="pySet(\'slipRef\', this.value)" maxlength="40" autocomplete="off"></label>' +
-      '<label class="py-f"><span>รูปสลิป</span><input type="file" id="pySlip" accept="image/*" onchange="pySlipPicked(this)">' + (f.file ? '<small class="py-fn">📎 ' + esc(f.file.name.slice(0, 40)) + '</small>' : '') + '</label>' +
+      (f.lineSlipId ? '' : '<label class="py-f"><span>รูปสลิป</span><input type="file" id="pySlip" accept="image/*" onchange="pySlipPicked(this)">' + (f.file ? '<small class="py-fn">📎 ' + esc(f.file.name.slice(0, 40)) + '</small>' : '') + '</label>') +
       '<label class="py-f"><span>หมายเหตุ</span><input class="inp" id="pyNote" value="' + esc(f.note) + '" oninput="pySet(\'note\', this.value)" maxlength="200"></label>' +
     '</div>' +
     '<div id="pyPrev">' + pyPreviewHtml() + '</div>' +
@@ -259,15 +263,16 @@ function pySubmit(confirm){
   if (PY.busy) return;
   PY.busy = true;
   var act = document.getElementById('pyAct'); if (act) act.innerHTML = pyActionsHtml();
-  var up = f.file ? uploadFiles({ files: [f.file] }, 'misc') : Promise.resolve([]);
+  var up = (f.file && !f.lineSlipId) ? uploadFiles({ files: [f.file] }, 'misc') : Promise.resolve([]);
   up.then(function(refs){
     return callApi('billPay.record', {
       room: f.room, payDate: f.payDate, amount: sat, channel: f.channel, accountId: f.channel === 'โอน' ? f.accountId : '',
-      slipRef: f.slipRef, slips: refs.map(function(r){ return r.url; }), note: f.note, confirm: confirm, replacesDocNo: f.replacesDocNo || '', payer: f.payer || '', payerTenancyId: f.payerTid || ''
+      slipRef: f.slipRef, slips: refs.map(function(r){ return r.url; }), note: f.note, confirm: confirm, replacesDocNo: f.replacesDocNo || '', payer: f.payer || '', payerTenancyId: f.payerTid || '', lineSlipId: f.lineSlipId || ''
     });
   }).then(function(res){
-    var p = res.payment;
-    PY.f = pyBlank(); PY.scanHtml = ''; PY.matches = null;
+    var p = res.payment, fromLine = !!f.lineSlipId;
+    PY.f = pyBlank(); PY.scanHtml = ''; PY.matches = null; PY.lineSlip = null;
+    if (fromLine) PY.tab = 'pend';
     if (p.docNo) {
       toast('ออกใบเสร็จ ' + p.docNo + ' แล้ว', 'ok');
       pyOpenReceipt(p.id);
@@ -286,12 +291,16 @@ function pyScanPicked(input){
   var file = input.files && input.files[0];
   input.value = '';
   if (!file) return;
+  pyScanFile(file, false);
+}
+/** อ่านรูปสลิป (QR + ตัวอักษร) แล้วกรอกฟอร์ม · fromLine = รูปจาก LINE (ไม่แนบซ้ำตอนบันทึก · ห้องใช้ตามที่ผู้เช่าผูกไว้) */
+function pyScanFile(file, fromLine){
   var out = document.getElementById('pyScanOut');
   if (file.size > OCR_MAX || !/^image\//.test(file.type || '')) {
     out.innerHTML = '<div class="ocr-box"><div class="hd">⚠️ ใช้รูปนี้ไม่ได้</div><div class="hint">รองรับรูปภาพไม่เกิน 8 MB</div></div>';
     return;
   }
-  PY.f.file = file;
+  if (!fromLine) PY.f.file = file;
   out.innerHTML = '<div class="ocr-box"><div class="hd"><span class="spin"></span> กำลังอ่านยอด วันที่ และ QR ในรูป…</div></div>';
   var ocrOn = !!(S.boot && S.boot.settings && S.boot.settings.ocrEnabled);
   var ocrP = ocrOn
@@ -314,7 +323,7 @@ function pyScanPicked(input){
     return Promise.all([dup, mt]).then(function(x){
       if (x[0] && x[0].length) msg.push('⚠️ สลิปนี้ซ้ำกับรายการเดิมใน "' + esc(x[0][0].label) + '" — ตรวจก่อนบันทึก');
       PY.matches = x[1] ? x[1].matches : null;
-      if (x[1] && x[1].auto) { f.room = x[1].auto.room; f.accountId = x[1].auto.roomAccountId || f.accountId; }
+      if (x[1] && x[1].auto && !f.lineSlipId) { f.room = x[1].auto.room; f.accountId = x[1].auto.roomAccountId || f.accountId; }
       PY.scanHtml = pyScanResultHtml(g, msg, x[1]);
       pyRerender();
     });
@@ -341,9 +350,9 @@ function pyScanResultHtml(g, msgs, m){
 /* ---------------- แท็บ รอตรวจ ---------------- */
 
 function pyPendHtml(){
-  var rows = pyPending();
-  if (!rows.length) return '<div class="empty">ไม่มีรายการรอตรวจ</div>';
-  return '<div class="bs-note warn mb12">ตรวจยอดในแอปธนาคารให้ตรงกับสลิปก่อนกดยืนยัน — ยืนยันแล้วจะตัดบิล ออกเลขใบเสร็จ และลงรายรับทันที</div>' +
+  var rows = pyPending(), line = pyLslHtml();
+  if (!rows.length) return line || '<div class="empty">ไม่มีรายการรอตรวจ</div>';
+  return line + '<div class="bs-note warn mb12">ตรวจยอดในแอปธนาคารให้ตรงกับสลิปก่อนกดยืนยัน — ยืนยันแล้วจะตัดบิล ออกเลขใบเสร็จ และลงรายรับทันที</div>' +
     '<div class="py-cards">' + rows.map(pyPendCard).join('') + '</div>';
 }
 function pyPendCard(p){
@@ -353,13 +362,83 @@ function pyPendCard(p){
     '<div class="py-card-h"><b>ห้อง ' + esc(p.room) + '</b> <span class="muted">' + esc(r ? r.tenant : '') + '</span><span class="sp py-amt-b">' + pySat(p.amount) + ' ฿</span></div>' +
     '<div class="py-meta">' + esc(thDate(p.payDate)) + ' · ' + esc(p.channel) + (p.slipRef ? ' · อ้างอิง ' + esc(p.slipRef) : '') + (p.note ? ' · ' + esc(p.note) : '') + '</div>' +
     (hit ? '<div class="py-meta ok">✅ ยอดตรงกับบิล ' + esc(hit.docNo) + ' (' + esc(hit.month) + ')</div>' : '<div class="py-meta warn">ยอดไม่ตรงกับบิลค้างใบใดเต็มใบ — จะตัดบิลเก่าสุดก่อน ส่วนเกินเป็นเครดิต</div>') +
-    (slip ? '<div class="py-slip">' + (th ? '<a href="' + esc(safeUrl(slip)) + '" target="_blank" rel="noopener"><img src="' + esc(th) + '" alt="สลิป" loading="lazy"></a>' : '<a href="' + esc(safeUrl(slip)) + '" target="_blank" rel="noopener">📎 เปิดรูปสลิป ↗</a>') + '</div>' : '<div class="py-meta muted">ไม่มีรูปสลิปแนบ</div>') +
+    (slip && /^LSL-/.test(String(slip)) ? '<div class="py-slip py-lsl-img" data-lsl="' + esc(slip) + '">⏳ กำลังโหลดรูป…</div>' : slip ? '<div class="py-slip">' + (th ? '<a href="' + esc(safeUrl(slip)) + '" target="_blank" rel="noopener"><img src="' + esc(th) + '" alt="สลิป" loading="lazy"></a>' : '<a href="' + esc(safeUrl(slip)) + '" target="_blank" rel="noopener">📎 เปิดรูปสลิป ↗</a>') + '</div>' : '<div class="py-meta muted">ไม่มีรูปสลิปแนบ</div>') +
     ((r && pyChoices(r, p).length > 1 && canEdit()) ? '<label class="py-f"><span>ชำระในนามผู้เช่า</span><select class="sel" id="pyPp-' + esc(p.id) + '">' + pyPayerOpts(pyChoices(r, p), pyPendKey(p, r)) + '</select></label>' : '') +
     (canEdit() ? '<div class="py-act"><button type="button" class="btn pri sm" onclick="pyConfirmPend(' + jsq(p.id) + ')">ยืนยัน</button> ' +
       '<button type="button" class="btn sm" onclick="pyEditPend(' + jsq(p.id) + ')">แก้ห้อง/ยอด</button> ' +
       '<button type="button" class="btn dgr sm" onclick="pyRejectPend(' + jsq(p.id) + ')">ปฏิเสธ</button></div>' : '') +
   '</div>';
 }
+/* ---------------- สลิปจาก LINE (เฟส 3e) ---------------- */
+
+function pyLslUrl(id){
+  if (!PYL.img[id]) PYL.img[id] = callApi('billFile.get', { id: id }).then(function(r){ return 'data:' + r.mime + ';base64,' + r.data; });
+  return PYL.img[id];
+}
+/** เติมรูปลงช่อง [data-lsl] (ดึงทีละรูปตอนจำเป็น ไม่ฝังรูปลงรายการ) */
+function pyLslHydrate(){
+  var els = document.querySelectorAll('[data-lsl]');
+  Array.prototype.forEach.call(els, function(el){
+    if (el.getAttribute('data-done')) return;
+    el.setAttribute('data-done', '1');
+    pyLslUrl(el.getAttribute('data-lsl')).then(function(u){
+      el.innerHTML = '<img src="' + esc(u) + '" alt="สลิปจาก LINE" title="กดเพื่อเปิดรูปเต็ม" onclick="pyLslBig(this)">';
+    }, function(e){ el.innerHTML = '<span class="py-meta warn">⚠️ เปิดรูปไม่ได้ — ' + esc((e && e.message) || '') + '</span>'; });
+  });
+}
+function pyLslBig(img){
+  fetch(img.src).then(function(r){ return r.blob(); }).then(function(b){ window.open(URL.createObjectURL(b), '_blank'); });
+}
+function pyLslList(){ return (PY.data && PY.data.lslips) || []; }
+function pyLslById(id){ return pyLslList().filter(function(s){ return s.id === id; })[0] || null; }
+function pyLslHtml(){
+  var L = pyLslList();
+  if (!L.length) return '';
+  return '<div class="py-lsl-box" id="pyLsl"><div class="bs-note mb12">📲 <b>สลิปจาก LINE รอตรวจ (' + L.length + ')</b> — ผู้เช่าส่งรูปมาทาง LINE · กด "เปิดตรวจ" ระบบจะอ่านยอด/เลขอ้างอิงให้ แล้วบันทึกเป็น "รอตรวจ" (ยืนยันรับเงินเองเหมือนเดิม)</div>' +
+    '<div class="py-cards">' + L.map(pyLslCard).join('') + '</div></div>';
+}
+function pyLslCard(s){
+  var ed = canEdit();
+  return '<div class="py-card" id="pyl-' + esc(s.id) + '">' +
+    '<div class="py-card-h"><b>ห้อง ' + esc(s.room) + '</b> <span class="muted">' + esc(s.name || '') + '</span><span class="sp py-meta">' + esc(s.at) + '</span></div>' +
+    (s.blobId ? '<div class="py-slip py-lsl-img" data-lsl="' + esc(s.blobId) + '">⏳ กำลังโหลดรูป…</div>' : '<div class="py-meta warn">⚠️ ' + esc(s.note || 'ดึงรูปไม่สำเร็จ') + '</div>') +
+    (ed ? '<div class="py-act">' + (s.blobId ? '<button type="button" class="btn pri sm" onclick="pyLslOpen(' + jsq(s.id) + ')">เปิดตรวจ</button> ' : '<button type="button" class="btn pri sm" onclick="pyLslRetry(' + jsq(s.id) + ')">ดึงรูปใหม่</button> ') +
+      '<button type="button" class="btn dgr sm" onclick="pyLslReject(' + jsq(s.id) + ')">ไม่ใช่สลิป</button></div>' : '') +
+  '</div>';
+}
+function pyLslBanner(){
+  var s = PY.lineSlip || pyLslById(PY.f.lineSlipId);
+  return '<div class="bs-note" id="pyLslNote">📲 สลิปจาก LINE · ห้อง <b>' + esc(s ? s.room : PY.f.room) + '</b>' + (s && s.name ? ' · ' + esc(s.name) : '') +
+    ' <button type="button" class="btn sm" onclick="pyLslClose()">ปิดฟอร์มนี้</button>' +
+    (s && s.blobId ? '<div class="py-slip py-lsl-img mt8" data-lsl="' + esc(s.blobId) + '">⏳ กำลังโหลดรูป…</div>' : '') + '</div>';
+}
+function pyLslOpen(id){
+  var s = pyLslById(id);
+  if (!s || !s.blobId) return;
+  PY.f = pyBlank(); PY.f.lineSlipId = id; PY.f.room = String(s.room); PY.f.channel = 'โอน'; PY.f.scanned = true;
+  PY.f.accountId = pyDefaultAccount(PY.f.room);
+  PY.lineSlip = s; PY.scanHtml = ''; PY.matches = null; PY.tab = 'pay';
+  pyRerender(); window.scrollTo(0, 0);
+  pyLslUrl(s.blobId).then(function(u){ return fetch(u).then(function(r){ return r.blob(); }); }).then(function(b){
+    pyScanFile(new File([b], 'line-slip', { type: b.type || 'image/jpeg' }), true);
+  }).catch(function(e){ toast('เปิดรูปสลิปไม่ได้: ' + ((e && e.message) || e), 'err'); });
+}
+function pyLslClose(){
+  PY.f = pyBlank(); PY.scanHtml = ''; PY.matches = null; PY.lineSlip = null; PY.tab = 'pend';
+  pyRerender();
+}
+function pyLslReject(id){
+  var s = pyLslById(id); if (!s) return;
+  confirmAction('ปิดรายการนี้เป็น "ไม่ใช่สลิป" ใช่ไหม? รูปจะถูกลบทิ้ง', function(){
+    callApi('line.slip.reject', { id: id }).then(function(){ toast('ปิดรายการแล้ว', 'ok'); return pyReload(); })
+      .catch(function(e){ toast(e.message || e, 'err'); });
+  });
+}
+function pyLslRetry(id){
+  callApi('line.slip.retry', { id: id }).then(function(){ toast('ดึงรูปสำเร็จ', 'ok'); return pyReload(); })
+    .catch(function(e){ toast(e.message || e, 'err'); return pyReload(); });
+}
+
 function pyPendById(id){ return pyPending().filter(function(p){ return p.id === id; })[0] || null; }
 
 function pyConfirmPend(id){

@@ -30,7 +30,7 @@ ${indent(body)}
 
 /* ---------- หน้าเว็บหลัก: รวม src/ui แบบเดียวกับ build/bundle.js ---------- */
 let html = read(path.join(SRC, 'ui', 'Index.html'));
-['Style', 'App', 'Auth', 'Views', 'Settings', 'Forms', 'BillSettings', 'Meters', 'Invoices', 'InvoiceDoc', 'Payments', 'Reports', 'HorgaAccounts', 'HorgaImport', 'Tenants', 'Contract', 'RoomCondition', 'MoveInWizard', 'Booking'].forEach(name => {
+['Style', 'App', 'Auth', 'Views', 'Settings', 'Forms', 'BillSettings', 'Meters', 'Invoices', 'DocRender', 'InvoiceDoc', 'Payments', 'Reports', 'HorgaAccounts', 'HorgaImport', 'Tenants', 'Contract', 'RoomCondition', 'MoveInWizard', 'Booking'].forEach(name => {
   const tag = new RegExp(`<\\?!=\\s*include\\('ui/${name}'\\);?\\s*\\?>`);
   if (!tag.test(html)) throw new Error('ไม่พบจุดแทรก ui/' + name);
   html = html.replace(tag, () => read(path.join(SRC, 'ui', name + '.html')).trimEnd());
@@ -88,6 +88,16 @@ assets += 'export const ASSETS = {\n';
 assets += '  index: ' + JSON.stringify(html) + ',\n';
 assets += '  rentIndex: ' + JSON.stringify(rentHtml) + ',\n';
 assets += '  signHtml: ' + JSON.stringify(read(path.join(SRC, 'ui', 'Sign.html'))) + ',\n';
+{   // หน้าดูเอกสารสาธารณะ /d/<token>: แทรก CSS ของใบแจ้งหนี้ (Style.html) + ตัววาด (DocRender.html) ให้ — แหล่งเดียวกับหน้าเว็บหลัก
+  const style = read(path.join(SRC, 'ui', 'Style.html'));
+  const a = style.indexOf('/*@idoc-sheet-css:begin*/'), b = style.indexOf('/*@idoc-sheet-css:end*/');
+  if (a < 0 || b < 0) throw new Error('ไม่พบตัวคั่น CSS ใบแจ้งหนี้ใน Style.html');
+  const render = read(path.join(SRC, 'ui', 'DocRender.html')).replace(/^\s*<script>/, '').replace(/<\/script>\s*$/, '');
+  let page = read(path.join(SRC, 'ui', 'DocPublic.html'));
+  if (page.indexOf('/*@DOC_CSS@*/') < 0 || page.indexOf('/*@DOC_JS@*/') < 0) throw new Error('DocPublic.html ไม่มีจุดแทรก');
+  page = page.replace('/*@DOC_CSS@*/', () => style.slice(a, b)).replace('/*@DOC_JS@*/', () => render);
+  assets += '  docHtml: ' + JSON.stringify(page) + ',\n';
+}
 assets += '  setup: ' + JSON.stringify(read(path.join(WEB, 'setup.html'))) + ',\n';
 assets += '  files: {\n';
 Object.keys(files).forEach(p => {

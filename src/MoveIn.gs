@@ -343,6 +343,7 @@ function moveInCancel_(p) {
       try { updateRow_(SHEETS.TENANCIES, tnY._row, Object.assign({}, findRow_(SHEETS.TENANCIES, row.tenancyId), { depositSatang: moveInTransferDeposit_(tnY.id) })); } catch (e4) { console.error('moveIn deposit resync -> ' + e4); }
     }
   }
+  try { docLinksRevokeRef_(row.id); } catch (eDl) { console.error('docLinks revoke -> ' + eDl); }      // ยกเลิกเอกสาร → ลิงก์ดูเอกสารทางสาธารณะเลิกใช้ทันที
   logActivity_('ยกเลิกใบ ' + row.kind, row.room, (row.docNo || row.id) + ' · ' + reason);
   return { receipt: moveInView_(saved, true) };
 }

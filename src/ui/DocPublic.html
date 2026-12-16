@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>ใบแจ้งหนี้</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;background:#eef1f5;font-family:'Sarabun','IBM Plex Sans Thai','Noto Sans Thai',sans-serif;color:#1f2733}
+.dp-bar{position:sticky;top:0;z-index:5;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;background:#1f2a44;color:#fff}
+.dp-bar b{font-size:15px}
+.dp-btn{border:0;border-radius:8px;padding:8px 14px;background:#fff;color:#1f2a44;font-size:14px;font-weight:600;cursor:pointer}
+.dp-body{padding:12px 8px 40px;overflow:hidden}
+.dp-msg{max-width:420px;margin:60px auto;padding:24px;background:#fff;border-radius:12px;text-align:center;font-size:16px;line-height:1.6;box-shadow:0 2px 12px rgba(0,0,0,.1)}
+.dp-note{max-width:794px;margin:0 auto 8px;font-size:12.5px;color:#5b6573;text-align:center}
+.dp-sheets{display:flex;flex-direction:column;align-items:center;gap:12px}
+/*@DOC_CSS@*/
+@media print{
+  html,body{background:#fff}
+  .dp-bar,.dp-note{display:none!important}
+  .dp-body{padding:0;overflow:visible}
+  .dp-sheets{display:block}
+  .idoc-sheet{zoom:1!important;box-shadow:none;margin:0;break-after:page;page-break-after:always}
+  .idoc-sheet:last-child{break-after:auto;page-break-after:auto}
+  @page{size:A4;margin:0}
+}
+</style>
+</head>
+<body>
+<div class="dp-bar"><b id="dpTitle">ใบแจ้งหนี้</b><button class="dp-btn" id="dpPrint" type="button" style="display:none" onclick="window.print()">พิมพ์ / บันทึกเป็น PDF</button></div>
+<div class="dp-body" id="dpBody"><div class="dp-msg">กำลังโหลด…</div></div>
+<script>
+/* หน้าดูเอกสารสาธารณะ /d/<token> — ขอข้อมูลเอกสารฉบับเดียวด้วย token ผ่าน POST /d/api (doc.view) แล้ววาดด้วยตัววาดเดียวกับหน้าเว็บหลัก (DocRender) */
+var IDOC = { data: { header: {} }, imgsDone: {} };
+var TH_MON = ['ม.ค.','ก.พ.','มี.ค.','เม.ย.','พ.ค.','มิ.ย.','ก.ค.','ส.ค.','ก.ย.','ต.ค.','พ.ย.','ธ.ค.'];
+function esc(s){ return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;'); }
+function money(n, dec){ return (Number(n || 0)).toLocaleString('th-TH', { minimumFractionDigits: dec || 0, maximumFractionDigits: dec || 0 }); }
+function ivDateLabel(iso){
+  var p = String(iso || '').split('-');
+  if (p.length !== 3) return '';
+  return Number(p[2]) + ' ' + TH_MON[Number(p[1]) - 1] + ' ' + (Number(p[0]) + 543);
+}
+function ivMonthLabel(m){ var p = String(m || '').split('-'); return p.length === 2 ? TH_MON[Number(p[1]) - 1] + ' ' + (Number(p[0]) + 543) : String(m || ''); }
+function idocImgNow(id){ return (id && IDOC.imgsDone && IDOC.imgsDone[id]) || ''; }
+function idocId(b){ return b.key || b.room; }
+/*@DOC_JS@*/
+function dpDead(msg){
+  document.getElementById('dpBody').innerHTML = '<div class="dp-msg">' + esc(msg || 'ลิงก์นี้ใช้ไม่ได้แล้ว') + '<br><span style="font-size:13px;color:#5b6573">หากต้องการใบแจ้งหนี้ กรุณาติดต่อเจ้าของหอพัก</span></div>';
+  document.getElementById('dpPrint').style.display = 'none';
+}
+function dpFit(){
+  var body = document.getElementById('dpBody'), z = Math.min(1, Math.max(0.3, (body.clientWidth - 16) / 794));
+  Array.prototype.forEach.call(body.querySelectorAll('.idoc-sheet'), function(el){ el.style.zoom = z; });
+}
+function dpShow(d){
+  IDOC.data.header = d.header || {};
+  IDOC.imgsDone = d.images || {};
+  var b = d.bill;
+  b.key = b.room;
+  document.getElementById('dpTitle').textContent = 'ใบแจ้งหนี้ ห้อง ' + b.room + (b.docNo ? ' · ' + b.docNo : '');
+  document.title = 'ใบแจ้งหนี้ ' + (b.docNo || '');
+  document.getElementById('dpBody').innerHTML = '<div class="dp-note">ปรับขนาดให้พอดีหน้าจอ — กด "พิมพ์ / บันทึกเป็น PDF" เพื่อเก็บไว้</div><div class="dp-sheets">' + idocSheetHtml(b) + '</div>';
+  document.getElementById('dpPrint').style.display = '';
+  dpFit();
+}
+window.addEventListener('resize', function(){ if (document.querySelector('.idoc-sheet')) dpFit(); });
+(function(){
+  var m = /^\/d\/([A-Za-z0-9]{1,64})$/.exec(location.pathname);
+  if (!m) { dpDead(); return; }
+  fetch('/d/api', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'doc.view', token: m[1] }), credentials: 'omit', referrerPolicy: 'no-referrer' })
+    .then(function(r){ return r.json().catch(function(){ return null; }).then(function(j){ return { status: r.status, j: j }; }); })
+    .then(function(x){
+      if (x.j && x.j.ok && x.j.data && x.j.data.bill) dpShow(x.j.data);
+      else dpDead(x.status === 429 ? (x.j && x.j.error) : '');
+    })
+    .catch(function(){ dpDead('เปิดเอกสารไม่สำเร็จ ลองใหม่อีกครั้ง'); });
+})();
+</script>
+</body>
+</html>

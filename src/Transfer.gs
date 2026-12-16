@@ -902,6 +902,8 @@ function transferChainHistory_(tn) {
 function transferDropNew_(newId, forceEnd, by) {
   var c = findRow_(SHEETS.TENANCIES, String(newId));
   if (!c) return;
+  // ลิงก์ LINE + รหัสผูกที่ผูกไว้กับการเข้าพักใหม่ ต้องกลับไปอยู่กับการเข้าพักเดิม (ไม่งั้นผู้เช่าไม่ได้รับข้อความ)
+  if (c.movedFromTenancyId) { try { lineRepoint_(String(newId), String(c.movedFromTenancyId)); } catch (eL) { console.error('line repoint -> ' + eL); } }
   var numbered = moveOutRows_().some(function (r) { return String(r.tenancyId) === String(newId) && r.docNo; });
   if (!forceEnd && !numbered) deleteRow_(SHEETS.TENANCIES, c._row, c);
   else {

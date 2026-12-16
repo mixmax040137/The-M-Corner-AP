@@ -13,7 +13,7 @@ const SRC = path.join(ROOT, 'src');
 const GS_ORDER = ['Config.gs','Util.gs','Setup.gs','Users.gs','Auth.gs','Settings.gs','Drive.gs','Ocr.gs',
                   'Seed.gs','Finance.gs','Migrate.gs',
                   'Backup.gs','Debt.gs','Purchase.gs','Maintenance.gs','Building.gs',
-                  'Dashboard.gs','BillCalc.gs','BillSettings.gs','BillMeterCalc.gs','BillMeters.gs','BillInvoices.gs','BillPayments.gs','BillReport.gs','BillPromptPay.gs','BillDoc.gs','HorgaImport.gs','Tenancy.gs','Contract.gs','Booking.gs','BookingCalendar.gs','MoveIn.gs','MoveOut.gs','Transfer.gs','MoveInWizard.gs','RoomCondition.gs','TenantDocs.gs','Sign.gs','Api.gs','Sync.gs','Notify.gs','Web.gs'];
+                  'Dashboard.gs','BillCalc.gs','BillSettings.gs','BillMeterCalc.gs','BillMeters.gs','BillInvoices.gs','BillPayments.gs','BillReport.gs','BillPromptPay.gs','BillDoc.gs','HorgaImport.gs','Tenancy.gs','Contract.gs','Booking.gs','BookingCalendar.gs','MoveIn.gs','MoveOut.gs','Transfer.gs','MoveInWizard.gs','RoomCondition.gs','TenantDocs.gs','Sign.gs','Line.gs','LineDoc.gs','Api.gs','Sync.gs','Notify.gs','Web.gs'];
 
 const read = p => fs.readFileSync(p, 'utf8');
 const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
@@ -39,7 +39,7 @@ GS_ORDER.forEach(f => {
 let html = read(path.join(SRC, 'ui', 'Index.html'));
 [['Style','ui/Style.html'], ['App','ui/App.html'], ['Auth','ui/Auth.html'],
  ['Views','ui/Views.html'], ['Settings','ui/Settings.html'], ['Forms','ui/Forms.html'],
- ['BillSettings','ui/BillSettings.html'], ['Meters','ui/Meters.html'], ['Invoices','ui/Invoices.html'], ['InvoiceDoc','ui/InvoiceDoc.html'], ['Payments','ui/Payments.html'], ['Reports','ui/Reports.html'], ['HorgaAccounts','ui/HorgaAccounts.html'], ['HorgaImport','ui/HorgaImport.html'], ['Tenants','ui/Tenants.html'], ['Contract','ui/Contract.html'], ['RoomCondition','ui/RoomCondition.html'], ['MoveInWizard','ui/MoveInWizard.html'], ['Booking','ui/Booking.html']]
+ ['BillSettings','ui/BillSettings.html'], ['Meters','ui/Meters.html'], ['Invoices','ui/Invoices.html'], ['DocRender','ui/DocRender.html'], ['InvoiceDoc','ui/InvoiceDoc.html'], ['Payments','ui/Payments.html'], ['Reports','ui/Reports.html'], ['HorgaAccounts','ui/HorgaAccounts.html'], ['HorgaImport','ui/HorgaImport.html'], ['Tenants','ui/Tenants.html'], ['Contract','ui/Contract.html'], ['RoomCondition','ui/RoomCondition.html'], ['MoveInWizard','ui/MoveInWizard.html'], ['Booking','ui/Booking.html']]
   .forEach(([name, rel]) => {
     const tag = new RegExp(`<\\?!=\\s*include\\('ui/${name}'\\);?\\s*\\?>`);
     if (!tag.test(html)) throw new Error('ไม่พบจุดแทรก ui/' + name + ' ใน Index.html');
@@ -55,7 +55,7 @@ if (/include\(/.test(html)) throw new Error('ยังมี include() ตกค
 ----------------------------------------------------- */
 {
   const seen = {}, dup = [];
-  ['App', 'Auth', 'Views', 'Settings', 'Forms', 'BillSettings', 'Meters', 'Invoices', 'InvoiceDoc', 'Payments', 'Reports', 'HorgaAccounts', 'HorgaImport', 'Tenants'].forEach(name => {
+  ['App', 'Auth', 'Views', 'Settings', 'Forms', 'BillSettings', 'Meters', 'Invoices', 'DocRender', 'InvoiceDoc', 'Payments', 'Reports', 'HorgaAccounts', 'HorgaImport', 'Tenants'].forEach(name => {
     const src = read(path.join(SRC, 'ui', name + '.html'));
     const re = /^function\s+([A-Za-z_$][\w$]*)\s*\(/gm;
     let m;
@@ -101,7 +101,7 @@ if (/include\(/.test(html)) throw new Error('ยังมี include() ตกค
   const api = read(path.join(SRC, 'Api.gs'));
   const block = api.slice(api.indexOf('schema: {'), api.indexOf('settings: {'));
   const keys = new Set([...block.matchAll(/^\s*(\w+):/gm)].map(m => m[1]));
-  const all = ['App', 'Auth', 'Views', 'Settings', 'Forms', 'BillSettings', 'Meters', 'Invoices', 'InvoiceDoc']
+  const all = ['App', 'Auth', 'Views', 'Settings', 'Forms', 'BillSettings', 'Meters', 'Invoices', 'DocRender', 'InvoiceDoc']
     .map(n => read(path.join(SRC, 'ui', n + '.html'))).join('\n');
   const bad = [...new Set([...all.matchAll(/opt\('([^']+)'\)/g)].map(m => m[1]))]
     .filter(k => !keys.has(k));
@@ -115,7 +115,7 @@ if (/include\(/.test(html)) throw new Error('ยังมี include() ตกค
    ซึ่งเป็นปุ่มที่ผู้ใช้กดจริงในตาราง
 ----------------------------------------------------------- */
 {
-  const all = ['App', 'Auth', 'Views', 'Settings', 'Forms', 'BillSettings', 'Meters', 'Invoices', 'InvoiceDoc']
+  const all = ['App', 'Auth', 'Views', 'Settings', 'Forms', 'BillSettings', 'Meters', 'Invoices', 'DocRender', 'InvoiceDoc']
     .map(n => read(path.join(SRC, 'ui', n + '.html'))).join('\n');
   const declared = new Set();
   let m;

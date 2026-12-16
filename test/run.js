@@ -6,7 +6,7 @@ const SRC = path.join(__dirname, '..', 'src');
 const order = ['Config.gs','Util.gs','Setup.gs','Users.gs','Auth.gs','Settings.gs','Drive.gs','Ocr.gs',
                'Seed.gs','Finance.gs','Backup.gs','Migrate.gs',
                'Debt.gs','Purchase.gs','Maintenance.gs','Building.gs','Dashboard.gs',
-               'BillCalc.gs','BillSettings.gs','BillMeterCalc.gs','BillMeters.gs','BillInvoices.gs','BillPayments.gs','BillReport.gs','BillPromptPay.gs','BillDoc.gs','HorgaImport.gs','Tenancy.gs','Contract.gs','Booking.gs','BookingCalendar.gs','MoveIn.gs','MoveOut.gs','Transfer.gs','MoveInWizard.gs','RoomCondition.gs','TenantDocs.gs','Sign.gs','Api.gs','Sync.gs','Web.gs','Notify.gs'];
+               'BillCalc.gs','BillSettings.gs','BillMeterCalc.gs','BillMeters.gs','BillInvoices.gs','BillPayments.gs','BillReport.gs','BillPromptPay.gs','BillDoc.gs','HorgaImport.gs','Tenancy.gs','Contract.gs','Booking.gs','BookingCalendar.gs','MoveIn.gs','MoveOut.gs','Transfer.gs','MoveInWizard.gs','RoomCondition.gs','TenantDocs.gs','Sign.gs','Line.gs','LineDoc.gs','Api.gs','Sync.gs','Web.gs','Notify.gs'];
 order.forEach(f => vm.runInThisContext(fs.readFileSync(path.join(SRC, f), 'utf8'), { filename: f }));
 
 let pass = 0, fail = 0;
@@ -40,7 +40,7 @@ check('ทะเบียนห้อง 24 แถว', readRows_(SHEETS.ROOMS).
 check('setupSystem ซ้ำไม่สร้างห้องเกิน', (setupSystem(), readRows_(SHEETS.ROOMS).length), 24);
 
 console.log('\n── 2b. ตาราง Bill เก็บบน Cloudflare อย่างเดียว ──');
-check('BILL_SHEETS มี 22 ตาราง', BILL_SHEETS.length, 22);
+check('BILL_SHEETS มี 27 ตาราง', BILL_SHEETS.length, 27);
 check('ตาราง Bill ไม่ซิงก์', BILL_SHEETS.every(n => !syncable_(n)), true);
 check('Apps Script ไม่สร้างตาราง Bill', BILL_SHEETS.some(n => !!SpreadsheetApp.getActiveSpreadsheet().getSheetByName(n)), false);
 check('ส่งออกให้อีกฝั่งไม่มีตาราง Bill', BILL_SHEETS.some(n => n in syncExport_().sheets), false);
@@ -458,7 +458,7 @@ check('api bootstrap สำเร็จ', boot.ok, true);
 check('bootstrap ส่ง 24 ห้อง', boot.data.rooms.length, 24);
 check('bootstrap ส่งตัวเลือกหมวดหมู่', boot.data.schema.purchaseCategories.length > 5, true);
 check('api คำสั่งผิดคืน error', api('ไม่มีจริง').ok, false);
-check("api ทุก route เรียกได้", Object.keys(API_ROUTES).length, 185);
+check("api ทุก route เรียกได้", Object.keys(API_ROUTES).length, 207);
 
 console.log('\n── 10. รายรับ-รายจ่ายรายเดือน ──');
 check('นำเข้า 32 รายการ', readRows_(SHEETS.FINANCE).length, 32);
@@ -3546,7 +3546,7 @@ onCloudflare_ = () => true;
       check('จ่ายครบ: ไม่มี QR ทุกชนิด · ข้อความ "ชำระแล้ว" · คงเหลือ 0', [b2.pay.qr, b2.pay.qrImage, b2.pay.placeholder, b2.paidSatang, b2.remainingSatang, b2.total], [null, '', 'ชำระแล้ว', 100000, 0, 100000]);
       check('ใบเสร็จรอตรวจ (ยังไม่ยืนยัน) ไม่ลดยอด QR', (() => { bs('billPay.cancel', { id: p2.data.payment.id, reason: 'ทดสอบ QR ยกเลิก' }); const pp = pay(70000, '2026-11-07', false); const b = D(); return [b.remainingSatang, JSON.stringify(b.pay.qr.matrix) === qrFor(70000), pp.data.payment.status]; })(), [70000, true, 'รอตรวจ']);
       bs('billPay.reject', { id: readRows_(SHEETS.BILL_PAYMENTS).filter(r => r.status === 'รอตรวจ' && r.room === ROOM)[0].id, reason: 'ล้างทดสอบ QR' });
-      const ui = fs.readFileSync(path.join(__dirname, '..', 'src', 'ui', 'InvoiceDoc.html'), 'utf8');
+      const ui = fs.readFileSync(path.join(__dirname, '..', 'src', 'ui', 'InvoiceDoc.html'), 'utf8') + fs.readFileSync(path.join(__dirname, '..', 'src', 'ui', 'DocRender.html'), 'utf8');
       check('หน้าบิล A4 + รูปมือถือ/LINE ใช้ยอดคงเหลือ (remainingSatang) และแสดงชำระแล้ว', [/remainingSatang/.test(ui), /คงเหลือที่ต้องชำระ/.test(ui), /ชำระแล้ว/.test(ui), (ui.match(/b\.paidSatang > 0/g) || []).length >= 3], [true, true, true, true]);
       // ---- 3. Finance ของใบเสร็จถูกแก้/ลบนอกระบบ → เตือน ไม่ปฏิเสธ ----
       const rc = readRows_(SHEETS.BILL_PAYMENTS).filter(r => r.id === p1.data.payment.id)[0];

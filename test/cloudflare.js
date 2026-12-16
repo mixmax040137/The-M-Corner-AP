@@ -62,9 +62,45 @@ gas.UrlFetchApp = {
   }
 };
 
+// LINE ปลอม: api.line.me / api-data.line.me (ห้ามยิงของจริงเด็ดขาด) — บันทึกทุกคำขอ จำลอง 4xx/5xx/429 ได้
+const line = { calls: [], secret: '0123456789abcdef0123456789abcdef', token: 'FAKE_LINE_TOKEN_' + 'a'.repeat(60), pushMode: 'ok', usage: 12, quotaDown: false, quotaType: 'limited', webhookTestFail: false, profileName: 'ผู้ดูแลทดสอบ' };
+function lineMock(url, init) {
+  const u = new URL(String(url)), method = (init && init.method) || 'GET', h = Object.assign({}, init && init.headers);
+  const auth = String(h.Authorization || h.authorization || '');
+  const body = init && init.body ? JSON.parse(init.body) : null;
+  line.calls.push({ host: u.host, path: u.pathname, method, auth, body, retryKey: h['X-Line-Retry-Key'] || '' });
+  const out = (status, obj) => new Response(JSON.stringify(obj || {}), { status, headers: { 'Content-Type': 'application/json' } });
+  if (auth !== 'Bearer ' + line.token) return out(401, { message: 'Authentication failed. Confirm that the access token in the authorization header is valid.' });
+  const p = u.pathname;
+  if (p === '/v2/bot/info') return out(200, { userId: 'Ubotfake00000000000000000000000000', basicId: '@mcornertest', displayName: 'M Corner Test', chatMode: 'chat' });
+  if (p === '/v2/bot/message/quota') return line.quotaDown ? out(500, { message: 'down' }) : out(200, line.quotaType === 'none' ? { type: 'none' } : { type: 'limited', value: 300 });
+  if (p === '/v2/bot/message/quota/consumption') return line.quotaDown ? out(500, { message: 'down' }) : out(200, { totalUsage: line.usage });
+  if (p === '/v2/bot/channel/webhook/endpoint') return out(200, {});
+  if (p === '/v2/bot/channel/webhook/test') return out(200, line.webhookTestFail ? { success: false, timestamp: '2026-12-16T00:00:00Z', statusCode: 404, reason: 'COULD_NOT_CONNECT', detail: '404' } : { success: true, timestamp: '2026-12-16T00:00:00Z', statusCode: 200, reason: 'OK', detail: '200' });
+  if (p.indexOf('/v2/bot/profile/') === 0) return out(200, { userId: p.slice(16), displayName: line.profileName });
+  if (/^\/v2\/bot\/message\/\d+\/content$/.test(p)) {      // ดึงรูปที่ผู้เช่าส่งมา (3e) — line.content ตั้งโหมด/ชนิด/ไบต์ได้
+    const c = line.content || { mode: 'fail' };
+    if (c.mode === 'fail') return out(404, { message: 'not found' });
+    if (c.mode === 'big') {                                     // สตรีมเกิน 10 MB ไม่มี content-length
+      let n = 0; const chunk = new Uint8Array(1024 * 1024).fill(7);
+      return new Response(new ReadableStream({ pull(ctl) { if (n++ > 11) ctl.close(); else ctl.enqueue(chunk); } }), { status: 200, headers: { 'Content-Type': c.mime || 'image/jpeg' } });
+    }
+    return new Response(c.bytes, { status: 200, headers: { 'Content-Type': c.mime } });
+  }
+  if (p === '/v2/bot/message/reply') return out(200, {});
+  if (p === '/v2/bot/message/push') {
+    if (line.pushMode === 'ok') return out(200, { sentMessages: [{ id: 'sm1' }] });
+    if (line.pushMode === '429m') return out(429, { message: 'You have reached your monthly limit.' });
+    const code = { '400': 400, '401': 401, '409': 409, '429': 429, '500': 500 }[line.pushMode] || 500;
+    return out(code, { message: 'mock ' + code });
+  }
+  return out(404, { message: 'not found' });
+}
+
 // Cloudflare → Apps Script: fetch ไปที่ /exec = doPost
 const realFetch = global.fetch;
 global.fetch = async (url, init) => {
+  if (/^https:\/\/api(-data)?\.line\.me\//.test(String(url))) return lineMock(url, init);
   if (String(url) === GAS_URL || String(url) === GAS_URL2) {
     net.gasCalls++;
     if (net.gasDown) throw new TypeError('fetch failed');
@@ -1274,7 +1310,7 @@ function makeCtx(db) {
       await pg.click('#nav-billSettings', { timeout: 5000 }).catch(() => {});
       const opened = await pg.waitForSelector('#view .bs-tabs', { timeout: 15000 }).then(() => true, () => false);
       check(name + ': กดเมนู "ตั้งค่าหอพัก" แล้วเห็นแถบแท็บ', [opened, await pg.innerText('#pageTitle')], [true, 'ตั้งค่าหอพัก']);
-      check(name + ': ตั้งค่าหอพัก — ลำดับแท็บเหมือน Horga', await pg.$$eval('#bsTabs .bs-tab', e => e.map(x => x.innerText.trim())), ['ข้อมูลหอพัก', 'บิล', 'ค่าน้ำ-ค่าไฟ', 'ค่าเช่าห้อง', 'ค่าบริการ-ส่วนลด', 'ค่าปรับ', 'บัญชีธนาคาร', 'บิลไฟ-ประปา', 'สัญญาเช่า']);
+      check(name + ': ตั้งค่าหอพัก — ลำดับแท็บเหมือน Horga', await pg.$$eval('#bsTabs .bs-tab', e => e.map(x => x.innerText.trim())), ['ข้อมูลหอพัก', 'บิล', 'ค่าน้ำ-ค่าไฟ', 'ค่าเช่าห้อง', 'ค่าบริการ-ส่วนลด', 'ค่าปรับ', 'บัญชีธนาคาร', 'บิลไฟ-ประปา', 'LINE OA', 'สัญญาเช่า']);
       check(name + ': ตั้งค่าหอพัก — "ข้อมูลหอพัก" มีวันทำบิล/วันสิ้นสุดชำระ · แท็บ "บิล" มีผู้ออกบิล/เลข Horga', [await pg.$$eval('#view dt', e => e.map(x => x.innerText)).then(a => a.some(t => /วันทำบิล/.test(t)) && a.some(t => /วันสิ้นสุดชำระ/.test(t))), await (async () => { await pg.click('.bs-tab[data-bs-tab="bill"]'); return pg.$$eval('#view dt', e => e.map(x => x.innerText)).then(a => a.some(t => /ชื่อที่แสดงบนบิล/.test(t)) && a.some(t => /Horga/.test(t))); })()], [true, true]);
       await pg.click('.bs-tab[data-bs-tab="info"]').catch(() => {});
       await pg.click('.bs-tab[data-bs-tab="rent"]').catch(() => {});
@@ -2957,7 +2993,7 @@ function makeCtx(db) {
         await mp.waitForFunction(() => !document.getElementById('tnrNew'), null, { timeout: 15000 }).catch(() => {});
         check(name + ': 2a — บันทึกผู้เข้าพัก 512: สร้างแล้ว ผังห้องเป็นมีผู้เช่า', [cf.app.readRows('Tenancies').filter(r => r.room === '512' && r.status === 'active').length, cf.app.readRows('Rooms').filter(r => r.room === '512')[0].status], [1, 'มีผู้เช่า']);
         // ADMIN: บันทึกวันย้ายออก (512)
-        await mp.evaluate(() => openRoom('512', 'contract')); await mp.waitForSelector('#tnrEnd', { timeout: 15000 }).catch(() => {});
+        await mp.evaluate(() => openRoom('512', 'contract')); await mp.waitForSelector('#tnrEnd', { state: 'visible', timeout: 15000 }).catch(() => {});
         await mp.click('#tnrEnd'); await mp.waitForSelector('#f_moveOutDate', { timeout: 5000 }).catch(() => {});
         await mp.fill('#f_moveOutDate', dIso(0)); await mp.click('#tnfSave');
         await mp.waitForFunction(() => !document.getElementById('tnrEnd'), null, { timeout: 15000 }).catch(() => {});
@@ -3123,6 +3159,7 @@ function makeCtx(db) {
             const bkRow = bks().filter(b => String(b.room) === String(MR) && b.status === 'จอง')[0] || {};
             const rbRow = cf.app.readRows('MoveInReceipts').filter(r => r.bookingId === bkRow.id && r.kind === 'RB')[0] || {};
             check(name + ' 360px: 2d — บันทึกการจองจากฟอร์ม: มีการจอง · ร่างใบ RB 500 บาท', [bkRow.expectedMoveIn, Number(bkRow.feeSatang), rbRow.status, Number(rbRow.amountSatang)], [dIso(5), 50000, 'รอชำระ', 50000]);
+            await mp.waitForSelector('#bkCal .bk-b', { timeout: 8000 }).catch(() => {});
             check(name + ' 360px: 2d — ปฏิทิน: วันเข้าพักที่จองขึ้นช่องสีจอง', (await mp.$$eval('#bkCal .bk-b', e => e.length)) > 0, true);
             await mp.evaluate(id => bkOpen(id), bkRow.id); await mp.waitForSelector('#bkRbConfirm', { timeout: 15000 }).catch(() => {});
             check(name + ' 360px: 2d — รายละเอียดการจอง: ปุ่มรับค่าจอง · แก้ไข · เข้าพักรายเดือน · ยกเลิกการจอง · ไม่ล้นจอ',
@@ -3244,6 +3281,54 @@ function makeCtx(db) {
           await mp.setViewportSize(wvp || vp2);
         }
 
+        // เฟส 3a: แท็บ LINE OA ในตั้งค่าหอพัก (ผู้ดูแล)
+        await mp.evaluate(() => go('billSettings')); await mp.waitForFunction(() => S.page === 'billSettings' && typeof BS !== 'undefined' && BS.data && document.querySelector('#view .bs-tab[data-bs-tab="line"]'), null, { timeout: 45000 }).catch(() => {});
+        await mp.evaluate(() => bsTab('line')); await mp.waitForSelector('#bsLnBody .bs-kv', { timeout: 15000 }).catch(() => {});
+        const lnTxt = await mp.innerText('#bsLnBody').catch(() => '');
+        check(name + ': 3a — แท็บ LINE OA: ยังไม่ได้เชื่อม · มีปุ่มตั้ง secret/token · แม่แบบข้อความ 13 ชุด · ไม่มีคำว่า Horga', [/ยังไม่ได้เชื่อม/.test(lnTxt), (await mp.$$('#bsLnKeys')).length, (await mp.$$('#bsLnBody .bs-ln-tpl')).length, /horga/i.test(lnTxt)], [true, 1, 13, false]);
+        check(name + ': 3a — แท็บ LINE OA ไม่ล้นจอด้านข้าง', await mp.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), true);
+        await mp.click('#bsLnKeys'); await mp.waitForSelector('#bsLnToken', { timeout: 5000 }).catch(() => {});
+        check(name + ': 3a — ช่อง secret/token เป็นแบบรหัสผ่าน (ไม่โชว์ตัวอักษร)', [await mp.getAttribute('#bsLnSecret', 'type'), await mp.getAttribute('#bsLnToken', 'type')], ['password', 'password']);
+        await mp.evaluate(() => closeModal());
+        await mp.click('[data-bs-edit="bill_line_tpl_bill"]'); await mp.waitForSelector('#f_bill_line_tpl_bill', { timeout: 5000 }).catch(() => {});
+        check(name + ': 3a — แก้ข้อความแม่แบบ: มีช่องข้อความ + ปุ่มข้อความมาตรฐาน', [(await mp.inputValue('#f_bill_line_tpl_bill')).indexOf('{ห้อง}') >= 0, (await mp.$$('#bsLnTplDef')).length], [true, 1]);
+        await mp.evaluate(() => closeModal());
+        await mp.evaluate(() => bsTab('info'));
+        // เฟส 3b: ผูก LINE กับผู้เช่า — การ์ด LINE ในหน้าต่างห้อง · ใบผูก LINE (พิมพ์) · จุด LINE บนผังห้อง
+        {
+          const nodeCrypto = require('crypto');
+          const act3 = new Set(cf.app.readRows('Tenancies').filter(t => t.status === 'active').map(t => String(t.room)));
+          const R3 = G('ROOMS').filter(x => !act3.has(String(x))).pop();
+          await capi('line.settings.save', { _session: ses2, secret: line.secret, token: line.token });
+          const t3 = (await capi('tenancy.save', { _session: ses2, record: { room: R3, tenant: { name: 'ผู้เช่าผูก LINE ' + name, phone: '0877770001' }, moveInDate: dIso(-5), contractStart: dIso(-5), contractMonths: 12 } })).data.tenancy;
+          const c3 = (await capi('line.code.create', { _session: ses2, tenancyId: t3.id })).data.code;
+          const U3b = 'U' + 'd3'.repeat(16), raw3 = JSON.stringify({ destination: 'U', events: [{ type: 'message', mode: 'active', timestamp: Date.now(), source: { type: 'user', userId: U3b }, webhookEventId: 'ui3b-' + name, replyToken: 'rt-ui3b', message: { id: 'm1', type: 'text', text: c3 } }] });
+          await cf.fetch(new Request(CF_ORIGIN + '/line/webhook', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-line-signature': nodeCrypto.createHmac('sha256', line.secret).update(raw3).digest('base64') }, body: raw3 })); await settle();
+          await mp.evaluate(r => openRoom(r, 'tenant'), R3); await mp.waitForSelector('#lnList .ln-row', { timeout: 20000 }).catch(() => {}); await settle();
+          check(name + ': 3b — หน้าต่างห้อง: การ์ด LINE มีป้าย "LINE ✓ 1" · รายชื่อ 1 บัญชี + ปุ่มยกเลิกผูก · ปุ่มสร้างรหัส/พิมพ์ใบผูก · ไม่ล้นจอ',
+            [(await mp.innerText('#lnBadge')).trim(), (await mp.$$('#lnList .lnUnlink')).length, (await mp.$$('#lnNewBtn, #lnPrintBtn')).length, await noOverflow(mp)], ['LINE ✓ 1', 1, 2, 0]);
+          check(name + ': 3b — การ์ด LINE (ผู้ดูแล) ไม่โชว์ userId', (await mp.innerText('#lnCard')).indexOf(U3b) < 0, true);
+          await mp.click('#lnNewBtn'); await mp.waitForSelector('#lnCode', { timeout: 15000 }).catch(() => {}); await settle();
+          const shown = (await mp.innerText('#lnCode').catch(() => '')).trim();
+          check(name + ': 3b — กดสร้างรหัสผูก: แสดงรหัส 8 หลักครั้งเดียว + ปุ่มยกเลิกรหัส', [/^\d{8}$/.test(shown), (await mp.$$('#lnRevokeBtn')).length], [true, 1]);
+          await mp.click('#lnPrintBtn'); await mp.waitForSelector('#lnSheet', { timeout: 15000 }).catch(() => {}); await settle();
+          const sheet = await mp.evaluate(() => { const s = document.getElementById('lnSheet'); if (!s) return null; const b = s.getBoundingClientRect(); return { right: b.right, left: b.left, w: innerWidth, qr: !!s.querySelector('svg.ln-qr path'), code: document.getElementById('lnSheetCode').innerText.trim(), steps: s.querySelectorAll('ol.ln-steps li').length, txt: s.innerText }; });
+          check(name + ': 3b — ใบผูก LINE: มี QR · รหัสตรงกับที่สร้าง · 3 ขั้นตอน · ไม่ล้นจอ · ไม่มีชื่อระบบอื่น', [!!sheet, sheet && sheet.qr, sheet && sheet.code === shown, sheet && sheet.steps, sheet && sheet.right <= sheet.w + 1 && sheet.left >= -1, sheet && /Horga/i.test(sheet.txt), await noOverflow(mp)], [true, true, true, 3, true, false, 0]);
+          await mp.evaluate(() => lnPrintClose());
+          check(name + ': 3b — ปิดใบผูกแล้วกลับสู่หน้าเดิม', [await mp.$('#lnRoot') === null, await mp.evaluate(() => document.body.classList.contains('ln-open'))], [true, false]);
+          await mp.evaluate(() => closeModal());
+          await mp.evaluate(() => go('rooms')); await mp.waitForSelector('.ln-dot', { timeout: 20000 }).catch(() => {}); await settle();
+          check(name + ': 3b — ผังห้อง: มีจุด LINE ที่ห้องที่ผูกแล้ว · ไม่ล้นจอ', [(await mp.$$('.ln-dot')).length >= 1, await noOverflow(mp)], [true, 0]);
+          await mp.evaluate(r => openRoom(r, 'tenant'), R3); await mp.waitForSelector('#lnList .lnUnlink', { timeout: 20000 }).catch(() => {});
+          await mp.click('#lnList .lnUnlink'); await mp.waitForSelector('#cfmBtn', { timeout: 10000 }).catch(() => {}); await mp.click('#cfmBtn'); await settle(); await mp.waitForTimeout(800);
+          check(name + ': 3b — กดยกเลิกผูกจากหน้าจอ: ลิงก์เป็น unlinked · ป้ายเปลี่ยนเป็น "ยังไม่ผูก"', [cfRows('LineLinks').filter(l => l.tenancyId === t3.id).map(l => l.status)], [['unlinked']]);
+          await mp.evaluate(r => openRoom(r, 'tenant'), R3); await mp.waitForSelector('#lnBadge', { timeout: 20000 }).catch(() => {}); await settle();
+          check(name + ': 3b — เปิดหน้าต่างห้องใหม่หลังเลิกผูก: ป้ายเป็น "ยังไม่ผูก"', (await mp.innerText('#lnBadge').catch(() => '')).trim(), 'ยังไม่ผูก');
+          await mp.evaluate(() => closeModal());
+          await capi('tenancy.remove', { _session: ses2, id: t3.id, reason: 'เก็บกวาดหลังเทสต์ 3b' });
+          await capi('line.settings.clear', { _session: ses2 });
+          line.calls.length = 0;                       // เริ่มส่วน LINE 3a ด้วยบันทึกการเรียก LINE ที่ว่าง
+        }
         // ตั้งค่าหอพัก: จำนวนวันแจ้งเตือนใกล้หมดสัญญา
         await mp.evaluate(() => go('billSettings')); await mp.waitForFunction(() => S.page === 'billSettings' && typeof BS !== 'undefined' && BS.data && document.querySelector('#view .bs-tab[data-bs-tab="info"]'), null, { timeout: 45000 }).catch(() => {}); await mp.evaluate(() => bsTab('info'));
         check(name + ': 2b — ตั้งค่าหอพัก › ข้อมูลหอพัก: ช่องจำนวนวันแจ้งเตือนใกล้หมดสัญญาย้ายไปแท็บ "สัญญาเช่า" แล้ว', [await mp.$$eval('#view [data-bs-edit="tenancy"]', e => e.length), /จำนวนวันการแจ้งเตือนใกล้หมดสัญญา/.test(await mp.innerText('#view'))], [0, false]);
@@ -3543,6 +3628,7 @@ function makeCtx(db) {
         check('ผู้ดูอย่างเดียว: เปิดตั้งค่าบิลได้ ไม่มีปุ่มแก้ไข และเลขผู้เสียภาษีโชว์แค่ 4 ตัวท้าย',
           [(await vp.$$('#view [data-bs-edit]')).length, /•••• 4324/.test(vinfo), vinfo.indexOf('0000000004324') >= 0], [0, true, false]);
         check('ผู้ดูอย่างเดียว: ไม่เห็นแท็บ "สัญญาเช่า" ในตั้งค่าหอพัก', (await vp.$$('.bs-tab[data-bs-tab="contract"]')).length, 0);
+        check('ผู้ดูอย่างเดียว: ไม่เห็นแท็บ "LINE OA" (เฉพาะผู้ดูแล)', (await vp.$$('.bs-tab[data-bs-tab="line"]')).length, 0);
         await vp.click('.bs-tab[data-bs-tab="rent"]').catch(() => {});
         await vp.waitForSelector('#view .bs-grid .room', { timeout: 10000 }).catch(() => {});
         await roomCard(vp, '111').click({ timeout: 5000 }).catch(() => {});
@@ -3616,6 +3702,1341 @@ function makeCtx(db) {
     }
     await browser.close();
     cf.env.RENT_URL = '';
+  }
+
+  /* ================================================================ */
+  section('16. LINE OA (เฟส 3a) — ตั้งค่า · webhook · ส่งทดสอบ · โควตา · คิวส่ง');
+  {
+    const crypto = require('crypto');
+    // เข้าสู่ระบบใหม่ (การเข้าใช้งานของส่วนก่อนหน้าอาจหมดอายุ/ถูกออกจากระบบไปแล้ว)
+    const ses = (await capi('auth.login', { username: 'owner', password: 'Owner#2026pass' })).data.session;
+    const eses = (await capi('auth.login', { username: 'editor', password: 'Editor#2026pass' })).data.session;
+    const vses = (await capi('auth.login', { username: 'viewer', password: 'Viewer#2026pass' })).data.session;
+    const gses = gapi('auth.login', { username: 'owner', password: 'Owner#2026pass' }).data.session;
+    const LINE_HOOK = CF_ORIGIN + '/line/webhook';
+    const lcalls = (p, m) => line.calls.filter(c => (!p || c.path === p) && (!m || c.method === m));
+    const lhook = async (events, opts) => {
+      opts = opts || {};
+      const raw = opts.raw !== undefined ? opts.raw : JSON.stringify({ destination: 'Ubotfake00000000000000000000000000', events });
+      const headers = { 'Content-Type': 'application/json' };
+      const sig = opts.sig !== undefined ? opts.sig : crypto.createHmac('sha256', opts.secret || line.secret).update(raw).digest('base64');
+      if (sig !== null) headers['x-line-signature'] = sig;
+      const res = await cf.fetch(new Request(LINE_HOOK, { method: 'POST', headers, body: raw }));
+      await settle();
+      return res;
+    };
+    const ADM1 = 'U' + 'a1'.repeat(16), ADM2 = 'U' + 'b2'.repeat(16);
+    const ltext = (userId, text, id, extra) => Object.assign({ type: 'message', mode: 'active', timestamp: Date.now(), source: { type: 'user', userId },
+      webhookEventId: id, deliveryContext: { isRedelivery: false }, replyToken: 'rt-' + id, message: { id: 'm-' + id, type: 'text', text } }, extra || {});
+    const msgs = () => cfRows('LineMessages');
+
+    /* ---------- สิทธิ์ + ก่อนตั้งค่า ---------- */
+    let L = await capi('line.settings.get', { _session: ses });
+    check('ยังไม่ตั้งค่า: ไม่มี secret/token และบอกที่อยู่ webhook ของ Cloudflare', [L.ok, L.data.hasSecret, L.data.hasToken, L.data.bot, L.data.webhookUrl], [true, false, false, null, LINE_HOOK]);
+    check('ผู้แก้ไข/ผู้ดู/คนไม่ล็อกอิน เปิดหน้า LINE ไม่ได้', [(await capi('line.settings.get', { _session: eses })).ok, (await capi('line.settings.get', { _session: vses })).ok, (await capi('line.settings.get', {})).ok], [false, false, false]);
+    check('ผู้แก้ไขส่งทดสอบ/ตั้ง webhook/ล้างค่าไม่ได้', [(await capi('line.test', { _session: eses })).ok, (await capi('line.webhook.setup', { _session: eses })).ok, (await capi('line.settings.clear', { _session: eses })).ok, (await capi('line.admin.code', { _session: eses })).ok], [false, false, false, false]);
+    check('ยังไม่ตั้ง LINE: webhook ตอบ 401 เนื้อหาว่าง', await (async () => { const x = await lhook([]); return [x.status, await x.text()]; })(), [401, '']);
+    check('Apps Script ไม่มีหน้าตั้งค่า LINE (มีเฉพาะ Cloudflare)', gapi('line.settings.get', { _session: gses }).ok, false);
+
+    /* ---------- บันทึก secret/token ---------- */
+    const nCalls0 = line.calls.length;
+    r = await capi('line.settings.save', { _session: ses, secret: line.secret, token: 'BAD' + 'x'.repeat(50) });
+    check('token ผิด → ไม่บันทึกอะไรเลย (ทั้ง token และ secret)', [r.ok, cf.store.getProp('LINE_ACCESS_TOKEN'), cf.store.getProp('LINE_CHANNEL_SECRET')], [false, null, null]);
+    check('token ผิดรูปแบบ (มีช่องว่าง) ไม่ยิงไป LINE', [(await capi('line.settings.save', { _session: ses, token: 'has space in token ' + 'x'.repeat(40) })).ok, line.calls.length - nCalls0 === 1], [false, true]);
+    check('บันทึกด้วยบัญชีผู้แก้ไขไม่ได้', (await capi('line.settings.save', { _session: eses, secret: line.secret, token: line.token })).ok, false);
+    r = await capi('line.settings.save', { _session: ses, secret: line.secret, token: line.token });
+    check('บันทึก secret + token ที่ถูกต้อง', r.ok, true);
+    const respText = JSON.stringify(r);
+    check('คำตอบไม่มี secret/token และบอกชื่อบอท + ลิงก์เพิ่มเพื่อน', [respText.indexOf(line.token) < 0 && respText.indexOf(line.secret) < 0, r.data.hasSecret, r.data.hasToken, r.data.bot.displayName, r.data.bot.basicId, r.data.addFriendUrl],
+      [true, true, true, 'M Corner Test', '@mcornertest', 'https://line.me/R/ti/p/%40mcornertest']);
+    check('จำที่อยู่ Cloudflare ไว้สร้างลิงก์สาธารณะ', cf.store.getProp('LINE_PUBLIC_ORIGIN'), CF_ORIGIN);
+    check('ตรวจ token ด้วย /v2/bot/info แล้วดึงโควตา', [lcalls('/v2/bot/info').length >= 1, lcalls('/v2/bot/message/quota').length >= 1, lcalls('/v2/bot/message/quota/consumption').length >= 1], [true, true, true]);
+    check('โควตา: จำกัด 300 ใช้ไปแล้ว 12 (จาก LINE)', [r.data.quota.limit, r.data.quota.used, r.data.quota.source, r.data.quota.remaining], [300, 12, 'line', 288]);
+    check('secret/token ไม่ถูกซิงก์ไป Apps Script และไม่อยู่ในประวัติการแก้ไข', [G("props_().getProperty('LINE_ACCESS_TOKEN')"), G("props_().getProperty('LINE_CHANNEL_SECRET')"),
+      JSON.stringify(gasRows(S.LOG)).indexOf(line.token) < 0 && JSON.stringify(cfRows(S.LOG)).indexOf(line.secret) < 0], [null, null, true]);
+    const nCalls1 = line.calls.length;
+    r = await capi('line.settings.save', { _session: ses, secret: '', token: '' });
+    check('เว้นช่องว่าง = ใช้ค่าเดิม (ไม่ยิงไป LINE)', [r.ok, r.data.hasToken, r.data.hasSecret, line.calls.length], [true, true, true, nCalls1]);
+    check('settings.get ก็ไม่เคยส่ง secret/token กลับ', JSON.stringify((await capi('line.settings.get', { _session: ses })).data).indexOf(line.token) < 0, true);
+
+    /* ---------- webhook: ลายเซ็น ---------- */
+    let x = await lhook([], {});
+    check('webhook ลายเซ็นถูก → 200', x.status, 200);
+    x = await lhook([], { sig: 'AAAA' + crypto.createHmac('sha256', line.secret).update('x').digest('base64').slice(4) });
+    check('ลายเซ็นผิด → 401 เนื้อหาว่าง', [x.status, await x.text()], [401, '']);
+    check('ไม่มีหัวลายเซ็น → 401', (await lhook([], { sig: null })).status, 401);
+    check('เซ็นด้วย secret อื่น → 401', (await lhook([], { secret: 'f'.repeat(32) })).status, 401);
+    const nBefore = line.calls.length;
+    x = await lhook([ltext(ADM1, 'ADM000000', 'bad1')], { sig: crypto.createHmac('sha256', line.secret).update('อย่างอื่น').digest('base64') });
+    check('ลายเซ็นไม่ตรงเนื้อหา → ไม่ประมวลผลเหตุการณ์ ไม่ตอบกลับ LINE', [x.status, lcalls('/v2/bot/message/reply').length, line.calls.length === nBefore], [401, 0, true]);
+    x = await lhook(null, { raw: 'x'.repeat(1100000) });
+    check('เนื้อหาเกิน 1 MB → 413', x.status, 413);
+    check('JSON เสียแต่ลายเซ็นถูก → 200 ไม่พัง', (await lhook(null, { raw: '{not json' })).status, 200);
+    check('GET /line/webhook ใช้ไม่ได้', (await req('/line/webhook')).status, 404);
+    const rentW = (await import(require('url').pathToFileURL(path.join(ROOT, 'rent', 'server.mjs')).href)).default;
+    check('เว็บบิลค่าเช่าไม่ส่งต่อ /line/webhook ไประบบหลัก', (await rentW.fetch(new Request('https://rent.example.workers.dev/line/webhook', { method: 'POST', body: '{}' }), { MAIN: { fetch: () => { throw new Error('ห้ามส่งต่อ'); } } })).status, 404);
+
+    /* ---------- ผูกผู้ดูแล ---------- */
+    r = await capi('line.admin.code', { _session: ses });
+    const adminCode = r.ok ? r.data.code : '';
+    check('สร้างรหัสผูกผู้ดูแล ADM+6 หลัก อายุ 10 นาที', [/^ADM\d{6}$/.test(adminCode), r.data && r.data.minutes], [true, 10]);
+    check('รหัสผูกผู้ดูแลไม่ได้เก็บเป็นข้อความธรรมดา', JSON.stringify(Array.from(cf.store.loadProps().entries())).indexOf(adminCode) < 0, true);
+    const nRep0 = lcalls('/v2/bot/message/reply').length;
+    await lhook([Object.assign(ltext(ADM2, adminCode, 'grp1'), { source: { type: 'group', groupId: 'Cgroup', userId: ADM2 } })]);
+    check('ข้อความในกลุ่ม/ห้องแชต ถูกข้าม (ไม่ผูก ไม่ตอบ)', [lcalls('/v2/bot/message/reply').length, JSON.parse(cf.store.getProp('LINE_ADMIN_USERS') || '[]').length], [nRep0, 0]);
+    await lhook([ltext(ADM1, adminCode.toLowerCase(), 'e1')]);
+    let rep = lcalls('/v2/bot/message/reply').slice(-1)[0] || {};
+    check('พิมพ์รหัส → ผูกเป็นผู้ดูแล ตอบกลับด้วย replyToken (ฟรี)', [lcalls('/v2/bot/message/reply').length, rep.body && rep.body.replyToken, /ผูกบัญชีผู้ดูแลแล้ว/.test(rep.body && rep.body.messages[0].text)], [nRep0 + 1, 'rt-e1', true]);
+    L = await capi('line.settings.get', { _session: ses });
+    check('รายชื่อผู้ดูแลเห็นแค่ชื่อที่แสดง (ไม่เห็น userId)', [L.data.adminUsers.map(a => a.displayName), JSON.stringify(L.data).indexOf(ADM1) < 0], [['ผู้ดูแลทดสอบ'], true]);
+    check('ดึงชื่อจาก /v2/bot/profile', lcalls('/v2/bot/profile/' + ADM1).length, 1);
+    await lhook([ltext(ADM1, adminCode, 'e1')]);
+    check('เหตุการณ์ซ้ำ (webhookEventId เดิม) ไม่ถูกทำซ้ำ', lcalls('/v2/bot/message/reply').length, nRep0 + 1);
+    await lhook([ltext(ADM2, adminCode, 'e2')]);
+    check('รหัสใช้ได้ครั้งเดียว: คนที่สองใช้รหัสเดิมไม่ได้', JSON.parse(cf.store.getProp('LINE_ADMIN_USERS')).map(a => a.userId), [ADM1]);
+    await lhook([ltext(ADM2, 'สวัสดีครับ', 'e3')]);
+    check('ข้อความธรรมดา (ยังไม่ใช่รหัส) ไม่ตอบ', lcalls('/v2/bot/message/reply').length, nRep0 + 2);   // ครั้งที่ 2 = ตอบ "รหัสไม่ถูกต้อง" ของ e2
+    r = await capi('line.admin.code', { _session: ses });
+    const code2 = r.data.code;
+    const pr = JSON.parse(cf.store.getProp('LINE_ADMIN_CODE')); pr.exp = Date.now() - 1000; cf.store.setProp('LINE_ADMIN_CODE', JSON.stringify(pr));
+    await lhook([ltext(ADM2, code2, 'e4')]);
+    check('รหัสหมดอายุ → ผูกไม่ได้', JSON.parse(cf.store.getProp('LINE_ADMIN_USERS')).length, 1);
+    r = await capi('line.admin.code', { _session: ses });
+    const code3 = r.data.code;
+    for (let i = 0; i < 5; i++) await lhook([ltext('U' + String(i).repeat(32), 'ADM' + String(100000 + i), 'w' + i)]);
+    await lhook([ltext(ADM2, code3, 'e5')]);
+    check('ใส่รหัสผิดครบ 5 ครั้ง → รหัสนั้นถูกเผา แม้ใส่ถูกก็ผูกไม่ได้', JSON.parse(cf.store.getProp('LINE_ADMIN_USERS')).length, 1);
+    for (let i = 0; i < 8; i++) await lhook([ltext(ADM2, 'ADM99999' + i, 'rl' + i)]);
+    const repN = lcalls('/v2/bot/message/reply').length;
+    await lhook([ltext(ADM2, 'ADM999990', 'rl-last')]);
+    check('คนเดิมเดารหัสผิดเกิน 5 ครั้งต่อชั่วโมง → เงียบ ไม่ตอบอีก', lcalls('/v2/bot/message/reply').length, repN);
+
+    /* ---------- ส่งทดสอบ + คิว LineMessages ---------- */
+    const push0 = lcalls('/v2/bot/message/push').length;
+    r = await capi('line.test', { _session: ses });
+    check('ส่งข้อความทดสอบถึงผู้ดูแล 1 คน', [r.ok, r.data && r.data.sent, r.data && r.data.failed, lcalls('/v2/bot/message/push').length - push0], [true, 1, 0, 1]);
+    let pc = lcalls('/v2/bot/message/push').slice(-1)[0], rows = msgs().filter(m => m.kind === 'test');
+    check('push ถึงผู้ดูแลถูกคน ข้อความ text + มี Bearer + X-Line-Retry-Key เป็น UUID เดียวกับรหัสแถวในล็อก', [pc.body.to, pc.body.messages[0].type, pc.auth === 'Bearer ' + line.token, /^[0-9a-f-]{36}$/.test(pc.retryKey), rows.length === 1 && rows[0].id === pc.retryKey],
+      [ADM1, 'text', true, true, true]);
+    check('ล็อกบันทึกว่าส่งแล้ว (สถานะ/วัน/ชนิด)', [rows[0].status, rows[0].kind, /^\d{4}-\d\d-\d\d$/.test(rows[0].day), !!rows[0].sentAt, rows[0].userId], ['sent', 'test', true, true, ADM1]);
+    check('ข้อความทดสอบไม่พูดถึง Horga', /horga/i.test(pc.body.messages[0].text), false);
+
+    line.pushMode = '500';
+    r = await capi('line.test', { _session: ses });
+    rows = msgs().filter(m => m.kind === 'test');
+    const stuck = rows[rows.length - 1];
+    check('LINE ขัดข้อง (500) → ค้างในคิว นับครั้งที่ลอง ไม่ล้มทันที', [r.ok, stuck.status, Number(stuck.attempts), /LINE ขัดข้อง/.test(stuck.error)], [true, 'queued', 1, true]);
+    const firstKey = lcalls('/v2/bot/message/push').slice(-1)[0].retryKey;
+    check('ยังไม่ถึงเวลาลองใหม่ → รอบ alarm ไม่ส่งซ้ำ', await (async () => { const n = lcalls('/v2/bot/message/push').length; await cf.deliverLine(); return lcalls('/v2/bot/message/push').length - n; })(), 0);
+    line.pushMode = 'ok';
+    await cf.deliverLine({ now: Date.now() + 3600000 });
+    await settle();
+    const again = lcalls('/v2/bot/message/push').slice(-1)[0];
+    check('ลองใหม่ด้วย X-Line-Retry-Key เดิม (กันส่งซ้ำ) แล้วสำเร็จ', [again.retryKey, msgs().filter(m => m.id === stuck.id)[0].status, Number(msgs().filter(m => m.id === stuck.id)[0].attempts)], [firstKey, 'sent', 2]);
+
+    line.pushMode = '409';
+    await capi('line.test', { _session: ses });
+    check('LINE ตอบ 409 (เคยรับด้วยรหัสนี้แล้ว) = ถือว่าส่งแล้ว', msgs().filter(m => m.kind === 'test').slice(-1)[0].status, 'sent');
+    line.pushMode = '400';
+    await capi('line.test', { _session: ses });
+    let last = msgs().filter(m => m.kind === 'test').slice(-1)[0];
+    check('LINE ตอบ 400 → ล้มเหลวถาวร ไม่ลองซ้ำ + เหตุผลภาษาไทย', [last.status, /400/.test(last.error)], ['failed', true]);
+    line.pushMode = '429';
+    r = await capi('line.test', { _session: ses });
+    last = msgs().filter(m => m.kind === 'test').slice(-1)[0];
+    check('LINE ตอบ 429 → รอลองใหม่ + เหตุผลโควตาเต็ม/ส่งถี่', [last.status, /โควตา/.test(last.error)], ['queued', true]);
+    line.pushMode = '401';
+    await cf.deliverLine({ now: Date.now() + 3600000 });
+    last = msgs().filter(m => m.id === last.id)[0];
+    check('LINE ตอบ 401 (token ใช้ไม่ได้) → ล้มเหลว บอกให้ตรวจ token', [last.status, /Token/i.test(last.error)], ['failed', true]);
+    line.pushMode = '500';
+    await capi('line.test', { _session: ses });
+    const flaky = msgs().filter(m => m.kind === 'test').slice(-1)[0];
+    for (let i = 1; i <= 15; i++) await cf.deliverLine({ now: Date.now() + i * 3600000 });
+    check('ขัดข้องชั่วคราว: ยังลองซ้ำอยู่หลัง 16 ครั้ง (ราว 5.5 ชั่วโมง) ไม่ล้มก่อนเวลา', [msgs().filter(m => m.id === flaky.id)[0].status, Number(msgs().filter(m => m.id === flaky.id)[0].attempts)], ['queued', 16]);
+    await cf.deliverLine({ now: Date.now() + 16 * 3600000 });
+    check('ลองครบ 17 ครั้ง (ราว 6 ชั่วโมง) ยังไม่สำเร็จ → ล้มเหลวพร้อมเหตุผล (ไม่วนไม่จบ)', [msgs().filter(m => m.id === flaky.id)[0].status, Number(msgs().filter(m => m.id === flaky.id)[0].attempts), /ลองส่งซ้ำนานกว่า 6 ชั่วโมง/.test(msgs().filter(m => m.id === flaky.id)[0].error)], ['failed', 17, true]);
+    line.pushMode = 'ok';
+    check('ล็อกรองรับ alarm: มีงานค้าง → ตั้ง alarm ลองใหม่', await (async () => { line.pushMode = '500'; ctx.st.alarm = null; await capi('line.test', { _session: ses }); const a = ctx.st.alarm; line.pushMode = 'ok'; await cf.deliverLine({ now: Date.now() + 3600000 }); return !!a; })(), true);
+
+    /* ---------- โควตา ---------- */
+    line.quotaDown = true;
+    r = await capi('line.quota.refresh', { _session: ses });
+    const sentThisMonth = msgs().filter(m => m.status === 'sent' && m.kind !== 'reply' && m.day.slice(0, 7) === G('todayIso_()').slice(0, 7)).length;
+    check('ดึงโควตาจาก LINE ไม่ได้ → ใช้ตัวนับในระบบ เทียบค่าสำรอง 300', [r.ok, r.data.quota.source, r.data.quota.limit, r.data.quota.used], [true, 'local', 300, sentThisMonth]);
+    line.quotaDown = false;
+    r = await capi('line.quota.refresh', { _session: ses });
+    check('ดึงโควตาจาก LINE ได้ → ใช้ตัวเลขจาก LINE', [r.data.quota.source, r.data.quota.used], ['line', line.usage]);
+    line.usage = 300;
+    const pushFull = lcalls('/v2/bot/message/push').length;
+    r = await capi('line.test', { _session: ses });
+    check('โควตาเต็ม → ไม่ส่ง บอกชัด ไม่ยิง push', [r.ok, /โควตา/.test(r.error || ''), lcalls('/v2/bot/message/push').length], [false, true, pushFull]);
+    line.usage = 12;
+    await capi('line.quota.refresh', { _session: ses });
+    line.quotaType = 'none';
+    r = await capi('line.quota.refresh', { _session: ses });
+    check('แพ็กเกจไม่จำกัด (type none) → ไม่มีเพดาน', [r.data.quota.unlimited, r.data.quota.limit], [true, null]);
+    line.quotaType = 'limited';
+    await capi('line.quota.refresh', { _session: ses });
+
+    /* ---------- ตั้ง webhook ให้อัตโนมัติ ---------- */
+    r = await capi('line.webhook.setup', { _session: ses });
+    const put = lcalls('/v2/bot/channel/webhook/endpoint', 'PUT').slice(-1)[0], tst = lcalls('/v2/bot/channel/webhook/test').slice(-1)[0];
+    check('ตั้ง webhook ที่ LINE = ที่อยู่ Cloudflare + /line/webhook แล้วทดสอบ', [r.ok, put && put.body.endpoint, tst && tst.body.endpoint, r.data && r.data.test && r.data.test.success], [true, LINE_HOOK, LINE_HOOK, true]);
+    line.webhookTestFail = true;
+    r = await capi('line.webhook.setup', { _session: ses });
+    check('LINE ทดสอบ webhook ไม่ผ่าน → รายงานเหตุผล', [r.ok, r.data.test.success, typeof r.data.test.reason], [true, false, 'string']);
+    line.webhookTestFail = false;
+
+    /* ---------- ค่าตั้ง bill_line_* + ข้อความแม่แบบ ---------- */
+    const def = clone(G('billBuildingValues_()'));
+    check('ค่าเริ่มต้นตามแผน', ['bill_line_auto_receipt', 'bill_line_remind_before_on', 'bill_line_remind_before_days', 'bill_line_remind_after_on', 'bill_line_remind_after_days', 'bill_line_remind_hour', 'bill_line_link_days', 'bill_line_quota_warn_pct', 'bill_line_quota_fallback', 'bill_line_bind_code_days'].map(k => def[k]),
+      ['1', '1', '3', '1', '1', '9', '90', '80', '300', '14']);
+    const tplKeys = ['bill', 'receipt', 'remind_before', 'remind_after', 'slip_ack', 'linked', 'welcome', 'latest_bill', 'no_bill', 'admin_bound', 'code_wrong'].map(k => 'bill_line_tpl_' + k);
+    check('มีแม่แบบข้อความครบทุกชนิด ไม่ว่าง ไม่ยาวเกิน 5000 ไม่พูดถึง Horga', tplKeys.every(k => def[k] && def[k].length < 5000 && !/horga/i.test(def[k])), true);
+    check('แม่แบบบิลมีตัวแทนที่ ห้อง/ยอด/ลิงก์', ['{ห้อง}', '{ยอด}', '{ลิงก์}'].every(p => def.bill_line_tpl_bill.indexOf(p) >= 0), true);
+    check('แทนที่ตัวแทนข้อความ: ไม่รู้จัก = คงไว้ · ค่าที่ใส่ไม่ถูกขยายซ้ำ', G("lineRender_('ห้อง {ห้อง} {ไม่รู้จัก} {ชื่อ}', {'ห้อง':'111','ชื่อ':'{ห้อง}'})"), 'ห้อง 111 {ไม่รู้จัก} {ห้อง}');
+    check('ข้อความยาวเกิน 5000 ตัวอักษรถูกตัด', G("lineRender_('ก'.repeat(6000), {}).length"), 5000);
+    check('บันทึกค่าตั้ง LINE ผ่านหน้าตั้งค่าเดิม (เวลาส่ง 10 โมง)', (await capi('billBuilding.save', { _session: ses, values: { bill_line_remind_hour: '10', bill_line_remind_before_days: '2' } })).ok, true);
+    check('ซิงก์ค่าตั้งไป Apps Script ตามปกติ', [G("getSetting_('bill_line_remind_hour', '')"), G("getSetting_('bill_line_remind_before_days', '')")], ['10', '2']);
+    await capi('billBuilding.save', { _session: ses, values: { bill_line_remind_hour: '9', bill_line_remind_before_days: '3' } });
+    check('เวลาส่งต้องเป็น 0–23', [(await capi('billBuilding.save', { _session: ses, values: { bill_line_remind_hour: '24' } })).ok, (await capi('billBuilding.save', { _session: ses, values: { bill_line_remind_hour: '-1' } })).ok], [false, false]);
+    check('ค่าเปิด/ปิดต้องเป็น 0 หรือ 1 · เปอร์เซ็นต์ 1–100 · โควตาสำรอง ≥ 0', [(await capi('billBuilding.save', { _session: ses, values: { bill_line_auto_receipt: '2' } })).ok, (await capi('billBuilding.save', { _session: ses, values: { bill_line_quota_warn_pct: '101' } })).ok, (await capi('billBuilding.save', { _session: ses, values: { bill_line_quota_fallback: '-5' } })).ok], [false, false, false]);
+    check('แม่แบบยาวเกิน 5000 ตัวอักษรบันทึกไม่ได้', (await capi('billBuilding.save', { _session: ses, values: { bill_line_tpl_bill: 'ก'.repeat(5001) } })).ok, false);
+    r = await capi('billBuilding.save', { _session: ses, values: { bill_line_tpl_no_bill: 'บรรทัดแรก\nบรรทัดสอง {ห้อง}' } });
+    check('แม่แบบเก็บการขึ้นบรรทัดใหม่ได้', [r.ok, G("billBuildingValues_().bill_line_tpl_no_bill")], [true, 'บรรทัดแรก\nบรรทัดสอง {ห้อง}']);
+    await capi('billBuilding.save', { _session: ses, values: { bill_line_tpl_no_bill: def.bill_line_tpl_no_bill } });
+
+    /* ---------- ล้างค่า / จับคู่ใหม่ / สำรอง ---------- */
+    const dump = cf.app.billBackupDump();
+    const dumpTxt = JSON.stringify(dump);
+    check('ไฟล์สำรองลง Drive: มีล็อกข้อความ แต่ไม่มี userId/ชื่อ LINE และไม่มี secret/token', [!!dump.sheets.LineMessages, dump.sheets.LineMessages.every(m => m.userId === '' && m.displayName === ''), dumpTxt.indexOf(ADM1) < 0 && dumpTxt.indexOf(line.token) < 0 && dumpTxt.indexOf(line.secret) < 0, dump.privacy.LineMessages], [true, true, true, 'stripped']);
+    check('ตาราง LineMessages ไม่ถูกซิงก์ไป Apps Script', [G("SYNC_SKIP.indexOf('LineMessages') >= 0"), G("hostSheets_().indexOf('LineMessages') < 0")], [true, true]);
+    {
+      const { Store } = await import(require('url').pathToFileURL(path.join(ROOT, 'cloudflare', 'server.mjs')).href);
+      const s2 = new Store(sqlOn(new DatabaseSync(':memory:')), null);
+      ['LINE_CHANNEL_SECRET', 'LINE_ACCESS_TOKEN', 'LINE_ADMIN_USERS', 'LINE_QUOTA', 'DOC_IP_SALT', 'DOC_SALT', 'FOO_BAR', 'SYNC_SECRET'].forEach(k => s2.setProp(k, 'v'));
+      s2.wipeData([]);
+      check('จับคู่ใหม่/ล้างข้อมูลแล้ว ค่า LINE_* และ DOC_* ยังอยู่ (ค่าอื่นถูกล้าง)', ['LINE_CHANNEL_SECRET', 'LINE_ACCESS_TOKEN', 'LINE_ADMIN_USERS', 'LINE_QUOTA', 'DOC_IP_SALT', 'DOC_SALT', 'FOO_BAR', 'SYNC_SECRET'].map(k => s2.getProp(k) !== null), [true, true, true, true, true, true, false, true]);
+    }
+    r = await capi('line.admin.remove', { _session: ses, id: (await capi('line.settings.get', { _session: ses })).data.adminUsers[0].id });
+    check('ลบผู้ดูแล LINE ออกจากรายชื่อได้', [r.ok, JSON.parse(cf.store.getProp('LINE_ADMIN_USERS')).length], [true, 0]);
+    r = await capi('line.test', { _session: ses });
+    check('ไม่มีผู้ดูแลผูกอยู่ → ส่งทดสอบไม่ได้ บอกให้สร้างรหัสผูกก่อน', [r.ok, /ผูก/.test(r.error || '')], [false, true]);
+    r = await capi('line.settings.clear', { _session: ses });
+    check('ล้างค่า: ลบ secret/token/ข้อมูลบอท/โควตาที่จำไว้ (ล็อกข้อความยังอยู่)', [r.ok, cf.store.getProp('LINE_ACCESS_TOKEN'), cf.store.getProp('LINE_CHANNEL_SECRET'), cf.store.getProp('LINE_BOT'), cf.store.getProp('LINE_QUOTA'), msgs().length > 0], [true, null, null, null, null, true]);
+    check('ล้างค่าแล้ว webhook ตอบ 401', (await lhook([])).status, 401);
+    check('ล้างค่าแล้วส่งทดสอบไม่ได้', (await capi('line.test', { _session: ses })).ok, false);
+  }
+
+  /* ================================================================ */
+  section('17. LINE OA (เฟส 3b) — ผูกบัญชี LINE กับผู้เช่า · รหัส 6 หลัก · follow/unfollow · สายย้ายห้อง · เลิกผูกอัตโนมัติ');
+  {
+    const crypto = require('crypto');
+    const ses = (await capi('auth.login', { username: 'owner', password: 'Owner#2026pass' })).data.session;
+    const eses = (await capi('auth.login', { username: 'editor', password: 'Editor#2026pass' })).data.session;
+    const vses = (await capi('auth.login', { username: 'viewer', password: 'Viewer#2026pass' })).data.session;
+    const lcalls = (p, m) => line.calls.filter(c => (!p || c.path === p) && (!m || c.method === m));
+    const lhook = async (events) => {
+      const raw = JSON.stringify({ destination: 'Ubotfake00000000000000000000000000', events });
+      const sig = crypto.createHmac('sha256', line.secret).update(raw).digest('base64');
+      const res = await cf.fetch(new Request(CF_ORIGIN + '/line/webhook', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-line-signature': sig }, body: raw }));
+      await settle();
+      return res;
+    };
+    let evN = 0;
+    const base = (userId, extra) => Object.assign({ mode: 'active', timestamp: Date.now(), source: { type: 'user', userId }, webhookEventId: 'b3-' + (++evN), deliveryContext: { isRedelivery: false }, replyToken: 'rt-b3-' + evN }, extra);
+    const say = (userId, text) => lhook([base(userId, { type: 'message', message: { id: 'm' + evN, type: 'text', text } })]);
+    const lastReply = () => { const c = lcalls('/v2/bot/message/reply'); const x = c[c.length - 1]; return x ? x.body.messages[0].text : ''; };
+    const nReply = () => lcalls('/v2/bot/message/reply').length;
+    const baseL = new Set(cfRows('LineLinks').map(l => l.id)), baseC = new Set(cfRows('LineBindCodes').map(c => c.id));      // ไม่นับแถวที่ส่วนอื่นของเทสต์สร้างไว้
+    const links = () => cfRows('LineLinks').filter(l => !baseL.has(l.id));
+    const codes = () => cfRows('LineBindCodes').filter(c => !baseC.has(c.id));
+    const tIso = n => new Date(Date.now() + 7 * 3600e3 + n * 864e5).toISOString().slice(0, 10);
+    const U1 = 'U' + 'c1'.repeat(16), U2 = 'U' + 'c2'.repeat(16), U3 = 'U' + 'c3'.repeat(16), U4 = 'U' + 'c4'.repeat(16);
+    const act = new Set(cf.app.readRows('Tenancies').filter(t => t.status === 'active').map(t => String(t.room)));
+    const free = G('ROOMS').filter(x => !act.has(String(x)));
+    const [RA, RB, RC, RD] = free.slice(-4);
+    for (const rm of [RC, RD]) { const rr = cf.app.readRows('Rooms').filter(x => String(x.room) === rm)[0]; if (rr) { delete rr._row; await capi('room.save', { _session: ses, record: Object.assign({}, rr, { status: 'ว่าง', tenant: '', phone: '', moveIn: '' }) }); } }
+    const mk = async (room, name) => (await capi('tenancy.save', { _session: ses, record: { room, tenant: { name, phone: '0899990000' }, moveInDate: tIso(-10), contractStart: tIso(-10), contractMonths: 12 } })).data.tenancy;
+
+    await capi('line.settings.save', { _session: ses, secret: line.secret, token: line.token });
+    line.profileName = 'ผู้เช่าทดสอบ 3b';
+    cf.store.setProp('LINE_RL', '{}');
+    const tA = await mk(RA, 'ผู้เช่าห้อง A 3b'), tB = await mk(RB, 'ผู้เช่าห้อง B 3b');
+    check('เตรียมข้อมูล: ห้องว่าง 4 ห้อง · สร้างการเข้าพัก 2 ราย', [!!(RA && RB && RC && RD), !!tA.id, !!tB.id], [true, true, true]);
+
+    /* ---------- สิทธิ์ ---------- */
+    const denied = async (session) => [(await capi('line.code.create', { _session: session, tenancyId: tA.id })).ok, (await capi('line.links.list', { _session: session })).ok, (await capi('line.code.revoke', { _session: session, tenancyId: tA.id })).ok, (await capi('line.link.unlink', { _session: session, id: 'x' })).ok];
+    check('ผู้แก้ไข/ผู้ดู/คนไม่ล็อกอิน สร้าง-ยกเลิกรหัส ดูรายชื่อ เลิกผูก ไม่ได้', [await denied(eses), await denied(vses), await denied('bad')], [[false, false, false, false], [false, false, false, false], [false, false, false, false]]);
+    check('Apps Script ไม่มีคำสั่งผูก LINE (Cloudflare เท่านั้น)', gapi('line.links.list', { _session: gapi('auth.login', { username: 'owner', password: 'Owner#2026pass' }).data.session }).ok, false);
+
+    /* ---------- สร้างรหัส ---------- */
+    r = await capi('line.code.create', { _session: ses, tenancyId: tA.id });
+    check('สร้างรหัสผูก: รหัส 8 หลัก · ลิงก์เพิ่มเพื่อน · QR · ไม่มีเลขท้าย · ห้อง', [r.ok, /^\d{8}$/.test(r.data.code), r.data.addFriendUrl, Array.isArray(r.data.qr.matrix) && r.data.qr.matrix.length >= 21, r.data.codeLast2 === undefined, r.data.room],
+      [true, true, 'https://line.me/R/ti/p/%40mcornertest', true, true, RA]);
+    const codeA1 = r.data.code;
+    {
+      const jsQR = require(path.join(ROOT, 'cloudflare', 'node_modules', 'jsqr'));
+      const m = r.data.qr.matrix, n = m.length, S = 6, Q = 4, W = (n + 2 * Q) * S, px = new Uint8ClampedArray(W * W * 4).fill(255);
+      for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (m[y][x]) for (let yy = 0; yy < S; yy++) for (let xx = 0; xx < S; xx++) { const o = (((y + Q) * S + yy) * W + (x + Q) * S + xx) * 4; px[o] = px[o + 1] = px[o + 2] = 0; }
+      const dec = jsQR(px, W, W);
+      check('QR เพิ่มเพื่อนสแกนได้และชี้ไปลิงก์เพิ่มเพื่อนของบอท', dec && dec.data, 'https://line.me/R/ti/p/%40mcornertest');
+    }
+    let rowA = codes().filter(x => x.tenancyId === tA.id);
+    check('ตารางรหัส: เก็บแฮช (ไม่ใช่รหัสจริง) · ไม่เก็บเลขท้าย · หมดอายุ = ค่าตั้งต้น 14 วัน · ยังไม่ถูกยกเลิก', [rowA.length, rowA[0].codeHash.length >= 40, JSON.stringify(rowA).indexOf(codeA1) < 0, 'codeLast2' in rowA[0], Math.round((rowA[0].expiresAt - Date.now()) / 864e5), rowA[0].revokedAt],
+      [1, true, true, false, 14, '']);
+    const L0 = await capi('line.links.list', { _session: ses, room: RA });
+    check('รายการ: มีรหัสที่ใช้งานอยู่ 1 ชุด (ไม่เห็นรหัสจริง ไม่มีเลขท้าย) · ยังไม่มีลิงก์', [L0.ok, L0.data.codes.length, 'codeLast2' in L0.data.codes[0], JSON.stringify(L0.data).indexOf(codeA1) < 0, L0.data.links.length], [true, 1, false, true, 0]);
+    r = await capi('line.code.create', { _session: ses, tenancyId: tA.id });
+    const codeA2 = r.data.code;
+    check('สร้างรหัสใหม่ = ยกเลิกรหัสเก่าของการเข้าพักเดิม (ใช้งานได้ชุดเดียว)', [codes().filter(x => x.tenancyId === tA.id && !x.revokedAt).length, codes().filter(x => x.tenancyId === tA.id).length, codeA2 !== codeA1], [1, 2, true]);
+    r = await capi('line.code.create', { _session: ses, tenancyId: tB.id });
+    const codeB = r.data.code;
+    check('รหัสของแต่ละการเข้าพักไม่ซ้ำกันในรหัสที่ใช้งานอยู่', new Set([codeA2, codeB]).size, 2);
+    check('สร้างรหัสให้การเข้าพักที่ไม่มี/จบแล้วไม่ได้', [(await capi('line.code.create', { _session: ses, tenancyId: 'nope' })).ok], [false]);
+
+    /* ---------- ผูกผ่านแชต ---------- */
+    const wrongText = cf.app.lineMessage('code_wrong', {});
+    let n0 = nReply();
+    await say(U1, codeA1);
+    check('รหัสเก่า (ถูกยกเลิกแล้ว) → ตอบ "รหัสไม่ถูกต้อง" ทั่วไป ไม่บอกเหตุผล · ไม่มีลิงก์', [nReply() - n0, lastReply() === wrongText, links().length], [1, true, 0]);
+    n0 = nReply();
+    await say(U1, ' ' + codeA2 + ' ');
+    check('รหัสใหม่ (ใส่ช่องว่างหน้า-หลังได้) → ผูกสำเร็จ ตอบข้อความ "ผูกแล้ว" มีเลขห้อง', [nReply() - n0, lastReply().indexOf(RA) >= 0, lastReply() === cf.app.lineMessage('linked', { 'ห้อง': RA })], [1, true, true]);
+    let ln = links();
+    check('สร้างลิงก์: active · userId · ห้อง · การเข้าพัก · ผู้เช่า · ผูกเมื่อ', [ln.length, ln[0].status, ln[0].userId, ln[0].room, ln[0].tenancyId, ln[0].tenantId === tA.tenantId, !!ln[0].linkedAt, ln[0].by], [1, 'active', U1, RA, tA.id, true, true, 'line']);
+    check('ดึงชื่อจาก /v2/bot/profile ใส่ลิงก์', [lcalls('/v2/bot/profile/' + U1).length, links()[0].displayName], [1, 'ผู้เช่าทดสอบ 3b']);
+    n0 = nReply();
+    await say(U1, codeA2);
+    check('ใส่รหัสซ้ำคนเดิม ไม่เพิ่มลิงก์ (หนึ่งบัญชีต่อสายการเข้าพัก)', [links().length, nReply() - n0], [1, 1]);
+    await say(U2, codeA2);
+    check('คนที่สอง (เช่น ผู้พักร่วม) ใช้รหัสเดิมผูกได้ → การเข้าพักเดียวมีหลายบัญชี', [links().filter(l => l.tenancyId === tA.id && l.status === 'active').length], [2]);
+    check('ผู้รับของการเข้าพัก = ลิงก์ active ทั้งสอง', cf.app.lineRecipients(tA.id).map(l => l.userId).sort(), [U1, U2].sort());
+
+    /* ---------- รหัสผิด / จำกัดอัตรา ---------- */
+    cf.store.setProp('LINE_RL', '{}');
+    n0 = nReply();
+    for (let i = 0; i < 5; i++) await say(U3, String(10000000 + i));
+    check('ใส่รหัสผิด 5 ครั้ง: ตอบ "รหัสไม่ถูกต้อง" ทุกครั้ง', [nReply() - n0, lastReply() === wrongText], [5, true]);
+    n0 = nReply();
+    await say(U3, codeB);
+    check('ผิดเกิน 5 ครั้งต่อชั่วโมง → เงียบ (แม้ใส่รหัสถูก) ไม่ผูก', [nReply() - n0, links().filter(l => l.userId === U3).length], [0, 0]);
+    cf.store.setProp('LINE_RL', '{}');
+    for (const t of ['12345', '123456', '1234567', '123456789', 'รหัส 12345678', '๑๒๓๔๕๖๗๘', 'abc12345', '']) await say(U4, t);
+    check('ข้อความที่ไม่ใช่ตัวเลข 8 หลักพอดี (รวม OTP 6 หลัก) ไม่ถูกตีเป็นรหัส (ไม่ตอบ ไม่นับผิด)', [nReply() - n0, links().filter(l => l.userId === U4).length], [0, 0]);
+    check('รหัสที่หมดอายุไม่ผ่าน (เทียบเวลา)', [!!cf.app.lineBindMatch(codeA2, Date.now()), !!cf.app.lineBindMatch(codeA2, Date.now() + 15 * 864e5)], [true, false]);
+    await say(U3, codeB);
+    check('ผูกห้อง B ได้หลังรีเซ็ตตัวนับ (คนละการเข้าพัก/ห้อง)', [links().filter(l => l.userId === U3 && l.status === 'active').map(l => l.room)], [[RB]]);
+
+    /* ---------- follow / unfollow ---------- */
+    n0 = nReply();
+    await lhook([base(U4, { type: 'follow' })]);
+    check('follow → ตอบข้อความต้อนรับ (ขอรหัสผูก)', [nReply() - n0, lastReply() === cf.app.lineMessage('welcome', {})], [1, true]);
+    await lhook([base(U1, { type: 'unfollow', replyToken: undefined })]);
+    check('unfollow → ลิงก์ของคนนั้นเป็น blocked (ไม่ส่ง) · ของคนอื่นไม่กระทบ', [links().filter(l => l.userId === U1).map(l => l.status), links().filter(l => l.userId === U2).map(l => l.status)], [['blocked'], ['active']]);
+    check('ผู้รับของการเข้าพักไม่รวมคนที่ blocked', cf.app.lineRecipients(tA.id).map(l => l.userId), [U2]);
+    cf.store.setProp('LINE_RL', '{}');
+    n0 = nReply();
+    await lhook([base(U1, { type: 'follow' })]);
+    check('เพิ่มเพื่อนกลับ: ยังไม่ผูกจนกว่าจะใส่รหัส (ยังเป็น blocked)', [links().filter(l => l.userId === U1)[0].status], ['blocked']);
+    await say(U1, codeA2);
+    check('เพิ่มเพื่อนกลับ + ใส่รหัสถูก → active เดิม (ไม่เพิ่มแถวใหม่)', [links().filter(l => l.userId === U1).map(l => l.status), cf.app.lineRecipients(tA.id).length], [['active'], 2]);
+    await lhook([{ type: 'unfollow', mode: 'active', timestamp: 1, source: { type: 'group', groupId: 'Cxx', userId: U2 }, webhookEventId: 'b3-grp' }]);
+    check('unfollow จากกลุ่ม ไม่แตะลิงก์', links().filter(l => l.userId === U2)[0].status, 'active');
+
+    /* ---------- ข้อมูลส่วนบุคคล ---------- */
+    const lst = await capi('line.links.list', { _session: ses, room: RA });
+    check('ADMIN เห็นรายการลิงก์พร้อมชื่อ/userId · กรองตามห้องได้', [lst.ok, lst.data.links.length, lst.data.links.every(l => l.room === RA), lst.data.links.some(l => l.userId === U1)], [true, 2, true, true]);
+    const bd = await capi('line.badges', { _session: vses });
+    check('ป้ายจำนวนลิงก์: ผู้ดูก็เห็นจำนวน (ห้อง A = 2, ห้อง B = 1) แต่ไม่มี userId/ชื่อ', [bd.ok, bd.data.rooms[RA], bd.data.rooms[RB], JSON.stringify(bd).indexOf(U1) < 0 && JSON.stringify(bd).indexOf('ผู้เช่าทดสอบ 3b') < 0], [true, 2, 1, true]);
+    const vroom = await capi('tenancy.listRoom', { _session: vses, room: RA });
+    check('หน้าผู้เช่า (ผู้ดู): มีจำนวน LINE ที่ผูก แต่ไม่มี userId/ชื่อ LINE', [vroom.ok, vroom.data.active.lineLinked, JSON.stringify(vroom).indexOf(U1) < 0 && JSON.stringify(vroom).indexOf('ผู้เช่าทดสอบ 3b') < 0], [true, 2, true]);
+
+    /* ---------- เลิกผูกโดยผู้ดูแล / ยกเลิกรหัส ---------- */
+    const idU2 = links().filter(l => l.userId === U2)[0].id;
+    r = await capi('line.link.unlink', { _session: ses, id: idU2 });
+    const u2 = links().filter(l => l.userId === U2)[0];
+    check('ผู้ดูแลยกเลิกผูกรายบัญชี → unlinked + เหตุผล + เวลา · คนอื่นยังอยู่', [r.ok, u2.status, u2.unlinkReason, !!u2.unlinkedAt, cf.app.lineRecipients(tA.id).map(l => l.userId)], [true, 'unlinked', 'ผู้ดูแลยกเลิก', true, [U1]]);
+    n0 = nReply();
+    await say(U2, codeA2);
+    check('หลังผู้ดูแลยกเลิกผูก รหัสเดิมของสายนี้ถูกยกเลิกด้วย → คนเดิมผูกกลับเองไม่ได้', [links().filter(l => l.userId === U2).map(l => l.status), !!cf.app.lineBindMatch(codeA2, Date.now()), codes().filter(x => x.tenancyId === tA.id && !x.revokedAt).length, cf.app.lineRecipients(tA.id).length], [['unlinked'], false, 0, 1]);
+    r = await capi('line.code.create', { _session: ses, tenancyId: tA.id });
+    const codeA3 = r.data.code;
+    await say(U2, codeA3);
+    check('สร้างรหัสใหม่แล้วผูกใหม่ได้ (แถวใหม่ เก็บประวัติเดิม)', [links().filter(l => l.userId === U2).map(l => l.status).sort(), cf.app.lineRecipients(tA.id).length], [['active', 'unlinked'], 2]);
+    r = await capi('line.code.revoke', { _session: ses, tenancyId: tA.id });
+    check('ยกเลิกรหัส → ใช้ไม่ได้อีก', [r.ok, r.data.revoked, !!cf.app.lineBindMatch(codeA3, Date.now())], [true, 1, false]);
+
+    /* ---------- สายย้ายห้อง ---------- */
+    const rTr = await capi('transfer.confirm', { _session: ses, tenancyId: tA.id, toRoom: RC, moveDate: tIso(0), noElec: true, noWater: true });
+    check('ย้ายห้อง A → C สำเร็จ (เตรียมทดสอบสาย)', [rTr.ok, rTr.ok ? rTr.data.transfer.status : rTr.error], [true, 'เสร็จ']);
+    const newTn = rTr.ok ? cf.app.readRows('Tenancies').filter(t => t.room === RC && t.status === 'active')[0] : null;
+    check('หลังย้ายห้อง: ลิงก์ยัง active (ไม่ต้องแก้ข้อมูล) · ผู้รับของการเข้าพักใหม่ = คนเดิม · ป้ายห้อง = ห้องใหม่', [links().filter(l => l.tenancyId === tA.id && l.status === 'active').length, newTn ? cf.app.lineRecipients(newTn.id).length : -1, (await capi('line.badges', { _session: ses })).data.rooms[RC], (await capi('line.badges', { _session: ses })).data.rooms[RA]], [2, 2, 2, undefined]);
+    r = await capi('line.code.create', { _session: ses, tenancyId: newTn && newTn.id });
+    const codeC = r.data.code;
+    await say(U4, codeC);
+    check('ผูกด้วยรหัสของห้องใหม่ → ลิงก์ผูกกับการเข้าพักใหม่ ผู้รับของสายเพิ่มเป็น 3', [r.ok, links().filter(l => l.userId === U4)[0].tenancyId === (newTn && newTn.id), cf.app.lineRecipients(tA.id).length], [true, true, 3]);
+    const trId = rTr.ok ? rTr.data.transfer.id : '';
+    r = await capi('transfer.cancel', { _session: ses, id: trId, reason: 'ทดสอบยกเลิกการย้ายเพื่อดูลิงก์' });
+    check('ยกเลิกการย้ายห้อง → ลิงก์ที่ผูกไว้กับการเข้าพักใหม่ (U4) ย้ายกลับมาที่การเข้าพักเดิม · รหัสที่ใช้อยู่ของห้องใหม่ย้ายตามมา', [r.ok, links().filter(l => l.status === 'active' && (l.tenancyId === tA.id)).length, cf.app.lineRecipients(tA.id).length, links().filter(l => l.userId === U4)[0].tenancyId === tA.id, links().filter(l => l.userId === U4)[0].room === RA, codes().filter(x => x.tenancyId === tA.id && !x.revokedAt && !x.revokedAt).length, !!(cf.app.lineBindMatch(codeC, Date.now()) || {}).tenancyId && cf.app.lineBindMatch(codeC, Date.now()).tenancyId === tA.id], [true, 3, 3, true, true, 1, true]);
+
+    /* ---------- เลิกผูกอัตโนมัติเมื่อย้ายออก ---------- */
+    const before = links().filter(l => l.tenancyId === tB.id && l.status === 'active').length;
+    r = await capi('tenancy.end', { _session: ses, id: tB.id, moveOutDate: tIso(0), reason: 'ทดสอบเลิกผูก' });
+    const lb = links().filter(l => l.tenancyId === tB.id);
+    check('จบการเข้าพักที่ไม่มีการย้ายต่อ → ลิงก์เป็น unlinked เหตุผล "ย้ายออก" · รหัสที่ยังเหลือถูกยกเลิก', [r.ok, before, lb.map(l => l.status), lb.map(l => l.unlinkReason), codes().filter(x => x.tenancyId === tB.id && !x.revokedAt).length], [true, 1, ['unlinked'], ['ย้ายออก'], 0]);
+    check('การเข้าพักที่จบแล้วไม่มีผู้รับ · สร้างรหัสไม่ได้', [cf.app.lineRecipients(tB.id).length, (await capi('line.code.create', { _session: ses, tenancyId: tB.id })).ok], [0, false]);
+    await capi('line.code.create', { _session: ses, tenancyId: tA.id });
+    r = await capi('tenancy.end', { _session: ses, id: tA.id, moveOutDate: tIso(0), reason: 'ทดสอบเลิกผูก 2' });
+    check('จบการเข้าพัก A (ไม่ย้ายต่อ) → ทุกลิงก์ของ A ที่ active เป็น unlinked', [r.ok, links().filter(l => l.tenancyId === tA.id && l.status === 'active').length, links().filter(l => l.tenancyId === tA.id && l.unlinkReason === 'ย้ายออก').length], [true, 0, 3]);
+    check('ไม่มีลิงก์ค้างที่การเข้าพักห้อง C ที่เป็นโมฆะ (ย้ายกลับไปห้อง A แล้ว)', links().filter(l => l.tenancyId === (newTn && newTn.id) && l.status === 'active').length, 0);
+
+    /* ---------- สำรอง ---------- */
+    const dump = cf.app.billBackupDump(), dtxt = JSON.stringify(dump);
+    check('ไฟล์สำรอง Drive: มีตารางลิงก์/รหัส แต่ userId/ชื่อ/แฮชรหัส ว่าง', [dump.sheets.LineLinks.length > 0, dump.sheets.LineLinks.every(l => l.userId === '' && l.displayName === ''), dump.sheets.LineBindCodes.length > 0, dump.sheets.LineBindCodes.every(c => c.codeHash === ''), [U1, U2, U3, U4].every(u => dtxt.indexOf(u) < 0), dtxt.indexOf('ผู้เช่าทดสอบ 3b') < 0, dump.privacy.LineLinks, dump.privacy.LineBindCodes],
+      [true, true, true, true, true, true, 'stripped', 'stripped']);
+    {
+      const keep = JSON.stringify(links());
+      const rs = await capi('backup.import', { _session: ses, data: dump, mode: 'merge' }).catch(() => ({ ok: false }));
+      check('กู้ไฟล์สำรองไม่ทับลิงก์/รหัสจริงด้วยแถวที่ถูกลบข้อมูล', [JSON.stringify(links()) === keep, codes().every(c => c.codeHash.length >= 40)], [true, true]);
+    }
+    {
+      const ex = await capi('backup.export', { _session: ses }), xt = JSON.stringify(ex);
+      check('ส่งออกด้วยมือ (backup.export): ไม่มี userId/ชื่อ LINE ใน LineLinks/LineMessages · ไม่มี LineBindCodes', [ex.ok, ex.data.sheets.LineLinks.length > 0, ex.data.sheets.LineLinks.every(l => l.userId === '' && l.displayName === ''), ex.data.sheets.LineMessages.every(m => m.userId === '' && m.displayName === ''), 'LineBindCodes' in ex.data.sheets, [U1, U2, U3, U4].every(u => xt.indexOf(u) < 0)], [true, true, true, true, false, true]);
+      const csv = await capi('backup.csv', { _session: ses, sheet: 'LineLinks' }), csvB = await capi('backup.csv', { _session: ses, sheet: 'LineBindCodes' });
+      check('ส่งออก CSV: LineLinks ไม่มี userId · LineBindCodes ส่งออกไม่ได้', [csv.ok, JSON.stringify(csv).indexOf(U1) < 0, csvB.ok], [true, true, false]);
+    }
+    {
+      const stream = n => new ReadableStream({ start(c) { const chunk = new Uint8Array(65536).fill(120); for (let i = 0; i < n; i += 65536) c.enqueue(chunk); c.close(); } });
+      const big = await cf.fetch(new Request(CF_ORIGIN + '/line/webhook', { method: 'POST', headers: { 'x-line-signature': 'AAAA' }, body: stream(1300000), duplex: 'half' }));
+      check('webhook แบบ chunked ไม่มี content-length เกิน 1 MB → 413 (นับไบต์เอง)', big.status, 413);
+    }
+    {
+      cf.store.setProp('LINE_ADMIN_USERS', JSON.stringify([{ userId: 'U' + 'e5'.repeat(16), displayName: 'ผู้ดูแลทดสอบ', addedAt: 'x' }]));
+      line.pushMode = 'ok';
+      const before = new Set(cfRows('LineMessages').map(m => m.id));
+      await Promise.all([capi('line.test', { _session: ses }), capi('line.test', { _session: ses }), capi('line.test', { _session: ses })]); await settle();
+      const mine = cfRows('LineMessages').filter(m => !before.has(m.id));
+      check('เข้าคิวพร้อมกันหลายคำสั่งระหว่างกำลังส่ง: ไม่มีข้อความตกค้างในคิว (ทุกข้อความถูกส่ง)', [mine.length, mine.filter(m => m.status === 'sent').length], [3, 3]);
+      cf.store.setProp('LINE_ADMIN_USERS', '[]');
+    }
+    check('ตารางผูก LINE ไม่ถูกซิงก์ไป Apps Script', [G("SYNC_SKIP.indexOf('LineLinks') >= 0"), G("SYNC_SKIP.indexOf('LineBindCodes') >= 0"), G("hostSheets_().indexOf('LineLinks') < 0")], [true, true, true]);
+    for (const t of cf.app.readRows('Tenancies').filter(t => t.status === 'active' && [RA, RB, RC, RD].includes(t.room))) await capi('tenancy.end', { _session: ses, id: t.id, moveOutDate: tIso(0), reason: 'เก็บกวาดเทสต์ 3b' });
+  }
+
+
+  /* ================================================================ */
+  section('18. LINE OA (เฟส 3c) — ลิงก์ดูเอกสารสาธารณะ /d/<token> + ส่งใบแจ้งหนี้ทาง LINE');
+  {
+    const crypto = require('crypto');
+    const ses = (await capi('auth.login', { username: 'owner', password: 'Owner#2026pass' })).data.session;
+    const eses = (await capi('auth.login', { username: 'editor', password: 'Editor#2026pass' })).data.session;
+    const vses = (await capi('auth.login', { username: 'viewer', password: 'Viewer#2026pass' })).data.session;
+    const lcalls = (p) => line.calls.filter(c => c.path === p);
+    const pushes = () => lcalls('/v2/bot/message/push');
+    const lhook = async (events) => {
+      const raw = JSON.stringify({ destination: 'Ubotfake00000000000000000000000000', events });
+      const sig = crypto.createHmac('sha256', line.secret).update(raw).digest('base64');
+      await cf.fetch(new Request(CF_ORIGIN + '/line/webhook', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-line-signature': sig }, body: raw }));
+      await settle();
+    };
+    let evN = 0;
+    const say = (userId, text) => lhook([{ mode: 'active', timestamp: Date.now(), source: { type: 'user', userId }, webhookEventId: 'c3-' + (++evN), deliveryContext: { isRedelivery: false }, replyToken: 'rt-c3-' + evN, type: 'message', message: { id: 'mc' + evN, type: 'text', text } }]);
+    const tIso = n => new Date(Date.now() + 7 * 3600e3 + n * 864e5).toISOString().slice(0, 10);
+    const U1 = 'U' + 'd1'.repeat(16), U2 = 'U' + 'd2'.repeat(16), U3 = 'U' + 'd3'.repeat(16);
+    const MON = '2036-03';
+    const act = new Set(cf.app.readRows('Tenancies').filter(t => t.status === 'active').map(t => String(t.room)));
+    const free = G('ROOMS').filter(x => !act.has(String(x)));
+    const [RA, RB, RC, RD] = free.slice(-4);
+    for (const rm of [RA, RB, RC, RD]) { const rr = cf.app.readRows('Rooms').filter(x => String(x.room) === rm)[0]; if (rr) { delete rr._row; await capi('room.save', { _session: ses, record: Object.assign({}, rr, { status: 'ว่าง', tenant: '', phone: '', moveIn: '' }) }); } }
+    const mk = async (room, name) => (await capi('tenancy.save', { _session: ses, record: { room, tenant: { name, phone: '0899990000' }, moveInDate: tIso(-40), contractStart: tIso(-40), contractMonths: 12 } })).data.tenancy;
+    await capi('line.settings.save', { _session: ses, secret: line.secret, token: line.token });
+    cf.store.setProp('LINE_RL', '{}');
+    line.pushMode = 'ok'; line.usage = 12; line.quotaType = 'limited'; line.quotaDown = false;
+    const tA = await mk(RA, 'ผู้เช่าห้อง A 3c'), tB = await mk(RB, 'ผู้เช่าห้อง B 3c'), tC = await mk(RC, 'ผู้เช่าห้อง C 3c');
+    for (const rm of [RA, RB, RC, RD]) await capi('billRoom.save', { _session: ses, rooms: [rm], patch: { rentRoom: 2750, rentFurniture: 0, elecMethod: 'ไม่เก็บ', waterMethod: 'ไม่เก็บ' } });
+    const bind = async (t, uid) => { const c = (await capi('line.code.create', { _session: ses, tenancyId: t.id })).data.code; await say(uid, c); };
+    await bind(tA, U1); await bind(tA, U2); await bind(tC, U3);       // ห้อง A ผูก 2 บัญชี · ห้อง B ไม่ผูก · ห้อง C ผูก 1 บัญชี
+    check('เตรียมข้อมูล: ผูก LINE ห้อง A 2 บัญชี · ห้อง C 1 บัญชี · ห้อง B ไม่ผูก', [cf.app.lineRecipients(tA.id).length, cf.app.lineRecipients(tB.id).length, cf.app.lineRecipients(tC.id).length], [2, 0, 1]);
+    const g0 = await capi('billInv.get', { _session: ses, month: MON });
+    const tot0 = {}; g0.data.rooms.forEach(x => { tot0[x.room] = x.total; });
+    const iss = async rooms => capi('billInv.issue', { _session: ses, month: MON, rooms, expect: Object.fromEntries(rooms.map(x => [x, tot0[x]])) });
+    r = await iss([RA, RB, RC]);
+    const invOf = room => cfRows('BillInvoices').filter(x => x.month === MON && x.room === room)[0];
+    check('ออกบิลเดือนทดสอบ 3 ห้อง (ห้อง D ไว้เป็นร่าง)', [r.ok, !!invOf(RA).docNo, !!invOf(RC).docNo], [true, true, true]);
+    const iA = invOf(RA), iB = invOf(RB), iC = invOf(RC);
+    const DAYS = ((cfRows('Settings').filter(x => x.key === 'bill_line_link_days')[0] || {}).value) || '90';
+
+    /* ---------- สิทธิ์ ---------- */
+    r = await capi('line.bill.preview', { _session: vses, month: MON });
+    check('ผู้ดูส่งบิลทาง LINE ไม่ได้ (preview/send/revoke) · คนไม่ล็อกอินก็ไม่ได้', [r.ok, (await capi('line.bill.send', { _session: vses, month: MON, invoiceIds: [iA.id] })).ok, (await capi('line.bill.preview', { month: MON })).ok, (await capi('line.doclink.revoke', { _session: eses, kind: 'INV', refId: iA.id })).ok], [false, false, false, false]);
+
+    /* ---------- ตรวจรายการก่อนส่ง ---------- */
+    r = await capi('line.bill.preview', { _session: eses, month: MON });
+    const pv = r.ok && r.data.items;
+    const it = room => pv.filter(x => x.room === room)[0] || {};
+    check('preview (ผู้แก้ไข): ห้อง A ส่งได้ 2 ผู้รับ · ห้อง C 1 · ห้อง B "ยังไม่ผูก LINE" · รวม 3 ข้อความ · โควตาพอ', [r.ok, it(RA).willSend, it(RA).recipients, it(RC).recipients, it(RB).willSend, it(RB).reason, r.data.messages, r.data.enough], [true, true, 2, 1, false, 'ยังไม่ผูก LINE', 3, true]);
+    check('preview: ห้อง D (ยังไม่ออกบิล) ไม่อยู่ในรายการ · ยอดคงเหลือตรงยอดบิล', [!!pv.filter(x => x.room === RD).length, it(RA).remaining, it(RA).total], [false, Math.round(Number(iA.total)), Math.round(Number(iA.total))]);
+
+    /* ---------- โควตาไม่พอ = ปฏิเสธทั้งชุด ---------- */
+    line.usage = 299;
+    const pq0 = pushes().length;
+    r = await capi('line.bill.send', { _session: eses, month: MON, invoiceIds: [iA.id, iC.id] });
+    check('โควตาเหลือ 1 แต่ต้องใช้ 3 → ปฏิเสธทั้งชุด ไม่มีข้อความเข้าคิว ไม่มีป้ายส่งแล้ว', [r.ok, /โควตา/.test(r.error || ''), pushes().length - pq0, !!invOf(RA).sentAt, cfRows('DocLinks').length], [false, true, 0, false, 0]);
+    line.usage = 12;
+
+    /* ---------- ส่งจริง ---------- */
+    const p0 = pushes().length;
+    r = await capi('line.bill.send', { _session: eses, month: MON, invoiceIds: [iA.id, iB.id, iC.id] });
+    check('ส่งบิล 3 ห้อง: สำเร็จ · ส่ง 3 ข้อความ (ห้อง A 2 คน + ห้อง C) · ห้อง B ข้าม', [r.ok, r.data && r.data.sent, r.data && r.data.failed, pushes().length - p0, r.data && r.data.skipped.map(x => x.room)], [true, 3, 0, 3, [RB]]);
+    const pl = pushes().slice(p0);
+    check('ผู้รับถูกคน: U1 U2 (ห้อง A) และ U3 (ห้อง C)', pl.map(x => x.body.to).sort(), [U1, U2, U3].sort());
+    const txtA = pl.filter(x => x.body.to === U1)[0].body.messages[0].text;
+    const urlA = (/https:\/\/\S+\/d\/([A-Za-z0-9]{32})/.exec(txtA) || [])[0]; let tokA = (/\/d\/([A-Za-z0-9]{32})/.exec(txtA) || [])[1];
+    check('ข้อความมีเลขที่บิล ชื่อ ห้อง ยอด และลิงก์ /d/<token 32 ตัว> · ไม่มีคำว่า Horga', [txtA.indexOf(iA.docNo) >= 0, txtA.indexOf('ผู้เช่าห้อง A 3c') >= 0, !!urlA, /\/d\/[A-Za-z0-9]{32}/.test(txtA), /horga/i.test(txtA)], [true, true, true, true, false]);
+    check('ผู้รับห้อง A ทั้งสองคนได้ลิงก์เดียวกัน (สร้างลิงก์ต่อบิล ไม่ใช่ต่อคน)', [pl.filter(x => x.body.to === U2)[0].body.messages[0].text === txtA], [true]);
+    const dl = cfRows('DocLinks').filter(x => x.refId === iA.id);
+    check('ตาราง DocLinks: 1 แถวต่อบิลที่ส่ง · เก็บแฮชไม่ใช่ token · ชนิด INV · หมดอายุตามค่าตั้ง', [cfRows('DocLinks').length, dl.length, dl[0].kind, dl[0].tokenHash !== tokA && !String(dl[0].tokenHash).includes(tokA), Math.abs((Number(dl[0].expiresAt) - Date.now()) / 864e5 - Number(DAYS)) < 1, dl[0].revokedAt], [2, 1, 'INV', true, true, '']);
+    check('ป้ายส่งแล้วที่บิล A, C (sentBy = ผู้ส่ง) · บิล B ไม่มีป้าย', [!!invOf(RA).sentAt, invOf(RA).sentBy, !!invOf(RC).sentAt, !!invOf(RB).sentAt], [true, 'editor', true, false]);
+    check('ประวัติบิล A: "ส่งบิลทาง LINE" ครั้งเดียว (ไม่ซ้ำตามจำนวนผู้รับ)', [JSON.parse(invOf(RA).history || '[]').filter(h => /ส่งบิลทาง LINE/.test(h.action)).length], [1]);
+    check('แถวคิว LineMessages: ชนิด bill · อ้างบิล INV · ส่งแล้ว 3', [cfRows('LineMessages').filter(m => m.kind === 'bill' && m.refKind === 'INV' && m.status === 'sent' && [iA.id, iC.id].includes(m.refId)).length], [3]);
+
+    /* ---------- ข้าม/ส่งซ้ำ ---------- */
+    r = await capi('line.bill.preview', { _session: eses, month: MON });
+    check('บิลที่ส่งแล้ว: preview ไม่ส่งซ้ำ (เหตุผล "ส่งแล้ว") · ส่ง 0 ข้อความ', [r.data.items.filter(x => x.room === RA)[0].willSend, /ส่งแล้ว/.test(r.data.items.filter(x => x.room === RA)[0].reason), r.data.messages], [false, true, 0]);
+    r = await capi('line.bill.send', { _session: eses, month: MON, invoiceIds: [iA.id] });
+    check('ส่งซ้ำโดยไม่ติ๊ก resend → ปฏิเสธ ไม่มีข้อความเพิ่ม', [r.ok, pushes().length - p0], [false, 3]);
+    r = await capi('line.bill.send', { _session: eses, month: MON, invoiceIds: [iA.id], resend: true });
+    check('ส่งซ้ำ (resend:true): ส่งเพิ่ม 2 ข้อความ · ลิงก์ใหม่ · ลิงก์รอบก่อนเลิกใช้ทันที · ประวัติ "ส่งบิลซ้ำทาง LINE"', [r.ok, pushes().length - p0, cfRows('DocLinks').filter(x => x.refId === iA.id).length, cfRows('DocLinks').filter(x => x.refId === iA.id && !x.revokedAt).length, JSON.parse(invOf(RA).history || '[]').filter(h => /ส่งบิลซ้ำทาง LINE/.test(h.action)).length], [true, 5, 2, 1, 1]);
+    const tokA1 = tokA; tokA = (/\/d\/([A-Za-z0-9]{32})/.exec(pushes().slice(-1)[0].body.messages[0].text) || [])[1];
+    check('ลิงก์รอบแรกของบิล A ใช้ไม่ได้แล้ว (ตอบเหมือนลิงก์ไม่มีอยู่)', [(await cf.fetch(new Request(CF_ORIGIN + '/d/api', { method: 'POST', headers: { 'Content-Type': 'application/json', 'cf-connecting-ip': '198.51.100.9' }, body: JSON.stringify({ action: 'doc.view', token: tokA1 }) }))).status, tokA1 !== tokA], [404, true]);
+
+    /* ---------- หน้าลิงก์สาธารณะ ---------- */
+    const getD = tok => cf.fetch(new Request(CF_ORIGIN + '/d/' + tok, { headers: { 'cf-connecting-ip': '198.51.100.7' } }));
+    const postD = (body, ip) => cf.fetch(new Request(CF_ORIGIN + '/d/api', { method: 'POST', headers: { 'Content-Type': 'application/json', 'cf-connecting-ip': ip || '198.51.100.7' }, body: JSON.stringify(body) }));
+    let g = await getD(tokA); const gh = await g.text();
+    check('GET /d/<token>: 200 หน้าคงที่ · ไม่เก็บแคช · ไม่ส่ง referrer · noindex · CSP เข้ม (img-src data: เท่านั้น)', [g.status, g.headers.get('cache-control'), g.headers.get('referrer-policy'), /noindex/.test(g.headers.get('x-robots-tag') || ''), /default-src 'none'/.test(g.headers.get('content-security-policy')), /img-src data:/.test(g.headers.get('content-security-policy'))], [200, 'no-store', 'no-referrer', true, true, true]);
+    check('หน้า /d/ ไม่มีข้อมูลบิลฝังอยู่ในหน้า (ขอผ่าน POST) · ไม่มี token · มีปุ่มพิมพ์/PDF · ใช้ตัววาดเดียวกับหน้าหลัก', [gh.indexOf(iA.docNo) < 0, gh.indexOf(tokA) < 0, /window\.print/.test(gh), /function idocSheetHtml/.test(gh), /\.idoc-sheet\{position:relative/.test(gh), /name="viewport"/.test(gh)], [true, true, true, true, true, true]);
+    const dead = await (await getD('nonexistenttoken00000000000000')).status;
+    check('GET /d/ ที่รูปแบบไม่ถูกต้อง = 404 ปกติ', [(await cf.fetch(new Request(CF_ORIGIN + '/d/a/b'))).status], [404]);
+    r = await postD({ action: 'doc.view', token: tokA }); const j = await r.json();
+    const jt = JSON.stringify(j);
+    check('POST /d/api doc.view: ได้ข้อมูลบิลฉบับเดียว (เลขที่ ห้อง ชื่อ ยอด คงเหลือ) + QR พร้อมเพย์ + บัญชี', [r.status, j.ok, j.data.bill.docNo, j.data.bill.room, j.data.bill.tenant, j.data.bill.remainingSatang, !!(j.data.bill.pay && j.data.bill.pay.mode)], [200, true, iA.docNo, RA, 'ผู้เช่าห้อง A 3c', Math.round(Number(iA.total)), true]);
+    check('ข้อมูลสาธารณะไม่มีเบอร์โทร ไม่มีผู้เช่า/ห้องอื่น ไม่มีรหัสภายใน (tenancyId/sentAt/key)', [jt.indexOf('0899990000') < 0, jt.indexOf('ผู้เช่าห้อง B 3c') < 0, jt.indexOf('ผู้เช่าห้อง C 3c') < 0, jt.indexOf(iA.tenancyId) < 0, jt.indexOf(U1) < 0, 'sentAt' in j.data.bill, 'tenancyId' in j.data.bill], [true, true, true, true, true, false, false]);
+    check('รูป (โลโก้/ลายเซ็น/QR) ถ้ามี เป็น data URL ทั้งหมด', [Object.values(j.data.images || {}).every(v => /^data:image\//.test(v))], [true]);
+    check('นับการเปิดดู: views เพิ่ม · มีเวลาเปิดล่าสุด', [Number(cfRows('DocLinks').filter(x => x.refId === iA.id && x.kind === 'INV').sort((a, b) => b.views - a.views)[0].views) >= 1, !!cfRows('DocLinks').filter(x => x.views > 0)[0].lastViewAt], [true, true]);
+    check('action อื่นนอกจาก doc.view ใช้ไม่ได้ (เช่น billInv.get, auth.login, doc.list)', [(await (await postD({ action: 'billInv.get', token: tokA, month: MON })).status), (await (await postD({ action: 'auth.login', token: tokA })).status), (await (await postD({ action: 'doc.list', token: tokA })).status)], [404, 404, 404]);
+
+    /* ---------- ลิงก์ที่ใช้ไม่ได้ ตอบเหมือนกันหมด ---------- */
+    const deadBody = async (body, ip) => { const x = await postD(body, ip || '198.51.100.8'); return x.status + '|' + (await x.text()); };
+    const unknown = await deadBody({ action: 'doc.view', token: 'Zz9' + 'x'.repeat(29) });
+    const badShape = await deadBody({ action: 'doc.view', token: 'bad token!' });
+    check('token ไม่มีอยู่/รูปแบบผิด → 404 ข้อความทั่วไป "ลิงก์นี้ใช้ไม่ได้แล้ว" เหมือนกัน', [unknown.split('|')[0], unknown === badShape, /ลิงก์นี้ใช้ไม่ได้แล้ว/.test(unknown)], ['404', true, true]);
+    // หมดอายุ
+    r = await capi('line.bill.send', { _session: eses, month: MON, invoiceIds: [iC.id], resend: true });
+    const tokC = (/\/d\/([A-Za-z0-9]{32})/.exec(pushes().slice(-1)[0].body.messages[0].text) || [])[1];
+    check('ลิงก์ห้อง C ใช้ได้ก่อนหมดอายุ', [(await postD({ action: 'doc.view', token: tokC })).status], [200]);
+    { const grid = cf.store.loadSheet('DocLinks'); const col = G("SCHEMA['DocLinks'].map(function(c){return c.key;}).indexOf('expiresAt')"); const ix = G("SCHEMA['DocLinks'].map(function(c){return c.key;}).indexOf('refId')");
+      cf.store.touchSheet('DocLinks'); grid.forEach(row => { if (row && row[ix] === iC.id) row[col] = Date.now() - 1000; }); cf.store.flush(); }
+    const expired = await deadBody({ action: 'doc.view', token: tokC });
+    check('ลิงก์หมดอายุ → ตอบเหมือนลิงก์ไม่มีอยู่ทุกไบต์', [expired === unknown], [true]);
+    // ยกเลิกลิงก์ (ผู้ดูแล)
+    r = await capi('line.doclink.revoke', { _session: ses, kind: 'INV', refId: iA.id });
+    check('ผู้ดูแลยกเลิกลิงก์ของบิล A: ยกเลิกลิงก์ล่าสุดที่ยังใช้ได้ 1 ลิงก์ (ลิงก์รอบก่อนถูกเลิกไปแล้วตอนส่งรอบใหม่)', [r.ok, r.data && r.data.revoked, cfRows('DocLinks').filter(x => x.refId === iA.id && x.revokedAt).length], [true, 1, 2]);
+    check('ลิงก์ที่ถูกยกเลิก → ตอบเหมือนลิงก์ไม่มีอยู่', [await deadBody({ action: 'doc.view', token: tokA }) === unknown], [true]);
+    // บิลยกเลิก / กลับเป็นร่าง
+    await capi('line.bill.send', { _session: eses, month: MON, invoiceIds: [iC.id], resend: true });
+    const tokC2 = (/\/d\/([A-Za-z0-9]{32})/.exec(pushes().slice(-1)[0].body.messages[0].text) || [])[1];
+    check('ลิงก์ใหม่ของบิล C ใช้ได้', [(await postD({ action: 'doc.view', token: tokC2 })).status], [200]);
+    r = await capi('billInv.cancel', { _session: ses, id: iC.id, reason: 'ทดสอบ 3c' });
+    check('ยกเลิกบิล C แล้ว ลิงก์ที่ส่งไปแล้วใช้ไม่ได้ ตอบเหมือนลิงก์ไม่มีอยู่', [r.ok, await deadBody({ action: 'doc.view', token: tokC2 }) === unknown], [true, true]);
+    r = await capi('line.bill.preview', { _session: eses, month: MON });
+    check('preview: บิลที่ยกเลิกแล้วส่งไม่ได้ (เหตุผล "ยกเลิกแล้ว")', [r.data.items.filter(x => x.room === RC)[0].willSend, r.data.items.filter(x => x.room === RC)[0].reason], [false, 'ยกเลิกแล้ว']);
+
+    /* ---------- จำกัดอัตรา ---------- */
+    G('DOC_RATE_ = {}');
+    let last = 0; for (let i = 0; i < 22; i++) last = (await postD({ action: 'doc.view', token: 'Rl' + String(i).padStart(2, '0') + 'y'.repeat(28) }, '203.0.113.99')).status;
+    check('เดา token ผิดเกิน 20 ครั้ง/10 นาทีจาก IP เดียว → 429 · IP อื่นยังใช้ได้', [last, (await postD({ action: 'doc.view', token: tokA }, '203.0.113.5')).status], [429, 404]);
+    G('DOC_RATE_ = {}');
+
+    /* ---------- ห้องที่ผู้เช่าไม่ตรง / บิลเก่าไม่มี tenancyId ---------- */
+    {
+      // บิลเก่า (ไม่มี tenancyId) ของห้อง D: ผู้เช่าปัจจุบันชื่อตรง → ส่งได้ · ชื่อไม่ตรง → ส่งไม่ได้
+      const tD = await mk(RD, 'ผู้เช่าห้อง D 3c');
+      await bind(tD, 'U' + 'd4'.repeat(16));
+      await capi('billRoom.save', { _session: ses, rooms: [RD], patch: { rentRoom: 2750, rentFurniture: 0, elecMethod: 'ไม่เก็บ', waterMethod: 'ไม่เก็บ' } });
+      const gD = await capi('billInv.get', { _session: ses, month: MON });
+      await capi('billInv.issue', { _session: ses, month: MON, rooms: [RD], expect: { [RD]: gD.data.rooms.filter(x => x.room === RD)[0].total } });
+      const iD = invOf(RD);
+      const rowsBefore = cf.store.loadSheet('BillInvoices'); const hdr = G("SCHEMA['BillInvoices'].map(function(c){return c.key;})");
+      const setCell = (key, val) => { const grid = cf.store.loadSheet('BillInvoices'); cf.store.touchSheet('BillInvoices'); grid.forEach(row => { if (row && row[hdr.indexOf('id')] === iD.id) row[hdr.indexOf(key)] = val; }); cf.store.flush(); };
+      setCell('tenancyId', '');
+      r = await capi('line.bill.preview', { _session: eses, month: MON });
+      const d1 = r.data.items.filter(x => x.room === RD)[0];
+      check('บิลเก่าไม่มี tenancyId + ผู้เช่าปัจจุบันชื่อตรงกับในบิล → ใช้การเข้าพักปัจจุบันของห้อง ส่งได้', [d1.willSend, d1.recipients, d1.tenancyId], [true, 1, tD.id]);
+      setCell('tenant', 'คนอื่นที่ไม่ใช่ผู้เช่าปัจจุบัน');
+      r = await capi('line.bill.preview', { _session: eses, month: MON });
+      const d2 = r.data.items.filter(x => x.room === RD)[0];
+      check('บิลเก่าไม่มี tenancyId + ชื่อผู้เช่าในบิลไม่ตรงกับผู้เช่าปัจจุบัน → ส่งไม่ได้ (ไม่ส่งผิดคน)', [d2.willSend, d2.canSend, /ไม่ตรง/.test(d2.reason)], [false, false, true]);
+      r = await capi('line.bill.send', { _session: eses, month: MON, invoiceIds: [iD.id] });
+      check('ส่งบิลที่ไม่ตรงกับผู้เช่าปัจจุบันตรง ๆ → ปฏิเสธ ไม่มีข้อความออก', [r.ok, pushes().filter(x => x.body.to === 'U' + 'd4'.repeat(16)).length], [false, 0]);
+    }
+
+    /* ---------- ผ่านเว็บบิลค่าเช่า (m-corner-rent) ---------- */
+    {
+      const rentWorker = (await import(require('url').pathToFileURL(path.join(ROOT, 'rent', 'server.mjs')).href)).default;
+      const RENT = 'https://rent.example.workers.dev';
+      const env = { MAIN: { fetch: x => cf.fetch(x) }, MAIN_ORIGIN: CF_ORIGIN };
+      const rr = await rentWorker.fetch(new Request(RENT + '/d/' + tokA, { headers: { 'cf-connecting-ip': '198.51.100.20' } }), env);
+      const rp = await rentWorker.fetch(new Request(RENT + '/d/api', { method: 'POST', headers: { 'Content-Type': 'application/json', 'cf-connecting-ip': '198.51.100.20' }, body: JSON.stringify({ action: 'doc.view', token: 'Zz9' + 'x'.repeat(29) }) }), env);
+      check('เว็บบิลค่าเช่าส่งต่อ /d/<token> และ /d/api ไปตัวหลัก (หน้าเดียวกัน ตอบลิงก์เสียเหมือนกัน)', [rr.status, (await rr.text()).indexOf('doc.view') > 0, rp.status, /ลิงก์นี้ใช้ไม่ได้แล้ว/.test(await rp.text())], [200, true, 404, true]);
+      check('เว็บบิลค่าเช่าไม่ส่งต่อเส้นทางอื่นใต้ /d', [(await rentWorker.fetch(new Request(RENT + '/d/' + tokA + '/x'), env)).status, (await rentWorker.fetch(new Request(RENT + '/d/'), env)).status, (await rentWorker.fetch(new Request(RENT + '/d/other', { method: 'POST', body: '{}' }), env)).status].every(s => s !== 200), true);
+    }
+
+    /* ---------- สำรอง/ส่งออก ---------- */
+    {
+      const ex = await capi('backup.export', { _session: ses });
+      const exs = JSON.stringify(ex);
+      check('ส่งออก/สำรอง: ไม่มีแฮช token ของ DocLinks (ไม่ส่งออก/ตัดค่า)', [cfRows('DocLinks').length > 0, cfRows('DocLinks').some(x => exs.indexOf(String(x.tokenHash)) >= 0)], [true, false]);
+      check('DocLinks ไม่ซิงก์ไป Apps Script', [G("SYNC_SKIP.indexOf('DocLinks') >= 0"), G("hostSheets_().indexOf('DocLinks') < 0")], [true, true]);
+    }
+
+    for (const t of cf.app.readRows('Tenancies').filter(t => t.status === 'active' && [RA, RB, RC, RD].includes(t.room))) await capi('tenancy.end', { _session: ses, id: t.id, moveOutDate: tIso(0), reason: 'ทดสอบ 3c' });
+    line.calls.length = 0;
+  }
+
+  /* ================================================================ */
+  section('19. LINE OA (เฟส 3d) — ใบเสร็จอัตโนมัติ · เตือนรายวัน · ลิงก์ใบเสร็จ /d/ · ตัวกันเดารหัส · หน้าจอจริง');
+  {
+    const crypto = require('crypto');
+    const ses = (await capi('auth.login', { username: 'owner', password: 'Owner#2026pass' })).data.session;
+    const eses = (await capi('auth.login', { username: 'editor', password: 'Editor#2026pass' })).data.session;
+    const lcalls = (p) => line.calls.filter(c => c.path === p);
+    const pushes = () => lcalls('/v2/bot/message/push');
+    const lhook = async (events) => {
+      const raw = JSON.stringify({ destination: 'Ubotfake00000000000000000000000000', events });
+      const sig = crypto.createHmac('sha256', line.secret).update(raw).digest('base64');
+      await cf.fetch(new Request(CF_ORIGIN + '/line/webhook', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-line-signature': sig }, body: raw }));
+      await settle();
+    };
+    let evN = 0;
+    const say = (userId, text) => lhook([{ mode: 'active', timestamp: Date.now(), source: { type: 'user', userId }, webhookEventId: 'd3-' + (++evN), deliveryContext: { isRedelivery: false }, replyToken: 'rt-d3-' + evN, type: 'message', message: { id: 'md' + evN, type: 'text', text } }]);
+    const tIso = n => new Date(Date.now() + 7 * 3600e3 + n * 864e5).toISOString().slice(0, 10);
+    const U1 = 'U' + 'f1'.repeat(16), U2 = 'U' + 'f2'.repeat(16), U3 = 'U' + 'f3'.repeat(16);
+    const MON = '2036-04';
+    const act = new Set(cf.app.readRows('Tenancies').filter(t => t.status === 'active').map(t => String(t.room)));
+    const free = G('ROOMS').filter(x => !act.has(String(x)));
+    const [R1, R2, R3, R4] = free.slice(-4);
+    for (const rm of [R1, R2, R3, R4]) { const rr = cf.app.readRows('Rooms').filter(x => String(x.room) === rm)[0]; if (rr) { delete rr._row; await capi('room.save', { _session: ses, record: Object.assign({}, rr, { status: 'ว่าง', tenant: '', phone: '', moveIn: '' }) }); } }
+    const mk = async (room, name) => (await capi('tenancy.save', { _session: ses, record: { room, tenant: { name, phone: '0899990000' }, moveInDate: tIso(-40), contractStart: tIso(-40), contractMonths: 12, depositSatang: 100000 } })).data.tenancy;
+    const setLine = (k, v) => capi('billBuilding.save', { _session: ses, values: { [k]: v } });
+    await capi('line.settings.save', { _session: ses, secret: line.secret, token: line.token });
+    cf.store.setProp('LINE_RL', '{}');
+    line.pushMode = 'ok'; line.usage = 12; line.quotaType = 'limited'; line.quotaDown = false;
+    cf.store.setProp('LINE_QUOTA', JSON.stringify({ ok: true, type: 'limited', limit: 300, usage: 12, err: '', fetchedAt: Date.now() }));
+    const t1 = await mk(R1, 'ผู้เช่าห้อง 1 3d'), t2 = await mk(R2, 'ผู้เช่าห้อง 2 3d'), t3 = await mk(R3, 'ผู้เช่าห้อง 3 3d'), t4 = await mk(R4, 'ผู้เช่าห้อง 4 3d');
+    const bind = async (t, uid) => { const c = (await capi('line.code.create', { _session: ses, tenancyId: t.id })).data.code; await say(uid, c); };
+    await bind(t1, U1); await bind(t2, U2); await bind(t3, U3);
+    check('เตรียมข้อมูล: ผูก LINE ห้อง 1-3 · ห้อง 4 ไม่ผูก', [cf.app.lineRecipients(t1.id).length, cf.app.lineRecipients(t2.id).length, cf.app.lineRecipients(t3.id).length, cf.app.lineRecipients(t4.id).length], [1, 1, 1, 0]);
+    for (const rm of [R1, R2, R3, R4]) await capi('billRoom.save', { _session: ses, rooms: [rm], patch: { rentRoom: 2750, rentFurniture: 0, elecMethod: 'ไม่เก็บ', waterMethod: 'ไม่เก็บ' } });
+    const g0 = await capi('billInv.get', { _session: ses, month: MON });
+    const tot0 = {}; g0.data.rooms.forEach(x => { tot0[x.room] = x.total; });
+    r = await capi('billInv.issue', { _session: ses, month: MON, rooms: [R1, R2, R4], expect: { [R1]: tot0[R1], [R2]: tot0[R2], [R4]: tot0[R4] } });
+    const invOf = room => cfRows('BillInvoices').filter(x => x.month === MON && x.room === room)[0];
+    check('ออกบิลเดือนทดสอบ ห้อง 1 2 4', [r.ok, !!invOf(R1).docNo, !!invOf(R4).docNo], [true, true, true]);
+    const msgs = () => cfRows('LineMessages');
+    const tokOf = text => (/\/d\/([A-Za-z0-9]{32})/.exec(text || '') || [])[1];
+    const postD = (body, ip) => cf.fetch(new Request(CF_ORIGIN + '/d/api', { method: 'POST', headers: { 'Content-Type': 'application/json', 'cf-connecting-ip': ip || '198.51.100.31' }, body: JSON.stringify(body) }));
+    const lastTo = uid => { const a = pushes().filter(x => x.body.to === uid); return a.length ? a[a.length - 1].body.messages[0].text : ''; };
+
+    /* ---------- ตัวกันเดารหัส (แก้ผลตรวจ 3b) ---------- */
+    {
+      cf.store.setProp('LINE_RL', '{}');
+      const n0 = lcalls('/v2/bot/message/reply').length;
+      await say('U' + 'a0'.repeat(16), '123456'); await say('U' + 'a0'.repeat(16), '1234567'); await say('U' + 'a0'.repeat(16), '123456789');
+      check('ข้อความตัวเลข 6/7/9 หลัก (เช่น OTP) ไม่ถูกตีเป็นรหัสผูก: ไม่ตอบ ไม่นับผิด', [lcalls('/v2/bot/message/reply').length - n0, cf.store.getProp('LINE_RL')], [0, '{}']);
+      for (let i = 0; i < 30; i++) await say('U' + String(i).padStart(2, '0') + 'b0'.repeat(15), String(20000000 + i));
+      const gd = (await capi('line.settings.get', { _session: ses })).data.bindGuard;
+      check('รหัสผิดรวมทุกคน 30 ครั้ง/ชั่วโมง → ตัวกันบล็อกทั้งหมด · แจ้งเตือนในหน้า LINE', [gd.blocked, gd.n >= 30], [true, true]);
+      const c4 = (await capi('line.code.create', { _session: ses, tenancyId: t4.id })).data.code;
+      const nr = lcalls('/v2/bot/message/reply').length;
+      await say('U' + 'c9'.repeat(16), c4);
+      check('ระหว่างถูกบล็อก ใส่รหัสถูกก็เมินเงียบ ๆ ไม่ผูก ไม่ตอบ', [lcalls('/v2/bot/message/reply').length - nr, cfRows('LineLinks').filter(l => l.userId === 'U' + 'c9'.repeat(16)).length], [0, 0]);
+      await capi('line.code.revoke', { _session: ses, tenancyId: t4.id });
+      // ตัดเฉพาะรายการที่หมดอายุ: รายการที่ยังบล็อกอยู่ต้องไม่หาย (เดิมตัดเหลือ 200 ล่าสุด)
+      const big = {}; for (let i = 0; i < 260; i++) big['Ufill' + i] = { n: 5, since: Date.now() - 60000 }; big['Uold'] = { n: 5, since: Date.now() - 4000000 };
+      cf.store.setProp('LINE_RL', JSON.stringify(big));
+      await say('U' + 'd9'.repeat(16), '30000001');
+      const rl = JSON.parse(cf.store.getProp('LINE_RL'));
+      check('LINE_RL ตัดเฉพาะรายการหมดอายุ: 260 รายการที่ยังบล็อกอยู่ไม่ถูกทิ้ง · รายการเก่าเกิน 1 ชม. ถูกตัด', [Object.keys(rl).filter(k => k.startsWith('Ufill')).length, 'Uold' in rl], [260, false]);
+      cf.store.setProp('LINE_RL', '{}');
+    }
+
+    /* ---------- ใบเสร็จอัตโนมัติ ---------- */
+    const p0 = pushes().length;
+    await capi('movein.draft.save', { _session: ses, record: { tenancyId: t1.id, kind: 'RD', lines: [{ key: 'deposit', label: 'เงินประกัน', satang: 100000 }] } });
+    await capi('movein.draft.save', { _session: ses, record: { tenancyId: t1.id, kind: 'RI', lines: [{ key: 'rent', label: 'ค่าเช่า', satang: 320000 }] } });
+    const mi = kind => cfRows('MoveInReceipts').filter(x => x.tenancyId === t1.id && x.kind === kind)[0];
+    check('ร่างใบ (ยังไม่ยืนยัน) ไม่ส่งอะไรทาง LINE', pushes().length - p0, 0);
+    for (const k of ['RD', 'RI']) { const d = mi(k); await capi('movein.confirm', { _session: ses, id: d.id, payDate: tIso(0), channel: 'เงินสด', expectUpdatedAt: d.updatedAt }); }
+    const rcvMsgs = msgs().filter(m => m.kind === 'receipt' && m.tenancyId === t1.id);
+    check('ยืนยัน RD + RI → ใส่คิวใบเสร็จ 2 ข้อความถึงผู้เช่าห้อง 1 · ส่งแล้ว · อ้างใบ (RD/RI) · by = auto', [rcvMsgs.length, rcvMsgs.map(m => m.refKind).sort(), rcvMsgs.map(m => m.status), rcvMsgs.map(m => m.by), pushes().length - p0], [2, ['RD', 'RI'], ['sent', 'sent'], ['auto', 'auto'], 2]);
+    const txtRI = pushes().slice(p0).map(x => x.body.messages[0].text).filter(x => x.indexOf(mi('RI').docNo) >= 0)[0] || '';
+    check('ข้อความใบเสร็จมีเลขที่ ยอด ชื่อ ห้อง ลิงก์ /d/ · ไม่มีคำว่า Horga', [txtRI.indexOf(mi('RI').docNo) >= 0, txtRI.indexOf('3,200') >= 0, txtRI.indexOf('ผู้เช่าห้อง 1 3d') >= 0, !!tokOf(txtRI), /horga/i.test(txtRI)], [true, true, true, true, false]);
+    const tokRI = tokOf(txtRI), tokRD = tokOf(pushes().slice(p0).map(x => x.body.messages[0].text).filter(x => x.indexOf(mi('RD').docNo) >= 0)[0]);
+    let jv = await (await postD({ action: 'doc.view', token: tokRI })).json();
+    check('ลิงก์ใบเสร็จ RI เปิดได้ใน /d/: ชนิด RI · เลขที่ · ห้อง · รายการ · ไม่มีเบอร์/รหัสภายใน', [jv.ok, jv.data.kind, jv.data.bill.docNo, jv.data.bill.roomNo, jv.data.bill.lines.length, JSON.stringify(jv).indexOf('0899990000') < 0, JSON.stringify(jv).indexOf(t1.id) < 0], [true, 'RI', mi('RI').docNo, R1, 1, true, true]);
+    jv = await (await postD({ action: 'doc.view', token: tokRD })).json();
+    check('ลิงก์ใบเงินประกัน RD เปิดได้', [jv.ok, jv.data.kind, jv.data.bill.docNo], [true, 'RD', mi('RD').docNo]);
+
+    // RC
+    const q0 = pushes().length;
+    r = await capi('billPay.record', { _session: ses, room: R2, payDate: tIso(0), amount: invOf(R2) ? Number(invOf(R2).total) : 2750, channel: 'เงินสด', confirm: true });
+    const rcRow = cfRows('BillPayments').filter(x => x.room === R2 && x.docNo)[0];
+    const rcMsg = msgs().filter(m => m.kind === 'receipt' && m.refKind === 'RC' && m.refId === (rcRow && rcRow.id));
+    check('รับเงิน (RC) → ใบเสร็จถึงผู้เช่าห้อง 2 ทันทีหลังบันทึก', [r.ok, rcMsg.length, rcMsg[0] && rcMsg[0].status, pushes().length - q0, (pushes()[pushes().length - 1] || { body: {} }).body.to], [true, 1, 'sent', 1, U2]);
+    const tokRC = tokOf(lastTo(U2));
+    jv = await (await postD({ action: 'doc.view', token: tokRC })).json();
+    check('ลิงก์ RC เปิดได้ใน /d/ (ชนิด RC · เลขที่ · ยอด) · ไม่มีรหัสบิลภายใน', [jv.ok, jv.data.kind, jv.data.bill.docNo, jv.data.bill.amount, JSON.stringify(jv.data.bill.allocations).indexOf('invId') < 0], [true, 'RC', rcRow.docNo, Math.round(Number(rcRow.amount)), true]);
+    r = await capi('billPay.cancel', { _session: ses, id: rcRow.id, reason: 'ทดสอบ 3d ยกเลิกใบเสร็จ' });
+    const rcDead = await postD({ action: 'doc.view', token: tokRC });
+    check('ยกเลิกใบเสร็จ RC → ลิงก์ถูกยกเลิก (revokedAt) และเปิดไม่ได้ (404)', [r.ok, cfRows('DocLinks').filter(x => x.refId === rcRow.id).every(x => !!x.revokedAt), rcDead.status], [true, true, 404]);
+
+    // RO (การเข้าพักจบแล้ว ลิงก์ LINE ถูกเลิก — ต้องยังส่งใบ RO ให้ผู้รับที่จดไว้ก่อนจบ)
+    const o0 = pushes().length;
+    r = await capi('moveout.draft.save', { _session: ses, tenancyId: t3.id, mode: 'normal', moveOutDate: tIso(0), lines: [] });
+    const roId = r.ok && (r.data.receipt || r.data).id;
+    r = await capi('moveout.confirm', { _session: ses, id: roId, payDate: tIso(0) });
+    const roMsg = msgs().filter(m => m.kind === 'receipt' && m.refKind === 'RO');
+    check('ยืนยันใบย้ายออก RO → ส่งถึงผู้เช่าที่ผูกไว้ก่อนจบการเข้าพัก (แม้ลิงก์ถูกเลิกหลังจากนั้น)', [r.ok, roMsg.length, roMsg[0] && roMsg[0].userId === U3, cfRows('LineLinks').filter(l => l.tenancyId === t3.id).map(l => l.status), pushes().length - o0], [true, 1, true, ['unlinked'], 1]);
+    const tokRO = tokOf(lastTo(U3));
+    jv = await (await postD({ action: 'doc.view', token: tokRO })).json();
+    check('ลิงก์ RO เปิดได้ใน /d/ (ชนิด RO · มีสรุปเงินประกัน)', [jv.ok, jv.data.kind, !!jv.data.bill.roInfo], [true, 'RO', true]);
+
+    // ปิดใบเสร็จอัตโนมัติ / โควตาเต็ม / ห้องไม่ผูก
+    await setLine('bill_line_auto_receipt', '0');
+    const z0 = pushes().length, zc = msgs().length;
+    await capi('billPay.record', { _session: ses, room: R4, payDate: tIso(0), amount: 1000, channel: 'เงินสด', confirm: true });
+    check('ปิด "ส่งใบเสร็จอัตโนมัติ" → รับเงินแล้วไม่ส่งอะไร ไม่มีแถวในคิว', [pushes().length - z0, msgs().length - zc], [0, 0]);
+    await setLine('bill_line_auto_receipt', '1');
+    await capi('billPay.record', { _session: ses, room: R4, payDate: tIso(0), amount: 1000, channel: 'เงินสด', confirm: true });
+    check('ห้องที่ไม่ได้ผูก LINE → ไม่มีข้อความ ไม่มีแถวในคิว (ไม่ทำให้รับเงินล้ม)', [pushes().length - z0, msgs().length - zc], [0, 0]);
+    cf.store.setProp('LINE_QUOTA', JSON.stringify({ ok: true, type: 'limited', limit: 300, usage: 300, err: '', fetchedAt: Date.now() }));
+    const y0 = pushes().length;
+    await capi('billPay.record', { _session: ses, room: R2, payDate: tIso(0), amount: 500, channel: 'เงินสด', confirm: true });
+    const skip = msgs().filter(m => m.kind === 'receipt' && m.status === 'skipped');
+    check('โควตาเต็ม → ไม่ส่ง · บันทึกแถว "ข้าม" เหตุผลโควตาเต็ม · รับเงินสำเร็จ', [pushes().length - y0, skip.length, skip[0] && skip[0].error], [0, 1, 'โควตาเต็ม']);
+    cf.store.setProp('LINE_QUOTA', JSON.stringify({ ok: true, type: 'limited', limit: 300, usage: 12, err: '', fetchedAt: Date.now() }));
+
+    /* ---------- กันกดส่งซ้ำ (แก้ผลตรวจ 3c) ---------- */
+    {
+      const ii = invOf(R1);
+      // จำลองข้อความของบิลที่ยังค้างในคิว (กำลังลองส่งใหม่)
+      cf.store.setProp('LINE_QUOTA', JSON.stringify({ ok: true, type: 'limited', limit: 300, usage: 12, err: '', fetchedAt: Date.now() }));
+      line.pushMode = '500';
+      r = await capi('line.bill.send', { _session: eses, month: MON, invoiceIds: [ii.id] });
+      const q = msgs().filter(m => m.kind === 'bill' && m.refId === ii.id);
+      check('ส่งบิลตอน LINE ขัดข้อง → ข้อความค้างคิว (รอลองใหม่) · ยังไม่มีป้ายส่งแล้ว', [r.ok, q.map(m => m.status), !!invOf(R1).sentAt], [true, ['queued'], false]);
+      r = await capi('line.bill.preview', { _session: eses, month: MON });
+      const it1 = r.data.items.filter(x => x.room === R1)[0];
+      check('บิลที่ยังมีข้อความรอส่ง = "กำลังส่ง": ไม่ส่งซ้ำ (เว้นแต่ resend) · นับในโควตาที่รออยู่', [it1.willSend, it1.sending, /กำลังส่ง/.test(it1.reason)], [false, true, true]);
+      r = await capi('line.bill.send', { _session: eses, month: MON, invoiceIds: [ii.id] });
+      check('กดส่งซ้ำระหว่างรอคิว → ปฏิเสธ ไม่เพิ่มข้อความ', [r.ok, msgs().filter(m => m.kind === 'bill' && m.refId === ii.id).length], [false, 1]);
+      line.pushMode = 'ok';
+      await cf.deliverLine({ now: Date.now() + 3600000 });
+      await settle();
+      check('LINE กลับมาปกติ → ข้อความที่ค้างส่งสำเร็จ · ป้ายส่งแล้ว', [msgs().filter(m => m.kind === 'bill' && m.refId === ii.id).map(m => m.status), !!invOf(R1).sentAt], [['sent'], true]);
+    }
+    {
+      const ii = invOf(R2);
+      line.pushMode = 'ok';
+      await capi('line.bill.send', { _session: eses, month: MON, invoiceIds: [ii.id], resend: true });
+      const tA = tokOf(lastTo(U2));
+      await capi('line.bill.send', { _session: eses, month: MON, invoiceIds: [ii.id], resend: true });
+      const tB = tokOf(lastTo(U2));
+      check('ส่งบิลรอบใหม่: ลิงก์เก่าตาย (404) ลิงก์ล่าสุดใช้ได้', [tA !== tB, (await postD({ action: 'doc.view', token: tA }, '198.51.100.40')).status, (await postD({ action: 'doc.view', token: tB }, '198.51.100.40')).status, cfRows('DocLinks').filter(x => x.refId === ii.id && !x.revokedAt).length], [true, 404, 200, 1]);
+    }
+
+    /* ---------- เตือนรายวัน (นาฬิกาปลอม) ---------- */
+    {
+      const inv1 = invOf(R1), inv2 = invOf(R2), inv4 = invOf(R4);
+      const due = inv1.dueDate;
+      const thMs = (iso, hour) => Date.parse(iso + 'T00:00:00Z') - 7 * 3600000 + hour * 3600000;
+      const dayAdd = (iso, n) => new Date(Date.parse(iso + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+      const runAt = async (iso, hour, extra) => { const rr = cf.app.lineRemindRun(Object.assign({ nowMs: thMs(iso, hour) }, extra || {})); cf.commit(); await cf.deliverLine(); await settle(); return rr; };
+      const kinds = () => msgs().filter(m => /^remind_/.test(m.kind));
+      // ห้อง 2: จ่ายครบแล้ว (RC ที่ยกเลิกไปแล้ว → รับใหม่เต็มยอด) ห้อง 4: ไม่ผูก LINE · ห้อง 1: เคยส่งแล้ว ยังค้าง
+      await capi('billPay.record', { _session: ses, room: R2, payDate: tIso(0), amount: Number(inv2.total), channel: 'เงินสด', confirm: true });
+      check('มีบิลทดสอบ: ห้อง 1 ส่งแล้ว+ค้าง · ห้อง 2 ส่งแล้ว+จ่ายครบ · ห้อง 4 ไม่ผูก LINE/ไม่เคยส่ง', [!!invOf(R1).sentAt, !!invOf(R2).sentAt, !!invOf(R4).sentAt, !!due], [true, true, false, true]);
+      const bday = dayAdd(due, -3), aday = dayAdd(due, 1);
+      let rr = await runAt(bday, 8);
+      check('ก่อนชั่วโมงที่ตั้ง (ตี 8 < 9 โมง) → ยังไม่ทำงาน', [rr.ran, kinds().length], [false, 0]);
+      const k0 = pushes().length;
+      rr = await runAt(bday, 9);
+      check('วันครบกำหนด −3 เวลา 9 โมง → เตือนก่อนครบกำหนดเฉพาะห้อง 1 (ห้อง 2 จ่ายครบ · ห้อง 4 ไม่เคยส่ง/ไม่ผูก)', [rr.ran, kinds().map(m => m.kind + ':' + m.room + ':' + m.status)], [true, ['remind_before:' + R1 + ':sent']]);
+      const kt = lastTo(U1);
+      check('ข้อความเตือนมีเลขที่ ยอดคงเหลือ วันครบกำหนด และลิงก์ใหม่ที่เปิดได้', [kt.indexOf(inv1.docNo) >= 0, !!tokOf(kt), (await postD({ action: 'doc.view', token: tokOf(kt) }, '198.51.100.41')).status, pushes().length - k0], [true, true, 200, 1]);
+      rr = await runAt(bday, 15);
+      check('รันซ้ำวันเดียวกัน → ไม่ซ้ำ (kind, ใบ, วัน) · ไม่ส่งเพิ่ม', [kinds().length, pushes().length - k0], [1, 1]);
+      rr = await runAt(dayAdd(due, -2), 10); rr = await runAt(dayAdd(due, -1), 10);
+      check('วันอื่นที่ไม่ตรงกฎ (−2, −1) ไม่ส่ง', kinds().length, 1);
+      rr = await runAt(aday, 9);
+      check('วันครบกำหนด +1 → เตือนหลังครบกำหนดห้อง 1', kinds().map(m => m.kind + ':' + m.status).sort(), ['remind_after:sent', 'remind_before:sent']);
+      rr = await runAt(dayAdd(due, 2), 9); rr = await runAt(dayAdd(due, 5), 9);
+      check('ไม่ย้อนส่งวันที่พลาด (+2, +5 ไม่มีอะไรออก)', kinds().length, 2);
+      await setLine('bill_line_remind_before_on', '0');
+      const before = kinds().length;
+      rr = await runAt(bday, 11, {});
+      check('ปิดเตือนก่อนครบกำหนด → ไม่ส่งแม้ถึงวัน', kinds().length - before, 0);
+      await setLine('bill_line_remind_before_on', '1');
+      // จ่ายแล้วหลังส่งบิล → ไม่เตือน
+      await capi('billPay.record', { _session: ses, room: R1, payDate: tIso(0), amount: Number(inv1.total), channel: 'เงินสด', confirm: true });
+      const bday2 = dayAdd(due, -2); await setLine('bill_line_remind_before_days', '2');
+      const b2 = kinds().length;
+      rr = await runAt(bday2, 9);
+      check('ชำระครบแล้ว → ไม่เตือน', kinds().length - b2, 0);
+      // โควตาเต็ม → บันทึกข้าม
+      await capi('billPay.cancel', { _session: ses, id: cfRows('BillPayments').filter(x => x.room === R1 && x.status === 'ยืนยันแล้ว' && Number(x.amount) === Number(inv1.total))[0].id, reason: 'ทดสอบ 3d เตือนโควตา' });
+      cf.store.setProp('LINE_QUOTA', JSON.stringify({ ok: true, type: 'limited', limit: 300, usage: 300, err: '', fetchedAt: Date.now() }));
+      const sk0 = pushes().length;
+      rr = await runAt(bday2, 10);
+      const sk = kinds().filter(m => m.status === 'skipped');
+      check('โควตาเต็ม → เตือนไม่ส่ง บันทึกแถว "ข้าม" เหตุผลโควตาเต็ม', [pushes().length - sk0, sk.length, sk[0] && sk[0].error], [0, 1, 'โควตาเต็ม']);
+      cf.store.setProp('LINE_QUOTA', JSON.stringify({ ok: true, type: 'limited', limit: 300, usage: 12, err: '', fetchedAt: Date.now() }));
+      await setLine('bill_line_remind_before_days', '3');
+    }
+
+    /* ---------- นัดงานเตือน (alarm) ---------- */
+    {
+      await cf.armLineRemind();
+      const nx = Number(cf.store.getProp('__line_next') || 0);
+      check('นัดงานเตือนครั้งถัดไปเป็นเวลาในอนาคต ตรงชั่วโมงที่ตั้ง (เวลาไทย)', [nx > Date.now(), nx - Date.now() <= 86400000 + 1000, new Date(nx + 7 * 3600000).getUTCHours(), new Date(nx + 7 * 3600000).getUTCMinutes()], [true, true, 9, 0]);
+      await setLine('bill_line_remind_hour', '14');
+      await cf.armLineRemind();
+      check('เปลี่ยนชั่วโมงเตือนในตั้งค่า → นัดใหม่ตามชั่วโมงใหม่', new Date(Number(cf.store.getProp('__line_next')) + 7 * 3600000).getUTCHours(), 14);
+      cf.store.setProp('__line_next', '1');
+      await cf.alarm(); await settle();
+      const n2 = Number(cf.store.getProp('__line_next'));
+      check('ถึงเวลานัด: alarm ทำงานเตือนแล้วนัดวันถัดไป', [n2 > Date.now(), n2 !== 1], [true, true]);
+      await setLine('bill_line_remind_hour', '9');
+      cf.store.setProp('__line_next', '0');
+    }
+
+    /* ---------- หน้าจอจริง (Chromium): ลิงก์สาธารณะ /d/ ทุกโหมดสำเนา ทุกชนิดใบเสร็จ + หน้าบิลปุ่ม LINE ---------- */
+    {
+      const { chromium, devices } = require('playwright');
+      const browser = await chromium.launch();
+      const routeTo = (bctx) => bctx.route(/^https:\/\/mcorner\.example\.workers\.dev\//, async route => {
+        const q = route.request(), u = new URL(q.url());
+        const res = await cf.fetch(new Request(CF_ORIGIN + u.pathname + u.search, { method: q.method(), headers: q.headers(), body: q.method() === 'POST' ? q.postData() : undefined }));
+        route.fulfill({ status: res.status, headers: Object.fromEntries(res.headers), body: Buffer.from(await res.arrayBuffer()) });
+      });
+      const phoneDev = Object.assign({}, devices['iPhone 13'], { viewport: { width: 360, height: 740 } });
+      const profiles = [['จอคอม', { viewport: { width: 1280, height: 800 } }], ['มือถือ 360px', phoneDev]];
+      // โทเคนของทุกชนิด: INV (ห้อง 1) RC RI RD RO
+      await capi('line.bill.send', { _session: eses, month: MON, invoiceIds: [invOf(R1).id], resend: true });
+      const tokInv = tokOf(lastTo(U1));
+      const tokens = { INV: tokInv, RC: tokRC, RI: tokRI, RD: tokRD, RO: tokRO };
+      // RC ที่ยกเลิกไปแล้วใช้ไม่ได้ → ขอลิงก์ใหม่จากใบที่ยังใช้ได้ผ่านการรับเงินใหม่ (ผู้เช่าห้อง 2 ผูกไว้)
+      await capi('billPay.record', { _session: ses, room: R2, payDate: tIso(0), amount: 700, channel: 'เงินสด', confirm: true });
+      tokens.RC = tokOf(lastTo(U2));
+      // RI/RD/RO ยังใช้ได้ถ้าไม่ถูกยกเลิก (ลิงก์ล่าสุดของแต่ละใบ)
+      const modes = ['ต้นฉบับ+สำเนาใน 1 แผ่น', 'ต้นฉบับอย่างเดียว', 'ต้นฉบับและสำเนาแยกแผ่น'];
+      for (const [pname, opts] of profiles) {
+        const bctx = await browser.newContext(opts);
+        await routeTo(bctx);
+        const pg = await bctx.newPage();
+        const errs = []; pg.on('pageerror', e => errs.push(String(e)));
+        for (const mode of modes) {
+          await setLine('bill_copy_mode', mode);
+          for (const [kind, tok] of Object.entries(tokens)) {
+            await pg.goto(CF_ORIGIN + '/d/' + tok);
+            await pg.waitForSelector('#dpBody .idoc-sheet, #dpBody .dp-msg', { timeout: 15000 }).catch(() => {});
+            const st = await pg.evaluate(() => ({ sheets: document.querySelectorAll('#dpBody .idoc-sheet').length, msg: (document.querySelector('#dpBody .dp-msg') || {}).innerText || '', over: document.documentElement.scrollWidth - innerWidth, print: !!document.getElementById('dpPrint') && document.getElementById('dpPrint').style.display !== 'none', text: document.body.innerText.length }));
+            check(pname + ' · โหมดสำเนา "' + mode + '" · ' + kind + ': วาดเอกสารได้ (ไม่มี "เปิดเอกสารไม่สำเร็จ") · มีปุ่มพิมพ์ · ไม่ล้นข้าง', [st.sheets > 0, /เปิดเอกสารไม่สำเร็จ|ใช้ไม่ได้/.test(st.msg), st.print, st.over <= 0], [true, false, true, true]);
+          }
+        }
+        check(pname + ': หน้า /d/ ไม่มี JS error', errs, []);
+        await pg.goto(CF_ORIGIN + '/d/' + 'z'.repeat(32));
+        await pg.waitForSelector('#dpBody .dp-msg', { timeout: 15000 }).catch(() => {});
+        check(pname + ': ลิงก์เสีย → ข้อความ "ลิงก์นี้ใช้ไม่ได้แล้ว" ไม่ล้นข้าง', [/ลิงก์นี้ใช้ไม่ได้แล้ว/.test(await pg.innerText('#dpBody')), (await pg.evaluate(() => document.documentElement.scrollWidth - innerWidth)) <= 0], [true, true]);
+        await bctx.close();
+      }
+      await setLine('bill_copy_mode', 'ต้นฉบับ+สำเนาใน 1 แผ่น');
+
+      // หน้าบิลค่าเช่า: ปุ่มส่งทาง LINE + กล่องยืนยัน
+      for (const [pname, opts] of profiles) {
+        const bctx = await browser.newContext(opts);
+        await routeTo(bctx);
+        await bctx.route(/fonts\.(googleapis|gstatic)/, rt => rt.abort());
+        const pg = await bctx.newPage();
+        const errs = []; pg.on('pageerror', e => errs.push(String(e)));
+        await pg.goto(CF_ORIGIN + '/');
+        await pg.waitForSelector('#authRoot input', { timeout: 20000 });
+        await (await pg.$$('#authRoot input'))[0].fill('owner');
+        await pg.fill('#authRoot input[type=password]', 'Owner#2026pass');
+        await pg.keyboard.press('Enter');
+        await pg.waitForFunction(() => typeof IV !== 'undefined' && !!document.getElementById('view') && document.getElementById('view').innerText.length > 50, null, { timeout: 30000 }).catch(() => {});
+        await pg.getByText('ไว้ก่อน').click({ timeout: 3000 }).catch(() => {});
+        await pg.evaluate(m => { IV.month = m; IV.monthPicked = true; go('invoices'); }, MON);
+        await pg.waitForSelector('#view .iv-row', { timeout: 20000 }).catch(() => {});
+        const info = await pg.evaluate(() => ({ all: !!document.getElementById('ivLineAll'), dis: (document.getElementById('ivLineAll') || {}).disabled, rows: document.querySelectorAll('#view .iv-line').length, over: document.documentElement.scrollWidth - innerWidth }));
+        check(pname + ': หน้าบิลค่าเช่า มีปุ่ม "ส่งบิลทาง LINE (ทั้งตึก)" และปุ่ม "ส่ง LINE" รายห้อง (' + info.rows + ' ใบที่ออกแล้ว) · ไม่ล้นข้าง', [info.all, info.dis, info.rows, info.over <= 0], [true, false, 3, true]);
+        await pg.click('#ivLineAll');
+        await pg.waitForSelector('#ivLineGo', { timeout: 15000 }).catch(() => {});
+        const dlg = await pg.evaluate(() => ({ txt: document.getElementById('modalRoot').innerText, go: !!document.getElementById('ivLineGo'), left: (document.getElementById('ivLineLeft') || {}).innerText || '', ok: document.querySelectorAll('#ivLineOk > div').length, no: document.querySelectorAll('#ivLineNo > div').length, over: document.documentElement.scrollWidth - innerWidth, mw: (document.querySelector('#modalRoot .modal') || { getBoundingClientRect: () => ({ right: 0 }) }).getBoundingClientRect().right <= innerWidth + 1 }));
+        check(pname + ': กล่องยืนยันส่ง LINE: แสดงห้องที่จะส่ง/ไม่ส่งพร้อมเหตุผล · จำนวนข้อความเทียบโควตา · ไม่ล้นข้าง', [dlg.go, dlg.ok >= 0, /ห้องที่ไม่ส่ง/.test(dlg.txt), /ยังไม่ผูก LINE/.test(dlg.txt), /โควตาที่เหลือ/.test(dlg.txt), dlg.over <= 0, dlg.mw], [true, true, true, true, true, true, true]);
+        await pg.evaluate(() => closeModal());
+        await pg.click('#view .iv-line >> nth=0');
+        await pg.waitForSelector('#ivLineRe', { timeout: 15000 }).catch(() => {});
+        check(pname + ': ปุ่ม "ส่ง LINE" รายห้อง → กล่องยืนยันมีตัวเลือกส่งซ้ำ ไม่ล้นข้าง', [await pg.evaluate(() => !!document.getElementById('ivLineRe')), (await pg.evaluate(() => document.documentElement.scrollWidth - innerWidth)) <= 0], [true, true]);
+        await pg.evaluate(() => closeModal());
+        check(pname + ': หน้าบิลไม่มี JS error', errs, []);
+        await bctx.close();
+      }
+      await browser.close();
+    }
+
+    for (const t of cf.app.readRows('Tenancies').filter(t => t.status === 'active' && [R1, R2, R3, R4].includes(t.room))) await capi('tenancy.end', { _session: ses, id: t.id, moveOutDate: tIso(0), reason: 'ทดสอบ 3d' });
+    line.calls.length = 0;
+  }
+
+  /* ================================================================ */
+  section('20. LINE OA (เฟส 3e/3f) — สลิปจาก LINE · พิมพ์ "บิล" · ประวัติการส่ง · ป้ายโควตา · หน้าจอจริง');
+  {
+    const crypto = require('crypto');
+    const ses = (await capi('auth.login', { username: 'owner', password: 'Owner#2026pass' })).data.session;
+    const eses = (await capi('auth.login', { username: 'editor', password: 'Editor#2026pass' })).data.session;
+    const vs = (await capi('auth.login', { username: 'viewer', password: 'Viewer#2026pass' })).data.session;
+    const lcalls = (p) => line.calls.filter(c => c.path === p);
+    const pushes = () => lcalls('/v2/bot/message/push');
+    const replies = () => lcalls('/v2/bot/message/reply');
+    const lhook = async (events) => {
+      const raw = JSON.stringify({ destination: 'Ubotfake00000000000000000000000000', events });
+      const sig = crypto.createHmac('sha256', line.secret).update(raw).digest('base64');
+      await cf.fetch(new Request(CF_ORIGIN + '/line/webhook', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-line-signature': sig }, body: raw }));
+      await settle();
+    };
+    let evN = 0;
+    const evBase = (userId) => ({ mode: 'active', timestamp: Date.now(), source: { type: 'user', userId }, webhookEventId: 'e3-' + (++evN), deliveryContext: { isRedelivery: false }, replyToken: 'rt-e3-' + evN });
+    const say = (userId, text) => lhook([Object.assign(evBase(userId), { type: 'message', message: { id: 'm' + (700000 + evN), type: 'text', text } })]);
+    let midN = 910000;
+    const sendImg = (userId, mid, extra) => lhook([Object.assign(evBase(userId), { type: 'message', message: Object.assign({ id: mid || String(++midN), type: 'image', contentProvider: { type: 'line' } }, extra || {}) }, {})]);
+    const tIso = n => new Date(Date.now() + 7 * 3600e3 + n * 864e5).toISOString().slice(0, 10);
+    const U1 = 'U' + 'e1'.repeat(16), U2 = 'U' + 'e2'.repeat(16), U9 = 'U' + 'e9'.repeat(16);
+    const MON = '2036-07';
+    const slips = () => cfRows('LineSlips');
+    const lastReply = () => { const a = replies(); return a.length ? a[a.length - 1].body.messages[0].text : ''; };
+    const tokOf = text => (/\/d\/([A-Za-z0-9]{32})/.exec(text || '') || [])[1];
+    const act = new Set(cf.app.readRows('Tenancies').filter(t => t.status === 'active').map(t => String(t.room)));
+    const [R1, R2] = G('ROOMS').filter(x => !act.has(String(x))).slice(-2);
+    for (const rm of [R1, R2]) { const rr = cf.app.readRows('Rooms').filter(x => String(x.room) === rm)[0]; if (rr) { delete rr._row; await capi('room.save', { _session: ses, record: Object.assign({}, rr, { status: 'ว่าง', tenant: '', phone: '', moveIn: '' }) }); } }
+    const mk = async (room, name) => (await capi('tenancy.save', { _session: ses, record: { room, tenant: { name, phone: '0899990000' }, moveInDate: tIso(-40), contractStart: tIso(-40), contractMonths: 12, depositSatang: 100000 } })).data.tenancy;
+    await capi('line.settings.save', { _session: ses, secret: line.secret, token: line.token });
+    cf.store.setProp('LINE_RL', '{}'); cf.store.setProp('LINE_KW', '{}');
+    line.pushMode = 'ok'; line.usage = 12; line.quotaType = 'limited'; line.quotaDown = false;
+    cf.store.setProp('LINE_QUOTA', JSON.stringify({ ok: true, type: 'limited', limit: 300, usage: 12, err: '', fetchedAt: Date.now() }));
+    const t1 = await mk(R1, 'ผู้เช่าห้อง 1 3e'), t2 = await mk(R2, 'ผู้เช่าห้อง 2 3e');
+    const bind = async (t, uid) => { const c = (await capi('line.code.create', { _session: ses, tenancyId: t.id })).data.code; await say(uid, c); };
+    await bind(t1, U1); await bind(t2, U2);
+    check('เตรียมข้อมูล: ผูก LINE ห้อง 1-2', [cf.app.lineRecipients(t1.id).length, cf.app.lineRecipients(t2.id).length], [1, 1]);
+    const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+    line.content = { mode: 'ok', mime: 'image/png', bytes: PNG };
+
+    /* ---------- 3e: รูปจากผู้เช่า ---------- */
+    const baseSlips = slips().length, c0 = line.calls.length;
+    await sendImg(U9);
+    check('รูปจากคนที่ยังไม่ผูกบัญชี: ตอบให้ผูกก่อน · ไม่ดึงรูป · ไม่เก็บอะไร', [/ผูกบัญชี/.test(lastReply()), lcalls('/v2/bot/message/' + midN + '/content').length, slips().length - baseSlips], [true, 0, 0]);
+    check('คำตอบใช้ reply token (ฟรี) ไม่ push', [pushes().length, line.calls.slice(c0).some(c => c.path === '/v2/bot/message/reply' && c.body.replyToken === 'rt-e3-' + evN)], [0, true]);
+    await sendImg(U1);
+    const s1 = slips().filter(s => s.userId === U1)[0], mid1 = String(midN);
+    check('รูปจากผู้เช่าที่ผูกแล้ว: ดึงจาก api-data.line.me ด้วย token · จดแถว LineSlips รอตรวจ ผูกห้อง/การเข้าพัก',
+      [lcalls('/v2/bot/message/' + mid1 + '/content').length, lcalls('/v2/bot/message/' + mid1 + '/content')[0].host, lcalls('/v2/bot/message/' + mid1 + '/content')[0].auth === 'Bearer ' + line.token, !!s1, s1 && s1.status, s1 && s1.room, s1 && s1.tenancyId === t1.id, s1 && /^LSL-/.test(s1.blobId), s1 && s1.note],
+      [1, 'api-data.line.me', true, true, 'รอตรวจ', R1, true, true, '']);
+    check('ตอบผู้เช่า "ได้รับสลิปแล้ว" ด้วย reply token ไม่มีการ push', [/ได้รับสลิป/.test(lastReply()), pushes().length], [true, 0]);
+    const blob1 = cf.store.blobGet(s1.blobId);
+    check('รูปเก็บในตารางรูป (LSL-…) ชนิด image/png ตรงกับที่ดึงมา', [blob1 && blob1.mime, blob1 && Buffer.from(blob1.data, 'base64').equals(PNG)], ['image/png', true]);
+    const fg = async (sess, id) => await capi('billFile.get', sess ? { _session: sess, id } : { id });
+    check('billFile.get: ผู้ดูแล/ผู้แก้ไขเปิดได้ · ผู้ดูอย่างเดียว/ไม่ล็อกอิน เปิดไม่ได้', [(await fg(ses, s1.blobId)).ok, (await fg(eses, s1.blobId)).ok, (await fg(vs, s1.blobId)).ok, (await fg(null, s1.blobId)).ok], [true, true, false, false]);
+    check('LSL- ใช้เป็นโลโก้/รูปในตั้งค่าบิลไม่ได้', (await capi('billBuilding.save', { _session: ses, values: { bill_logo: s1.blobId } })).ok, false);
+    check('LSL- ไม่ถูกเลือกส่งลง Drive (blobPending) · ไฟล์สำรอง Drive/ส่งออกไม่มี userId ของ LINE', [cf.store.blobPending(10000).some(x => /^LSL-/.test(x.id)), JSON.stringify(cf.app.billBackupDump()).indexOf(U1) < 0, JSON.stringify((await capi('backup.export', { _session: ses })).data).indexOf(U1) < 0], [false, true, true]);
+    const csv = await capi('backup.csv', { _session: ses, sheet: 'LineSlips' });
+    check('ส่งออก CSV ของ LineSlips ไม่มี userId', [csv.ok, JSON.stringify(csv).indexOf(U1) < 0], [true, true]);
+    const dumpSl = cf.app.billBackupDump().sheets.LineSlips || [];
+    check('ไฟล์สำรอง Drive: มีแถวสลิปแต่ userId/ชื่อว่าง · ไม่มีรูป LSL- ใน BillFiles', [dumpSl.length >= 1, dumpSl.every(r => r.userId === '' && r.displayName === ''), (cf.app.billBackupDump().sheets.BillFiles || []).some(r => /^LSL-/.test(r.id))], [true, true, false]);
+    // webhook ซ้ำ (รหัสข้อความเดิม คนละ event) ไม่ทำแถวซ้ำ
+    const n1 = slips().length;
+    await sendImg(U1, mid1);
+    check('รหัสข้อความรูปเดิมส่งซ้ำ → ไม่สร้างแถวซ้ำ', slips().length, n1);
+    // รูปจากภายนอก LINE ไม่ดึง
+    await sendImg(U1, String(++midN), { contentProvider: { type: 'external', originalContentUrl: 'https://example.com/x.jpg' } });
+    check('รูปที่ผู้ให้บริการภายนอก (external) ไม่ดึง ไม่เก็บ', slips().length, n1);
+
+    /* ดึงรูปไม่สำเร็จ / ชนิด / ขนาด */
+    line.content = { mode: 'fail' };
+    await sendImg(U1); const mFail = String(midN);
+    const sFail = slips().filter(s => s.messageId === mFail)[0];
+    check('ดึงรูปไม่สำเร็จ (404): ยังเก็บแถวไว้ มีหมายเหตุ "ดึงรูปไม่สำเร็จ" · ตอบผู้เช่าให้ส่งใหม่', [!!sFail, sFail && sFail.blobId, sFail && sFail.status, sFail && /ดึงรูปไม่สำเร็จ/.test(sFail.note), /ไม่สำเร็จ/.test(lastReply())], [true, '', 'รอตรวจ', true, true]);
+    const lst = await capi('line.slip.list', { _session: eses });
+    const lf = lst.data.slips.filter(x => x.id === sFail.id)[0];
+    check('line.slip.list: แถวที่ดึงรูปไม่ได้ขึ้นเป็น failed · ผู้แก้ไขไม่เห็นชื่อ LINE · ไม่มี userId', [lst.ok, lf && lf.failed, lf && lf.name, JSON.stringify(lst).indexOf(U1) < 0], [true, true, '', true]);
+    check('ชื่อ LINE เห็นเฉพาะผู้ดูแล · ผู้ดูอย่างเดียวเรียกรายการไม่ได้', [(await capi('line.slip.list', { _session: ses })).data.slips.some(x => x.name), (await capi('line.slip.list', { _session: vs })).ok], [true, false]);
+    line.content = { mode: 'ok', mime: 'image/png', bytes: PNG };
+    const rt = await capi('line.slip.retry', { _session: eses, id: sFail.id });
+    const sFail2 = slips().filter(s => s.id === sFail.id)[0];
+    check('ลองดึงรูปใหม่: สำเร็จ → มีรูป ล้างหมายเหตุ · ยังเป็น รอตรวจ', [rt.ok, /^LSL-/.test(sFail2.blobId), sFail2.note, sFail2.status], [true, true, '', 'รอตรวจ']);
+    check('ลองดึงรูปใหม่ซ้ำหลังมีรูปแล้ว → ปฏิเสธ · ผู้ดูอย่างเดียวทำไม่ได้', [(await capi('line.slip.retry', { _session: eses, id: sFail.id })).ok, (await capi('line.slip.retry', { _session: vs, id: sFail.id })).ok], [false, false]);
+    for (const [label, mode, errRe] of [['ไม่ใช่รูป (text/html)', { mime: 'text/html', bytes: Buffer.from('<html>x</html>') }, /ไม่ใช่รูปภาพ/], ['ชนิดรูปที่ไม่รองรับ (svg)', { mime: 'image/svg+xml', bytes: Buffer.from('<svg/>') }, /ไม่รองรับ/], ['ใหญ่เกิน 10 MB (สตรีมไม่มี content-length)', { mode: 'big', mime: 'image/jpeg' }, /ใหญ่เกิน/]]) {
+      line.content = Object.assign({ mode: 'ok' }, mode);
+      await sendImg(U1); const mm = String(midN);
+      const row = slips().filter(s => s.messageId === mm)[0];
+      check('ดึงรูป ' + label + ' → ไม่เก็บรูป แต่เก็บแถวพร้อมเหตุผล', [!!row, row && row.blobId, row && errRe.test(row.note)], [true, '', true]);
+    }
+    // รูปใหญ่กว่าแถวเดียวของ SQLite (≈3 MB) เก็บแบ่งชิ้น/เปิดคืนได้ตรงทุกไบต์
+    const big = Buffer.alloc(3 * 1024 * 1024); for (let i = 0; i < big.length; i++) big[i] = (i * 31 + (i >> 8)) & 255;
+    line.content = { mode: 'ok', mime: 'image/jpeg', bytes: big };
+    await sendImg(U1); const mBig = String(midN);
+    const sBig = slips().filter(s => s.messageId === mBig)[0];
+    const gb = await fg(ses, sBig.blobId);
+    check('รูป 3 MB: เก็บแบ่งชิ้น (หลายแถว) แล้วเปิดคืนได้ตรงทุกไบต์ผ่าน billFile.get', [cf.store.blobChunkCount(sBig.blobId) > 1, gb.ok && Buffer.from(gb.data.data, 'base64').equals(big)], [true, true]);
+    // ปิดรายการ "ไม่ใช่สลิป" → ลบรูปรวมทุกชิ้น
+    const nb0 = cf.store.blobCount();
+    const rj = await capi('line.slip.reject', { _session: eses, id: sBig.id });
+    check('"ไม่ใช่สลิป": ปิดรายการ ลบรูปทุกชิ้นทิ้ง · เปิดรูปไม่ได้อีก · ปิดซ้ำไม่ได้', [rj.ok, slips().filter(s => s.id === sBig.id)[0].status, slips().filter(s => s.id === sBig.id)[0].blobId, cf.store.blobCount() < nb0 - 1, (await fg(ses, sBig.blobId)).ok, (await capi('line.slip.reject', { _session: eses, id: sBig.id })).ok], [true, 'ไม่ใช่สลิป', '', true, false, false]);
+    check('ผู้ดูอย่างเดียวปิดรายการไม่ได้ · บันทึกรับเงินจากสลิปที่ปิดแล้วไม่ได้', [(await capi('line.slip.reject', { _session: vs, id: sFail2.id })).ok, (await capi('billPay.record', { _session: ses, room: R1, payDate: tIso(0), amount: 100, channel: 'เงินสด', lineSlipId: sBig.id })).ok], [false, false]);
+    // กันท่วม: รอตรวจค้างเกิน 20 รูปต่อคน → เมิน
+    line.content = { mode: 'ok', mime: 'image/png', bytes: PNG };
+    for (let i = 0; i < 24; i++) await sendImg(U2);
+    check('ผู้เช่าส่งรูปท่วม: เก็บรอตรวจไม่เกิน 20 รูปต่อคน', slips().filter(s => s.userId === U2 && s.status === 'รอตรวจ').length, 20);
+    for (const s of slips().filter(s => s.userId === U2 && s.status === 'รอตรวจ')) await capi('line.slip.reject', { _session: ses, id: s.id });
+
+    /* ---------- 3e: บันทึกรับเงินจากสลิป LINE (ไม่ยืนยันเงินเอง) ---------- */
+    await capi('billRoom.save', { _session: ses, rooms: [R1, R2], patch: { rentRoom: 2750, rentFurniture: 0, elecMethod: 'ไม่เก็บ', waterMethod: 'ไม่เก็บ' } });
+    const acc = await capi('billAccount.save', { _session: ses, record: { bank: 'ธนาคารทดสอบ', accountName: 'ทดสอบ 3e', accountNo: '9990001112', promptpayType: '', promptpayId: '', isDefault: false } });
+    const accId = acc.ok ? acc.data.id : '';
+    check('เตรียมบัญชีทดสอบ', acc.ok, true);
+    const slipOf = id => slips().filter(s => s.id === id)[0];
+    const before = cfRows('BillPayments').length;
+    const bad = await capi('billPay.record', { _session: eses, room: R1, payDate: tIso(0), amount: -5, channel: 'โอน', accountId: accId, lineSlipId: sFail2.id });
+    check('บันทึกพลาด (ยอดผิด) → สลิปยังเป็น รอตรวจ ไม่มีรายการรับเงินเพิ่ม', [bad.ok, slipOf(sFail2.id).status, cfRows('BillPayments').length - before], [false, 'รอตรวจ', 0]);
+    const noImg = slips().filter(s => !s.blobId && s.status === 'รอตรวจ')[0];
+    check('สลิปที่ยังไม่มีรูป (ดึงไม่สำเร็จ) บันทึกรับเงินไม่ได้', (await capi('billPay.record', { _session: eses, room: R1, payDate: tIso(0), amount: 100, channel: 'โอน', accountId: accId, lineSlipId: noImg.id })).ok, false);
+    const rec = await capi('billPay.record', { _session: eses, room: R1, payDate: tIso(0), amount: 10000, channel: 'โอน', accountId: accId, slipRef: 'LNSLIP12345678', lineSlipId: sFail2.id, confirm: true });
+    const pay1 = rec.ok ? cfRows('BillPayments').filter(p => p.id === rec.data.payment.id)[0] : null;
+    check('บันทึกจากสลิป LINE (แม้ส่ง confirm=true) → เป็น "รอตรวจ" เสมอ ไม่ออกเลขใบเสร็จ · แนบรูป LSL- ของผู้เช่า', [rec.ok, pay1 && pay1.status, pay1 && pay1.docNo, pay1 && String(pay1.slips).indexOf(sFail2.blobId) >= 0], [true, 'รอตรวจ', '', true]);
+    const ss = slipOf(sFail2.id);
+    check('สลิปปิดเป็น "บันทึกแล้ว" พร้อมรหัสรายการรับเงิน (ในคำขอเดียวกัน)', [ss.status, ss.paymentId === rec.data.payment.id], ['บันทึกแล้ว', true]);
+    const rec2 = await capi('billPay.record', { _session: eses, room: R1, payDate: tIso(0), amount: 10000, channel: 'โอน', accountId: accId, slipRef: 'LNSLIP22222222', lineSlipId: sFail2.id });
+    check('บันทึกสลิปเดิมซ้ำไม่ได้ (กันบันทึกสองรอบ) · ไม่มีรายการเพิ่ม', [rec2.ok, cfRows('BillPayments').length - before], [false, 1]);
+    const pl = await capi('billPay.list', { _session: eses });
+    const pv = (pl.data.payments || []).filter(p => p.id === rec.data.payment.id)[0];
+    check('billPay.list (ผู้แก้ไข): รายการมีรหัสรูป LSL- · เปิดรูปผ่าน billFile.get ได้ · ผู้ดูอย่างเดียวไม่เห็นรหัสรูป', [pv && pv.slips[0] === sFail2.blobId, (await fg(eses, pv.slips[0])).ok, ((await capi('billPay.list', { _session: vs })).data.payments || []).every(p => (p.slips || []).length === 0)], [true, true, true]);
+    check('ยืนยันเงินยังเป็นมือเสมอ: ยืนยันรายการนี้ออกใบเสร็จตามปกติ', (await capi('billPay.confirm', { _session: eses, id: rec.data.payment.id })).ok, true);
+    check('รายการที่ยืนยันแล้วรูปยังเปิดได้', (await fg(eses, sFail2.blobId)).ok, true);
+    const bk = JSON.stringify(cf.app.billBackupDump());
+    check('ไฟล์สำรอง Drive หลังบันทึก: รหัสรูป LSL- ในแถวรับเงินมี (เป็นแค่รหัส) แต่ตัวรูปไม่อยู่ · ไม่มี userId', [bk.indexOf(sFail2.blobId) >= 0, cf.store.blobPending(10000).some(x => x.id === sFail2.blobId), bk.indexOf(U1) < 0], [true, false, true]);
+
+    /* ---------- 3e: พิมพ์ "บิล" ---------- */
+    cf.store.setProp('LINE_KW', '{}');
+    const nr0 = replies().length, pu0 = pushes().length;
+    await say(U9, 'บิล');
+    await say(U1, 'สวัสดี');
+    await say(U1, 'ขอดูบิลหน่อย');
+    check('คนที่ยังไม่ผูกพิมพ์ "บิล" · ข้อความอื่น ๆ: ไม่ตอบ', replies().length - nr0, 0);
+    await say(U1, 'บิล');
+    check('ผูกแล้วพิมพ์ "บิล" ตอนไม่มีบิลค้าง → ตอบว่าไม่มีบิลค้างของห้อง (reply ฟรี ไม่ push)', [replies().length - nr0, /ไม่มีใบแจ้งหนี้ค้างชำระ/.test(lastReply()), lastReply().indexOf(R1) >= 0, pushes().length - pu0], [1, true, true, 0]);
+    const g0 = await capi('billInv.get', { _session: ses, month: MON });
+    const tot0 = {}; g0.data.rooms.forEach(x => { tot0[x.room] = x.total; });
+    const iss = await capi('billInv.issue', { _session: ses, month: MON, rooms: [R1], expect: { [R1]: tot0[R1] } });
+    const inv1 = cfRows('BillInvoices').filter(x => x.month === MON && x.room === R1)[0];
+    check('ออกบิลห้อง 1 เดือนทดสอบ', [iss.ok, !!inv1.docNo], [true, true]);
+    cf.store.setProp('LINE_KW', '{}');
+    await say(U1, 'ดูบิล');
+    const tk = tokOf(lastReply());
+    check('พิมพ์ "ดูบิล" → ตอบลิงก์ดูใบแจ้งหนี้ฉบับล่าสุดที่ค้าง (เลขที่/ยอด/ลิงก์ /d/)', [/ใบแจ้งหนี้ล่าสุด/.test(lastReply()), lastReply().indexOf(inv1.docNo) >= 0, !!tk, pushes().length - pu0], [true, true, true, 0]);
+    const dv = await cf.fetch(new Request(CF_ORIGIN + '/d/api', { method: 'POST', headers: { 'Content-Type': 'application/json', 'cf-connecting-ip': '198.51.100.77' }, body: JSON.stringify({ action: 'doc.view', token: tk }) }));
+    const dvj = await dv.json();
+    check('ลิงก์ที่ตอบเปิดดูบิลได้ (ถูกเลขที่)', [dvj.ok, JSON.stringify(dvj).indexOf(inv1.docNo) >= 0], [true, true]);
+    const nr1 = replies().length;
+    await say(U1, 'บิล');
+    check('พิมพ์ซ้ำถี่ ๆ ภายใน 20 วินาที: ไม่ตอบ (กันสร้างลิงก์ท่วม)', replies().length - nr1, 0);
+    cf.store.setProp('LINE_KW', '{}');
+    await say(U2, 'บิล');
+    check('ผู้เช่าห้องอื่นพิมพ์ "บิล": ไม่เห็นบิลของห้อง 1 (ตอบว่าไม่มีบิลค้างของห้อง 2)', [/ไม่มีใบแจ้งหนี้ค้างชำระ/.test(lastReply()), lastReply().indexOf(R2) >= 0, lastReply().indexOf(inv1.docNo) < 0], [true, true, true]);
+
+    /* ---------- 3f: ประวัติ · ส่งใหม่ · โควตา ---------- */
+    const quotaProp = (usage) => cf.store.setProp('LINE_QUOTA', JSON.stringify({ ok: true, type: 'limited', limit: 300, usage, err: '', fetchedAt: Date.now() }));
+    quotaProp(12);
+    let st = await capi('line.status', { _session: eses });
+    check('line.status: ใช้ 12/300 → ปกติ (ไม่มีป้าย)', [st.ok, st.data.configured, st.data.quota.level], [true, true, 'ok']);
+    quotaProp(250); st = await capi('line.status', { _session: eses });
+    check('ใช้ 250/300 (83% ≥ 80%) → เหลือง', [st.data.quota.level, st.data.quota.pct], ['warn', 83]);
+    quotaProp(300); st = await capi('line.status', { _session: eses });
+    check('ใช้ 300/300 → แดง (เต็ม)', [st.data.quota.level, st.data.quota.remaining], ['full', 0]);
+    quotaProp(12);
+    check('ผู้ดูอย่างเดียวเรียก line.status ไม่ได้', (await capi('line.status', { _session: vs })).ok, false);
+    // ส่งบิลไม่สำเร็จ (LINE ปฏิเสธ 400) → ล้มเหลวพร้อมเหตุผลไทย
+    line.pushMode = '400';
+    const sf = await capi('line.bill.send', { _session: eses, month: MON, invoiceIds: [inv1.id], resend: true });
+    const failed = cfRows('LineMessages').filter(m => m.refId === inv1.id && m.status === 'failed')[0];
+    check('LINE ปฏิเสธ (400): ข้อความ failed พร้อมเหตุผลภาษาไทย', [sf.ok, !!failed, failed && /ปฏิเสธ/.test(failed.error)], [true, true, true]);
+    const lg = await capi('line.log.list', { _session: eses, status: 'failed' });
+    const lrow = lg.data.rows.filter(r => r.id === failed.id)[0];
+    check('line.log.list (ผู้แก้ไข): แถวที่ล้มเหลวมีเลขที่เอกสาร/เหตุผล/ปุ่มส่งใหม่ · ชื่อเป็น "ผู้เช่า" · ไม่มี userId', [lg.ok, lrow && lrow.doc === inv1.docNo, lrow && lrow.canResend, lrow && lrow.who, JSON.stringify(lg).indexOf(U1) < 0], [true, true, true, 'ผู้เช่า', true]);
+    const lgA = await capi('line.log.list', { _session: ses, status: 'failed' });
+    check('ผู้ดูแลเห็นชื่อ LINE ในประวัติ', lgA.data.rows.filter(r => r.id === failed.id)[0].who, line.profileName);
+    const month = String(failed.at).slice(0, 7);
+    const lgF = await capi('line.log.list', { _session: eses, month, room: R1, kind: 'bill', status: 'failed' });
+    const lgNo = await capi('line.log.list', { _session: eses, room: R2 + 'x' });
+    check('กรองเดือน/ห้อง/ประเภท/สถานะ ได้ · ห้องที่ไม่มี = ว่าง · เดือนผิดรูปแบบ/ผู้ดูอย่างเดียว ปฏิเสธ', [lgF.data.rows.length >= 1, lgF.data.rows.every(r => r.room === R1 && r.kind === 'bill' && r.status === 'failed'), lgNo.data.rows.length, (await capi('line.log.list', { _session: eses, month: '2036/01' })).ok, (await capi('line.log.list', { _session: vs })).ok], [true, true, 0, false, false]);
+    check('สรุปจำนวนตามสถานะในผลค้นหา', [typeof lg.data.counts.failed, lg.data.counts.failed >= 1], ['number', true]);
+    // ส่งใหม่
+    line.pushMode = 'ok'; quotaProp(300); line.usage = 300;
+    const rf = await capi('line.log.retry', { _session: eses, id: failed.id });
+    check('โควตาเต็ม: ส่งใหม่ไม่ได้ (ปฏิเสธ มีเหตุผล)', [rf.ok, /โควตา/.test(rf.error || '')], [false, true]);
+    const pq0 = pushes().length;
+    check('โควตาเต็ม: ส่งบิลทาง LINE จากปุ่มถูกปิดกั้น · ไม่ push', [(await capi('line.bill.send', { _session: eses, month: MON, invoiceIds: [inv1.id], resend: true })).ok, pushes().length - pq0], [false, 0]);
+    line.usage = 12; quotaProp(12);
+    await capi('line.quota.refresh', { _session: ses });
+    const p0 = pushes().length;
+    const rf2 = await capi('line.log.retry', { _session: eses, id: failed.id });
+    const oldF = cfRows('LineMessages').filter(m => m.id === failed.id)[0];
+    const newM = rf2.ok ? cfRows('LineMessages').filter(m => m.id === rf2.data.id)[0] : null;
+    check('ส่งใหม่: สร้างแถวใหม่ (รหัสใหม่ ไม่ใช้ retry key เดิม) ส่งสำเร็จ · แถวเดิมจำว่าส่งใหม่แล้ว', [rf2.ok, !!newM, newM && newM.id !== failed.id, newM && newM.status, pushes().length - p0, oldF.resentId === (newM && newM.id)], [true, true, true, 'sent', 1, true]);
+    const pr = pushes()[pushes().length - 1];
+    check('push ของการส่งใหม่ใช้ retry key = รหัสแถวใหม่', pr.retryKey, newM.id);
+    check('ส่งใหม่ซ้ำแถวเดิมไม่ได้ · แถวที่ส่งแล้วส่งใหม่ไม่ได้ · ผู้ดูอย่างเดียวทำไม่ได้', [(await capi('line.log.retry', { _session: eses, id: failed.id })).ok, (await capi('line.log.retry', { _session: eses, id: newM.id })).ok, (await capi('line.log.retry', { _session: vs, id: failed.id })).ok], [false, false, false]);
+    // ลิงก์ในข้อความถูกยกเลิกแล้ว → ส่งใหม่ไม่ได้ · ผู้รับเลิกผูกแล้ว → ไม่ได้
+    line.pushMode = '400';
+    await capi('line.bill.send', { _session: eses, month: MON, invoiceIds: [inv1.id], resend: true });
+    const failed2 = cfRows('LineMessages').filter(m => m.refId === inv1.id && m.status === 'failed' && !m.resentId)[0];
+    await capi('line.doclink.revoke', { _session: ses, kind: 'INV', refId: inv1.id });
+    line.pushMode = 'ok';
+    const rf3 = await capi('line.log.retry', { _session: eses, id: failed2.id });
+    check('ลิงก์ในข้อความถูกยกเลิกแล้ว → ส่งใหม่ไม่ได้ บอกให้ส่งบิลใหม่', [rf3.ok, /ลิงก์/.test(rf3.error || '')], [false, true]);
+    const lk = cfRows('LineLinks').filter(l => l.userId === U1 && l.status === 'active')[0];
+    await capi('line.link.unlink', { _session: ses, id: lk.id });
+    check('ผู้รับเลิกผูก LINE แล้ว → ส่งใหม่ไม่ได้', [(await capi('line.log.retry', { _session: eses, id: failed2.id })).ok], [false]);
+    await bind(t1, U1);
+    const skipRow = cfRows('LineMessages').filter(m => m.status === 'skipped')[0];
+    check('แถวที่ถูกข้าม/ส่งแล้ว ไม่มีปุ่มส่งใหม่', (await capi('line.log.list', { _session: eses })).data.rows.filter(r => r.status !== 'failed').every(r => !r.canResend), true);
+    void skipRow;
+
+    /* ---------- แก้ผลตรวจ: M1 RO หลังจบการเข้าพัก · M2/L2 webhook · M3 ตัดลิงก์ในไฟล์สำรอง · L1 ใช้ลิงก์เดิม · L4 ล้างรูป · L6 โควตารายเดือน ---------- */
+    {
+      const U3 = 'U' + 'e3'.repeat(16);
+      const lastTo = (uid) => { const a = pushes().filter(c => c.body.to === uid); return a.length ? a[a.length - 1].body.messages[0].text : ''; };
+      {
+        line.pushMode = '400';
+        await capi('line.bill.send', { _session: eses, month: MON, invoiceIds: [inv1.id], resend: true });
+        await settle();
+        line.pushMode = 'ok';
+        const fr = cfRows('LineMessages').filter(m => m.refId === inv1.id && m.status === 'failed' && !m.resentId).pop();
+        cf.app.updateRow('LineMessages', fr._row, Object.assign({}, fr, { text: String(fr.text).replace(/\/d\/[A-Za-z0-9]{20,64}/, '/d/…') }));
+        const rr0 = await capi('line.log.retry', { _session: eses, id: fr.id });
+        check('D1: ข้อความจากไฟล์สำรอง (ลิงก์ถูกตัดเป็น /d/…) ส่งใหม่ไม่ได้ · บอกให้ส่งจากหน้าบิล', [rr0.ok, /ส่งใหม่จากหน้าบิลแทน/.test(String(rr0.error || ''))], [false, true]);
+      }
+      // L1: ส่งบิลด้วยปุ่ม → ลิงก์ใหม่ · พิมพ์ "บิล" ใช้ลิงก์เดิม (ไม่เลิกลิงก์) · ส่งบิลด้วยปุ่มอีกรอบ → เลิกลิงก์เก่า
+      await capi('line.bill.send', { _session: eses, month: MON, invoiceIds: [inv1.id], resend: true });
+      const tokB = tokOf(lastTo(U1));
+      cf.store.setProp('LINE_KW', '{}');
+      await say(U1, 'บิล');
+      check('L1: พิมพ์ "บิล" ใช้ลิงก์เดิมของใบแจ้งหนี้ (ไม่ออกลิงก์ใหม่ ไม่เลิกลิงก์เดิม)', [tokOf(lastReply()) === tokB, !!tokB, cfRows('DocLinks').filter(d => d.refId === inv1.id && !d.revokedAt).length >= 1], [true, true, true]);
+      const dv0 = await (await cf.fetch(new Request(CF_ORIGIN + '/d/api', { method: 'POST', headers: { 'Content-Type': 'application/json', 'cf-connecting-ip': '198.51.100.78' }, body: JSON.stringify({ action: 'doc.view', token: tokB }) }))).json();
+      check('L1: ลิงก์เดิมยังเปิดได้', dv0.ok, true);
+      await capi('line.bill.send', { _session: eses, month: MON, invoiceIds: [inv1.id], resend: true });
+      const dv1 = await (await cf.fetch(new Request(CF_ORIGIN + '/d/api', { method: 'POST', headers: { 'Content-Type': 'application/json', 'cf-connecting-ip': '198.51.100.79' }, body: JSON.stringify({ action: 'doc.view', token: tokB }) }))).json();
+      check('L1: ส่งบิลด้วยปุ่มซ้ำ → ลิงก์เก่าถูกเลิก (มีเฉพาะการส่งด้วยปุ่มที่เลิกลิงก์)', dv1.ok, false);
+
+      // M3: ไม่มี /d/<token> ในไฟล์สำรอง/ส่งออก/CSV
+      const tokRe = /\/d\/[A-Za-z0-9]{20,}/;
+      const csvM = await capi('backup.csv', { _session: ses, sheet: 'LineMessages' });
+      check('M3: ข้อความ LINE ในไฟล์สำรอง Drive / ส่งออก / CSV ไม่มีลิงก์ /d/<token> (แทนด้วย /d/…)', [tokRe.test(JSON.stringify(cf.app.billBackupDump().sheets.LineMessages)), tokRe.test(JSON.stringify((await capi('backup.export', { _session: ses })).data)), tokRe.test(JSON.stringify(csvM)), /\/d\/…/.test(JSON.stringify(cf.app.billBackupDump().sheets.LineMessages))], [false, false, false, true]);
+      check('M3: ตัวข้อความในตารางจริงยังมีลิงก์ครบ (ไม่ถูกตัดที่ต้นทาง)', cfRows('LineMessages').some(m => tokRe.test(m.text)), true);
+
+      // M1/L5: ผู้เช่าห้อง 2 มีคนผูก 2 บัญชี: U2 (ค้างผูก) · U3 (ผู้ดูแลเลิกผูกก่อน) → จบการเข้าพักก่อนออกใบ RO → ใบ RO ส่งถึง U2 เท่านั้น
+      await bind(t2, U3);
+      const lk3 = cfRows('LineLinks').filter(l => l.userId === U3 && l.status === 'active')[0];
+      await capi('line.link.unlink', { _session: ses, id: lk3.id });
+      const rEnd = await capi('tenancy.end', { _session: ses, id: t2.id, moveOutDate: tIso(0), reason: 'ทดสอบ M1' });
+      check('M1: จบการเข้าพักก่อน (ลิงก์ถูกเลิกเพราะย้ายออก)', [rEnd.ok, cfRows('LineLinks').filter(l => l.tenancyId === t2.id && l.userId === U2)[0].unlinkReason], [true, 'ย้ายออก']);
+      line.pushMode = '400';
+      const dr = await capi('moveout.draft.save', { _session: ses, tenancyId: t2.id, mode: 'normal', moveOutDate: tIso(0), lines: [] });
+      const roId = dr.ok && (dr.data.receipt || dr.data).id;
+      const p0 = pushes().length;
+      const cr = await capi('moveout.confirm', { _session: ses, id: roId, payDate: tIso(0) });
+      const roRows = cfRows('LineMessages').filter(m => m.kind === 'receipt' && m.refKind === 'RO' && m.room === R2);
+      check('M1: ออกใบ RO หลังจบการเข้าพักไปแล้ว → ส่ง LINE ถึงบัญชีที่เลิกเพราะย้ายออก (U2) ไม่ส่งถึง U3 ที่ผู้ดูแลเลิกเอง', [cr.ok, roRows.length, roRows[0] && roRows[0].userId === U2, roRows.some(m => m.userId === U3), pushes().length - p0], [true, 1, true, false, 1]);
+      check('L6/L5: ใบ RO ส่งไม่สำเร็จ (LINE ปฏิเสธ 400) → แถว failed', roRows[0] && roRows[0].status, 'failed');
+      line.pushMode = 'ok';
+      const rr = await capi('line.log.retry', { _session: eses, id: roRows[0].id });
+      check('L5: ส่งใหม่ใบ RO ที่ล้มเหลวได้ (ผู้รับที่จดไว้ตอนย้ายออก) → ส่งสำเร็จ', [rr.ok, cfRows('LineMessages').filter(m => m.id === roRows[0].id)[0].resentId ? 'resent' : ''], [true, 'resent']);
+
+      // L6: 429 โควตารายเดือนเต็ม → ล้มเหลวถาวร ไม่ลองซ้ำ 6 ชั่วโมง · 429 ธรรมดา → รอลองใหม่
+      line.pushMode = '429m';
+      await capi('line.bill.send', { _session: eses, month: MON, invoiceIds: [inv1.id], resend: true });
+      await settle();
+      const m429 = cfRows('LineMessages').filter(m => m.refId === inv1.id && /โควตาเต็ม/.test(m.error || '')).pop();
+      check('L6: 429 "monthly limit" → failed ทันที เหตุผล "โควตาเต็ม" (ไม่รอลองใหม่)', [!!m429, m429 && m429.status, m429 && m429.attempts], [true, 'failed', 1]);
+      line.pushMode = '429';
+      await capi('line.bill.send', { _session: eses, month: MON, invoiceIds: [inv1.id], resend: true });
+      await settle();
+      const q429 = cfRows('LineMessages').filter(m => m.refId === inv1.id).pop();
+      check('L6: 429 ธรรมดา (ส่งถี่) ยังรอลองใหม่ ไม่ล้มเหลวถาวร', q429.status, 'queued');
+      line.pushMode = 'ok';
+      for (const m of cfRows('LineMessages').filter(m => m.status === 'queued')) { cf.app.api && 0; }
+      await cf.deliverLine({ now: Date.now() + 7 * 3600e3 });
+      await settle();
+
+      // M2/L2: webhook ตอบ 200 ทันที · แต่ละเหตุการณ์แยก try/catch · จดว่าเสร็จก็ต่อเมื่อทำสำเร็จ
+      const seen = () => JSON.parse(cf.store.getProp('LINE_SEEN') || '{}');
+      const orig = cf.app.lineWebhookEvent;
+      let throwFor = 'e3-fail';
+      cf.app.lineWebhookEvent = (ev) => { if (ev.webhookEventId === throwFor) throw new Error('จำลองพัง'); return orig(ev); };
+      cf.store.setProp('LINE_KW', '{}');
+      const evBad = Object.assign(evBase(U1), { webhookEventId: 'e3-fail', type: 'message', message: { id: '5551', type: 'text', text: 'บิล' } });
+      const evOk = Object.assign(evBase(U1), { webhookEventId: 'e3-okay', type: 'message', message: { id: '5552', type: 'text', text: 'บิล' } });
+      const nrep = replies().length;
+      const raw = JSON.stringify({ destination: 'Ubotfake00000000000000000000000000', events: [evBad, evOk] });
+      const resp = await cf.fetch(new Request(CF_ORIGIN + '/line/webhook', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-line-signature': crypto.createHmac('sha256', line.secret).update(raw).digest('base64') }, body: raw }));
+      await settle();
+      check('M2: ตอบ 200 · เหตุการณ์แรกพังไม่ฉุดเหตุการณ์ที่สอง (ยังตอบ) · เหตุการณ์ที่พังไม่ถูกจดว่าเสร็จ (L2) · อันที่สำเร็จถูกจด', [resp.status, replies().length - nrep, 'e3-fail' in seen(), 'e3-okay' in seen()], [200, 1, false, true]);
+      throwFor = '';
+      cf.store.setProp('LINE_KW', '{}');
+      const raw2 = JSON.stringify({ destination: 'Ubotfake00000000000000000000000000', events: [evBad, evOk] });
+      await cf.fetch(new Request(CF_ORIGIN + '/line/webhook', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-line-signature': crypto.createHmac('sha256', line.secret).update(raw2).digest('base64') }, body: raw2 }));
+      await settle();
+      check('L2: LINE ส่งเหตุการณ์ที่เคยพังซ้ำ → ประมวลผลใหม่ได้ (ตอบ 1) · เหตุการณ์ที่เสร็จแล้วไม่ทำซ้ำ', [replies().length - nrep, 'e3-fail' in seen()], [2, true]);
+      cf.app.lineWebhookEvent = orig;
+      // ดึงรูปทำหลังตอบข้อความ: ส่งข้อความ + รูปในคำขอเดียว → reply ของข้อความมาก่อน reply "ได้รับสลิป"
+      line.content = { mode: 'ok', mime: 'image/png', bytes: PNG };
+      cf.store.setProp('LINE_KW', '{}');
+      const nstart = line.calls.length;
+      await lhook([Object.assign(evBase(U9), { type: 'message', message: { id: '5553', type: 'image', contentProvider: { type: 'line' } } }), Object.assign(evBase(U1), { type: 'message', message: { id: '5554', type: 'image', contentProvider: { type: 'line' } } }), Object.assign(evBase(U1), { type: 'message', message: { id: '5555', type: 'text', text: 'บิล' } })]);
+      const seq = line.calls.slice(nstart).map(c => c.path.indexOf('/content') > 0 ? 'content' : c.path.split('/').pop());
+      check('M2: คำตอบข้อความทุกอันส่งก่อน แล้วค่อยดึงรูป (ลำดับ reply, reply, content, reply)', seq.filter(x => ['reply', 'content'].includes(x)).join(','), 'reply,reply,content,reply');
+
+      // L4: ล้างรูป LSL-
+      const mkSlip = async () => { await sendImg(U1); return slips().filter(s => s.messageId === String(midN))[0]; };
+      const sOld = await mkSlip(), sPay = await mkSlip(), sKeep = await mkSlip();
+      const farDay = new Date(Date.now() + 7 * 3600e3 + 200 * 864e5).toISOString().slice(0, 10);
+      const agedDay = new Date(Date.now() + 7 * 3600e3 + 100 * 864e5).toISOString().slice(0, 10);
+      const accs = cfRows('BillAccounts').filter(a => a.accountName === 'ทดสอบ 3e');
+      const aid = accs.length ? accs[0].id : accId;
+      const recA = await capi('billPay.record', { _session: eses, room: R1, payDate: tIso(0), amount: 5000, channel: 'โอน', accountId: aid, slipRef: 'LNCLEAN00000001', lineSlipId: sPay.id });
+      const recB = await capi('billPay.record', { _session: eses, room: R1, payDate: tIso(0), amount: 5000, channel: 'โอน', accountId: aid, slipRef: 'LNCLEAN00000002', lineSlipId: sKeep.id });
+      await capi('billPay.reject', { _session: eses, id: recA.data.payment.id, reason: 'ทดสอบล้างรูป' });
+      check('L4: ยังไม่ถึงกำหนด → ไม่ลบอะไร', [cf.app.lineSlipCleanup(), cf.store.blobExists(sOld.blobId), cf.store.blobExists(sPay.blobId)], [0, true, true]);
+      check('L4: เลย 90 วัน: สลิปค้างรอตรวจถูกปิดเป็น "หมดอายุ" + ลบรูป · รูปของรายการ "รอตรวจ" (sKeep) ไม่ถูกลบ', [cf.app.lineSlipCleanup(agedDay) >= 1, slips().filter(s => s.id === sOld.id)[0].status, cf.store.blobExists(sOld.blobId), cf.store.blobExists(sKeep.blobId), slips().filter(s => s.id === sKeep.id)[0].status], [true, 'หมดอายุ', false, true, 'บันทึกแล้ว']);
+      check('L4: รายการปฏิเสธไม่ถึง 180 วัน (agedDay=100 วัน) ยังเก็บรูป', cf.store.blobExists(sPay.blobId), true);
+      cf.app.lineSlipCleanup(farDay);
+      check('L4: เลย 180 วัน: รูปของรายการที่ถูกปฏิเสธถูกลบ · รูปของรายการรอตรวจ/ยืนยันแล้วไม่ถูกลบ', [cf.store.blobExists(sPay.blobId), cf.store.blobExists(sKeep.blobId), cf.store.blobExists(sFail2.blobId)], [false, true, true]);
+      void recB; void sOld;
+    }
+
+    /* ---------- หน้าจอจริง (Chromium) ---------- */
+    {
+      const fs = require('fs');
+      const { chromium, devices } = require('playwright');
+      const browser = await chromium.launch();
+      const routeTo = (bctx) => bctx.route(/^https:\/\/mcorner\.example\.workers\.dev\//, async route => {
+        const q = route.request(), u = new URL(q.url());
+        const res = await cf.fetch(new Request(CF_ORIGIN + u.pathname + u.search, { method: q.method(), headers: q.headers(), body: q.method() === 'POST' ? q.postData() : undefined }));
+        route.fulfill({ status: res.status, headers: Object.fromEntries(res.headers), body: Buffer.from(await res.arrayBuffer()) });
+      });
+      const phoneDev = Object.assign({}, devices['iPhone 13'], { viewport: { width: 360, height: 740 } });
+      const profiles = [['จอคอม', { viewport: { width: 1280, height: 800 } }], ['มือถือ 360px', phoneDev]];
+      line.content = { mode: 'ok', mime: 'image/png', bytes: fs.readFileSync(path.join(ROOT, 'test', 'fixtures', 'slip-kplus.png')) };
+      for (const [pname, opts] of profiles) {
+        // สลิปจริงจากผู้เช่าเข้ามาใหม่ทุกรอบ
+        cf.store.setProp('LINE_RL', '{}');
+        await sendImg(U1);
+        const mine = slips().filter(s => s.messageId === String(midN))[0];
+        const bctx = await browser.newContext(opts);
+        await routeTo(bctx);
+        await bctx.route(/fonts\.(googleapis|gstatic)/, rt => rt.abort());
+        const pg = await bctx.newPage();
+        const errs = []; pg.on('pageerror', e => errs.push(String(e)));
+        const over = () => pg.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+        await pg.goto(CF_ORIGIN + '/');
+        await pg.waitForSelector('#authRoot input', { timeout: 20000 });
+        await (await pg.$$('#authRoot input'))[0].fill('owner');
+        await pg.fill('#authRoot input[type=password]', 'Owner#2026pass');
+        await pg.keyboard.press('Enter');
+        await pg.waitForFunction(() => typeof IV !== 'undefined' && !!document.getElementById('view') && document.getElementById('view').innerText.length > 50, null, { timeout: 30000 }).catch(() => {});
+        await pg.getByText('ไว้ก่อน').click({ timeout: 3000 }).catch(() => {});
+
+        // ป้ายโควตาบนหน้าบิลค่าเช่า (เหลือง/แดง/ปกติ)
+        for (const [usage, want] of [[12, 0], [250, 1], [300, 1]]) {
+          quotaProp(usage);
+          await pg.evaluate(m => { IV.month = m; IV.monthPicked = true; go('invoices'); }, MON);
+          await pg.waitForSelector('#view .iv-row', { timeout: 20000 }).catch(() => {});
+          await pg.waitForTimeout(200);
+          const b = await pg.evaluate(() => { const e = document.getElementById('lnQuotaBanner'); return e ? { cls: e.className, txt: e.innerText } : null; });
+          check(pname + ': หน้าบิลค่าเช่า โควตา ' + usage + '/300 → ' + (usage === 12 ? 'ไม่มีป้าย' : usage === 250 ? 'ป้ายเหลือง' : 'ป้ายแดง "เต็มแล้ว"'),
+            [!!b === !!want, usage === 12 ? true : (usage === 250 ? /warn/.test(b.cls) && /83%/.test(b.txt) : /bad/.test(b.cls) && /เต็มแล้ว/.test(b.txt)), (await over()) <= 0], [true, true, true]);
+        }
+        quotaProp(250);
+
+        // หน้าจ่ายบิล: ส่วน "สลิปจาก LINE รอตรวจ"
+        await pg.evaluate(() => { PY.tab = 'pend'; go('payments'); });
+        await pg.waitForSelector('#pyLsl', { timeout: 20000 }).catch(() => {});
+        await pg.waitForSelector('#pyLsl img', { timeout: 20000 }).catch(() => {});
+        const li = await pg.evaluate(() => ({ head: (document.querySelector('#pyLsl .bs-note') || {}).innerText || '', cards: document.querySelectorAll('#pyLsl .py-card').length, img: !!document.querySelector('#pyLsl img') && document.querySelector('#pyLsl img').naturalWidth > 0, tab: (document.getElementById('pyTab-pend') || {}).innerText || '' }));
+        check(pname + ': หน้าจ่ายบิล มีส่วน "สลิปจาก LINE รอตรวจ (n)" · แสดงรูปจริง · แท็บรอตรวจนับรวม · ไม่ล้นข้าง', [/สลิปจาก LINE รอตรวจ \(\d+\)/.test(li.head), li.cards >= 1, li.img, /\(\d+\)/.test(li.tab), (await over()) <= 0], [true, true, true, true, true]);
+        await pg.evaluate(id => pyLslOpen(id), mine.id);
+        await pg.waitForFunction(() => PY.f && PY.f.slipRef && PY.f.slipRef.length >= 8, null, { timeout: 25000 }).catch(() => {});
+        const sc = await pg.evaluate(() => ({ ref: PY.f.slipRef, room: PY.f.room, tab: PY.tab, banner: !!document.getElementById('pyLslNote'), up: !!document.getElementById('pySlip'), confirmBtn: !!document.getElementById('pyConfirm'), save: !!document.getElementById('pyPending'), img: !!document.querySelector('#pyLslNote img') }));
+        check(pname + ': เปิดตรวจสลิป LINE → ฟอร์มรับชำระกรอกห้อง · สแกน QR ในรูปได้เลขอ้างอิง · มีรูปในฟอร์ม · ไม่มีปุ่มยืนยันเลย/อัปโหลดซ้ำ · ไม่ล้นข้าง',
+          [sc.ref.length >= 8, sc.room === R1, sc.tab, sc.banner, sc.up, sc.confirmBtn, sc.save, await over() <= 0], [true, true, 'pay', true, false, false, true, true]);
+        await pg.fill('#pyAmt', '2750.00');
+        await pg.evaluate(r => { PY.f.slipRef = r; }, 'LNUI' + Date.now());      // รูปตัวอย่างเดียวกันทั้งสองจอ — เลขอ้างอิงต้องไม่ซ้ำกัน
+        await pg.evaluate(a => { PY.f.accountId = a; }, accId);
+        const nPay = cfRows('BillPayments').length;
+        await pg.click('#pyPending');
+        await pg.waitForFunction(() => PY.tab === 'pend' && !PY.busy, null, { timeout: 25000 }).catch(() => {});
+        await pg.waitForTimeout(300);
+        const nowSlip = slips().filter(s => s.id === mine.id)[0], newPay = cfRows('BillPayments').slice(nPay)[0];
+        check(pname + ': กดบันทึก → รายการ "รอตรวจ" ใหม่ (รูปจาก LINE) · สลิปปิดเป็น "บันทึกแล้ว" · ไม่มีรายการรอตรวจซ้ำ',
+          [cfRows('BillPayments').length - nPay, newPay && newPay.status, newPay && String(newPay.slips).indexOf(mine.blobId) >= 0, nowSlip.status, nowSlip.paymentId === (newPay && newPay.id), await pg.evaluate(id => !document.getElementById('pyl-' + id), mine.id)], [1, 'รอตรวจ', true, 'บันทึกแล้ว', true, true]);
+        const pendImg = await pg.evaluate(() => { const e = document.querySelector('#view .py-lsl-img img'); return e ? e.naturalWidth > 0 : null; });
+        check(pname + ': รายการรอตรวจที่แนบรูป LINE โชว์รูปได้ · ไม่ล้นข้าง', [pendImg, (await over()) <= 0], [true, true]);
+        // ไม่ใช่สลิป จากหน้าจอ
+        await sendImg(U1);
+        const mine2 = slips().filter(s => s.messageId === String(midN))[0];
+        await pg.evaluate(() => { go('payments'); });
+        await pg.waitForSelector('#pyl-' + mine2.id, { timeout: 20000 });
+        await pg.evaluate(id => pyLslReject(id), mine2.id);
+        await pg.waitForSelector('#modalRoot button', { timeout: 5000 }).catch(() => {});
+        await pg.evaluate(() => { const bs = Array.from(document.querySelectorAll('#modalRoot button')); const b = bs.filter(x => /ตกลง|ยืนยัน|ใช่|ปิดรายการ/.test(x.innerText)).pop() || bs.pop(); if (b) b.click(); });
+        await pg.waitForFunction(id => !document.getElementById('pyl-' + id), mine2.id, { timeout: 15000 }).catch(() => {});
+        check(pname + ': ปุ่ม "ไม่ใช่สลิป" → ปิดรายการ ลบรูป', [slips().filter(s => s.id === mine2.id)[0].status, slips().filter(s => s.id === mine2.id)[0].blobId], ['ไม่ใช่สลิป', '']);
+
+        // แท็บ LINE ในตั้งค่าบิล: ป้ายโควตา + ประวัติการส่ง
+        for (const [usage, want] of [[250, 'warn'], [300, 'bad']]) {
+          quotaProp(usage);
+          await pg.evaluate(() => { BS.tab = 'line'; go('billSettings'); });
+          await pg.waitForSelector('#lnLogTable', { timeout: 20000 }).catch(() => {});
+          await pg.waitForTimeout(200);
+          const lt = await pg.evaluate(() => { const e = document.getElementById('lnQuotaBanner'); return { b: e ? e.className : '', rows: document.querySelectorAll('#lnLogTable tbody tr').length, sum: (document.getElementById('lnLogSum') || {}).innerText || '', resend: document.querySelectorAll('[data-ln-resend]').length }; });
+          check(pname + ': แท็บ LINE โควตา ' + usage + '/300 → ป้าย ' + (want === 'warn' ? 'เหลือง' : 'แดง') + ' · มีตารางประวัติการส่ง · ไม่ล้นข้าง', [new RegExp(want).test(lt.b), lt.rows >= 1, /ทั้งหมด \d+ รายการ/.test(lt.sum), (await over()) <= 0], [true, true, true, true]);
+        }
+        await pg.selectOption('#lnLogStatus', 'failed');
+        await pg.click('#lnLogSearch');
+        await pg.waitForFunction(() => Array.from(document.querySelectorAll('#lnLogTable tbody tr')).every(tr => /ส่งไม่สำเร็จ/.test(tr.innerText)), null, { timeout: 15000 }).catch(() => {});
+        const fl = await pg.evaluate(() => ({ rows: document.querySelectorAll('#lnLogTable tbody tr').length, allFail: Array.from(document.querySelectorAll('#lnLogTable tbody tr')).every(tr => /ส่งไม่สำเร็จ/.test(tr.innerText)), resend: document.querySelectorAll('[data-ln-resend]').length }));
+        check(pname + ': กรองสถานะ "ส่งไม่สำเร็จ" → เหลือเฉพาะแถวที่ล้มเหลว มีปุ่ม "ส่งใหม่" · ไม่ล้นข้าง', [fl.rows >= 1, fl.allFail, fl.resend >= 1, (await over()) <= 0], [true, true, true, true]);
+        check(pname + ': ไม่มี JS error', errs, []);
+        await bctx.close();
+      }
+      await browser.close();
+      line.content = { mode: 'ok', mime: 'image/png', bytes: PNG };
+    }
+    await capi('billAccount.delete', { _session: ses, id: accId });
+    for (const t of cf.app.readRows('Tenancies').filter(t => t.status === 'active' && [R1, R2].includes(t.room))) await capi('tenancy.end', { _session: ses, id: t.id, moveOutDate: tIso(0), reason: 'ทดสอบ 3e/3f' });
+    quotaProp(12); line.usage = 12;
+    line.calls.length = 0;
   }
 
   /* ================================================================ */

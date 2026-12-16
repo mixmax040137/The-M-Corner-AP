@@ -67,6 +67,7 @@ function billRcNextNo_(month, rows) { return billDocNextNo_('RC', month, rows); 
 /** ขยับระดับเลขสูงสุดหลังเขียนแถวสำเร็จ (ผู้เรียกส่ง { prefix, docNo, month }) · เลขอยู่ในแถวแล้ว จึงไม่ให้ความผิดพลาดตรงนี้ทำให้ล้ม */
 function billDocHwCommit_(prefix, done) {
   try { billDocHwSet_(prefix, done.month, billDocSeqOf_(prefix, done.docNo, done.month)); } catch (e) { console.error('billDocHw commit -> ' + e); }
+  if (prefix !== 'RO') lineAutoReceipt_(prefix, done.docNo);      // ส่งใบเสร็จทาง LINE (ใส่คิวในธุรกรรมเดียวกัน · ส่งจริงหลังบันทึก) — RO ทำเองใน moveOutConfirm_ (ต้องจดผู้รับก่อนจบการเข้าพัก)
 }
 
 /* ------------------------------------------------------------------ */
@@ -377,7 +378,8 @@ function billPayRecord_(p) {
   if (BILL_PAY_CHANNELS.indexOf(channel) < 0) throw new Error('ช่องทางรับเงิน: ต้องเป็น เงินสด หรือ โอน');
   var accountId = billPayCheckAccount_(channel, p.accountId);
   var slipRef = billPayCleanRef_(p.slipRef);
-  var slips = billPayCleanSlips_(p.slips);
+  var lsRow = p.lineSlipId ? lineSlipForRecord_(p.lineSlipId) : null;      // สลิปจาก LINE (3e): รูป = รูปที่ผู้เช่าส่ง · บันทึกเป็น "รอตรวจ" เสมอ
+  var slips = lsRow ? [String(lsRow.blobId)] : billPayCleanSlips_(p.slips);
   var note = billCleanText_(p.note, 'หมายเหตุ', BILL_INV_NOTE_MAX, false);
   var payRows = readRows_(SHEETS.BILL_PAYMENTS);
   var payerRes = billPayResolvePayer_(room, billPartyCurrent_(room, roomRow, billCurrentParties_()), p.payer, p.payerTenancyId, readRows_(SHEETS.BILL_INVOICES), payRows);
@@ -390,7 +392,7 @@ function billPayRecord_(p) {
   }
   billPaySlipCheck_(slipRef, '', payRows);
   var nowIso = new Date().toISOString(), by = String(p.by || '');
-  var confirm = p.confirm === true || p.confirm === 'true';
+  var confirm = (p.confirm === true || p.confirm === 'true') && !lsRow;
   if (confirm && slipRef && channel === 'โอน' && !replaces) throw new Error('สลิปที่มีเลขอ้างอิงต้องบันทึกเป็น "รอตรวจ" ก่อน แล้วกดยืนยันที่แท็บรอตรวจ (ตรวจยอดในแอปธนาคาร)');
   var row = {
     id: uid_('BP'), status: 'รอตรวจ', docNo: '', room: room, payer: payerRes.payer, payerTenancyId: payerRes.payerTenancyId, payDate: payDate, amount: amount,
@@ -402,6 +404,7 @@ function billPayRecord_(p) {
   if (!confirm) {
     row.history = billPayPush_(null, { at: nowIso, by: by, action: 'บันทึกรอตรวจ', amount: amount });
     saved = insertRow_(SHEETS.BILL_PAYMENTS, row);
+    if (lsRow) lineSlipMarkRecorded_(lsRow, saved.id, by);
     logActivity_('บันทึกรับเงินรอตรวจ', room, String(amount));
     return { payment: billPayView_(saved, true) };
   }
@@ -537,6 +540,7 @@ function billPayCancel_(p) {
     }
     throw e;
   }
+  try { docLinksRevokeRef_(row.id); } catch (eDl) { console.error('docLinks revoke -> ' + eDl); }      // ยกเลิกเอกสาร → ลิงก์ดูเอกสารทางสาธารณะเลิกใช้ทันที
   logActivity_('ยกเลิกใบเสร็จ', row.room, row.docNo + ' · ' + reason);
   return { payment: billPayView_(saved, true) };
 }

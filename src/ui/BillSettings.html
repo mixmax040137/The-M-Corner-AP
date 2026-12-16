@@ -28,7 +28,8 @@ var BS_TABS = [
   { id:'service', label:'ค่าบริการ-ส่วนลด' },
   { id:'late',    label:'ค่าปรับ' },
   { id:'account', label:'บัญชีธนาคาร' },
-  { id:'bills',   label:'บิลไฟ-ประปา' }
+  { id:'bills',   label:'บิลไฟ-ประปา' },
+  { id:'line',    label:'LINE OA', needAdmin:true }
 ];
 
 var BS_VIEWS = {};
@@ -49,13 +50,13 @@ ROUTES.billSettings = {
       (d.canEdit ? '' : '<div class="bs-note mb12">🔒 บัญชีนี้ดูได้อย่างเดียว — แก้ค่าตั้งบิลได้เฉพาะผู้ดูแลและผู้ที่แก้ไขได้</div>') +
       BS_VIEWS[BS.tab](d);
   },
-  after: function(){ bsCenterTab(); bsFillImages(); bsWaterLoad(); if (typeof ctAfter === 'function') ctAfter(); }
+  after: function(){ bsCenterTab(); bsFillImages(); bsWaterLoad(); if (typeof ctAfter === 'function') ctAfter(); if (BS.tab === 'line') bsLnLoad(); }
 };
 
 /* ---------------- แท็บ ---------------- */
 
 function bsTabList(){
-  return BS_TABS.filter(function(t){ return typeof BS_VIEWS[t.id] === 'function' && (!t.needEdit || bsCanEdit()); });
+  return BS_TABS.filter(function(t){ return typeof BS_VIEWS[t.id] === 'function' && (!t.needEdit || bsCanEdit()) && (!t.needAdmin || !!(S.boot && S.boot.isAdmin)); });
 }
 
 function bsTabStrip(tabs){
@@ -1815,5 +1816,291 @@ function bsDelUtility(id){
   confirmAction('ลบบิล' + u.kind + ' เดือน ' + u.month + ' ยอด ' + money(bsNum(u.total), 2) + ' บาท?', function(){
     bsSave('billUtility.delete', { id: id }).then(null, function(){});
   });
+}
+
+/* =========================================================
+   แท็บ "LINE OA" (เฟส 3a · เฉพาะผู้ดูแล)
+   การเชื่อมต่อ (secret/token เก็บฝั่งเซิร์ฟเวอร์ ไม่ส่งกลับมาหน้านี้) · ผู้ดูแลที่ผูกไว้ · โควตา · ค่าตั้ง · ข้อความแม่แบบ
+   ข้อมูลสถานะมาจาก line.settings.get · ค่าตั้ง/แม่แบบบันทึกผ่าน billBuilding.save เหมือนค่าตั้งหอพักอื่น
+   ========================================================= */
+
+var BS_LN = { state: null, error: '', log: null, logErr: '', f: { month: '', room: '', kind: '', status: '' } };
+
+var BS_LN_FLAG_OPTS = [{ value: '1', label: 'เปิด' }, { value: '0', label: 'ปิด' }];
+var BS_LN_SETTINGS = [
+  { key: 'bill_line_auto_receipt',       label: 'ส่งใบเสร็จทาง LINE อัตโนมัติ', type: 'select', options: BS_LN_FLAG_OPTS, blank: false, show: 'flag' },
+  { key: 'bill_line_remind_before_on',   label: 'เตือนก่อนครบกำหนด',            type: 'select', options: BS_LN_FLAG_OPTS, blank: false, show: 'flag' },
+  { key: 'bill_line_remind_before_days', label: 'เตือนก่อนครบกำหนดกี่วัน',       type: 'number', show: 'วัน' },
+  { key: 'bill_line_remind_after_on',    label: 'เตือนหลังครบกำหนด',            type: 'select', options: BS_LN_FLAG_OPTS, blank: false, show: 'flag' },
+  { key: 'bill_line_remind_after_days',  label: 'เตือนหลังครบกำหนดกี่วัน',       type: 'number', show: 'วัน' },
+  { key: 'bill_line_remind_hour',        label: 'ส่งข้อความเตือนตอนกี่โมง (0–23)', type: 'number', show: 'โมง', hint: 'เวลาไทย' },
+  { key: 'bill_line_link_days',          label: 'ลิงก์ดูเอกสารใช้ได้กี่วัน',      type: 'number', show: 'วัน' },
+  { key: 'bill_line_bind_code_days',     label: 'รหัสผูก LINE ของผู้เช่าใช้ได้กี่วัน', type: 'number', show: 'วัน' },
+  { key: 'bill_line_quota_warn_pct',     label: 'เตือนเมื่อใช้โควตาถึง (%)',      type: 'number', show: '%' },
+  { key: 'bill_line_quota_fallback',     label: 'โควตาต่อเดือน (ใช้เมื่อถาม LINE ไม่ได้)', type: 'number', show: 'ข้อความ', hint: 'แพ็กเกจฟรีของ LINE = 300 ข้อความ/เดือน' }
+];
+var BS_LN_TEMPLATES = [
+  { key: 'bill_line_tpl_bill',          label: 'ส่งใบแจ้งหนี้' },
+  { key: 'bill_line_tpl_receipt',       label: 'ส่งใบเสร็จ' },
+  { key: 'bill_line_tpl_remind_before', label: 'เตือนก่อนครบกำหนด' },
+  { key: 'bill_line_tpl_remind_after',  label: 'เตือนหลังครบกำหนด' },
+  { key: 'bill_line_tpl_slip_ack',      label: 'ตอบเมื่อได้รับสลิป' },
+  { key: 'bill_line_tpl_linked',        label: 'ตอบเมื่อผู้เช่าผูกบัญชีสำเร็จ' },
+  { key: 'bill_line_tpl_welcome',       label: 'ต้อนรับเมื่อเพิ่มเพื่อน' },
+  { key: 'bill_line_tpl_latest_bill',   label: 'ตอบเมื่อพิมพ์ "บิล" (มีบิลค้าง)' },
+  { key: 'bill_line_tpl_no_bill',       label: 'ตอบเมื่อพิมพ์ "บิล" (ไม่มีบิลค้าง)' },
+  { key: 'bill_line_tpl_slip_unlinked', label: 'ตอบเมื่อส่งรูปแต่ยังไม่ผูกบัญชี' },
+  { key: 'bill_line_tpl_slip_fail',     label: 'ตอบเมื่อรับรูปสลิปไม่สำเร็จ' },
+  { key: 'bill_line_tpl_admin_bound',   label: 'ตอบเมื่อผูกผู้ดูแลสำเร็จ' },
+  { key: 'bill_line_tpl_code_wrong',    label: 'ตอบเมื่อรหัสผูกผิด/หมดอายุ' }
+];
+var BS_LN_PLACEHOLDERS = '{หอพัก} {ห้อง} {ชื่อ} {เดือน} {เลขที่} {ยอด} {วันครบกำหนด} {ลิงก์} {เอกสาร}';
+
+BS_VIEWS.line = function(d){
+  return '<div id="bsLnBody">' + bsLnHtml(d) + '</div>';
+};
+
+/** โหลดสถานะ LINE จากเซิร์ฟเวอร์ แล้ววาดแท็บใหม่ (เรียกหลังวาดหน้าตั้งค่า) */
+function bsLnLoad(){
+  return callApi('line.settings.get').then(function(s){
+    BS_LN.state = s; BS_LN.error = '';
+    bsLnPaint();
+    bsLnLogLoad();
+  }, function(e){
+    BS_LN.error = (e && e.message) || String(e);
+    bsLnPaint();
+  });
+}
+
+function bsLnPaint(){
+  var el = document.getElementById('bsLnBody');
+  if (!el || !BS.data) return;
+  el.innerHTML = bsLnHtml(BS.data);
+  labelCells(el);
+}
+
+function bsLnHtml(d){
+  if (BS_LN.error) return '<div class="bs-note warn">โหลดข้อมูล LINE ไม่สำเร็จ: ' + esc(BS_LN.error) + '</div>';
+  var s = BS_LN.state;
+  if (!s) return '<div class="muted">กำลังโหลด…</div>';
+  var b = d.building || {};
+  var yes = '<span class="b ok">ตั้งแล้ว</span>', no = '<span class="b mute">ยังไม่ตั้ง</span>';
+  var conn = '<dl class="bs-kv">' +
+    '<dt>บอท LINE OA</dt><dd>' + (s.bot ? esc(s.bot.displayName) + ' <span class="faint">' + esc(s.bot.basicId) + '</span>' : '<span class="faint">ยังไม่ได้เชื่อม</span>') + '</dd>' +
+    '<dt>Channel secret</dt><dd>' + (s.hasSecret ? yes : no) + '</dd>' +
+    '<dt>Channel access token</dt><dd>' + (s.hasToken ? yes : no) + '</dd>' +
+    '<dt>ที่อยู่ Webhook</dt><dd><input class="inp" type="text" readonly id="bsLnHook" value="' + esc(s.webhookUrl) + '" onclick="this.select()"></dd>' +
+    (s.addFriendUrl ? '<dt>ลิงก์เพิ่มเพื่อน</dt><dd><a href="' + esc(s.addFriendUrl) + '" target="_blank" rel="noopener">' + esc(s.addFriendUrl) + '</a></dd>' : '') +
+    '</dl>' +
+    '<div class="fs12 muted mt8">Channel secret และ access token คัดลอกจาก LINE Developers › Messaging API · ระบบเก็บไว้ฝั่งเซิร์ฟเวอร์ ไม่แสดงกลับและไม่ติดไปกับไฟล์สำรอง · ตั้ง Webhook URL ในหน้า LINE Developers เป็นที่อยู่ด้านบน หรือกดปุ่ม "ตั้ง Webhook อัตโนมัติ"</div>';
+  var connBtns = '<button type="button" class="btn sm" id="bsLnKeys" onclick="bsLnFormKeys()">✏️ ตั้ง secret / token</button> ' +
+    (s.hasToken ? '<button type="button" class="btn sm" id="bsLnHookBtn" onclick="bsLnWebhookSetup(this)">🔗 ตั้ง Webhook อัตโนมัติ</button> ' : '') +
+    (s.hasSecret || s.hasToken ? '<button type="button" class="btn sm" onclick="bsLnClear()">ล้างค่า</button>' : '');
+
+  var admins = s.adminUsers.length ? '<ul class="bs-ln-list">' + s.adminUsers.map(function(a){
+    return '<li>' + esc(a.displayName) + ' <button type="button" class="btn sm" onclick="bsLnAdminRemove(' + jsq(a.id) + ')">นำออก</button></li>';
+  }).join('') + '</ul>' : '<div class="faint">ยังไม่มีผู้ดูแลที่ผูก LINE — ข้อความทดสอบและแจ้งเตือนถึงเจ้าของจะส่งไม่ได้</div>';
+  var adminBtns = '<button type="button" class="btn sm" onclick="bsLnAdminCode(this)"' + (s.hasToken && s.hasSecret ? '' : ' disabled') + '>🔑 สร้างรหัสผูกผู้ดูแล</button> ' +
+    '<button type="button" class="btn sm" onclick="bsLnTest(this)"' + (s.hasToken && s.adminUsers.length ? '' : ' disabled') + '>📨 ส่งข้อความทดสอบ</button>';
+
+  var q = s.quota || {};
+  var quotaBody = q.unlimited
+    ? '<div>แพ็กเกจไม่จำกัดข้อความ · ใช้ไปแล้ว ' + esc(String(q.used)) + ' ข้อความเดือนนี้</div>'
+    : '<div class="mb8">ใช้ไปแล้ว <b>' + esc(String(q.used)) + '</b> จาก ' + esc(String(q.limit)) + ' ข้อความเดือนนี้ (เหลือ ' + esc(String(q.remaining)) + ')</div>' +
+      '<div class="pbar lg"><i style="width:' + Math.min(100, Number(q.pct) || 0) + '%"></i></div>' +
+      (Number(q.pct) >= 100 ? '<div class="bs-note warn mt8">โควตาเต็มแล้ว — ระบบหยุดส่งอัตโนมัติ ใช้ปุ่มแชร์บิลเองแทนได้</div>'
+        : (Number(q.pct) >= Number(q.warnPct) ? '<div class="bs-note warn mt8">ใกล้เต็มแล้ว (ถึง ' + esc(String(q.pct)) + '%)</div>' : ''));
+  quotaBody += '<div class="fs12 muted mt8">' + (q.source === 'line' ? 'ตัวเลขจาก LINE' : 'ถาม LINE ไม่ได้ — นับจากข้อความที่ระบบส่งสำเร็จ' + (q.error ? ' (' + esc(q.error) + ')' : '')) + '</div>';
+
+  var settingsBody = '<dl class="bs-kv">' + BS_LN_SETTINGS.map(function(f){
+    var v = b[f.key];
+    var txt = f.show === 'flag' ? (String(v) === '1' ? 'เปิด' : 'ปิด') : esc(v) + ' ' + esc(f.show);
+    return '<dt>' + esc(f.label) + '</dt><dd data-bs-k="' + esc(f.key) + '">' + txt + '</dd>';
+  }).join('') + '</dl>';
+
+  var tplBody = BS_LN_TEMPLATES.map(function(t){
+    return '<div class="bs-ln-tpl"><div class="bs-ln-tpl-h"><b>' + esc(t.label) + '</b>' +
+      (d.canEdit ? ' <button type="button" class="btn sm" data-bs-edit="' + esc(t.key) + '" onclick="bsLnFormTpl(' + jsq(t.key) + ')">✏️ แก้ไข</button>' : '') + '</div>' +
+      '<div class="bs-ln-tpl-b">' + esc(b[t.key] || '') + '</div></div>';
+  }).join('');
+
+  return lnQuotaBannerBox(q) + '<div class="grid g2 mb12">' +
+      card('การเชื่อมต่อ LINE OA', conn, connBtns) +
+      '<div>' + card('ผู้ดูแล (เจ้าของหอ) ที่ผูก LINE', admins +
+        '<div class="fs12 muted mt8">กด "สร้างรหัสผูกผู้ดูแล" แล้วพิมพ์รหัสที่ได้ในแชตของบอท (ใช้ได้ 10 นาที ครั้งเดียว)</div>', adminBtns) +
+        '<div style="height:12px"></div>' +
+        (s.bindGuard && s.bindGuard.blocked ? '<div class="bs-note warn" id="lnGuardWarn">⚠️ มีคนพิมพ์รหัสผูกผิดหลายครั้งในชั่วโมงนี้ ระบบจึงหยุดรับรหัสทุกคนชั่วคราว (ถึงประมาณ ' + esc(new Date(s.bindGuard.until).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })) + ' น.) — ผู้เช่าที่ผูกไม่ได้ให้รอสักพักแล้วลองใหม่ ถ้าไม่ใช่ความผิดพลาดของผู้เช่า ควรยกเลิกรหัสแล้วสร้างใหม่</div>' : '') +
+        card('โควตาข้อความ', quotaBody, '<button type="button" class="btn sm" onclick="bsLnQuotaRefresh(this)">🔄 ดึงใหม่</button>') + '</div>' +
+    '</div>' +
+    '<div class="grid g2 mb12">' +
+      card('ค่าตั้งการส่งอัตโนมัติ', settingsBody, d.canEdit ? '<button type="button" class="btn sm" data-bs-edit="line" onclick="bsLnFormSettings()">✏️ แก้ไข</button>' : '') +
+      card('ข้อความแม่แบบ', '<div class="fs12 muted mb8">ตัวแทนที่ใช้ได้: ' + esc(BS_LN_PLACEHOLDERS) + '</div>' + tplBody) +
+    '</div>' +
+    card('ประวัติการส่ง LINE', bsLnLogHtml(d), '<button type="button" class="btn sm" id="bsLnLogGo" onclick="bsLnLogLoad()">🔄 โหลดใหม่</button>');
+}
+
+/* ---------------- ป้ายโควตา (ใช้ร่วมกับหน้าบิลค่าเช่า) · เฟส 3f ---------------- */
+
+/** ป้ายเตือนโควตาข้อความ: เหลือง = ถึงเกณฑ์เตือน · แดง = เต็ม 100% (ปกติ/ไม่จำกัด = ไม่แสดง) */
+function lnQuotaBanner(q){
+  if (!q || q.unlimited || !q.level || q.level === 'ok') return '';
+  if (q.level === 'full') return '<div class="bs-note bad" id="lnQuotaBanner" role="alert">⛔ โควตาข้อความ LINE เดือนนี้เต็มแล้ว (100%) — ระบบหยุดส่งอัตโนมัติ และส่งจากปุ่มไม่ได้ · ใช้ปุ่มแชร์/คัดลอกลิงก์แทน</div>';
+  return '<div class="bs-note warn" id="lnQuotaBanner" role="alert">⚠️ ใช้โควตาข้อความ LINE ไปแล้ว ' + esc(String(q.pct)) + '% (' + esc(String(q.used)) + ' จาก ' + esc(String(q.limit)) + ') — เหลือ ' + esc(String(q.remaining)) + ' ข้อความ</div>';
+}
+function lnQuotaBannerBox(q){ var h = lnQuotaBanner(q); return h ? '<div class="mb12">' + h + '</div>' : ''; }
+
+/* ---------------- ประวัติการส่ง (line.log.list) ---------------- */
+
+var BS_LN_KINDS = [['', 'ทุกประเภท'], ['bill', 'ใบแจ้งหนี้'], ['receipt', 'ใบเสร็จ'], ['remind_before', 'เตือนก่อนครบกำหนด'], ['remind_after', 'เตือนหลังครบกำหนด'], ['test', 'ทดสอบ']];
+var BS_LN_STATUSES = [['', 'ทุกสถานะ'], ['sent', 'ส่งแล้ว'], ['queued', 'รอส่ง'], ['failed', 'ส่งไม่สำเร็จ'], ['skipped', 'ถูกข้าม']];
+
+function bsLnLogLoad(){
+  var f = BS_LN.f, p = {};
+  ['month', 'room', 'kind', 'status'].forEach(function(k){ if (f[k]) p[k] = f[k]; });
+  return callApi('line.log.list', p).then(function(d){ BS_LN.log = d; BS_LN.logErr = ''; bsLnPaint(); },
+    function(e){ BS_LN.logErr = (e && e.message) || String(e); bsLnPaint(); });
+}
+function bsLnLogSet(k, v){ BS_LN.f[k] = String(v || '').trim(); }
+function bsLnLabel(list, v){ var r = list.filter(function(x){ return x[0] === v; })[0]; return r ? r[1] : v; }
+
+function bsLnLogHtml(d){
+  var f = BS_LN.f, L = BS_LN.log;
+  var opts = function(list, cur){ return list.map(function(x){ return '<option value="' + esc(x[0]) + '"' + (cur === x[0] ? ' selected' : '') + '>' + esc(x[1]) + '</option>'; }).join(''); };
+  var bar = '<div class="bs-ln-logbar">' +
+    '<label class="bs-ln-lf"><span>เดือน</span><input class="inp" type="month" id="lnLogMonth" value="' + esc(f.month) + '" onchange="bsLnLogSet(\'month\', this.value)"></label>' +
+    '<label class="bs-ln-lf"><span>ห้อง</span><input class="inp" id="lnLogRoom" value="' + esc(f.room) + '" maxlength="10" onchange="bsLnLogSet(\'room\', this.value)"></label>' +
+    '<label class="bs-ln-lf"><span>ประเภท</span><select class="sel" id="lnLogKind" onchange="bsLnLogSet(\'kind\', this.value)">' + opts(BS_LN_KINDS, f.kind) + '</select></label>' +
+    '<label class="bs-ln-lf"><span>สถานะ</span><select class="sel" id="lnLogStatus" onchange="bsLnLogSet(\'status\', this.value)">' + opts(BS_LN_STATUSES, f.status) + '</select></label>' +
+    '<button type="button" class="btn sm" id="lnLogSearch" onclick="bsLnLogLoad()">ค้นหา</button></div>';
+  if (BS_LN.logErr) return bar + '<div class="bs-note warn">โหลดประวัติไม่สำเร็จ: ' + esc(BS_LN.logErr) + '</div>';
+  if (!L) return bar + '<div class="muted">กำลังโหลด…</div>';
+  var c = L.counts || {};
+  var sum = '<div class="fs12 muted mb8" id="lnLogSum">ทั้งหมด ' + esc(String(L.total)) + ' รายการ · ส่งแล้ว ' + (c.sent || 0) + ' · รอส่ง ' + (c.queued || 0) + ' · ส่งไม่สำเร็จ ' + (c.failed || 0) + ' · ถูกข้าม ' + (c.skipped || 0) + (L.truncated ? ' · (แสดง ' + L.rows.length + ' รายการล่าสุด)' : '') + '</div>';
+  if (!L.rows.length) return bar + sum + '<div class="empty">ไม่มีรายการ</div>';
+  var badge = { sent: '<span class="b ok">ส่งแล้ว</span>', queued: '<span class="b mute">รอส่ง</span>', failed: '<span class="b warn">ส่งไม่สำเร็จ</span>', skipped: '<span class="b mute">ถูกข้าม</span>' };
+  var rows = L.rows.map(function(r){
+    return '<tr id="lnLog-' + esc(r.id) + '"><td>' + esc(r.at) + '</td><td>' + esc(bsLnLabel(BS_LN_KINDS, r.kind)) + '</td><td>' + esc(r.room) + '</td><td>' + esc(r.who) + '</td><td>' + esc(r.doc) + '</td>' +
+      '<td>' + (badge[r.status] || esc(r.status)) + (r.resent ? ' <span class="faint">(ส่งใหม่แล้ว)</span>' : '') + '</td><td>' + esc(r.error) + '</td>' +
+      '<td>' + (r.canResend && d && d.canEdit ? '<button type="button" class="btn sm" data-ln-resend="' + esc(r.id) + '" onclick="bsLnLogRetry(' + jsq(r.id) + ', this)">ส่งใหม่</button>' : '') + '</td></tr>';
+  }).join('');
+  return bar + sum + '<div class="tw"><table class="t" id="lnLogTable"><thead><tr><th>เวลา</th><th>ประเภท</th><th>ห้อง</th><th>ผู้รับ</th><th>เอกสาร</th><th>สถานะ</th><th>เหตุผล</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+}
+
+function bsLnLogRetry(id, btn){
+  bsLnCall(btn, 'line.log.retry', { id: id }).then(function(res){
+    toast(res.status === 'sent' ? 'ส่งใหม่สำเร็จ' : (res.status === 'failed' ? 'ส่งใหม่ไม่สำเร็จ: ' + (res.error || '') : 'เข้าคิวส่งใหม่แล้ว'), res.status === 'failed' ? 'err' : 'ok');
+    return bsLnLoad();
+  }, function(){});
+}
+
+function bsLnApply(res){ BS_LN.state = res; bsLnPaint(); }
+
+/** เรียก API ของ LINE ทีละคำสั่ง: กันกดซ้ำระหว่างรอ แจ้งผล แล้วคืนปุ่มเดิม */
+function bsLnCall(btn, action, payload, okMsg){
+  var undo = btn ? bsBusy(btn) : function(){};
+  return callApi(action, payload || {}).then(function(res){
+    undo();
+    if (okMsg) toast(okMsg, 'ok');
+    return res;
+  }, function(e){
+    undo();
+    toast((e && e.message) || String(e), 'err');
+    throw e;
+  });
+}
+
+function bsLnFormKeys(){
+  var s = BS_LN.state || {};
+  openModal('ตั้ง Channel secret / access token',
+    '<div class="fgrid">' +
+      '<div class="f full"><label for="bsLnSecret">Channel secret' + (s.hasSecret ? ' (ตั้งไว้แล้ว — เว้นว่างเพื่อใช้ค่าเดิม)' : '') + '</label>' +
+        '<input type="password" class="inp" id="bsLnSecret" autocomplete="off" spellcheck="false" placeholder="' + (s.hasSecret ? '••••••••' : '') + '"></div>' +
+      '<div class="f full"><label for="bsLnToken">Channel access token (long-lived)' + (s.hasToken ? ' (ตั้งไว้แล้ว — เว้นว่างเพื่อใช้ค่าเดิม)' : '') + '</label>' +
+        '<input type="password" class="inp" id="bsLnToken" autocomplete="off" spellcheck="false" placeholder="' + (s.hasToken ? '••••••••' : '') + '">' +
+        '<div class="hint">ระบบจะลองเรียก LINE ด้วย token นี้ก่อนบันทึก — ถ้าใช้ไม่ได้จะไม่บันทึกอะไรเลย</div></div>' +
+    '</div>', bsFormFoot('บันทึก'));
+  document.getElementById('bsSave').onclick = function(){
+    var secret = document.getElementById('bsLnSecret').value, token = document.getElementById('bsLnToken').value;
+    if (!secret.trim() && !token.trim()) { toast('ไม่ได้กรอกอะไร — ปิดหน้าต่างได้เลย', 'ok'); return; }
+    var undo = bsBusy(this);
+    callApi('line.settings.save', { secret: secret, token: token }).then(function(res){
+      closeModal(); toast('บันทึกแล้ว', 'ok'); bsLnApply(res);
+    }, function(e){ undo(); toast((e && e.message) || String(e), 'err'); });
+  };
+}
+
+function bsLnClear(){
+  confirmAction('ล้าง Channel secret และ access token? (ส่ง/รับ LINE จะหยุดจนกว่าจะตั้งใหม่ · ประวัติข้อความยังอยู่)', function(){
+    bsLnCall(null, 'line.settings.clear', {}, 'ล้างค่าแล้ว').then(bsLnApply, function(){});
+  });
+}
+
+function bsLnWebhookSetup(btn){
+  bsLnCall(btn, 'line.webhook.setup', {}).then(function(r){
+    var t = r.test || {};
+    if (t.success) toast('ตั้ง Webhook แล้ว และ LINE ทดสอบเรียกกลับสำเร็จ', 'ok');
+    else toast('ตั้ง Webhook แล้ว แต่ LINE ทดสอบเรียกกลับไม่ผ่าน: ' + (t.reason || 'ไม่ทราบสาเหตุ') + ' — ตรวจว่าเปิด "Use webhook" ใน LINE Developers', 'err');
+  }, function(){});
+}
+
+function bsLnQuotaRefresh(btn){
+  bsLnCall(btn, 'line.quota.refresh', {}).then(function(){ bsLnLoad(); }, function(){});
+}
+
+function bsLnTest(btn){
+  bsLnCall(btn, 'line.test', {}).then(function(r){
+    if (r.sent && !r.failed && !r.queued) toast('ส่งข้อความทดสอบแล้ว ' + r.sent + ' ข้อความ — ดูในแชต LINE', 'ok');
+    else toast('ส่งสำเร็จ ' + r.sent + ' · รอลองใหม่ ' + r.queued + ' · ไม่สำเร็จ ' + r.failed + (r.errors && r.errors.length ? ' — ' + r.errors.join(' / ') : ''), r.failed ? 'err' : 'ok');
+    bsLnLoad();
+  }, function(){});
+}
+
+function bsLnAdminCode(btn){
+  bsLnCall(btn, 'line.admin.code', {}).then(function(r){
+    var s = BS_LN.state || {};
+    openModal('รหัสผูกผู้ดูแล',
+      '<div class="bs-note mb12">ใช้ได้ ' + esc(String(r.minutes)) + ' นาที และใช้ได้ครั้งเดียว</div>' +
+      '<div style="font-size:30px;font-weight:700;letter-spacing:2px;text-align:center;margin:12px 0" id="bsLnCode">' + esc(r.code) + '</div>' +
+      '<ol class="fs13"><li>เพิ่มเพื่อนกับบอท LINE OA' + (s.addFriendUrl ? ' (<a href="' + esc(s.addFriendUrl) + '" target="_blank" rel="noopener">เปิดลิงก์เพิ่มเพื่อน</a>)' : '') + '</li>' +
+      '<li>พิมพ์รหัสด้านบนส่งในแชตของบอท</li><li>บอทตอบ "ผูกบัญชีผู้ดูแลแล้ว" เป็นอันเสร็จ</li></ol>',
+      '<button type="button" class="btn pri" onclick="closeModal(); bsLnLoad()">เสร็จแล้ว</button>');
+  }, function(){});
+}
+
+function bsLnAdminRemove(id){
+  confirmAction('นำผู้ดูแลคนนี้ออก? (จะไม่ได้รับข้อความแจ้งเตือนอีก)', function(){
+    bsLnCall(null, 'line.admin.remove', { id: id }, 'นำออกแล้ว').then(function(){ bsLnLoad(); }, function(){});
+  });
+}
+
+function bsLnFormSettings(){
+  var d = BS.data;
+  if (!d) return;
+  var specs = BS_LN_SETTINGS.map(function(f){ return { key: f.key, label: f.label, type: f.type, options: f.options, blank: f.blank, hint: f.hint }; });
+  openModal('ค่าตั้งการส่งอัตโนมัติ', fieldsHtml(specs, d.building || {}), bsFormFoot('บันทึก'));
+  document.getElementById('bsSave').onclick = function(){
+    var values = {};
+    specs.forEach(function(f){ var el = document.getElementById('f_' + f.key); if (el) values[f.key] = el.value; });
+    var undo = bsBusy(this);
+    bsSave('billBuilding.save', { values: values }).then(function(){ closeModal(); }, undo);
+  };
+}
+
+function bsLnFormTpl(key){
+  var d = BS.data, t = BS_LN_TEMPLATES.filter(function(x){ return x.key === key; })[0];
+  if (!d || !t) return;
+  var def = ((BS_LN.state || {}).templateDefaults || {})[key] || '';
+  openModal('แก้ข้อความ: ' + t.label,
+    fieldsHtml([{ key: key, label: 'ข้อความ', type: 'textarea', full: true, hint: 'ตัวแทนที่ใช้ได้: ' + BS_LN_PLACEHOLDERS + ' · ยาวไม่เกิน 5000 ตัวอักษร' }], d.building || {}),
+    '<button type="button" class="btn" id="bsLnTplDef">ใช้ข้อความมาตรฐาน</button>' + bsFormFoot('บันทึก'));
+  var ta = document.getElementById('f_' + key);
+  if (ta) ta.rows = 9;
+  document.getElementById('bsLnTplDef').onclick = function(){ if (ta) ta.value = def; };
+  document.getElementById('bsSave').onclick = function(){
+    var values = {};
+    values[key] = ta ? ta.value : '';
+    var undo = bsBusy(this);
+    bsSave('billBuilding.save', { values: values }).then(function(){ closeModal(); }, undo);
+  };
 }
 </script>

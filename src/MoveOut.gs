@@ -558,6 +558,7 @@ function moveOutConfirm_(p) {
     try { moveOutMeterRowsDelete_(tn, m); } catch (e1) { console.error('moveOut meter rollback -> ' + e1); }
     throw e;
   }
+  var roWho = lineCaptureRecipients_(String(row.tenancyId));          // จดผู้รับ LINE ก่อนจบการเข้าพัก (จบแล้วลิงก์จะถูกเลิก)
   var reason = MOVEOUT_REASONS[m.mode];
   try {
     if (wasEnded) updateRow_(SHEETS.TENANCIES, tn._row, Object.assign({}, tn, {
@@ -574,6 +575,7 @@ function moveOutConfirm_(p) {
   }
   try { transferCarryMarkUsed_(calc.lines, String(row.id), by); } catch (eC) { console.error('moveOut carry mark -> ' + eC); }      // รายการยกยอดในใบนี้ = ใช้แล้ว
   billDocHwCommit_('RO', { docNo: docNo, month: month });            // ขยับ high-water หลังทุกขั้นสำเร็จ
+  lineAutoReceipt_('RO', docNo, roWho);                              // ส่งใบ RO ทาง LINE (ถ้าเปิดไว้และมีผู้รับ)
   try { logActivity_('ยืนยันใบ RO', row.room, docNo + ' · ' + calc.amount); } catch (e5) { console.error('moveOut log -> ' + e5); }
   return { receipt: moveOutView_(saved), ended: true, meterIds: meterIds };
 }
@@ -636,6 +638,7 @@ function moveOutCancel_(p) {
     }
   }
   if (issued) { try { transferCarryRelease_(String(row.id), by); } catch (eC) { console.error('moveOut carry release -> ' + eC); } }       // รายการยกยอดกลับเป็นรอ
+  try { docLinksRevokeRef_(row.id); } catch (eDl) { console.error('docLinks revoke -> ' + eDl); }      // ยกเลิกเอกสาร → ลิงก์ดูเอกสารทางสาธารณะเลิกใช้ทันที
   try { logActivity_('ยกเลิกใบ RO', row.room, (row.docNo || row.id) + ' · ' + reason); } catch (e6) { console.error('moveOut log -> ' + e6); }
   return { receipt: moveOutView_(saved), reopened: reopen };
 }

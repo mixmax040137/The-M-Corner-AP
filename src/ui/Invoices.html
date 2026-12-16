@@ -77,7 +77,8 @@ function ivFetch(){
   return callApi('billInv.get', { month: IV.month }).then(function(d){
     IV.data = d;
     // สถานะการชำระ (ชำระแล้ว/บางส่วน/ค้าง) ของบิลที่ออกแล้ว — จาก billPay.outstanding (บิลที่ไม่อยู่ในรายการค้าง = จ่ายครบ) · ดึงไม่ได้ก็แสดงสถานะเดิม
-    return callApi('billPay.outstanding').then(function(o){
+    var lsP = d.canEdit ? callApi('line.status').catch(function(){ return null; }) : Promise.resolve(null);      // ป้ายโควตา LINE (3f)
+    return lsP.then(function(ls){ IV.lineSt = ls; return callApi('billPay.outstanding'); }).then(function(o){
       var open = {};
       (o.rooms || []).forEach(function(r){ r.invoices.forEach(function(i){ open[i.id] = i; }); });
       var pay = {};
@@ -145,7 +146,7 @@ function ivHead(d){
       '<span class="iv-sub">ค่าไฟรอบ ' + esc(ivMonthLabel(d.usageMonth)) + ' · วันทำบิล ' + esc(ivDateLabel(d.issueDate)) +
         (d.issueDateIfToday && d.issueDateIfToday !== d.issueDate ? ' (ถ้าออกวันนี้ จะลงวันที่ ' + esc(ivDateLabel(d.issueDateIfToday)) + ')' : '') +
         ' · วันสิ้นสุดชำระ ' + esc(ivDateLabel(d.dueDate)) + '</span>' +
-      '<span class="sp">' + (d.canEdit ? '<button type="button" class="btn sm" id="ivSendAll" onclick="ivSendAll()"' + (ivUnsentCount(d) ? '' : ' disabled') + '>📲 ส่งบิล</button> <button type="button" class="btn sm" id="ivDocAll" onclick="ivDocAll()"' + (d.summary.ready + d.summary.issued ? '' : ' disabled') + '>🧾 ดู/พิมพ์บิลทั้งตึก</button> ' : '') + '<select class="sel" id="ivPrintMode" aria-label="รูปแบบใบสรุปบิล" onchange="ivSetPrintMode(this.value)"><option value="total"' + (IV.printTotals ? ' selected' : '') + '>มียอดรวม</option><option value="nototal"' + (IV.printTotals ? '' : ' selected') + '>ไม่มียอดรวม</option></select> <button type="button" class="btn sm" id="ivPrint" onclick="ivPrint()">🖨 พิมพ์ใบสรุปทั้งตึก</button></span>' +
+      '<span class="sp">' + (d.canEdit ? '<button type="button" class="btn sm" id="ivSendAll" onclick="ivSendAll()"' + (ivUnsentCount(d) ? '' : ' disabled') + '>📲 ส่งบิล</button> <button type="button" class="btn sm" id="ivDocAll" onclick="ivDocAll()"' + (d.summary.ready + d.summary.issued ? '' : ' disabled') + '>🧾 ดู/พิมพ์บิลทั้งตึก</button> <button type="button" class="btn sm" id="ivLineAll" onclick="ivLineOpen(null)"' + (d.summary.issued ? '' : ' disabled') + '>💬 ส่งบิลทาง LINE (ทั้งตึก)</button> ' : '') + '<select class="sel" id="ivPrintMode" aria-label="รูปแบบใบสรุปบิล" onchange="ivSetPrintMode(this.value)"><option value="total"' + (IV.printTotals ? ' selected' : '') + '>มียอดรวม</option><option value="nototal"' + (IV.printTotals ? '' : ' selected') + '>ไม่มียอดรวม</option></select> <button type="button" class="btn sm" id="ivPrint" onclick="ivPrint()">🖨 พิมพ์ใบสรุปทั้งตึก</button></span>' +
     '</div>' +
     (d.canEdit ? '' : '<div class="bs-note mt12">🔒 บัญชีนี้ดูได้อย่างเดียว — ออกบิลหรือแก้ร่างได้เฉพาะผู้แก้ไขขึ้นไป</div>') +
   '</div>';
@@ -154,8 +155,9 @@ function ivHead(d){
 function ivWarnings(d){
   var w = (d.warnings || []).slice();
   if (d.lateWarning && d.summary && d.summary.ready) w.push(d.lateWarning);
-  if (!w.length) return '';
-  return '<div class="iv-warns" id="ivWarns">' + w.map(function(x){ return '<div class="bs-note warn">⚠️ ' + esc(x) + '</div>'; }).join('') + '</div>';
+  var qb = (IV.lineSt && IV.lineSt.configured) ? lnQuotaBanner(IV.lineSt.quota) : '';
+  if (!w.length && !qb) return '';
+  return '<div class="iv-warns" id="ivWarns">' + qb + w.map(function(x){ return '<div class="bs-note warn">⚠️ ' + esc(x) + '</div>'; }).join('') + '</div>';
 }
 
 function ivSummary(d){
@@ -261,7 +263,7 @@ function ivRow(r){
     '<div class="iv-c iv-tt r" data-l="ยอดรวม (บาท)"><b>' + total + '</b></div>' +
     '<div class="iv-c iv-st">' + ivBadge(r) + '</div>' +
     '<div class="iv-c iv-wn">' + ivRowNote(r) + '</div>' +
-    '<div class="iv-c iv-mn">' + (ivCanEdit() && (r.status === 'ออกแล้ว' || r.status === 'พร้อมออก') ? '<button type="button" class="btn sm iv-eye" data-room="' + esc(room) + '" onclick="ivDoc(' + jsq(room) + ')" title="ดูบิล" aria-label="ดูบิลห้อง ' + esc(room) + '">👁</button> ' : '') + (vac ? '' : '<button type="button" class="btn sm iv-open" data-room="' + esc(room) + '" onclick="ivOpen(' + jsq(room) + ')" aria-label="ดูรายละเอียดห้อง ' + esc(room) + '">' + (ivCanEdit() && r.status !== 'ออกแล้ว' ? 'ตรวจ/แก้' : 'ดู') + '</button>') + '</div>' +
+    '<div class="iv-c iv-mn">' + (ivCanEdit() && (r.status === 'ออกแล้ว' || r.status === 'พร้อมออก') ? '<button type="button" class="btn sm iv-eye" data-room="' + esc(room) + '" onclick="ivDoc(' + jsq(room) + ')" title="ดูบิล" aria-label="ดูบิลห้อง ' + esc(room) + '">👁</button> ' : '') + (ivCanEdit() && r.status === 'ออกแล้ว' && r.invoice ? '<button type="button" class="btn sm iv-line" data-room="' + esc(room) + '" onclick="ivLineOpen(' + jsq(r.invoice.id) + ')" title="ส่งบิลทาง LINE" aria-label="ส่งบิลห้อง ' + esc(r.room) + ' ทาง LINE">💬 ส่ง LINE</button> ' : '') + (vac ? '' : '<button type="button" class="btn sm iv-open" data-room="' + esc(room) + '" onclick="ivOpen(' + jsq(room) + ')" aria-label="ดูรายละเอียดห้อง ' + esc(room) + '">' + (ivCanEdit() && r.status !== 'ออกแล้ว' ? 'ตรวจ/แก้' : 'ดู') + '</button>') + '</div>' +
   '</div>';
 }
 
@@ -270,6 +272,49 @@ function ivRow(r){
 function ivDoc(room){ idocOpen(IV.month, [String(room)]).catch(function(e){ toast(e.message || 'เปิดบิลไม่ได้', 'err'); }); }
 function ivSendAll(){ idocOpen(IV.month, null).then(function(){ idocStartQueue(); }).catch(function(e){ toast(e.message || 'เปิดบิลไม่ได้', 'err'); }); }
 function ivDocAll(){ idocOpen(IV.month, null).catch(function(e){ toast(e.message || 'เปิดบิลไม่ได้', 'err'); }); }
+
+/* ---------------- ส่งบิลทาง LINE (เฟส 3c) ---------------- */
+
+var IVL = { ids: null, plan: null, resend: false, busy: false };
+
+/** invoiceId = ส่งใบเดียว · null = ทั้งตึก (เฉพาะบิลที่ออกแล้ว) */
+function ivLineOpen(invoiceId){
+  IVL.ids = invoiceId ? [String(invoiceId)] : null;
+  IVL.resend = !!invoiceId;
+  IVL.plan = null;
+  ivLinePlan();
+}
+function ivLinePlan(){
+  var p = { month: IV.month, resend: IVL.resend };
+  if (IVL.ids) p.invoiceIds = IVL.ids;
+  openModal('ส่งบิลทาง LINE', '<p class="muted">กำลังตรวจรายการ…</p>', '<button class="btn" onclick="closeModal()">ปิด</button>');
+  callApi('line.bill.preview', p).then(function(plan){ IVL.plan = plan; ivLineShow(); }).catch(function(e){
+    openModal('ส่งบิลทาง LINE', '<div class="bs-note warn">' + esc(e.message || 'ตรวจรายการไม่ได้') + '</div>', '<button class="btn" onclick="closeModal()">ปิด</button>');
+  });
+}
+function ivLineResend(on){ IVL.resend = !!on; ivLinePlan(); }
+function ivLineShow(){
+  var pl = IVL.plan, ok = pl.items.filter(function(i){ return i.willSend; }), no = pl.items.filter(function(i){ return !i.willSend; });
+  var q = pl.quota, left = q.unlimited ? 'ไม่จำกัด' : String(q.remaining);
+  var body = '<p>เดือน ' + esc(ivMonthLabel(pl.month)) + ' · จะส่ง <b>' + ok.length + '</b> ห้อง = <b>' + pl.messages + '</b> ข้อความ · โควตาที่เหลือ <b id="ivLineLeft">' + esc(left) + '</b> ข้อความ</p>' +
+    (pl.enough ? '' : '<div class="bs-note warn" id="ivLineShort">⚠️ โควตาไม่พอ — ส่งไม่ได้ทั้งชุด ลดจำนวนบิลที่เลือก หรือใช้ปุ่มแชร์บิลแทน</div>') +
+    '<label class="chk"><input type="checkbox" id="ivLineRe"' + (IVL.resend ? ' checked' : '') + ' onchange="ivLineResend(this.checked)"> ส่งซ้ำบิลที่เคยส่งแล้ว</label>' +
+    (ok.length ? '<h4 class="mt12">ห้องที่จะส่ง</h4><div id="ivLineOk">' + ok.map(function(i){ return '<div class="fs13">ห้อง ' + esc(i.room) + ' · ' + esc(i.tenant) + ' · ' + esc(i.docNo) + ' · คงเหลือ ' + ivMoney(i.remaining) + ' บาท · ' + i.recipients + ' คน' + (i.sent ? ' (ส่งซ้ำ)' : '') + '</div>'; }).join('') + '</div>' : '') +
+    (no.length ? '<h4 class="mt12">ห้องที่ไม่ส่ง</h4><div id="ivLineNo" class="muted">' + no.map(function(i){ return '<div class="fs13">ห้อง ' + esc(i.room) + ' — ' + esc(i.reason) + '</div>'; }).join('') + '</div>' : '');
+  openModal('ส่งบิลทาง LINE', body,
+    '<button class="btn" onclick="closeModal()">ยกเลิก</button><button class="btn pri" id="ivLineGo" onclick="ivLineSend()"' + (ok.length && pl.enough ? '' : ' disabled') + '>ส่ง ' + pl.messages + ' ข้อความ</button>', true);
+}
+function ivLineSend(){
+  if (IVL.busy || !IVL.plan) return;
+  var ids = IVL.plan.items.filter(function(i){ return i.willSend; }).map(function(i){ return i.invoiceId; });
+  IVL.busy = true;
+  var b = document.getElementById('ivLineGo'); if (b) b.disabled = true;
+  callApi('line.bill.send', { month: IV.month, invoiceIds: ids, resend: IVL.resend }).then(function(r){
+    IVL.busy = false; closeModal();
+    toast('ส่งทาง LINE แล้ว ' + r.sent + ' ข้อความ' + (r.failed ? ' · ไม่สำเร็จ ' + r.failed : '') + (r.pending ? ' · รอส่ง ' + r.pending : ''), r.failed ? 'err' : 'ok');
+    load();
+  }).catch(function(e){ IVL.busy = false; toast(e.message || 'ส่งไม่ได้', 'err'); ivLinePlan(); });
+}
 
 /* ---------------- พิมพ์ใบสรุปทั้งตึก ---------------- */
 

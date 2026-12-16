@@ -13,6 +13,7 @@
      GET  /                 หน้าระบบ (เหมือนเปิด /exec ของ Apps Script)
      POST /api              คำสั่งจากหน้าเว็บ { action, payload } → { ok, data | error }
      POST /sync/apply       Apps Script ส่งการเปลี่ยนแปลงมา (ต้องมีรหัสลับร่วม)
+     POST /line/webhook     LINE ส่งข้อความ/เหตุการณ์มา (ตรวจลายเซ็น x-line-signature ก่อนทุกครั้ง · เว็บบิลค่าเช่าไม่ส่งต่อ)
      GET  /setup            หน้าเชื่อมต่อ/ย้ายข้อมูล/ตรวจว่าข้อมูลตรงกัน
      POST /setup/*          pair · verify · push · status
      /manifest.webmanifest /sw.js /icon-*.png   ให้ติดตั้งเป็นแอปบนมือถือได้ (PWA)
@@ -25,6 +26,16 @@ const ECHO_WINDOW_MS = 10 * 60 * 1000;   // แก้ฝั่งนี้ไป
 const BATCH_OPS = 100;                    // op ต่อการส่งหนึ่งครั้ง (Apps Script เขียนชีตช้า ก้อนใหญ่จะเกินเวลารอ)
 const OUTBOX_ROW_MAX = 1500000;           // SQLite ของ Durable Object เก็บได้ 2 MB ต่อช่อง
 const MAX_BODY = 60 * 1024 * 1024;
+
+// LINE OA (เฟส 3): การเรียก LINE ทั้งหมดอยู่ในไฟล์นี้ (โค้ดธุรกิจ .gs เรียกเครือข่ายบน Cloudflare ไม่ได้)
+const LINE_API_ORIGIN = 'https://api.line.me';
+const LINE_DATA_ORIGIN = 'https://api-data.line.me';
+const BLOB_CHUNK = 900000;                       // ตัวอักษร base64 ต่อแถวรูป (แถว SQLite ใน DO ไม่เกิน ~2 MB)
+const LINE_SLIP_MAX = 10 * 1024 * 1024;         // สลิปที่ดึงจาก LINE ไม่เกิน 10 MB (นับไบต์ตอนอ่าน)
+const LINE_SLIP_MIMES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+const LINE_WEBHOOK_MAX = 1024 * 1024;           // เนื้อหา webhook ไม่เกิน 1 MB
+const LINE_EVENTS_MAX = 50;                      // เหตุการณ์ต่อคำขอ (LINE ส่งมาไม่กี่รายการ)
+const LINE_TOKEN_RE = /^[A-Za-z0-9+\/=_.\-]{40,500}$/;
 
 // สำรองข้อมูลบิลลง Drive (ส่งผ่าน Apps Script)
 const TH_OFFSET = 7 * 3600000;                 // เวลาไทย = UTC+7 (ไม่มีเวลาออมแสง) — คิดด้วยเลขล้วน ไม่พึ่ง Date ที่ถูกปรับเป็นเวลาไทยในโค้ดธุรกิจ
@@ -119,16 +130,43 @@ export class Store {
   sheetNames() { return this.rows('SELECT name FROM sheets ORDER BY ord').map(r => r.name); }
 
   /* ---------- รูป: เก็บ/เปิด/ลบทีละแถวด้วยรหัส ไม่ผ่านหน่วยความจำของชีต (wipeData ไม่แตะ) ---------- */
+  /* แถวหนึ่งเก็บได้ไม่เกิน ~2 MB (ข้อจำกัดของ SQLite ใน Durable Object) — รูปใหญ่กว่า BLOB_CHUNK ตัวอักษรแบ่งเก็บเป็นแถว id#0 id#1 … แล้วแถวหลักจำแค่จำนวนชิ้น (สลิปจาก LINE ใหญ่ได้ถึง 10 MB) */
+  blobChunkCount(id) {
+    const r = this.rows('SELECT mime, data FROM blobs WHERE id = ?', String(id));
+    const m = r.length ? /^@@chunks:(\d{1,4})$/.exec(String(r[0].data)) : null;
+    return m ? Number(m[1]) : 0;
+  }
+  blobDropChunks(id) {
+    const n = this.blobChunkCount(id);
+    for (let i = 0; i < n; i++) this.sql.exec('DELETE FROM blobs WHERE id = ?', String(id) + '#' + i);
+  }
   blobPut(id, mime, data, size) {
-    this.sql.exec('INSERT OR REPLACE INTO blobs (id, mime, data, size, at) VALUES (?, ?, ?, ?, ?)', String(id), String(mime), String(data), Number(size) || 0, Date.now());
+    id = String(id); data = String(data);
+    const put = (k, d) => this.sql.exec('INSERT OR REPLACE INTO blobs (id, mime, data, size, at) VALUES (?, ?, ?, ?, ?)', k, String(mime), d, Number(size) || 0, Date.now());
+    this.tx(() => {                                   // ทุกชิ้น + แถวหลักสำเร็จพร้อมกันหรือไม่เลย
+      this.blobDropChunks(id);
+      if (data.length <= BLOB_CHUNK) { put(id, data); return; }
+      const n = Math.ceil(data.length / BLOB_CHUNK);
+      for (let i = 0; i < n; i++) put(id + '#' + i, data.slice(i * BLOB_CHUNK, (i + 1) * BLOB_CHUNK));
+      put(id, '@@chunks:' + n);
+    });
   }
   blobGet(id) {
     const r = this.rows('SELECT mime, data FROM blobs WHERE id = ?', String(id));
-    return r.length ? { mime: r[0].mime, data: r[0].data } : null;
+    if (!r.length) return null;
+    const m = /^@@chunks:(\d{1,4})$/.exec(String(r[0].data));
+    if (!m) return { mime: r[0].mime, data: r[0].data };
+    const parts = [];
+    for (let i = 0; i < Number(m[1]); i++) {
+      const c = this.rows('SELECT mime, data FROM blobs WHERE id = ?', String(id) + '#' + i);
+      if (!c.length) return null;
+      parts.push(c[0].data);
+    }
+    return { mime: r[0].mime, data: parts.join('') };
   }
   blobDelete(id) {
     const had = this.rows('SELECT 1 FROM blobs WHERE id = ?', String(id)).length > 0;
-    if (had) this.sql.exec('DELETE FROM blobs WHERE id = ?', String(id));
+    if (had) { this.blobDropChunks(id); this.sql.exec('DELETE FROM blobs WHERE id = ?', String(id)); }
     this.sql.exec('DELETE FROM blobsent WHERE id = ?', String(id));
     return had;
   }
@@ -143,16 +181,16 @@ export class Store {
   /** รูปที่ยังไม่เคยส่ง (เก่าสุดก่อน) พร้อมขนาดข้อความ base64 — ยังไม่โหลดตัวรูป */
   blobPending(limit) {
     // รูปส่วนตัว (บัตรประชาชน รหัส PID-…) ไม่เคยถูกเลือกส่งลง Drive
-    return this.rows("SELECT id, mime, LENGTH(data) AS n FROM blobs WHERE id NOT LIKE 'PID-%' AND id NOT IN (SELECT id FROM blobsent) ORDER BY at, id LIMIT ?", limit);
+    return this.rows("SELECT id, mime, CASE WHEN data LIKE '@@chunks:%' THEN (SELECT SUM(LENGTH(c.data)) FROM blobs c WHERE c.id LIKE blobs.id || '#%') ELSE LENGTH(data) END AS n FROM blobs WHERE id NOT LIKE '%#%' AND id NOT LIKE 'PID-%' AND id NOT LIKE 'LSL-%' AND id NOT IN (SELECT id FROM blobsent) ORDER BY at, id LIMIT ?", limit);
   }
-  blobPendingCount() { return (this.rows("SELECT COUNT(*) AS n FROM blobs WHERE id NOT LIKE 'PID-%' AND id NOT IN (SELECT id FROM blobsent)")[0] || { n: 0 }).n; }
+  blobPendingCount() { return (this.rows("SELECT COUNT(*) AS n FROM blobs WHERE id NOT LIKE '%#%' AND id NOT LIKE 'PID-%' AND id NOT LIKE 'LSL-%' AND id NOT IN (SELECT id FROM blobsent)")[0] || { n: 0 }).n; }
   /** รูปบัตรประชาชน (PID-…) ที่เก่ากว่าเวลาที่กำหนด — ผู้สมัครล้างรูปบัตรกำพร้า (ไม่เกี่ยวกับการสำรอง เพราะไม่เคยถูกสำรอง) */
   blobPrivateIds(before) {
-    return this.rows("SELECT id FROM blobs WHERE id LIKE 'PID-%' AND at < ? ORDER BY at, id", Number(before)).map(r => r.id);
+    return this.rows("SELECT id FROM blobs WHERE id LIKE 'PID-%' AND id NOT LIKE '%#%' AND at < ? ORDER BY at, id", Number(before)).map(r => r.id);
   }
   /** รูปที่ส่งลง Drive สำเร็จแล้ว และเก่ากว่าเวลาที่กำหนด — ผู้สมัครล้างรูปกำพร้า (ยังไม่ตรวจว่ามีที่อ้างถึงไหม) */
   blobOrphanCandidates(before) {
-    return this.rows("SELECT id FROM blobs WHERE id NOT LIKE 'PID-%' AND at < ? AND id IN (SELECT id FROM blobsent) ORDER BY at, id", Number(before)).map(r => r.id);
+    return this.rows("SELECT id FROM blobs WHERE id NOT LIKE '%#%' AND id NOT LIKE 'PID-%' AND at < ? AND id IN (SELECT id FROM blobsent) ORDER BY at, id", Number(before)).map(r => r.id);
   }
   blobCount() { return (this.rows('SELECT COUNT(*) AS n FROM blobs')[0] || { n: 0 }).n; }
 
@@ -243,7 +281,7 @@ export class Store {
       del('sheets', 'name');
       del('rowmeta', 'sheet');
       this.sql.exec('DELETE FROM outbox');
-      this.sql.exec("DELETE FROM props WHERE k NOT IN ('SYNC_SECRET','GAS_URL','GAS_SHEET_URL','__data_version') AND k NOT LIKE '__setup%' AND k NOT LIKE '\\_\\_bbk%' ESCAPE '\\' AND k NOT LIKE 'BILL\\_%\\_HW\\_%' ESCAPE '\\'");
+      this.sql.exec("DELETE FROM props WHERE k NOT IN ('SYNC_SECRET','GAS_URL','GAS_SHEET_URL','__data_version') AND k NOT LIKE '__setup%' AND k NOT LIKE '\\_\\_bbk%' ESCAPE '\\' AND k NOT LIKE 'BILL\\_%\\_HW\\_%' ESCAPE '\\' AND k NOT LIKE 'LINE\\_%' ESCAPE '\\' AND k NOT LIKE 'DOC\\_%' ESCAPE '\\'");
     });
     this.reset();
   }
@@ -287,6 +325,9 @@ export class MCornerAP {
     this.delivering = null;
     this.backingUp = null;
     this.bbkArmed = false;
+    this.lineDelivering = null;
+    this.lineAgain = false;
+    this.lineKickPending = false;
     this.bbk = { batch: BACKUP_BATCH_B64, budget: BACKUP_BUDGET_MS };
     this.boot();
   }
@@ -310,7 +351,8 @@ export class MCornerAP {
       blobGet: id => store.blobGet(id),
       blobDelete: id => store.blobDelete(id),
       blobBackedUp: id => store.blobBackedUp(id),
-      syncStatus: () => self.status(true)
+      syncStatus: () => self.status(true),
+      lineKick: () => { self.lineKickPending = true; }   // มีข้อความ LINE เข้าคิว → ส่งหลังบันทึกสำเร็จ (commit)
     };
     this.app = createApp(host);
     store.makeDate = this.app.makeDate;
@@ -339,6 +381,7 @@ export class MCornerAP {
       this.later(this.ensureAlarm(20000));
       this.later(this.deliver());
     }
+    if (this.lineKickPending) { this.lineKickPending = false; this.later(this.ensureAlarm(60000)); this.later(this.deliverLine()); }   // ตั้ง alarm กันไว้ก่อน (ถ้าโปรเซสหายกลางทาง alarm จะมาส่งต่อ)   // ส่งหลังบันทึกสำเร็จเท่านั้น — ถ้ารอบนั้นถูกย้อนกลับ ข้อความจะไม่ถูกส่ง
   }
 
   async ensureAlarm(ms) {
@@ -355,6 +398,7 @@ export class MCornerAP {
    */
   async alarm() {
     await this.deliver();
+    try { await this.deliverLine(); } catch (e) { console.error('deliverLine:', e && e.stack || e); }   // ข้อความ LINE ที่ค้างคิว (ลองใหม่หลังรอ)
     if (this.store.outboxCount() > 0) {
       const fails = Number(this.store.getProp('__fail_count') || 0);
       await this.ensureAlarm(Math.min(5 * 60000, 15000 * Math.pow(2, Math.min(fails, 5))));
@@ -365,9 +409,44 @@ export class MCornerAP {
         if (next && Date.now() >= next) await this.billBackupRun({});
       }
     } catch (e) { console.error('billBackup:', e && e.stack || e); }
+    try {
+      if (this.paired()) {
+        const nx = Number(this.store.getProp('__line_next') || 0);
+        if (nx && Date.now() >= nx) await this.lineRemindRun();
+      }
+    } catch (e) { console.error('lineRemind:', e && e.stack || e); }
     try { if (this.paired() && this.app.tenancyAutoEnd() > 0) this.commit(); } catch (e) { console.error('tenancyAutoEnd:', e && e.stack || e); }   // ผู้เช่าที่ถึงวันย้ายออกแล้ว → จบการเข้าพัก (idempotent)
+    try { if (this.app.lineSlipCleanup() > 0) this.commit(); } catch (e) { console.error('lineSlipCleanup:', e && e.stack || e); }   // รูปสลิปจาก LINE ที่หมดอายุ/ไม่ใช้แล้ว
     try { if (this.paired()) this.cleanupPrivateBlobs(); } catch (e) { console.error('cleanupPrivateBlobs:', e && e.stack || e); }   // รูปบัตรกำพร้า: ล้างทุกรอบ alarm ไม่ต้องรอสำรอง Drive สำเร็จ
     try { await this.armBackup(true); } catch (e) { /* ตอนทดสอบไม่มี alarm */ }
+    try { await this.armLineRemind(); } catch (e) { /* ตอนทดสอบไม่มี alarm */ }
+  }
+
+  /* ---------- เตือนบิลทาง LINE รายวัน ---------- */
+
+  /** นัดงานเตือนครั้งถัดไป (ชั่วโมงไทยตามค่าตั้ง bill_line_remind_hour) · มีการตั้ง LINE แล้วเท่านั้น */
+  async armLineRemind() {
+    if (!this.paired() || !this.app.lineConfigured()) return;
+    const s = this.store, hour = this.app.lineRemindHour();
+    let next = Number(s.getProp('__line_next') || 0);
+    if (!next || s.getProp('__line_hour') !== String(hour)) {
+      next = nextBackupAt(Date.now(), hour);
+      s.setProp('__line_next', String(next)); s.setProp('__line_hour', String(hour));
+    }
+    await this.ensureAlarm(Math.max(1000, next - Date.now()));
+  }
+
+  /** ถึงเวลานัด: โควตาล่าสุด → ใส่คิวข้อความเตือน → ส่ง · แล้วนัดวันถัดไป (วันที่พลาดไม่ย้อนส่ง) */
+  async lineRemindRun() {
+    const s = this.store;
+    try {
+      await this.lineQuotaRefresh();
+      this.app.lineRemindRun({});
+      this.commit();
+      await this.deliverLine();
+    } finally {
+      s.setProp('__line_next', String(nextBackupAt(Date.now(), this.app.lineRemindHour())));
+    }
   }
 
   /* ---------- สำรองข้อมูลบิล (ตาราง Bill* + รูป) ลง Drive ผ่าน Apps Script ---------- */
@@ -731,6 +810,7 @@ export class MCornerAP {
   async fetch(request) {
     const url = new URL(request.url);
     this.origin = url.origin;
+    if (!this.lineRemindArmed) { this.lineRemindArmed = true; this.later(this.armLineRemind()); }   // นัดงานเตือนบิลทาง LINE รายวัน (ครั้งเดียวหลังตื่น)
     if (!this.bbkArmed) this.later(this.armBackup());   // ตั้งเวลาสำรองบิลรายวัน (ทำครั้งเดียวหลังตื่น)
     const path = url.pathname.replace(/\/+$/, '') || '/';
     try {
@@ -744,6 +824,7 @@ export class MCornerAP {
           }
           return this.page(url, 'rent');
         }
+        if (/^\/d\/[A-Za-z0-9]{1,64}$/.test(path)) return html(ASSETS.docHtml, SIGN_PAGE_HEADERS);   // หน้าดูเอกสารสาธารณะ (ใบแจ้งหนี้ผ่าน LINE): หน้าเปล่าคงที่ ข้อมูลมาทาง POST /d/api ด้วย token
         if (/^\/sign\/[A-Za-z0-9]{1,64}$/.test(path)) return html(ASSETS.signHtml, SIGN_PAGE_HEADERS);   // หน้าเซ็นสัญญา: หน้าเปล่าคงที่ ข้อมูลมาทาง POST /sign/api ด้วยกุญแจเท่านั้น
         if (path === '/setup') return html(ASSETS.setup, { 'Cache-Control': 'no-store' });
         if (path === '/healthz') return json({ ok: true, version: this.app.version, paired: this.paired() });
@@ -752,6 +833,7 @@ export class MCornerAP {
         return new Response('ไม่พบหน้านี้', { status: 404, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
       }
       if (request.method !== 'POST') return new Response('Method Not Allowed', { status: 405 });
+      if (path === '/line/webhook') return await this.handleLineWebhook(request);   // ก่อน readJson: ต้องใช้เนื้อหาดิบตรวจลายเซ็น
       const body = await readJson(request);
       if (body.adminKey !== undefined) body.adminKey = keyFrom(body.adminKey);
       if (this.pairing && (path === '/api' || path === '/sync/apply')) {
@@ -760,6 +842,7 @@ export class MCornerAP {
         return json({ ok: false, error: 'ระบบกำลังย้ายข้อมูลจาก Apps Script — รอสักครู่แล้วลองอีกครั้ง' });
       }
       if (path === '/sign/api') return this.handleSign(request, body);
+      if (path === '/d/api') return this.handleDoc(request, body);
       if (path === '/api') return json(await this.handleApi(body));
       if (path === '/sync/apply') return json(this.handleSyncApply(body));
       if (path === '/setup/status') return json(await this.setupStatus(body));
@@ -802,7 +885,7 @@ export class MCornerAP {
   /** ทางสาธารณะของหน้าเซ็นสัญญา — รับได้แค่ sign.view / sign.submit (signPublic_ ปฏิเสธอย่างอื่น) ไม่มี session ไม่เข้า api() */
   handleSign(request, body) {
     if (!this.paired()) return json({ ok: false, error: 'ระบบยังไม่พร้อม' }, 503);
-    const ip = request.headers.get('cf-connecting-ip') || String(request.headers.get('x-forwarded-for') || '').split(',')[0].trim();
+    const ip = request.headers.get('cf-connecting-ip');
     const ua = String(request.headers.get('user-agent') || '').slice(0, 200);
     const clean = { action: body.action, token: body.token, photo: body.photo, name: body.name, consent: body.consent, signature: body.signature, contractHash: body.contractHash, conditionHash: body.conditionHash };
     const res = this.app.signPublic(clean, { ip, ua });
@@ -810,6 +893,18 @@ export class MCornerAP {
     const out = res.ok ? { ok: true, data: res.data } : { ok: false, error: res.error, changed: res.changed === true };
     const r = json(out, res.ok ? 200 : (res.status || 400));
     r.headers.set('X-Robots-Tag', 'noindex, nofollow');
+    return r;
+  }
+
+  /** ทางสาธารณะของหน้าดูเอกสาร /d/<token> — รับได้แค่ doc.view ส่ง token เท่านั้น (docPublic_ ปฏิเสธอย่างอื่น) ไม่มี session ไม่เข้า api() */
+  handleDoc(request, body) {
+    if (!this.paired()) return json({ ok: false, error: 'ลิงก์นี้ใช้ไม่ได้แล้ว' }, 404);
+    const ip = request.headers.get('cf-connecting-ip');
+    const res = this.app.docPublic({ action: body.action, token: body.token }, { ip });
+    this.commit();
+    const r = res.ok ? json({ ok: true, data: res.data }) : json({ ok: false, error: res.error }, res.status || 404);
+    r.headers.set('X-Robots-Tag', 'noindex, nofollow');
+    r.headers.set('Referrer-Policy', 'no-referrer');
     return r;
   }
 
@@ -829,9 +924,11 @@ export class MCornerAP {
       if (action === 'backup.billRun' && !this.backingUp) await this.billBackupRun({ manual: true });
       return { ok: true, data: this.billBackupStatus() };
     }
+    if (action.indexOf('line.') === 0) return this.handleLineApi(action, payload);   // LINE OA: ต้องเรียกเครือข่ายระหว่างทาง
     if (!this.app.isProxied(action)) {
       const res = this.app.api(action, payload);
       this.commit();
+      if ((action === 'billBuilding.save' || action === 'line.settings.save') && res && res.ok) this.later(this.armLineRemind());   // เปลี่ยนชั่วโมงเตือน → นัดใหม่
       if (action === 'settings.save' && res && res.ok) this.later(this.armBackup(true));   // เปลี่ยน backup_hour → นัดสำรองใหม่ทันที
       return res;
     }
@@ -876,6 +973,317 @@ export class MCornerAP {
     const n = this.applyFromPeer(ops);
     if (top > done) this.store.setProp('__gas_done', String(top));
     return { ok: true, applied: n };
+  }
+
+  /* ------------------------------------------------------------------ */
+  /*  LINE OA (เฟส 3)                                                    */
+  /*  โค้ดธุรกิจ (.gs) ตัดสินใจ/จดข้อมูล · ไฟล์นี้เป็นที่เดียวที่เรียก LINE   */
+  /* ------------------------------------------------------------------ */
+
+  /**
+   * เรียก LINE Messaging API → { ok, status, data, error } (ไม่โยน error · ข้อความ error ไม่มี token)
+   * @param {{method?:string, body?:any, data?:boolean, token?:string, retryKey?:string, timeout?:number}} [opts] data = ใช้ api-data.line.me
+   */
+  async lineApi(path, opts) {
+    opts = opts || {};
+    const token = opts.token || this.store.getProp('LINE_ACCESS_TOKEN');
+    if (!token) return { ok: false, status: -1, error: 'ยังไม่ได้ตั้ง Channel access token' };
+    const headers = { Authorization: 'Bearer ' + token };
+    if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
+    if (opts.retryKey) headers['X-Line-Retry-Key'] = opts.retryKey;   // ส่งซ้ำด้วยรหัสเดิม LINE ไม่ส่งข้อความซ้ำ
+    try {
+      const res = await fetch((opts.data ? LINE_DATA_ORIGIN : LINE_API_ORIGIN) + path, {
+        method: opts.method || 'GET', headers,
+        body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+        signal: AbortSignal.timeout(opts.timeout || 15000)
+      });
+      const text = await res.text();
+      let data = null;
+      try { data = text ? JSON.parse(text) : {}; } catch (e) { data = null; }
+      if (res.ok) return { ok: true, status: res.status, data: data || {} };
+      return { ok: false, status: res.status, data, error: lineErrorText(res.status, data, token) };
+    } catch (e) {
+      return { ok: false, status: 0, error: 'ติดต่อ LINE ไม่ได้ (' + (e && e.name === 'TimeoutError' ? 'หมดเวลา' : 'เครือข่ายขัดข้อง') + ')' };
+    }
+  }
+
+  /** ถามโควตาข้อความจาก LINE (โควตา + ที่ใช้ไปแล้ว) แล้วจำไว้ — ถามไม่ได้ก็จดว่าไม่ได้ ระบบจะนับเองแทน */
+  async lineQuotaRefresh() {
+    const a = await this.lineApi('/v2/bot/message/quota');
+    const b = a.ok ? await this.lineApi('/v2/bot/message/quota/consumption') : null;
+    const ok = !!(a.ok && b && b.ok);
+    this.app.lineStoreQuota(ok
+      ? { ok: true, type: a.data.type, limit: a.data.value, usage: b.data.totalUsage }
+      : { ok: false, err: (a.ok ? b : a).error });
+    this.commit();
+    return ok;
+  }
+
+  /**
+   * ส่งข้อความที่ค้างคิว (LineMessages: queued) ทีละข้อความ จดผลทุกข้อความ (commit ทุกครั้ง)
+   * ผลชั่วคราว (429/5xx/เครือข่าย) → รอแล้วลองใหม่ด้วย X-Line-Retry-Key เดิม ครบ 3 ครั้งถือว่าล้มเหลว · 409 = เคยรับแล้ว = ส่งแล้ว
+   * ถ้ากำลังส่งอยู่ ให้ส่งอีกรอบต่อท้าย (ข้อความที่เพิ่งเข้าคิวระหว่างนั้นไม่ตกหล่น)
+   * @param {{now?:number}} [opts] now = เวลาที่ใช้ตัดสินว่า "ถึงเวลาลองใหม่" (ใช้ตอนทดสอบ)
+   */
+  deliverLine(opts) {
+    if (this.lineDelivering) { this.lineAgain = true; return this.lineDelivering; }
+    const run = (async () => {
+      await null;
+      for (;;) {
+      do {
+        this.lineAgain = false;
+        const now = (opts && opts.now) || Date.now();
+        for (let pass = 0; pass < 5; pass++) {
+          const rows = this.app.lineQueuePending(now);
+          if (!rows.length) break;
+          for (const row of rows) {
+            const res = await this.lineApi('/v2/bot/message/push', { method: 'POST', retryKey: row.id,
+              body: { to: row.userId, messages: [{ type: 'text', text: row.text }] } });
+            let r;
+            if (res.ok || res.status === 409) r = { sent: true };
+            else if (res.status === 429 && /monthly limit/i.test(String(res.data && res.data.message || ''))) r = { error: 'โควตาเต็ม — LINE แจ้งว่าใช้ครบโควตารายเดือนแล้ว ส่งไม่ได้จนกว่าจะขึ้นเดือนใหม่' };   // ถาวร ไม่ลองซ้ำ 6 ชั่วโมง
+            else if (res.status === 0 || res.status === 429 || res.status >= 500) r = { retry: true, error: res.error };
+            else r = { error: res.error };
+            this.app.lineMarkResult(row.id, r, now);
+            this.commit();
+          }
+        }
+      } while (this.lineAgain);
+      // ยังมีข้อความรอลองใหม่ → ตั้ง alarm ให้ตื่นมาส่งต่อ
+      let soonest = Infinity;
+      for (const m of this.app.readRows('LineMessages')) if (m.status === 'queued') soonest = Math.min(soonest, Number(m.nextAt) || 0);
+      if (soonest !== Infinity) await this.ensureAlarm(Math.max(5000, soonest - Date.now()));
+      // ปล่อยธงกับตรวจคิวซ้ำในจังหวะเดียวกัน (ไม่มี await คั่น) — ข้อความที่เข้าคิวระหว่างรอบสุดท้ายจะไม่ตกหล่น
+      if (this.lineAgain || this.app.lineQueuePending((opts && opts.now) || Date.now()).length) continue;
+      this.lineDelivering = null;
+      break;
+      }
+    })();
+    this.lineDelivering = run;
+    const clear = () => { if (this.lineDelivering === run) this.lineDelivering = null; };
+    run.then(clear, clear);
+    return run;
+  }
+
+  /** ตอบกลับด้วย replyToken (ฟรี ไม่นับโควตา) — ตอบไม่ได้ก็ข้าม (ผู้ใช้พิมพ์ใหม่ได้) */
+  async lineReply(replyToken, text) {
+    const r = await this.lineApi('/v2/bot/message/reply', { method: 'POST', body: { replyToken, messages: [{ type: 'text', text: String(text).slice(0, 5000) }] } });
+    if (!r.ok) console.error('lineReply:', r.status);
+    return r.ok;
+  }
+
+  /** ดึงรูปข้อความจาก LINE (api-data) · เฉพาะ image/* ไม่เกิน 10 MB นับไบต์ตอนอ่าน (ไม่เชื่อ content-length) → { ok, mime, bytes } | { ok:false, error } */
+  async lineContent(messageId) {
+    const token = this.store.getProp('LINE_ACCESS_TOKEN');
+    if (!token) return { ok: false, error: 'ยังไม่ได้ตั้ง Channel access token' };
+    const drop = async res => { try { await res.body.cancel(); } catch (e) { /* ignore */ } };
+    try {
+      const res = await fetch(LINE_DATA_ORIGIN + '/v2/bot/message/' + encodeURIComponent(String(messageId)) + '/content', {
+        headers: { Authorization: 'Bearer ' + token }, signal: AbortSignal.timeout(25000) });
+      if (!res.ok) { await drop(res); return { ok: false, error: lineErrorText(res.status, null, token) }; }
+      const mime = String(res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+      if (!/^image\//.test(mime)) { await drop(res); return { ok: false, error: 'ไฟล์ที่ได้ไม่ใช่รูปภาพ' }; }
+      if (LINE_SLIP_MIMES.indexOf(mime) < 0) { await drop(res); return { ok: false, error: 'ชนิดรูปไม่รองรับ (' + mime + ')' }; }
+      if (Number(res.headers.get('content-length') || 0) > LINE_SLIP_MAX) { await drop(res); return { ok: false, error: 'รูปใหญ่เกิน 10 MB' }; }
+      const reader = res.body.getReader(), chunks = [];
+      let total = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > LINE_SLIP_MAX) { try { await reader.cancel(); } catch (e) { /* ignore */ } return { ok: false, error: 'รูปใหญ่เกิน 10 MB' }; }
+        chunks.push(value);
+      }
+      if (!total) return { ok: false, error: 'รูปว่างเปล่า' };
+      const bytes = new Uint8Array(total);
+      let off = 0;
+      for (const c of chunks) { bytes.set(c, off); off += c.byteLength; }
+      return { ok: true, mime, bytes };
+    } catch (e) {
+      return { ok: false, error: 'ติดต่อ LINE ไม่ได้ (' + (e && e.name === 'TimeoutError' ? 'หมดเวลา' : 'เครือข่ายขัดข้อง') + ')' };
+    }
+  }
+
+  /** ดึงรูปสลิปของแถว LineSlips หนึ่งแถวแล้วเก็บ (หรือจดว่าดึงไม่สำเร็จ) · มี replyToken = ตอบผู้เช่าด้วย (ฟรี) */
+  async lineSlipFetch(id, messageId, replyToken) {
+    const got = await this.lineContent(messageId);
+    let ok = false, error = got.ok ? '' : got.error, reply = '';
+    if (got.ok) {
+      try {
+        let bin = '';
+        for (let i = 0; i < got.bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, got.bytes.subarray(i, i + 0x8000));
+        const r = this.app.lineSlipAttach({ id, mime: got.mime, data: btoa(bin), size: got.bytes.byteLength });
+        this.commit();
+        reply = r.reply; ok = true;
+      } catch (e) { error = String(e && e.message || e); }
+    }
+    if (!ok) {
+      const r = this.app.lineSlipFail({ id, reason: error });
+      this.commit();
+      reply = r.reply;
+    }
+    if (replyToken && reply) await this.lineReply(replyToken, reply);
+    return { ok, error };
+  }
+
+  /**
+   * POST /line/webhook — ตรวจลายเซ็นจากเนื้อหาดิบก่อนทุกอย่าง (HMAC-SHA256 ด้วย channel secret · เทียบแบบเวลาคงที่)
+   * ลายเซ็นผิด/ไม่มี secret → 401 เนื้อหาว่าง ไม่ประมวลผลอะไร · ถูก → 200 แล้วจัดการเหตุการณ์ (.gs: lineWebhookEvent_)
+   */
+  async handleLineWebhook(request) {
+    const empty = status => new Response('', { status, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
+    if (Number(request.headers.get('content-length') || 0) > LINE_WEBHOOK_MAX) return empty(413);
+    const raw = await readLimitedText(request, LINE_WEBHOOK_MAX);      // นับไบต์ขณะอ่าน (ไม่เชื่อ content-length · แบบ chunked ก็กันได้)
+    if (raw === null) return empty(413);
+    const secret = this.store.getProp('LINE_CHANNEL_SECRET');
+    const sig = request.headers.get('x-line-signature') || '';
+    if (!secret || !sig || !(await lineSignatureOk(secret, raw, sig))) return empty(401);
+    let body = null;
+    try { body = JSON.parse(raw); } catch (e) { return empty(200); }
+    const events = Array.isArray(body && body.events) ? body.events.slice(0, LINE_EVENTS_MAX) : [];
+    // ตอบ 200 ทันที (LINE รอไม่นาน) — ประมวลผลต่อในเบื้องหลังทีละเหตุการณ์ตามลำดับ · ดึงรูปสลิปทำหลังตอบข้อความทุกอันแล้ว
+    const job = (this.lineHookChain || Promise.resolve()).then(() => this.lineHookRun(events)).catch(e => console.error('lineHook:', e && e.message || e));
+    this.lineHookChain = job;
+    this.later(job);
+    return empty(200);
+  }
+
+  /** ประมวลผลเหตุการณ์ webhook ทีละอัน · ทุกอันห่อ try/catch แยก (อันหนึ่งพังไม่ฉุดอันอื่น) · จดว่าเสร็จก็ต่อเมื่อทำสำเร็จ */
+  async lineHookRun(events) {
+    const slipJobs = [];
+    for (const ev of events) {
+      const id = ev && ev.webhookEventId ? String(ev.webhookEventId) : '';
+      if (id && this.lineInflight && this.lineInflight.has(id)) continue;           // ส่งซ้ำมาขณะยังทำอันเดิมอยู่
+      if (id) (this.lineInflight = this.lineInflight || new Set()).add(id);
+      let ok = false;
+      try {
+        const res = this.app.lineWebhookEvent(ev);
+        this.commit();
+        ok = true;
+        for (const rep of res.replies || []) await this.lineReply(rep.replyToken, rep.text);
+        if (res.profile && res.profile.userId) {
+          const p = await this.lineApi('/v2/bot/profile/' + encodeURIComponent(res.profile.userId));
+          if (p.ok && p.data && p.data.displayName) {
+            if (res.profile.kind === 'link') this.app.lineLinkSetName(res.profile.userId, p.data.displayName);
+            else this.app.lineAdminSetName(res.profile.userId, p.data.displayName);
+            this.commit();
+          }
+        }
+        if (res.slip && res.slip.id) slipJobs.push(res.slip);
+        if (id && res.ignored !== 'dup') { this.app.lineSeenMark(id); this.commit(); }
+      } catch (e) {
+        console.error('lineWebhookEvent:', e && e.message || e);
+        if (!ok) { try { this.commit(); } catch (e2) { /* ignore */ } }
+      } finally { if (id) this.lineInflight.delete(id); }
+    }
+    for (const s of slipJobs) {
+      try { await this.lineSlipFetch(s.id, s.messageId, s.replyToken); }
+      catch (e) {
+        console.error('lineSlipFetch:', e && e.message || e);
+        try { this.app.lineSlipFail({ id: s.id, reason: 'ระบบขัดข้อง' }); this.commit(); } catch (e2) { /* ignore */ }
+      }
+    }
+  }
+
+  /** คำสั่ง line.* จากหน้าเว็บ (ผู้ดูแลเท่านั้น): ตรวจสิทธิ์ → งานที่ต้องคุยกับ LINE → ให้ .gs จดผล */
+  async handleLineApi(action, payload) {
+    try { this.app.roleFor(action, payload); }
+    catch (e) {
+      this.commit();
+      const msg = String(e && e.message || e);
+      return { ok: false, error: msg, needLogin: /เข้าสู่ระบบก่อน/.test(msg) };
+    }
+    this.commit();
+    const plain = Object.assign({}, payload);
+    delete plain.secret; delete plain.token;
+    if (action === 'line.settings.save') {
+      this.lineRemindArmed = false;
+      const token = String(payload.token || '').trim();
+      let bot = null;
+      if (token && LINE_TOKEN_RE.test(token)) {
+        // token ใหม่ต้องใช้ได้จริงกับ LINE ก่อนถึงจะบันทึก (ผิด = ไม่บันทึกอะไรเลย)
+        const info = await this.lineApi('/v2/bot/info', { token });
+        if (!info.ok) return { ok: false, error: 'Channel access token ใช้ไม่ได้ — ' + info.error };
+        bot = info.data || {};
+      }
+      const res = this.app.api(action, payload);
+      this.commit();
+      if (!res.ok) return res;
+      if (bot) {
+        this.app.lineStoreBot({ displayName: bot.displayName, basicId: bot.basicId });
+        this.commit();
+        await this.lineQuotaRefresh();
+      }
+      return this.app.api('line.settings.get', plain);
+    }
+    if (action === 'line.quota.refresh') {
+      await this.lineQuotaRefresh();
+      const res = this.app.api(action, plain);
+      this.commit();
+      return res;
+    }
+    if (action === 'line.test') {
+      await this.lineQuotaRefresh();   // ก่อนส่งต้องรู้โควตาล่าสุด
+      const res = this.app.api(action, plain);
+      this.commit();
+      if (!res.ok) return res;
+      await this.deliverLine();
+      const ids = new Set(res.data.ids);
+      const rows = this.app.readRows('LineMessages').filter(m => ids.has(m.id));
+      const count = s => rows.filter(m => m.status === s).length;
+      return { ok: true, data: { sent: count('sent'), queued: count('queued'), failed: count('failed'),
+        errors: rows.filter(m => m.error).map(m => m.error).filter((e, i, a) => a.indexOf(e) === i) } };
+    }
+    if (action === 'line.bill.preview') {
+      await this.lineQuotaRefresh();
+      const res = this.app.api(action, plain);
+      this.commit();
+      return res;
+    }
+    if (action === 'line.bill.send') {
+      await this.lineQuotaRefresh();   // ก่อนส่งต้องรู้โควตาล่าสุด (ตรวจทั้งชุดก่อนเข้าคิว)
+      const res = this.app.api(action, plain);
+      this.commit();
+      if (!res.ok) return res;
+      await this.deliverLine();
+      const batch = res.data.batch;
+      const rows = this.app.readRows('LineMessages').filter(m => m.batch === batch);
+      const count = s => rows.filter(m => m.status === s).length;
+      return { ok: true, data: Object.assign({}, res.data, { sent: count('sent'), pending: count('queued'), failed: count('failed'),
+        errors: rows.filter(m => m.error).map(m => m.error).filter((e, i, a) => a.indexOf(e) === i) }) };
+    }
+    if (action === 'line.slip.retry') {
+      const prep = this.app.api(action, plain);
+      this.commit();
+      if (!prep.ok) return prep;
+      const r = await this.lineSlipFetch(prep.data.id, prep.data.messageId, '');
+      return r.ok ? { ok: true, data: { id: prep.data.id } } : { ok: false, error: 'ดึงรูปไม่สำเร็จ — ' + r.error };
+    }
+    if (action === 'line.log.retry') {
+      await this.lineQuotaRefresh();
+      const res = this.app.api(action, plain);
+      this.commit();
+      if (!res.ok) return res;
+      await this.deliverLine();
+      const row = this.app.readRows('LineMessages').filter(m => m.id === res.data.id)[0] || {};
+      return { ok: true, data: { id: res.data.id, status: row.status || '', error: row.error || '' } };
+    }
+    if (action === 'line.webhook.setup') {
+      const plan = this.app.api(action, plain);
+      this.commit();
+      if (!plan.ok) return plan;
+      const endpoint = plan.data.endpoint;
+      const put = await this.lineApi('/v2/bot/channel/webhook/endpoint', { method: 'PUT', body: { endpoint } });
+      if (!put.ok) return { ok: false, error: 'ตั้ง webhook ที่ LINE ไม่สำเร็จ — ' + put.error };
+      const t = await this.lineApi('/v2/bot/channel/webhook/test', { method: 'POST', body: { endpoint } });
+      const d = t.data || {};
+      return { ok: true, data: { endpoint, set: true,
+        test: t.ok ? { success: d.success === true, statusCode: d.statusCode, reason: String(d.reason || '').slice(0, 100), detail: String(d.detail || '').slice(0, 200) }
+                   : { success: false, reason: t.error } } };
+    }
+    const res = this.app.api(action, payload);
+    this.commit();
+    return res;
   }
 
   /* ---------- /setup ---------- */
@@ -1077,6 +1485,23 @@ function json(obj, status) {
     headers: Object.assign({ 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }, SECURITY_HEADERS)
   });
 }
+/** อ่านเนื้อหาเป็นข้อความโดยนับไบต์ — เกิน max คืน null (หยุดอ่านทันที) */
+async function readLimitedText(request, max) {
+  if (!request.body) return '';
+  const reader = request.body.getReader(), chunks = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > max) { try { await reader.cancel(); } catch (e) { /* ignore */ } return null; }
+    chunks.push(value);
+  }
+  const all = new Uint8Array(total);
+  let off = 0;
+  for (const c of chunks) { all.set(c, off); off += c.byteLength; }
+  return new TextDecoder().decode(all);
+}
 async function readJson(request) {
   const len = Number(request.headers.get('content-length') || 0);
   if (len > MAX_BODY) { const e = new Error('ข้อมูลใหญ่เกินไป'); e.status = 413; throw e; }
@@ -1093,6 +1518,27 @@ function keyFrom(v) {
 }
 function escapeHtml(v) {
   return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+}
+/** ข้อความ error ภาษาไทยจากรหัสตอบกลับของ LINE (ตัด token ออกจากข้อความของ LINE เผื่อมีติดมา) */
+function lineErrorText(status, data, token) {
+  const msg = String(data && data.message || '').split(token).join('***').replace(/[\u0000-\u001f]/g, ' ').slice(0, 120);
+  if (status === 400) return 'LINE ปฏิเสธคำขอ (400)' + (msg ? ' — ' + msg : '');
+  if (status === 401) return 'Token ไม่ถูกต้องหรือหมดอายุ (401) — ตรวจ Channel access token';
+  if (status === 403) return 'LINE ไม่อนุญาตให้ทำรายการนี้ (403)' + (msg ? ' — ' + msg : '');
+  if (status === 404) return 'ไม่พบข้อมูลที่ LINE (404)';
+  if (status === 409) return 'LINE รับรหัสส่งนี้แล้ว (409)';
+  if (status === 429) return 'โควตาข้อความเต็มหรือส่งถี่เกินไป (429)';
+  if (status >= 500) return 'LINE ขัดข้อง (' + status + ')';
+  return 'LINE ตอบกลับผิดปกติ (' + status + ')';
+}
+/** ลายเซ็น webhook ของ LINE = base64(HMAC-SHA256(channel secret, เนื้อหาดิบ)) */
+async function lineSignatureOk(secret, raw, sig) {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const mac = new Uint8Array(await crypto.subtle.sign('HMAC', key, enc.encode(raw)));
+  let bin = '';
+  for (const b of mac) bin += String.fromCharCode(b);
+  return safeEqual(btoa(bin), sig);
 }
 function safeEqual(a, b) {
   a = String(a || ''); b = String(b || '');

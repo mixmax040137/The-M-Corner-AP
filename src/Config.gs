@@ -8,7 +8,7 @@
 var APP = {
   NAME: 'The M Corner AP',
   SUBTITLE: 'ระบบบริหารหอพัก',
-  VERSION: '1.23.0',
+  VERSION: '1.24.0',
   TIMEZONE: 'Asia/Bangkok',
   CURRENCY: 'THB'
 };
@@ -71,6 +71,11 @@ var SHEETS = {
   BOOKINGS: 'Bookings',               // การจองห้อง (เฟส 2d) — Cloudflare อย่างเดียว · เก็บแค่รหัสผู้เช่า
   ROOM_TRANSFERS: 'RoomTransfers',    // การย้ายห้อง (เฟส 2f) — Cloudflare อย่างเดียว · ไม่มีข้อมูลส่วนบุคคล
   BILL_CARRY_LINES: 'BillCarryLines', // รายการยกยอดไปบิลถัดไปของการเข้าพักใหม่ (เฟส 2f)
+  DOC_LINKS: 'DocLinks',              // ลิงก์ดูเอกสารสาธารณะ /d/<token> (เฟส 3) — เก็บแต่แฮชของ token · Cloudflare อย่างเดียว
+  LINE_BIND_CODES: 'LineBindCodes',   // รหัสผูก LINE ของผู้เช่า (เฟส 3b) — เก็บแต่แฮช · Cloudflare อย่างเดียว
+  LINE_LINKS: 'LineLinks',            // บัญชี LINE ที่ผูกกับการเข้าพัก (เฟส 3b) — มี userId/ชื่อ จึงเป็นข้อมูลส่วนบุคคล (ผู้ดูแลเท่านั้น) · Cloudflare อย่างเดียว
+  LINE_MESSAGES: 'LineMessages',      // คิว + ประวัติข้อความ LINE (เฟส 3) — Cloudflare อย่างเดียว · มี userId ของ LINE จึงไม่ติดไฟล์สำรอง Drive
+  LINE_SLIPS: 'LineSlips',            // สลิปที่ผู้เช่าส่งมาทาง LINE (เฟส 3e) — Cloudflare อย่างเดียว · มี userId/ชื่อ จึงไม่ติดไฟล์สำรอง Drive
   TENANT_DOCS: 'TenantDocs'           // รูปบัตรประชาชนผู้เช่า (เฟส 2c ส่วน F) — ผู้ดูแลเท่านั้น · ไม่ส่งลง Drive
 };
 
@@ -78,7 +83,7 @@ var SHEETS = {
 var BILL_SHEETS = [
   SHEETS.BILL_ROOMS, SHEETS.BILL_SERVICES, SHEETS.BILL_ROOM_SERVICES,
   SHEETS.BILL_ACCOUNTS, SHEETS.BILL_UTILITIES, SHEETS.BILL_FILES, SHEETS.BILL_METERS, SHEETS.BILL_INVOICES, SHEETS.BILL_PAYMENTS,
-  SHEETS.HORGA_INVOICES, SHEETS.HORGA_RECEIPTS, SHEETS.HORGA_TENANTS, SHEETS.TENANTS, SHEETS.TENANCIES, SHEETS.CONTRACT_TEMPLATES, SHEETS.MOVEIN_RECEIPTS, SHEETS.ROOM_CONDITIONS, SHEETS.SIGN_LINKS, SHEETS.TENANT_DOCS, SHEETS.BOOKINGS, SHEETS.ROOM_TRANSFERS, SHEETS.BILL_CARRY_LINES
+  SHEETS.HORGA_INVOICES, SHEETS.HORGA_RECEIPTS, SHEETS.HORGA_TENANTS, SHEETS.TENANTS, SHEETS.TENANCIES, SHEETS.CONTRACT_TEMPLATES, SHEETS.MOVEIN_RECEIPTS, SHEETS.ROOM_CONDITIONS, SHEETS.SIGN_LINKS, SHEETS.TENANT_DOCS, SHEETS.BOOKINGS, SHEETS.ROOM_TRANSFERS, SHEETS.BILL_CARRY_LINES, SHEETS.LINE_MESSAGES, SHEETS.LINE_BIND_CODES, SHEETS.LINE_LINKS, SHEETS.DOC_LINKS, SHEETS.LINE_SLIPS
 ];
 
 /** มิเตอร์ที่จด · ชนิดจุดอ่าน (ลำดับ = ลำดับจุดในเดือนเดียวกัน) */
@@ -684,6 +689,84 @@ SCHEMA[SHEETS.BILL_CARRY_LINES] = [
   { key: 'updatedAt',      label: 'แก้ไขล่าสุด',             type: 'text' },
   { key: 'updatedBy',      label: 'แก้ไขโดย',              type: 'text' }
 ];
+/** คิว + ประวัติข้อความ LINE (เฟส 3) — id = UUID ใช้เป็น X-Line-Retry-Key ด้วย (ส่งซ้ำด้วยรหัสเดิมจะไม่ซ้ำที่ปลายทาง) */
+SCHEMA[SHEETS.LINE_MESSAGES] = [
+  { key: 'id',          label: 'รหัส (UUID · ใช้เป็น retry key)', type: 'text' },
+  { key: 'at',          label: 'สร้างเมื่อ',             type: 'text' },
+  { key: 'kind',        label: 'ชนิด (bill/receipt/remind_before/remind_after/test/reply)', type: 'text' },
+  { key: 'refKind',     label: 'ชนิดเอกสารอ้างอิง',       type: 'text' },
+  { key: 'refId',       label: 'รหัสเอกสารอ้างอิง',       type: 'text' },
+  { key: 'room',        label: 'ห้อง',                  type: 'text' },
+  { key: 'tenancyId',   label: 'รหัสการเข้าพัก',          type: 'text' },
+  { key: 'userId',      label: 'LINE userId (ผู้ดูแลเท่านั้น)', type: 'text' },
+  { key: 'displayName', label: 'ชื่อที่แสดงใน LINE (ผู้ดูแลเท่านั้น)', type: 'text' },
+  { key: 'text',        label: 'ข้อความ',               type: 'multiline' },
+  { key: 'status',      label: 'สถานะ (queued/sent/failed/skipped)', type: 'text' },
+  { key: 'error',       label: 'เหตุผลที่ไม่สำเร็จ/ข้าม',   type: 'text' },
+  { key: 'sentAt',      label: 'ส่งเมื่อ',               type: 'text' },
+  { key: 'by',          label: 'สร้างโดย',               type: 'text' },
+  { key: 'day',         label: 'วันที่ (ไทย yyyy-mm-dd)', type: 'text' },
+  { key: 'attempts',    label: 'จำนวนครั้งที่ลองส่ง',      type: 'number' },
+  { key: 'nextAt',      label: 'ลองส่งใหม่ได้เมื่อ (ms)',  type: 'number' },
+  { key: 'updatedAt',   label: 'แก้ไขล่าสุด',            type: 'text' },
+  { key: 'batch',       label: 'ชุดการส่ง (ส่งบิลหลายผู้รับพร้อมกัน)', type: 'text' },
+  { key: 'resentId',    label: 'รหัสข้อความที่ส่งใหม่แทน (3f)',        type: 'text' }
+];
+/** รหัสผูก LINE ของผู้เช่า (เฟส 3b) — เก็บเฉพาะแฮช (รหัสจริงเห็นครั้งเดียวตอนสร้าง) · หนึ่งการเข้าพักมีรหัสที่ใช้งานได้ชุดเดียว */
+/** ลิงก์ดูเอกสารสาธารณะ (เฟส 3) — token สุ่ม 32 ตัว เก็บเฉพาะแฮช · เปิดดูเอกสารฉบับเดียวผ่าน /d/<token> */
+SCHEMA[SHEETS.DOC_LINKS] = [
+  { key: 'id',         label: 'รหัส',                          type: 'text' },
+  { key: 'tokenHash',  label: 'แฮชของ token',                  type: 'text' },
+  { key: 'kind',       label: 'ชนิดเอกสาร (INV/RC/RI/RD/RO/RB)', type: 'text' },
+  { key: 'refId',      label: 'รหัสเอกสารอ้างอิง',              type: 'text' },
+  { key: 'room',       label: 'ห้อง',                          type: 'text' },
+  { key: 'expiresAt',  label: 'หมดอายุ (ms)',                  type: 'number' },
+  { key: 'createdAt',  label: 'สร้างเมื่อ',                     type: 'text' },
+  { key: 'createdBy',  label: 'สร้างโดย',                      type: 'text' },
+  { key: 'revokedAt',  label: 'ยกเลิกเมื่อ',                    type: 'text' },
+  { key: 'lastViewAt', label: 'เปิดดูล่าสุด',                   type: 'text' },
+  { key: 'views',      label: 'จำนวนครั้งที่เปิดดู',              type: 'number' }
+];
+/** สลิปจาก LINE (เฟส 3e) — รูปอยู่ในตารางรูป (รหัส LSL-…) · สถานะ รอตรวจ|บันทึกแล้ว|ไม่ใช่สลิป · userId/ชื่อ = ผู้ดูแลเท่านั้น */
+SCHEMA[SHEETS.LINE_SLIPS] = [
+  { key: 'id',          label: 'รหัส',                          type: 'text' },
+  { key: 'at',          label: 'ได้รับเมื่อ',                    type: 'text' },
+  { key: 'userId',      label: 'LINE userId (ผู้ดูแลเท่านั้น)',     type: 'text' },
+  { key: 'displayName', label: 'ชื่อที่แสดงใน LINE (ผู้ดูแลเท่านั้น)', type: 'text' },
+  { key: 'tenancyId',   label: 'รหัสการเข้าพัก',                  type: 'text' },
+  { key: 'room',        label: 'ห้อง',                          type: 'text' },
+  { key: 'messageId',   label: 'รหัสข้อความรูปใน LINE',           type: 'text' },
+  { key: 'blobId',      label: 'รหัสรูป (LSL-…)',                type: 'text' },
+  { key: 'status',      label: 'สถานะ (รอตรวจ/บันทึกแล้ว/ไม่ใช่สลิป)', type: 'text' },
+  { key: 'paymentId',   label: 'รหัสรายการรับเงินที่บันทึก',        type: 'text' },
+  { key: 'by',          label: 'ตรวจโดย',                       type: 'text' },
+  { key: 'note',        label: 'หมายเหตุ/เหตุผล',                type: 'text' },
+  { key: 'updatedAt',   label: 'แก้ไขล่าสุด',                    type: 'text' }
+];
+SCHEMA[SHEETS.LINE_BIND_CODES] = [
+  { key: 'id',        label: 'รหัส',                  type: 'text' },
+  { key: 'tenancyId', label: 'รหัสการเข้าพัก',          type: 'text' },
+  { key: 'room',      label: 'ห้อง',                  type: 'text' },
+  { key: 'codeHash',  label: 'แฮชของรหัส 8 หลัก',       type: 'text' },
+  { key: 'expiresAt', label: 'หมดอายุ (ms)',           type: 'number' },
+  { key: 'createdAt', label: 'สร้างเมื่อ',             type: 'text' },
+  { key: 'createdBy', label: 'สร้างโดย',              type: 'text' },
+  { key: 'revokedAt', label: 'ยกเลิกเมื่อ',            type: 'text' }
+];
+/** บัญชี LINE ที่ผูกแล้ว (เฟส 3b) — userId/ชื่อ = ผู้ดูแลเท่านั้น · ผู้รับข้อความของการเข้าพัก T = ลิงก์ active ในสายย้ายห้องเดียวกับ T */
+SCHEMA[SHEETS.LINE_LINKS] = [
+  { key: 'id',           label: 'รหัส',                          type: 'text' },
+  { key: 'userId',       label: 'LINE userId (ผู้ดูแลเท่านั้น)',     type: 'text' },
+  { key: 'displayName',  label: 'ชื่อที่แสดงใน LINE (ผู้ดูแลเท่านั้น)', type: 'text' },
+  { key: 'tenantId',     label: 'รหัสผู้เช่า',                    type: 'text' },
+  { key: 'tenancyId',    label: 'รหัสการเข้าพัก',                  type: 'text' },
+  { key: 'room',         label: 'ห้อง (ตอนผูก)',                  type: 'text' },
+  { key: 'status',       label: 'สถานะ (active/unlinked/blocked)', type: 'text' },
+  { key: 'linkedAt',     label: 'ผูกเมื่อ',                      type: 'text' },
+  { key: 'unlinkedAt',   label: 'เลิกผูกเมื่อ',                   type: 'text' },
+  { key: 'unlinkReason', label: 'เหตุผลที่เลิกผูก',                type: 'text' },
+  { key: 'by',           label: 'ผูกโดย',                        type: 'text' }
+];
 SCHEMA[SHEETS.ROOM_CONDITIONS] = [
   { key: 'id',         label: 'รหัส',                type: 'text' },
   { key: 'tenancyId',  label: 'รหัสการเข้าพัก',        type: 'text' },
@@ -836,6 +919,30 @@ var DEFAULT_SETTINGS = [
   { key: 'bill_footer_receipt', label: 'ข้อความท้ายใบเสร็จ',        value: '', note: '' },
   { key: 'bill_vat_threshold', label: 'เกณฑ์รายได้ที่ต้องจด VAT (บาท/ปี)', value: '1800000', note: 'ใช้เทียบยอดสะสมในรายงานสรุป › ภาษี' },
   { key: 'bill_non_vat_note',  label: 'ข้อความกรณีไม่จด VAT',      value: 'ผู้ออกใบรับไม่ได้จดทะเบียนภาษีมูลค่าเพิ่ม', note: '' },
+  // เฟส 3: LINE OA (ค่าตั้งที่ไม่ลับ · secret/token เก็บใน script property ไม่ใช่ที่นี่)
+  { key: 'bill_line_auto_receipt', label: 'ส่งใบเสร็จทาง LINE อัตโนมัติ (1 = ส่ง · 0 = ไม่ส่ง)', value: '1', note: '' },
+  { key: 'bill_line_remind_before_on', label: 'เตือนก่อนครบกำหนดทาง LINE (1 = เตือน · 0 = ไม่เตือน)', value: '1', note: '' },
+  { key: 'bill_line_remind_before_days', label: 'เตือนก่อนครบกำหนดกี่วัน', value: '3', note: '' },
+  { key: 'bill_line_remind_after_on', label: 'เตือนหลังครบกำหนดทาง LINE (1 = เตือน · 0 = ไม่เตือน)', value: '1', note: '' },
+  { key: 'bill_line_remind_after_days', label: 'เตือนหลังครบกำหนดกี่วัน', value: '1', note: '' },
+  { key: 'bill_line_remind_hour', label: 'ส่งข้อความเตือนตอนกี่โมง (0–23)', value: '9', note: 'เวลาไทย' },
+  { key: 'bill_line_link_days', label: 'ลิงก์ดูเอกสารใช้ได้กี่วัน', value: '90', note: '' },
+  { key: 'bill_line_quota_warn_pct', label: 'เตือนเมื่อใช้โควตาข้อความถึงกี่เปอร์เซ็นต์', value: '80', note: '' },
+  { key: 'bill_line_quota_fallback', label: 'โควตาข้อความต่อเดือน (ใช้เมื่อถาม LINE ไม่ได้)', value: '300', note: 'แพ็กเกจฟรีของ LINE = 300 ข้อความ/เดือน' },
+  { key: 'bill_line_bind_code_days', label: 'รหัสผูก LINE ของผู้เช่าใช้ได้กี่วัน', value: '14', note: '' },
+  { key: 'bill_line_tpl_bill', label: 'ข้อความส่งใบแจ้งหนี้', value: 'เรียน คุณ{ชื่อ} (ห้อง {ห้อง})\n{หอพัก} ขอแจ้งใบแจ้งหนี้ประจำเดือน {เดือน}\nเลขที่ {เลขที่}\nยอดที่ต้องชำระ {ยอด} บาท\nครบกำหนดชำระวันที่ {วันครบกำหนด}\nดูรายละเอียดและสแกนจ่ายได้ที่ {ลิงก์}\nขอบคุณครับ', note: 'ตัวแทนที่ใช้ได้: {หอพัก} {ห้อง} {ชื่อ} {เดือน} {เลขที่} {ยอด} {วันครบกำหนด} {ลิงก์} {เอกสาร}' },
+  { key: 'bill_line_tpl_receipt', label: 'ข้อความส่งใบเสร็จ', value: 'เรียน คุณ{ชื่อ} (ห้อง {ห้อง})\n{หอพัก} ขอบคุณที่ชำระเงินครับ ได้รับยอด {ยอด} บาท\nใบเสร็จเลขที่ {เลขที่}\nดูใบเสร็จได้ที่ {ลิงก์}', note: 'ตัวแทนที่ใช้ได้: {หอพัก} {ห้อง} {ชื่อ} {เดือน} {เลขที่} {ยอด} {วันครบกำหนด} {ลิงก์} {เอกสาร}' },
+  { key: 'bill_line_tpl_remind_before', label: 'ข้อความเตือนก่อนครบกำหนด', value: 'เรียน คุณ{ชื่อ} (ห้อง {ห้อง})\nขอเรียนแจ้งว่าใบแจ้งหนี้เลขที่ {เลขที่} ยอด {ยอด} บาท จะครบกำหนดชำระวันที่ {วันครบกำหนด}\nดูรายละเอียดได้ที่ {ลิงก์}\nหากชำระแล้วต้องขออภัยที่รบกวนครับ', note: 'ตัวแทนที่ใช้ได้: {หอพัก} {ห้อง} {ชื่อ} {เดือน} {เลขที่} {ยอด} {วันครบกำหนด} {ลิงก์} {เอกสาร}' },
+  { key: 'bill_line_tpl_remind_after', label: 'ข้อความเตือนหลังครบกำหนด', value: 'เรียน คุณ{ชื่อ} (ห้อง {ห้อง})\nใบแจ้งหนี้เลขที่ {เลขที่} ยอด {ยอด} บาท ครบกำหนดชำระเมื่อวันที่ {วันครบกำหนด} แล้ว ขอความกรุณาชำระโดยเร็วครับ\nดูรายละเอียดได้ที่ {ลิงก์}\nหากชำระแล้วต้องขออภัยที่รบกวนครับ', note: 'ตัวแทนที่ใช้ได้: {หอพัก} {ห้อง} {ชื่อ} {เดือน} {เลขที่} {ยอด} {วันครบกำหนด} {ลิงก์} {เอกสาร}' },
+  { key: 'bill_line_tpl_slip_ack', label: 'ข้อความตอบเมื่อได้รับสลิป', value: 'ได้รับสลิปแล้วครับ ทางหอพักจะตรวจสอบและยืนยันให้โดยเร็ว', note: 'ตัวแทนที่ใช้ได้: {หอพัก} {ห้อง} {ชื่อ} {เดือน} {เลขที่} {ยอด} {วันครบกำหนด} {ลิงก์} {เอกสาร}' },
+  { key: 'bill_line_tpl_linked', label: 'ข้อความตอบเมื่อผูกบัญชีสำเร็จ', value: 'ผูกบัญชี LINE กับห้อง {ห้อง} เรียบร้อยแล้วครับ ต่อไปนี้ {หอพัก} จะส่งใบแจ้งหนี้และใบเสร็จมาทางแชตนี้ พิมพ์ "บิล" เพื่อดูใบแจ้งหนี้ล่าสุด และส่งรูปสลิปการโอนมาได้เลยครับ', note: 'ตัวแทนที่ใช้ได้: {หอพัก} {ห้อง} {ชื่อ} {เดือน} {เลขที่} {ยอด} {วันครบกำหนด} {ลิงก์} {เอกสาร}' },
+  { key: 'bill_line_tpl_welcome', label: 'ข้อความต้อนรับเมื่อเพิ่มเพื่อน', value: 'สวัสดีครับ ยินดีต้อนรับสู่ {หอพัก}\nหากเป็นผู้เช่า กรุณาพิมพ์รหัสผูกบัญชี 8 หลักที่ได้รับจากเจ้าของหอพัก เพื่อรับใบแจ้งหนี้และใบเสร็จทาง LINE ครับ', note: 'ตัวแทนที่ใช้ได้: {หอพัก} {ห้อง} {ชื่อ} {เดือน} {เลขที่} {ยอด} {วันครบกำหนด} {ลิงก์} {เอกสาร}' },
+  { key: 'bill_line_tpl_latest_bill', label: 'ข้อความตอบเมื่อพิมพ์ "บิล"', value: 'ใบแจ้งหนี้ล่าสุดของห้อง {ห้อง}\nเลขที่ {เลขที่} ยอด {ยอด} บาท ครบกำหนด {วันครบกำหนด}\nดูรายละเอียดได้ที่ {ลิงก์}', note: 'ตัวแทนที่ใช้ได้: {หอพัก} {ห้อง} {ชื่อ} {เดือน} {เลขที่} {ยอด} {วันครบกำหนด} {ลิงก์} {เอกสาร}' },
+  { key: 'bill_line_tpl_slip_unlinked', label: 'ข้อความตอบเมื่อส่งรูปแต่ยังไม่ผูกบัญชี', value: 'ยังไม่ได้ผูกบัญชี LINE กับห้องพัก จึงรับสลิปไม่ได้ครับ\nกรุณาพิมพ์รหัสผูกบัญชี 8 หลักที่ทางหอพักให้ไว้ก่อน แล้วส่งรูปสลิปอีกครั้ง', note: 'ตัวแทนที่ใช้ได้: {หอพัก}' },
+  { key: 'bill_line_tpl_slip_fail', label: 'ข้อความตอบเมื่อรับรูปสลิปไม่สำเร็จ', value: 'ระบบรับรูปสลิปไม่สำเร็จครับ กรุณาส่งรูปอีกครั้ง หรือแจ้งทางหอพักโดยตรง', note: 'ตัวแทนที่ใช้ได้: {หอพัก} {ห้อง}' },
+  { key: 'bill_line_tpl_no_bill', label: 'ข้อความตอบเมื่อไม่มีบิลค้าง', value: 'ขณะนี้ไม่มีใบแจ้งหนี้ค้างชำระของห้อง {ห้อง} ครับ', note: 'ตัวแทนที่ใช้ได้: {หอพัก} {ห้อง} {ชื่อ} {เดือน} {เลขที่} {ยอด} {วันครบกำหนด} {ลิงก์} {เอกสาร}' },
+  { key: 'bill_line_tpl_admin_bound', label: 'ข้อความตอบเมื่อผูกผู้ดูแล', value: 'ผูกบัญชีผู้ดูแลแล้ว ระบบ {หอพัก} จะส่งข้อความแจ้งเตือนมาทางแชตนี้ครับ', note: 'ตัวแทนที่ใช้ได้: {หอพัก} {ห้อง} {ชื่อ} {เดือน} {เลขที่} {ยอด} {วันครบกำหนด} {ลิงก์} {เอกสาร}' },
+  { key: 'bill_line_tpl_code_wrong', label: 'ข้อความตอบเมื่อรหัสผูกผิด/หมดอายุ', value: 'รหัสไม่ถูกต้องหรือหมดอายุ กรุณาตรวจสอบรหัสอีกครั้ง หรือขอรหัสใหม่จากเจ้าของหอพักครับ', note: 'ตัวแทนที่ใช้ได้: {หอพัก} {ห้อง} {ชื่อ} {เดือน} {เลขที่} {ยอด} {วันครบกำหนด} {ลิงก์} {เอกสาร}' },
   // เฟส 2a: เตือนสัญญาใกล้หมด (ไม่ขึ้นต้น bill_ แต่ถือเป็นค่าตั้งหอพักที่แก้ในหน้าตั้งค่าหอพัก — ดู billBuildingKey_)
   { key: 'tenancy_expiry_warn_days', label: 'จำนวนวันการแจ้งเตือนใกล้หมดสัญญา', value: '60', note: 'เหลือกี่วันก่อนวันสิ้นสุดสัญญาจึงขึ้น "ใกล้หมดสัญญา"' }
 ];

@@ -707,7 +707,7 @@ ROUTES.building = {
    7) ห้องพัก
    ============================================================ */
 ROUTES.rooms = {
-  load: function(){ return Promise.all([callApi('room.list'), pyMapLoad(), tnBannerLoad()]).then(function(r){ return { floors: r[0], years: [], payMap: r[1], tnCounts: r[2] }; }); },
+  load: function(){ return Promise.all([callApi('room.list'), pyMapLoad(), tnBannerLoad(), lnMapLoad()]).then(function(r){ return { floors: r[0], years: [], payMap: r[1], tnCounts: r[2], lnMap: r[3] }; }); },
   render: function(d){
     var flat = [];
     d.floors.forEach(function(f){ f.rooms.forEach(function(r){ flat.push(r); }); });
@@ -722,7 +722,7 @@ ROUTES.rooms = {
 
     var grid = card('🚪 ผังห้องพัก', roomFloors(flat, function(r){
       var cls = pyMapCls(r, d.payMap, r.status === 'มีผู้เช่า' ? 's-ok' : (r.status === 'ว่าง' ? 's-info' : 's-warn'));
-      return { cls: cls, sub: esc(r.tenant || r.status || '') + (r.rent ? '<br>' + money(r.rent) + ' ฿' : '') + (r.cooling === 'พัดลม' ? ' 🌀' : '') + (r.transferTag ? '<br><span class="xf-tag">' + esc((r.transferTag.kind === 'in' ? 'กันไว้ย้ายห้อง ' : 'ย้ายห้อง ') + String(r.transferTag.date).slice(8, 10) + '/' + String(r.transferTag.date).slice(5, 7)) + '</span>' : ''),
+      return { cls: cls, sub: esc(r.tenant || r.status || '') + (r.rent ? '<br>' + money(r.rent) + ' ฿' : '') + (r.cooling === 'พัดลม' ? ' 🌀' : '') + lnDot(r.room, d.lnMap) + (r.transferTag ? '<br><span class="xf-tag">' + esc((r.transferTag.kind === 'in' ? 'กันไว้ย้ายห้อง ' : 'ย้ายห้อง ') + String(r.transferTag.date).slice(8, 10) + '/' + String(r.transferTag.date).slice(5, 7)) + '</span>' : ''),
                onclick: 'openRoom(' + jsq(r.room) + ')' };
     }), '<span class="fs12 muted">คลิกที่ห้องเพื่อดูประวัติทั้งหมดของห้องนั้น · 🌀 = ห้องพัดลม' + (d.payMap ? PY_MAP_LEGEND : '') + '</span>');
 

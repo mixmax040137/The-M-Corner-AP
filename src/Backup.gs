@@ -30,10 +30,11 @@ function isSecretRow_(sheetName, row) {
 function exportAll_() {
   var out = { app: APP.NAME, version: APP.VERSION, exportedAt: nowStamp_(), sheets: {} };
   hostSheets_().forEach(function (name) {
-    if (!exportable_(name)) return;
+    if (!exportable_(name) || name === SHEETS.LINE_BIND_CODES || name === SHEETS.DOC_LINKS) return;   // รหัสผูก LINE (3b): แฮชรหัสไม่ออกไปกับไฟล์ส่งออก
     out.sheets[name] = readRows_(name).filter(function (r) { return !isSecretRow_(name, r); }).map(function (r) {
       var c = {};
       Object.keys(r).forEach(function (key) { if (key !== '_row') c[key] = r[key]; });
+      if (name === SHEETS.LINE_MESSAGES || name === SHEETS.LINE_LINKS || name === SHEETS.LINE_SLIPS) { c.userId = ''; c.displayName = ''; if (name === SHEETS.LINE_MESSAGES) c.text = lineStripDocUrls_(c.text); }   // เหมือนไฟล์สำรอง Drive: ไม่เอา userId/ชื่อใน LINE
       return c;
     });
   });
@@ -48,8 +49,9 @@ function exportCsv_(sheetName) {
   if (!cols) throw new Error('ไม่รู้จักชีต: ' + sheetName);
   if (hostSheets_().indexOf(sheetName) < 0) throw new Error('ชีต ' + sheetName + ' ใช้ได้บนระบบหลัก (Cloudflare) เท่านั้น');
   if (sheetName === SHEETS.BILL_FILES) throw new Error('ตารางรูปภาพส่งออกเป็น CSV ไม่ได้ (เป็นข้อมูลรูป) — ใช้ไฟล์สำรองแบบ JSON แทน');
-  if (!exportable_(sheetName)) throw new Error('ชีตนี้ส่งออกไม่ได้เพราะมีข้อมูลการเข้าใช้งานอยู่');
+  if (!exportable_(sheetName) || sheetName === SHEETS.LINE_BIND_CODES || sheetName === SHEETS.DOC_LINKS) throw new Error('ชีตนี้ส่งออกไม่ได้เพราะมีข้อมูลการเข้าใช้งานอยู่');
   var rows = readRows_(sheetName).filter(function (r) { return !isSecretRow_(sheetName, r); });
+  if (sheetName === SHEETS.LINE_MESSAGES || sheetName === SHEETS.LINE_LINKS || sheetName === SHEETS.LINE_SLIPS) rows = rows.map(function (r) { var o = Object.assign({}, r, { userId: '', displayName: '' }); if (sheetName === SHEETS.LINE_MESSAGES) o.text = lineStripDocUrls_(o.text); return o; });
   var lines = [cols.map(function (c) { return csvCell_(c.label); }).join(',')];
   rows.forEach(function (r) {
     lines.push(cols.map(function (c) {
@@ -82,7 +84,7 @@ function importAll_(payload) {
   Object.keys(data.sheets).forEach(function (name) {
     if (!SCHEMA[name]) return;
     if (hostSheets_().indexOf(name) < 0) return;   // ตาราง Bill* ไม่รับบนฝั่งที่ไม่ใช่ Cloudflare
-    if (name === SHEETS.TENANT_DOCS || name === SHEETS.SIGN_LINKS) { stat[name] = 'ข้าม — ข้อมูลส่วนตัว/กุญแจ กู้คืนจากไฟล์ไม่ได้ (ของเดิมไม่ถูกแตะ)'; return; }   // ไม่ว่าแบบเพิ่มหรือแทนที่: ไม่แตะรูปบัตร/ลิงก์เซ็น
+    if (name === SHEETS.TENANT_DOCS || name === SHEETS.SIGN_LINKS || name === SHEETS.LINE_MESSAGES || name === SHEETS.LINE_LINKS || name === SHEETS.LINE_SLIPS || name === SHEETS.LINE_BIND_CODES || name === SHEETS.DOC_LINKS) { stat[name] = 'ข้าม — ข้อมูลส่วนตัว/กุญแจ/ประวัติ LINE กู้คืนจากไฟล์ไม่ได้ (ของเดิมไม่ถูกแตะ)'; return; }   // ไม่ว่าแบบเพิ่มหรือแทนที่: ไม่แตะรูปบัตร/ลิงก์เซ็น
     if (!exportable_(name)) return;      // ไม่ยอมให้ยัดรหัสอ้างอิงปลอมเข้ามาทางไฟล์สำรอง
     var incoming = (data.sheets[name] || []).filter(function (r) { return r && !isSecretRow_(name, r); });
     // แทนที่บัญชีผู้ใช้ทั้งชุดด้วยไฟล์ที่ไม่มีผู้ดูแลที่ใช้งานได้ = ล็อกทุกคนออกจากระบบ ไม่ยอม
@@ -256,6 +258,9 @@ function billBackupDump_() {
     out.sheets[name] = readRows_(name).filter(function (r) { return !(name === SHEETS.BILL_FILES && billBlobIsPrivate_(r.id)); }).map(function (r) {   // รูปบัตร (PID-) ไม่ติดไฟล์สำรองแม้อยู่ในชีตรุ่นเก่า
       var c = {};
       Object.keys(r).forEach(function (key) { if (key !== '_row') c[key] = r[key]; });
+      if (name === SHEETS.LINE_MESSAGES || name === SHEETS.LINE_LINKS || name === SHEETS.LINE_SLIPS) { c.userId = ''; c.displayName = ''; if (name === SHEETS.LINE_MESSAGES) c.text = lineStripDocUrls_(c.text); return c; }
+      if (name === SHEETS.LINE_BIND_CODES) { c.codeHash = ''; return c; }
+      if (name === SHEETS.DOC_LINKS) { c.tokenHash = ''; return c; }   // ลิงก์ดูเอกสาร: ไม่เอาแฮช token ไปกับไฟล์สำรอง   // รหัสผูก LINE (3b): ไม่เอาแฮชรหัสไปกับไฟล์สำรอง   // ล็อกข้อความ LINE (เฟส 3): ไม่เอา userId/ชื่อใน LINE ไปกับไฟล์สำรอง
       if (name === SHEETS.SIGN_LINKS) { c.tokenHash = ''; return c; }   // ลิงก์เซ็นออนไลน์ (2c G): ไม่เอาแฮชกุญแจไปกับไฟล์สำรอง
       if (name === SHEETS.TENANTS) return tenantBackupRow_(c);   // ทะเบียนผู้เช่า (เฟส 2a): ข้อมูลส่วนบุคคลอยู่ Cloudflare เท่านั้น
       return name === SHEETS.HORGA_TENANTS ? horgaTenantBackupRow_(c) : c;   // ไฟล์ที่ไปอยู่ Drive: ข้อมูลส่วนบุคคลของผู้เช่าจาก Horga อยู่บน Cloudflare เท่านั้น
@@ -266,6 +271,11 @@ function billBackupDump_() {
   out.privacy[SHEETS.TENANTS] = 'stripped';
   out.privacy[SHEETS.TENANT_DOCS] = 'excluded';
   out.privacy[SHEETS.SIGN_LINKS] = 'stripped';
+  out.privacy[SHEETS.LINE_MESSAGES] = 'stripped';
+  out.privacy[SHEETS.LINE_LINKS] = 'stripped';
+  out.privacy[SHEETS.LINE_SLIPS] = 'stripped';
+  out.privacy[SHEETS.LINE_BIND_CODES] = 'stripped';
+  out.privacy[SHEETS.DOC_LINKS] = 'stripped';
   readRows_(SHEETS.SETTINGS).forEach(function (r) {
     if (!isBillSettingKey_(r.key) || isSecretRow_(SHEETS.SETTINGS, r)) return;
     var c = {};

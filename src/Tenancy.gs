@@ -622,6 +622,7 @@ function tenancyEndApply_(row, moveOut, reason, by, patch) {
   }));
   tenancySyncRoomRow_(saved.room);
   var cancelledDrafts = moveInCancelDrafts_(saved.id, by);
+  try { lineLinksOnTenancyEnd_(saved.id, 'ย้ายออก'); } catch (eL) { console.error('line unlink -> ' + eL); }   // เฟส 3b: ไม่เหลือผู้เข้าพักในสาย = เลิกผูก LINE
   logActivity_('บันทึกวันย้ายออก', saved.room, saved.id + ' · ' + moveOut);
   return { saved: saved, cancelledDrafts: cancelledDrafts };
 }
@@ -639,6 +640,7 @@ function tenancyRemove_(p, role, by) {
   var pay = readRows_(SHEETS.BILL_PAYMENTS).filter(function (r) { return String(r.payerTenancyId) === id; });
   if (inv.length || pay.length) throw new Error('ลบไม่ได้: มีบิล ' + inv.length + ' ใบ/ใบเสร็จ ' + pay.length + ' ใบผูกกับการเข้าพักนี้ — ใช้ "บันทึกวันย้ายออก" แทน');
   deleteRow_(SHEETS.TENANCIES, row._row, row);
+  try { lineLinksOnTenancyEnd_(id, 'ลบการเข้าพัก'); } catch (eL) { console.error('line unlink -> ' + eL); }
   if (row.horgaTenantId) tenRememberRemoved_(row.horgaTenantId);
   if (row.status === TENANCY_ACTIVE) tenancySyncRoomRow_(row.room);       // ลบที่จบแล้วไม่แตะทะเบียนห้อง
   logActivity_('ลบการเข้าพัก', row.room, id + ' · ' + reason);
@@ -721,6 +723,7 @@ function tenancyListRoom_(p, role) {
   var active = tenancyActive_(room, rows);
   var views = rows.map(function (t) { return tenancyView_(t, tenants, role, today, warn); })
     .sort(function (a, b) { return a.status === b.status ? (a.moveInDate < b.moveInDate ? 1 : -1) : (a.status === TENANCY_ACTIVE ? -1 : 1); });
+  lineDecorateViews_(views);
   var pick = p && p.tenancyId ? rows.filter(function (t) { return String(t.id) === String(p.tenancyId); })[0] : active;
   var bills = pick ? tenancyBills_(pick, tenants) : null;
   return {
